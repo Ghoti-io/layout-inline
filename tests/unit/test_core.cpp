@@ -28,8 +28,8 @@ TEST(ResultString, EveryResultHasItsOwnDescription) {
 TEST(ResultString, ValuesOutsideTheEnumAreDescribedAsUnknown) {
   EXPECT_STREQ(
       glayinline_result_string(GLAYINLINE_RESULT_COUNT), "Unknown error");
-  EXPECT_STREQ(
-      glayinline_result_string((GLAYINLINE_Result)(GLAYINLINE_RESULT_COUNT + 1)),
+  EXPECT_STREQ(glayinline_result_string(
+                   (GLAYINLINE_Result)(GLAYINLINE_RESULT_COUNT + 1)),
       "Unknown error");
 }
 

@@ -5,9 +5,9 @@
  *
  * This file is part of Ghoti.io Layout Inline.
  *
- * Ghoti.io Layout Inline is free software: you can redistribute it and/or modify it
- * under the terms of the GNU Lesser General Public License version 3 as
- * published by the Free Software Foundation.
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
  *
  * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
@@ -21,7 +21,8 @@
 /**
  * @file libver.h
  *
- * Version numbering and the symbol namespace for the Ghoti.io Layout Inline library.
+ * Version numbering and the symbol namespace for the Ghoti.io Layout Inline
+ * library.
  *
  * Every exported symbol carries a per-version token so that two versions of
  * this library can be loaded into one process without the dynamic linker
@@ -32,10 +33,10 @@
 #define GHOTI_IO_GLAYINLINE_LIBVER_H
 
 /**
- * GHOTIIO_LAYOUT_INLINE_NAME and GHOTIIO_LAYOUT_INLINE_VERSION come from here.  They are generated at
- * build time from the Makefile's BRANCH, so that the token inside every
- * exported symbol is the same one that names the .pc file, the install
- * directory and the shared library.
+ * GHOTIIO_LAYOUT_INLINE_NAME and GHOTIIO_LAYOUT_INLINE_VERSION come from here.
+ * They are generated at build time from the Makefile's BRANCH, so that the
+ * token inside every exported symbol is the same one that names the .pc file,
+ * the install directory and the shared library.
  */
 #include <ghoti.io/layout-inline/libver_gen.h>
 
@@ -44,13 +45,15 @@
  *
  * @param NAME The identifier to prefix with GHOTIIO_LAYOUT_INLINE_NAME.
  */
-#define GHOTIIO_LAYOUT_INLINE(NAME) GHOTIIO_LAYOUT_INLINE_RENAME(GHOTIIO_LAYOUT_INLINE_NAME, _##NAME)
+#define GHOTIIO_LAYOUT_INLINE(NAME)                                            \
+  GHOTIIO_LAYOUT_INLINE_RENAME(GHOTIIO_LAYOUT_INLINE_NAME, _##NAME)
 
 /** Helper.  Concatenation needs two levels of expansion. */
 #define GHOTIIO_LAYOUT_INLINE_RENAME_INNER(a, b) a##b
 
 /** Helper.  Concatenation needs two levels of expansion. */
-#define GHOTIIO_LAYOUT_INLINE_RENAME(a, b) GHOTIIO_LAYOUT_INLINE_RENAME_INNER(a, b)
+#define GHOTIIO_LAYOUT_INLINE_RENAME(a, b)                                     \
+  GHOTIIO_LAYOUT_INLINE_RENAME_INNER(a, b)
 
 
 //-----------------------------------------------------------------------------
@@ -79,12 +82,14 @@
  * versions correctly. Every library in the suite uses it, so a consumer
  * checking one checks them all the same way.
  */
-#define GLAYINLINE_MAKE_VERSION(major, minor, patch)                                  \
+#define GLAYINLINE_MAKE_VERSION(major, minor, patch)                           \
   ((((unsigned)(major)) << 16) | (((unsigned)(minor)) << 8) |                  \
       ((unsigned)(patch)))
 
-/** This build's version, packed. Compare against GLAYINLINE_MAKE_VERSION(1, 2, 3). */
-#define GLAYINLINE_VERSION_NUMBER                                                     \
-  GLAYINLINE_MAKE_VERSION(GLAYINLINE_VERSION_MAJOR, GLAYINLINE_VERSION_MINOR, GLAYINLINE_VERSION_PATCH)
+/** This build's version, packed. Compare against GLAYINLINE_MAKE_VERSION(1, 2,
+ * 3). */
+#define GLAYINLINE_VERSION_NUMBER                                              \
+  GLAYINLINE_MAKE_VERSION(GLAYINLINE_VERSION_MAJOR, GLAYINLINE_VERSION_MINOR,  \
+      GLAYINLINE_VERSION_PATCH)
 
 #endif // GHOTI_IO_GLAYINLINE_LIBVER_H

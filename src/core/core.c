@@ -5,9 +5,9 @@
  *
  * This file is part of Ghoti.io Layout Inline.
  *
- * Ghoti.io Layout Inline is free software: you can redistribute it and/or modify it
- * under the terms of the GNU Lesser General Public License version 3 as
- * published by the Free Software Foundation.
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
  *
  * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY

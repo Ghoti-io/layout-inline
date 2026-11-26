@@ -5,9 +5,9 @@
  *
  * This file is part of Ghoti.io Layout Inline.
  *
- * Ghoti.io Layout Inline is free software: you can redistribute it and/or modify it
- * under the terms of the GNU Lesser General Public License version 3 as
- * published by the Free Software Foundation.
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
  *
  * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
@@ -24,8 +24,9 @@
  * The library's default allocator, which is cutil's.
  */
 
-#include <ghoti.io/cutil/allocator.h>
 #include <ghoti.io/layout-inline/macros.h>
+
+#include <ghoti.io/cutil/allocator.h>
 #include <ghoti.io/layout-inline/allocator.h>
 
 const GLAYINLINE_Allocator * glayinline_allocator_default(void) {

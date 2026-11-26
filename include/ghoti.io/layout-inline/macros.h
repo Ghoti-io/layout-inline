@@ -5,9 +5,9 @@
  *
  * This file is part of Ghoti.io Layout Inline.
  *
- * Ghoti.io Layout Inline is free software: you can redistribute it and/or modify it
- * under the terms of the GNU Lesser General Public License version 3 as
- * published by the Free Software Foundation.
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
  *
  * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
@@ -20,7 +20,8 @@
 
 /**
  * @file macros.h
- * @brief Cross-compiler macros and utilities for the Ghoti.io Layout Inline library
+ * @brief Cross-compiler macros and utilities for the Ghoti.io Layout Inline
+ * library
  *
  * This header provides cross-compiler macros for common functionality
  * such as marking unused parameters, deprecated functions, and utility
@@ -95,8 +96,8 @@ extern "C" {
  * and Unix symbol visibility.
  *
  * On Windows, code that links the static archive rather than the DLL must
- * define GLAYINLINE_STATIC: dllimport makes the compiler reference __imp_ thunks,
- * which only a DLL's import library provides. The test suite links the
+ * define GLAYINLINE_STATIC: dllimport makes the compiler reference __imp_
+ * thunks, which only a DLL's import library provides. The test suite links the
  * archive, so the Makefile defines it there.
  *
  * Example:
@@ -190,7 +191,7 @@ extern "C" {
 #include <windows.h>
 
 // Define the startup macro for Visual Studio
-#define GLAYINLINE_INIT_FUNCTION(function_name)                                      \
+#define GLAYINLINE_INIT_FUNCTION(function_name)                                \
   __pragma(section(".CRT$XCU", read)) __declspec(allocate(".CRT$XCU")) void (  \
       *function_name##_init)(void) = function_name;                            \
   static void function_name(void)
@@ -199,7 +200,7 @@ extern "C" {
     defined(__MINGW64__) // If using GCC/Clang/MinGW
 
 // Define the startup macro for GCC/Clang/MinGW
-#define GLAYINLINE_INIT_FUNCTION(function_name)                                      \
+#define GLAYINLINE_INIT_FUNCTION(function_name)                                \
   __attribute__((constructor)) static void function_name(void)
 
 #else // Other compilers (add more cases as needed)
@@ -236,7 +237,7 @@ extern "C" {
 #ifdef _MSC_VER // If using Visual Studio
 
 // Define the cleanup macro for Visual Studio
-#define GLAYINLINE_CLEANUP_FUNCTION(function_name)                                   \
+#define GLAYINLINE_CLEANUP_FUNCTION(function_name)                             \
   __pragma(section(".CRT$XTU", read)) __declspec(allocate(".CRT$XTU")) void (  \
       *function_name##_cleanup)(void) = function_name;                         \
   static void function_name(void)
@@ -245,7 +246,7 @@ extern "C" {
     defined(__MINGW64__) // If using GCC/Clang/MinGW
 
 // Define the cleanup macro for GCC/Clang/MinGW
-#define GLAYINLINE_CLEANUP_FUNCTION(function_name)                                   \
+#define GLAYINLINE_CLEANUP_FUNCTION(function_name)                             \
   __attribute__((destructor)) static void function_name(void)
 
 #else // Other compilers (add more cases as needed)
