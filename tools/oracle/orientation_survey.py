@@ -46,6 +46,10 @@ JI = "日"
 
 
 def survey_cps():
+    """The surveyed characters: the BMP's graphic, non-space, non-mark code points, by the Unicode
+    version of the Python that asks. Asked only inside the fontTools image, whose Python is pinned,
+    and handed to the host with the font (build); the host's own unicodedata may be another version
+    (15.1 where the snapshot was written with 16.0) and would survey another set."""
     return [c for c in range(0x20, 0x10000)
             if not 0xD800 <= c < 0xE000 and unicodedata.category(chr(c))[0] != "C"
             and unicodedata.category(chr(c)) != "Zs" and c != 0x2028 and c != 0x2029
@@ -76,6 +80,9 @@ def build(out):
     fb.setupPost()
     fb.font["head"].created = fb.font["head"].modified = 0x7C259DC0 + 1
     fb.save(out)
+    with open(out + ".cps.json", "w", encoding="utf-8") as h:
+        json.dump({"unicode": unicodedata.unidata_version,
+                   "cps": [[c, unicodedata.name(chr(c), "?")] for c in cps]}, h)
 
 
 def ranges(cps):
@@ -98,7 +105,10 @@ def main():
     print(oracle_env.provenance(["fonttools", "pango"]))
     subprocess.run(oracle_env.command("fonttools", ["python3", os.path.abspath(__file__),
                    "--build", font], scratch=SCRATCH), check=True, capture_output=True)
-    cps = survey_cps()
+    with open(font + ".cps.json", encoding="utf-8") as h:
+        surveyed = json.load(h)
+    cps = [c for c, _ in surveyed["cps"]]
+    names = dict((c, n) for c, n in surveyed["cps"])
     jobs = []
     for c in cps:
         jobs.append(dict(name="alone-%d" % c, text=chr(c), family=FAMILY, size=SIZE,
@@ -170,7 +180,7 @@ def main():
                     print("   " + " ".join(ranges(sel)))
                 if "--names" in sys.argv:
                     for c in sel:
-                        print("   U+%04X %s" % (c, unicodedata.name(chr(c), "?")))
+                        print("   U+%04X %s" % (c, names.get(c, "?")))
     if "--pango" in sys.argv:
         left = len(differ["alone"]) + len(differ["between"])
         print("orientation_survey --pango: %d characters differ from Pango" % left)
