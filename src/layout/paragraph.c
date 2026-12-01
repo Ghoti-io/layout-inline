@@ -87,29 +87,47 @@ bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp) {
   return gfnt_face_glyph_for_codepoint(face, cp, &g, NULL) == GFNT_OK && g != 0;
 }
 
-void glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
-    PRun * run) {
+GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
+    PRun * run, uint16_t * upem_out, size_t offset, GLAYINLINE_Error * error) {
   GFNT_LineMetrics m;
   uint16_t upem = 0;
   GFNT_F16Dot16 scale;
+  GFNT_Error font_error;
+  GFNT_Result got;
 
-  if (gfnt_face_units_per_em(face, &upem, NULL) != GFNT_OK || upem == 0
-      || gfnt_face_line_metrics(face, style->line_metrics, style->variation, &m,
-             NULL) != GFNT_OK) {
-    return;
+  gfnt_error_clear(&font_error);
+  if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's units per em");
+  }
+  if (upem == 0) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE,
+        "a face has no units per em");
+  }
+  if ((got = gfnt_face_line_metrics(face, style->line_metrics, style->variation, &m, &font_error))
+      != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's line metrics");
+  }
+  if (upem_out) {
+    *upem_out = upem;
   }
   scale = (GFNT_F16Dot16)(((int64_t)style->size * 1024 + upem / 2) / upem);
   run->ascent = gfnt_units_to_pixels(m.ascent, scale);
   run->descent = gfnt_units_to_pixels(-m.descent, scale);
   run->gap = gfnt_units_to_pixels(m.line_gap, scale);
   const GFNT_Os2 * os2 = NULL;
-  if (gfnt_face_os2(face, &os2, NULL) == GFNT_OK && os2->x_height > 0) {
+  got = gfnt_face_os2(face, &os2, &font_error);
+  if (got == GFNT_OK && os2->x_height > 0) {
     run->x_height = gfnt_units_to_pixels(os2->x_height, scale);
   }
-  else {
-    /* Fonts without an OS/2 x-height use half the ascent as a conservative fallback. */
+  else if (got == GFNT_OK || got == GFNT_ERR_UNSUPPORTED) {
+    /* A face with no OS/2 table, or an x-height of 0 in it (versions before 2 have none), uses half the
+     * ascent, a conservative fallback. */
     run->x_height = run->ascent / 2;
   }
+  else {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
+  }
+  return GLAYINLINE_OK;
 }
 
 /* Prepare the per-run inline box. Arithmetic is kept in 64 bits until range checked. */
@@ -787,8 +805,9 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           // Pango sets these emoji-like symbols with the text they follow.
           cs->ori[i] = i > 0 ? cs->ori[i - 1] : ORI_SIDEWAYS;
         }
-        else {
-          cs->ori[i] = glayinline_lay_char_orientation(p, &spans[sp].style, cs->cps[i]);
+        else if ((r = glayinline_lay_char_orientation(p, &spans[sp].style, cs->cps[i], p->cp_byte[i],
+                      &cs->ori[i], error)) != GLAYINLINE_OK) {
+          return r;
         }
       }
     }
@@ -1118,15 +1137,15 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         pr->level = cs->levels[start];
         pr->orient = p->vertical ? (upright ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW)
                                  : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
-        glayinline_lay_scale_metrics(pr->face, style, pr);
+        upem = 0;
+        if ((r = glayinline_lay_scale_metrics(pr->face, style, pr, &upem, p->cp_byte[start], error))
+            != GLAYINLINE_OK) {
+          break;
+        }
         if (!glayinline_lay_set_inline_metrics(p, pr, style)) {
           r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
               "a span has an invalid line-height or vertical alignment");
           break;
-        }
-        upem = 0;
-        if (gfnt_face_units_per_em(pr->face, &upem, NULL) != GFNT_OK || !upem) {
-          upem = 1000;
         }
         scale = (GFNT_F16Dot16)(((int64_t)style->size * 1024 + upem / 2) / upem);
         for (size_t g = 0; g < f->run.count; g++) {
@@ -1294,7 +1313,10 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
     }
   }
   p->fallback_metrics.face = spans[0].style.faces[0];
-  glayinline_lay_scale_metrics(p->fallback_metrics.face, &spans[0].style, &p->fallback_metrics);
+  if ((r = glayinline_lay_scale_metrics(p->fallback_metrics.face, &spans[0].style, &p->fallback_metrics,
+           NULL, 0, error)) != GLAYINLINE_OK) {
+    return r;
+  }
   if (!glayinline_lay_set_inline_metrics(p, &p->fallback_metrics, &spans[0].style)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the root span has an invalid line-height or vertical alignment");

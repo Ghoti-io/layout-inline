@@ -1979,6 +1979,55 @@ TEST(LayoutFlow, BuiltInExclusionsRejectInvalidGeometry) {
   EXPECT_EQ(glayinline_exclusions_band(&exclusions, 0, 10, &band), GLAYINLINE_ERR_INVALID);
 }
 
+TEST(LayoutLineBox, AFaceWhoseMetricsCannotBeReadIsReportedNotZeroed) {
+  // A paragraph used to take a failed metrics read for zero ascent and descent (or a guessed x-height) and lay
+  // out silently. It is font's error, with font's diagnostic: an OS/2 table cut short (corrupt), and the
+  // `typo` metrics asked of a face with no OS/2 at all (unsupported).
+  struct Case {
+    bool cut_os2;
+    GFNT_LineMetricsPolicy policy;
+    GLAYINLINE_Result want;
+    GFNT_Result font_result;
+  };
+  for (const Case c : {Case{true, GFNT_LINE_METRICS_FONT, GLAYINLINE_ERR_CORRUPT, GFNT_ERR_CORRUPT},
+           Case{false, GFNT_LINE_METRICS_TYPO, GLAYINLINE_ERR_UNSUPPORTED, GFNT_ERR_UNSUPPORTED}}) {
+    const std::vector<glayinlinetest::Segment4> segments = {{'A', 'A', static_cast<int16_t>(1 - 'A'), {}},
+        {0xFFFF, 0xFFFF, 1, {}}};
+    std::vector<glayinlinetest::Table> tables = {
+        {GFNT_TAG('h', 'e', 'a', 'd'), glayinlinetest::build_head(1000, 0)},
+        {GFNT_TAG('h', 'h', 'e', 'a'), glayinlinetest::build_hhea(800, -200, 0, 2)},
+        {GFNT_TAG('h', 'm', 't', 'x'), glayinlinetest::build_hmtx({{500, 0}, {600, 0}})},
+        {GFNT_TAG('m', 'a', 'x', 'p'), glayinlinetest::build_maxp(2)},
+        {GFNT_TAG('c', 'm', 'a', 'p'),
+            glayinlinetest::build_cmap({{3, 1, glayinlinetest::build_cmap_format4(segments)}})},
+    };
+    if (c.cut_os2) {
+      tables.push_back({GFNT_TAG('O', 'S', '/', '2'), {0x00, 0x04, 0x01, 0xF4, 0x01, 0x90}});
+    }
+    const std::vector<uint8_t> bytes = glayinlinetest::build_sfnt(GFNT_FLAVOUR_TRUETYPE, tables);
+    GFNT_Blob * blob = nullptr;
+    GFNT_Face * face = nullptr;
+    ASSERT_EQ(gfnt_blob_create_memory(bytes.data(), bytes.size(), GFNT_BLOB_BORROWED, nullptr, nullptr, &blob,
+                  nullptr), GFNT_OK);
+    ASSERT_EQ(gfnt_face_load(blob, 0, nullptr, nullptr, &face, nullptr), GFNT_OK);
+    const GFNT_Face * faces[1] = {face};
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.line_metrics = c.policy;
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Error error{};
+    EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &p, &error), c.want);
+    EXPECT_EQ(error.font.result, c.font_result);
+    EXPECT_EQ(error.font.table, GFNT_TAG('O', 'S', '/', '2'));
+    glayinline_paragraph_free(p);
+    gfnt_face_free(face);
+    gfnt_blob_destroy(blob);
+  }
+}
+
 TEST(LayoutLineBox, ExplicitLengthLineHeightCentersLeadingAroundTheBaseline) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

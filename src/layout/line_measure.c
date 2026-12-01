@@ -61,14 +61,22 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
   GLAYINLINE_Result r = GLAYINLINE_OK;
   uint16_t upem = 0;
   GFNT_F16Dot16 scale;
+  uint8_t orient = GLAYINLINE_ORIENT_RUN_HORIZONTAL;
   bool upright;
 
   memset(&so, 0, sizeof so);
   memset(&fr, 0, sizeof fr);
   so.language = style->language;
   so.variation = style->variation;
-  upright = text_count && (force >= 0 ? force == GLAYINLINE_ORIENT_RUN_UPRIGHT
-      : glayinline_lay_string_orientation(p, span, text[0]) == GLAYINLINE_ORIENT_RUN_UPRIGHT);
+  if (text_count) {
+    if (force >= 0) {
+      orient = (uint8_t)force;
+    }
+    else if ((r = glayinline_lay_string_orientation(p, span, text[0], 0, &orient, error)) != GLAYINLINE_OK) {
+      return r;
+    }
+  }
+  upright = text_count && orient == GLAYINLINE_ORIENT_RUN_UPRIGHT;
   so.direction = upright ? GFNT_DIRECTION_TTB
                          : (rtl >= 0 ? rtl : (p->para_level & 1)) ? GFNT_DIRECTION_RTL
                                                                   : GFNT_DIRECTION_LTR;
@@ -90,16 +98,15 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
   run->face = style->faces[0];
   run->span = span;
   run->level = p->para_level;
-  run->orient = !text_count ? GLAYINLINE_ORIENT_RUN_HORIZONTAL
-      : force >= 0 ? (uint8_t)force : glayinline_lay_string_orientation(p, span, text[0]);
-  glayinline_lay_scale_metrics(run->face, style, run);
+  run->orient = orient;
+  if ((r = glayinline_lay_scale_metrics(run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
+    gfnt_face_runs_free(&fr);
+    return r;
+  }
   if (!glayinline_lay_set_inline_metrics(p, run, style)) {
     gfnt_face_runs_free(&fr);
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a span has invalid computed line metrics");
-  }
-  if (gfnt_face_units_per_em(run->face, &upem, NULL) != GFNT_OK || !upem) {
-    upem = 1000;
   }
   int64_t scale_wide = ((int64_t)style->size * 1024 + upem / 2) / upem;
   if (scale_wide > INT32_MAX) {

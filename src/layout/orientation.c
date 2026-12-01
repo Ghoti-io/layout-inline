@@ -41,27 +41,35 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
+/* Inside this file only: UAX #50's Tr, which is ORI_UPRIGHT or ORI_SIDEWAYS by whether the face has a vertical form. */
+#define ORI_TRANSFORMED_ROTATED 3
+
 /**
  * Whether the face list gives @p cp another glyph when it is set top to bottom (a `vert` or `vrt2`
- * form) than when it is set along a row.
+ * form) than when it is set along a row, in @p out. A shaping failure is returned, not read as "no".
  */
-static bool has_vertical_form(const LI_Paragraph * p, const LI_TextStyle * style,
-    uint32_t cp) {
+static GLAYINLINE_Result has_vertical_form(const LI_Paragraph * p, const LI_TextStyle * style,
+    uint32_t cp, size_t offset, bool * out, GLAYINLINE_Error * error) {
   uint32_t glyph[2] = {0, 0};
   uint32_t face[2] = {0, 0};
 
   for (int k = 0; k < 2; k++) {
     GFNT_ShapeOptions so;
     GFNT_FaceRuns fr;
+    GFNT_Error font_error;
+    GFNT_Result shaped;
 
     memset(&so, 0, sizeof so);
     memset(&fr, 0, sizeof fr);
+    gfnt_error_clear(&font_error);
     so.language = style->language;
     so.variation = style->variation;
     so.direction = k ? GFNT_DIRECTION_TTB : GFNT_DIRECTION_LTR;
-    if (gfnt_faces_shape(style->faces, style->face_count, &cp, 1, &so, p->allocator, &fr, NULL)
-        != GFNT_OK) {
-      return false;
+    shaped = gfnt_faces_shape(style->faces, style->face_count, &cp, 1, &so, p->allocator, &fr,
+        &font_error);
+    if (shaped != GFNT_OK) {
+      return glayinline_lay_error_font(error, shaped, &font_error, offset,
+          "could not shape a character to see whether it has a vertical form");
     }
     if (fr.count && fr.runs[0].run.count) {
       glyph[k] = fr.runs[0].run.glyphs[0].glyph;
@@ -69,7 +77,8 @@ static bool has_vertical_form(const LI_Paragraph * p, const LI_TextStyle * style
     }
     gfnt_face_runs_free(&fr);
   }
-  return glyph[0] != glyph[1] && face[0] == face[1];
+  *out = glyph[0] != glyph[1] && face[0] == face[1];
+  return GLAYINLINE_OK;
 }
 
 /** Whether a character takes the orientation of the character it follows. */
@@ -82,8 +91,30 @@ bool glayinline_lay_inherits_orientation(uint32_t cp) {
 }
 
 /** How a character sits in vertical text, by the paragraph's orientation option and UAX #50. */
-uint8_t glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
-    uint32_t cp) {
+static uint8_t char_orientation_of_class(const LI_Paragraph * p, uint32_t cp);
+
+GLAYINLINE_Result glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
+    uint32_t cp, size_t offset, uint8_t * out, GLAYINLINE_Error * error) {
+  const uint8_t by_class = char_orientation_of_class(p, cp);
+  bool form = false;
+  GLAYINLINE_Result r;
+
+  if (by_class != ORI_TRANSFORMED_ROTATED) {
+    *out = by_class;
+    return GLAYINLINE_OK;
+  }
+  if ((r = has_vertical_form(p, style, cp, offset, &form, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *out = form ? ORI_UPRIGHT : ORI_SIDEWAYS;
+  return GLAYINLINE_OK;
+}
+
+/**
+ * How @p cp sits by the paragraph's orientation option and UAX #50 alone: ORI_UPRIGHT, ORI_SIDEWAYS, or
+ * ORI_TRANSFORMED_ROTATED when that depends on whether the face has a vertical form.
+ */
+static uint8_t char_orientation_of_class(const LI_Paragraph * p, uint32_t cp) {
   if (p->mode == GLAYINLINE_WRITING_SIDEWAYS_RL || p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR
       || p->options.text_orientation == GLAYINLINE_ORIENT_SIDEWAYS) {
     return ORI_SIDEWAYS;
@@ -108,18 +139,26 @@ uint8_t glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextSty
     case GUNI_VO_TRANSFORMED_UPRIGHT:
       return ORI_UPRIGHT;
     case GUNI_VO_TRANSFORMED_ROTATED:
-      return has_vertical_form(p, style, cp) ? ORI_UPRIGHT : ORI_SIDEWAYS;
+      return ORI_TRANSFORMED_ROTATED;
     default:
       return ORI_SIDEWAYS;
   }
 }
 
-uint8_t glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp) {
+GLAYINLINE_Result glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp,
+    size_t offset, uint8_t * out, GLAYINLINE_Error * error) {
+  uint8_t ori = ORI_SIDEWAYS;
+  GLAYINLINE_Result r;
+
   if (!p->vertical) {
-    return GLAYINLINE_ORIENT_RUN_HORIZONTAL;
+    *out = GLAYINLINE_ORIENT_RUN_HORIZONTAL;
+    return GLAYINLINE_OK;
   }
-  return glayinline_lay_char_orientation(p, &p->styles[span], cp) == ORI_UPRIGHT ? GLAYINLINE_ORIENT_RUN_UPRIGHT
-                                                                    : GLAYINLINE_ORIENT_RUN_CW;
+  if ((r = glayinline_lay_char_orientation(p, &p->styles[span], cp, offset, &ori, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *out = ori == ORI_UPRIGHT ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW;
+  return GLAYINLINE_OK;
 }
 
 /**

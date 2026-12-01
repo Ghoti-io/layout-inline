@@ -847,7 +847,9 @@ typedef struct GLAYINLINE_ColumnLayout {
  * @return ::GLAYINLINE_OK; ::GLAYINLINE_ERR_INVALID for a NULL argument, spans that do not tile
  *   the text or end inside a character, a style with no face or a size that is not more than
  *   zero, or a length that is NaN, infinite, or negative where it may not be; the errors of
- *   ::gfnt_faces_shape(); ::GLAYINLINE_ERR_LIMIT for a text longer than the bidirectional
+ *   ::gfnt_faces_shape() and of reading a face's metrics (::GLAYINLINE_ERR_CORRUPT, or
+ *   ::GLAYINLINE_ERR_UNSUPPORTED for a `line_metrics` policy whose table the face lacks), with font's
+ *   diagnostic in GLAYINLINE_Error::font; ::GLAYINLINE_ERR_LIMIT for a text longer than the bidirectional
  *   algorithm takes, a length beyond the paragraph's range, or a span too small to be told from
  *   nothing beside its largest (documentation/design.md section 3); ::GLAYINLINE_ERR_OOM.
  */

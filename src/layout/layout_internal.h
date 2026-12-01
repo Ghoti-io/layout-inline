@@ -322,8 +322,14 @@ GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
     const LI_TextStyle * style, GFNT_F16Dot16 scale,
     const GLAYINLINE_Allocator * allocator);
 bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp);
-void glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
-    PRun * run);
+/*
+ * A run's ascent, descent, line gap and x-height from its face at the style's size, and the face's units
+ * per em in @p upem (NULL when not wanted). A face whose metrics cannot be read (a table missing or
+ * corrupt) is font's error, reported at @p offset; only a missing OS/2 x-height has a fallback (half the
+ * ascent), because OS/2 is optional.
+ */
+GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
+    PRun * run, uint16_t * upem, size_t offset, GLAYINLINE_Error * error);
 /*
  * Fill a run's inline box from its style. @p p supplies the size of a CSS pixel in the engine's units
  * (LI_ParagraphOptions.caller_scale): half-leading is rounded toward zero to whole CSS pixels, as
@@ -353,9 +359,17 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
 
 /* orientation.c */
 bool glayinline_lay_inherits_orientation(uint32_t cp);
-uint8_t glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
-    uint32_t cp);
-uint8_t glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp);
+/*
+ * How @p cp sits in vertical text (ORI_UPRIGHT or ORI_SIDEWAYS), in @p out. A transformed-rotated character
+ * is shaped both ways to see whether the face has a vertical form; a failure of that shaping (OOM
+ * included) is returned, never taken for "no vertical form".
+ */
+GLAYINLINE_Result glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
+    uint32_t cp, size_t offset, uint8_t * out, GLAYINLINE_Error * error);
+/* The run orientation (GLAYINLINE_ORIENT_RUN_*) of text that begins with @p cp, in @p out; @p offset is
+ * where a failure is reported. */
+GLAYINLINE_Result glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp,
+    size_t offset, uint8_t * out, GLAYINLINE_Error * error);
 int glayinline_lay_hyphen_orientation(const LI_Paragraph * p);
 
 /* transform.c */

@@ -265,15 +265,75 @@ TEST(LayoutVertical, ThePunctuationTakesItsVerticalFormAndStaysUpright) {
 
 TEST(LayoutVertical, ATransformedRotatedCharacterWithoutAVerticalFormIsTurned) {
   Font font;
-  // U+2026 is Tr and the font has no vertical form for it; U+2014 is Tr and the font has one.
-  Para para(font, std::string(kJi) + "\xE2\x80\xA6" + "\xE2\x80\x94", GLAYINLINE_WRITING_VERTICAL_RL);
+  // U+FF08 and U+300C are both Tr (UAX #50: upright if the font has a vertical form, else turned). The font
+  // has no glyph for U+FF08, so no vertical form, and has one for U+300C. (U+2014 and U+2026 are R, turned
+  // whatever the font has, so they would not tell.)
+  Para para(font, std::string(kJi) + "\xEF\xBC\x88" + "\xE3\x80\x8C", GLAYINLINE_WRITING_VERTICAL_RL);
   ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
-  ASSERT_EQ(line.run_count, 2u);
+  ASSERT_EQ(line.run_count, 3u);
   EXPECT_EQ(line.runs[0].orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT) << "the ideograph";
-  EXPECT_EQ(line.runs[0].glyph_count, 1u);
-  EXPECT_EQ(line.runs[1].orientation, GLAYINLINE_ORIENT_RUN_CW) << "the ellipsis, which has no form";
-  EXPECT_EQ(line.runs[1].glyph_count, 2u) << "and the dash, which has one but follows it";
+  EXPECT_EQ(line.runs[1].orientation, GLAYINLINE_ORIENT_RUN_CW) << "the parenthesis, which has no form";
+  EXPECT_EQ(line.runs[2].orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT) << "the bracket, which has one";
+}
+
+TEST(LayoutVertical, AnAllocationFailureWhileLookingForAVerticalFormIsReported) {
+  // Whether U+300C (Tr) stands upright depends on shaping it both ways to see whether the face has a vertical
+  // form (it has, here). Every allocation of that probe can fail: the paragraph must then fail with OOM, not
+  // take the failure for "no vertical form" and turn the bracket.
+  Font font;
+  const std::string text = std::string(kJi) + "\xE3\x80\x8C" + kHon;
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  auto orientations = [](const GLAYINLINE_Layout & l) {
+    std::vector<int> out;
+    for (size_t i = 0; i < l.line_count; ++i) {
+      for (size_t k = 0; k < l.lines[i].run_count; ++k) {
+        out.push_back(static_cast<int>(l.lines[i].runs[k].orientation));
+      }
+    }
+    return out;
+  };
+  std::vector<int> want;
+  size_t requests = 0;
+  {
+    glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, counting.get(), &p,
+                  nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(p, px(600), &l, nullptr), GLAYINLINE_OK);
+    requests = counting.requests();
+    want = orientations(l);
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+  }
+  ASSERT_EQ(want, std::vector<int>({GLAYINLINE_ORIENT_RUN_UPRIGHT})) << "the bracket stands, with the ideographs";
+  for (size_t fail = 0; fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, failing.get(),
+        &p, nullptr);
+    if (r == GLAYINLINE_OK) {
+      r = glayinline_paragraph_layout(p, px(600), &l, nullptr);
+    }
+    if (r == GLAYINLINE_OK) {
+      EXPECT_EQ(orientations(l), want) << "request " << fail << " failed and was taken for an answer";
+    }
+    else {
+      EXPECT_EQ(r, GLAYINLINE_ERR_OOM) << "request " << fail;
+    }
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+    EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+  }
 }
 
 TEST(LayoutVertical, PangoTurnsTheBracketsCssSetsUprightWhenTheFontHasAVerticalForm) {
