@@ -662,7 +662,7 @@ typedef struct GLAYINLINE_PlacedGlyph {
   double pen_y;    ///< The pen position's y: the baseline for a horizontal line, the place along a vertical one.
   double x;        ///< The glyph origin's x.
   double y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
-  double advance;  ///< How far the pen moves along the line (right, or down); negative never, except a kern.
+  double advance;  ///< How far the pen moves along the line (right, or down); negative for a kern, or spacing past it.
 } GLAYINLINE_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
