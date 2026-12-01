@@ -41,9 +41,12 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
+/* Every field of LI_TextStyle: a field added there is added here (the test
+ * RubyThatDiffersInAnyStyleFieldIsNotMerged changes each in turn). */
 static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
   return a->faces == b->faces && a->face_count == b->face_count && a->size == b->size
-      && a->language == b->language && a->features == b->features
+      && a->language == b->language && a->content_language == b->content_language
+      && a->features == b->features
       && a->feature_count == b->feature_count && a->variation == b->variation
       && a->line_metrics == b->line_metrics && a->letter_spacing == b->letter_spacing
       && a->word_spacing == b->word_spacing
@@ -53,7 +56,9 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->vertical_align_value == b->vertical_align_value
       && a->inline_object == b->inline_object
       && a->text_transform == b->text_transform
-      && a->case_tailoring == b->case_tailoring;
+      && a->case_tailoring == b->case_tailoring
+      && a->caps == b->caps && a->position == b->position
+      && a->forbid_synthesis == b->forbid_synthesis;
 }
 
 static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {

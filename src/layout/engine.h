@@ -76,6 +76,7 @@ typedef struct LI_InlineObject {
  *
  * A zeroed style is not valid: @p faces and @p size must be given.
  */
+/* A field added here is added to annotation_style_equal() in annotation.c too. */
 typedef struct LI_TextStyle {
   const GFNT_Face * const * faces; ///< The fallback list, most preferred first.
   size_t face_count;               ///< How many; at least one.

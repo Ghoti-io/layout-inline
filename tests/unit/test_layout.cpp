@@ -15,6 +15,7 @@
 #include "sixty_fourths.h"
 
 #include <algorithm>
+#include <functional>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -596,6 +597,64 @@ TEST(LayoutAnnotation, MergeConcatenatesAdjacentCompatibleRubyRecords) {
   EXPECT_EQ(merged.base_end, 2u);
   ASSERT_EQ(merged.run_count, 1u);
   EXPECT_EQ(merged.runs[0].glyph_count, 2u);
+}
+
+TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
+  // Merged ruby is shaped as one text with one style, so two records merge only when every field of their
+  // styles agrees, and a record that asks to merge with no neighbour it can merge with is refused. Each case
+  // changes one field of the second record's style, which must leave the pair unmergeable.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GFNT_Face * other_faces[] = {font.face};
+  const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
+  const GFNT_Variation somewhere{nullptr, 0, GFNT_DELTA_ROUND_HALF_UP};
+  using Change = std::function<void(GLAYINLINE_TextStyle &)>;
+  const std::vector<std::pair<const char *, Change>> changes = {
+      {"faces", [&](GLAYINLINE_TextStyle & s) { s.faces = other_faces; }},
+      {"size", [](GLAYINLINE_TextStyle & s) { s.size = kSize + 64; }},
+      {"language", [](GLAYINLINE_TextStyle & s) { s.language = GFNT_TAG('T', 'R', 'K', ' '); }},
+      {"content_language", [](GLAYINLINE_TextStyle & s) { s.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE; }},
+      {"features", [&](GLAYINLINE_TextStyle & s) { s.features = &liga; s.feature_count = 1; }},
+      {"variation", [&](GLAYINLINE_TextStyle & s) { s.variation = &somewhere; }},
+      {"line_metrics", [](GLAYINLINE_TextStyle & s) { s.line_metrics = GFNT_LINE_METRICS_HHEA; }},
+      {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 64; }},
+      {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 64; }},
+      {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 2}; }},
+      {"vertical_align", [](GLAYINLINE_TextStyle & s) { s.vertical_align = GLAYINLINE_VERTICAL_ALIGN_SUPER; }},
+      {"text_transform", [](GLAYINLINE_TextStyle & s) { s.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE; }},
+      {"case_tailoring", [](GLAYINLINE_TextStyle & s) {
+         s.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE;
+         s.case_tailoring = GLAYINLINE_CASE_TAILORING_TURKIC; }},
+      {"caps", [](GLAYINLINE_TextStyle & s) { s.caps = GFNT_CAPS_SMALL; }},
+      {"position", [](GLAYINLINE_TextStyle & s) { s.position = GFNT_POSITION_SUPER; }},
+      {"forbid_synthesis", [](GLAYINLINE_TextStyle & s) { s.forbid_synthesis = GFNT_SYNTHESIS_NO_SMALL_CAPS; }},
+  };
+  for (const auto & change : changes) {
+    GLAYINLINE_Annotation ruby[2]{};
+    for (size_t i = 0; i < 2; i++) {
+      ruby[i].base_start = i;
+      ruby[i].base_end = i + 1;
+      ruby[i].kind = GLAYINLINE_ANNOTATION_RUBY;
+      ruby[i].position = GLAYINLINE_ANNOTATION_OVER;
+      ruby[i].style.faces = faces;
+      ruby[i].style.face_count = 1;
+      ruby[i].style.size = kSize;
+      ruby[i].align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+      ruby[i].merge = true;
+      ruby[i].group_break = true;
+      ruby[i].text = i ? "y" : "x";
+      ruby[i].text_length = 1;
+    }
+    if (std::string(change.first) == "case_tailoring") {
+      ruby[0].style.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE;   // only the tailoring differs
+    }
+    change.second(ruby[1].style);
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = ruby;
+    options.annotation_count = 2;
+    Para para("AB", {font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID) << change.first << " differs, and they merged";
+  }
 }
 
 TEST(LayoutAnnotation, EmphasisAddsOneMarkPerEligibleCluster) {
