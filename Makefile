@@ -937,7 +937,7 @@ check-seeds: ## Fail if a fuzz seed is named so that .gitignore swallows it
 # libFuzzer's own findings, which it writes into the same directories, are not
 # committed while the seeds are. A seed named any other way is ignored silently:
 # it works for whoever wrote it and does not exist for anybody else. The floor is
-# the 17 seeds the layout corpus came with from font.
+# the 18 seeds the layout corpus came with from font.
 	@bad=$$(find tests/fuzz/corpus -type f -name 'seed*' 2>/dev/null); \
 	if [ -n "$$bad" ]; then \
 		printf "check-seeds: these are seeds named so that .gitignore hides them;\n"; \
@@ -950,8 +950,8 @@ check-seeds: ## Fail if a fuzz seed is named so that .gitignore swallows it
 		exit 0; \
 	fi; \
 	tracked=$$(git ls-files 'tests/fuzz/corpus/*.seed' | wc -l); \
-	if [ "$$tracked" -lt 17 ]; then \
-		printf "check-seeds: only %s seed(s) are tracked, fewer than the 17 the corpus\n" "$$tracked"; \
+	if [ "$$tracked" -lt 18 ]; then \
+		printf "check-seeds: only %s seed(s) are tracked, fewer than the 18 the corpus\n" "$$tracked"; \
 		printf "  has had - the corpus has lost its seeds.\n"; \
 		exit 1; \
 	fi; \
