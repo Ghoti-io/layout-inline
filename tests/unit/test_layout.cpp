@@ -4247,6 +4247,98 @@ TEST(LayoutSpacing, NegativeWordSpacingCountsInTheRunningWidth) {
   EXPECT_EQ(space.pen_x, 2 * kLetter);
 }
 
+TEST(LayoutSpacing, AGlyphsOwnAdvanceIsKeptApartFromWhatTheLayoutAdds) {
+  // natural_advance is the shaper's; space_before and space_after are what the layout adds; the three make
+  // the advance. Letter-spacing (64) follows every letter and word-spacing (32) the space too; justification
+  // adds its room after the spaces; a tab's own advance is the way to its stop; a space collapsed at the end
+  // of a line is not there.
+  Font font(latin());
+  auto check_sum = [](const GLAYINLINE_Layout & layout, double resolution) {
+    for (size_t i = 0; i < layout.line_count; i++) {
+      for (size_t k = 0; k < layout.lines[i].run_count; k++) {
+        for (size_t g = 0; g < layout.lines[i].runs[k].glyph_count; g++) {
+          const GLAYINLINE_PlacedGlyph & glyph = layout.lines[i].runs[k].glyphs[g];
+          EXPECT_NEAR(glyph.space_before + glyph.natural_advance + glyph.space_after, glyph.advance, resolution);
+        }
+      }
+    }
+  };
+  GLAYINLINE_TextSpan span = plain_span(font, 4);
+  span.style.letter_spacing = 64;
+  span.style.word_spacing = 32;
+  Para spaced("AB C", {span});
+  ASSERT_EQ(spaced.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun & run = spaced.layout.lines[0].runs[0];
+  ASSERT_EQ(run.glyph_count, 4u);
+  for (size_t g = 0; g < 4; g++) {
+    const bool space = g == 2;
+    EXPECT_EQ(run.glyphs[g].natural_advance, space ? 160 : kLetter) << g;
+    EXPECT_EQ(run.glyphs[g].space_before, 0) << g;
+    EXPECT_EQ(run.glyphs[g].space_after, space ? 64 + 32 : 64) << g;
+  }
+  check_sum(spaced.layout, glayinline_paragraph_resolution(spaced.p));
+
+  GLAYINLINE_ParagraphOptions justified{};
+  justified.align = GLAYINLINE_ALIGN_JUSTIFY;
+  Para wide("A B C D", {font.face}, justified);
+  ASSERT_EQ(wide.lay(1500), GLAYINLINE_OK);   // "A B C" is 1280 of it
+  ASSERT_GE(wide.layout.line_count, 2u);
+  double room = 0;
+  for (size_t k = 0; k < wide.layout.lines[0].run_count; k++) {
+    for (size_t g = 0; g < wide.layout.lines[0].runs[k].glyph_count; g++) {
+      const GLAYINLINE_PlacedGlyph & glyph = wide.layout.lines[0].runs[k].glyphs[g];
+      EXPECT_EQ(glyph.natural_advance, glyph.cluster % 2 ? 160 : kLetter) << glyph.cluster;
+      room += glyph.space_before + glyph.space_after;
+    }
+  }
+  EXPECT_GT(room, 0) << "justification's room is apart from the glyphs' own";
+  check_sum(wide.layout, glayinline_paragraph_resolution(wide.p));
+  // Between the characters of right-to-left text the room is before each letter, in the order the glyphs
+  // are drawn.
+  Font hebrew(latin_and_hebrew());
+  GLAYINLINE_ParagraphOptions rtl = justified;
+  rtl.direction = GFNT_BIDI_RTL;
+  rtl.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
+  Para backwards("\xD7\x90 \xD7\x91 \xD7\x92 \xD7\x90", {hebrew.face}, rtl);
+  ASSERT_EQ(backwards.lay(1500), GLAYINLINE_OK);
+  ASSERT_GE(backwards.layout.line_count, 2u);
+  double before = 0;
+  for (size_t k = 0; k < backwards.layout.lines[0].run_count; k++) {
+    for (size_t g = 0; g < backwards.layout.lines[0].runs[k].glyph_count; g++) {
+      const GLAYINLINE_PlacedGlyph & glyph = backwards.layout.lines[0].runs[k].glyphs[g];
+      if (glyph.space_before > 0) {
+        const bool space = glyph.cluster == 2 || glyph.cluster == 5 || glyph.cluster == 8;
+        EXPECT_EQ(glyph.natural_advance, space ? 160 : kLetter) << "its own advance, " << glyph.cluster;
+        EXPECT_EQ(glyph.space_after, 0);
+      }
+      before += glyph.space_before;
+    }
+  }
+  EXPECT_GT(before, 0);
+  check_sum(backwards.layout, glayinline_paragraph_resolution(backwards.p));
+
+  GLAYINLINE_ParagraphOptions tabbed{};
+  tabbed.tab_width = 4 * kLetter;
+  Para tab("A\tB", {font.face}, tabbed);
+  ASSERT_EQ(tab.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_PlacedGlyph & t = tab.layout.lines[0].runs[0].glyphs[1];
+  EXPECT_EQ(t.natural_advance, 3 * kLetter) << "the tab's own advance is the way to its stop";
+  EXPECT_EQ(t.space_after, 0);
+
+  GLAYINLINE_ParagraphOptions collapsing{};
+  collapsing.white_space = GLAYINLINE_WHITE_SPACE_NORMAL;
+  Para collapsed("AB CD", {font.face}, collapsing);
+  ASSERT_EQ(collapsed.lay(2 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(collapsed.layout.line_count, 2u);
+  const GLAYINLINE_Line & first = collapsed.layout.lines[0];
+  const GLAYINLINE_LineRun & last = first.runs[first.run_count - 1];
+  const GLAYINLINE_PlacedGlyph & space = last.glyphs[last.glyph_count - 1];
+  EXPECT_EQ(space.cluster, 2u);
+  EXPECT_EQ(space.advance, 0);
+  EXPECT_EQ(space.natural_advance, 0) << "a collapsed space is not there";
+  check_sum(collapsed.layout, glayinline_paragraph_resolution(collapsed.p));
+}
+
 TEST(LayoutSpacing, ItCountsInTheLineBreakingToo) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 5);

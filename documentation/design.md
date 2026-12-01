@@ -176,7 +176,12 @@ level (rule L1). Alignment is start/end/left/right/centre; a line wider than its
 box overflows toward the end side. A line's ascent and descent are the greatest
 of its faces' (per-span metrics policy), its height adds the greatest line gap,
 split half above and half below the glyphs. Every placed glyph carries its byte
-offset in the text, the pen position and the draw position. Each run records
+offset in the text, the pen position and the draw position, and its advance in three parts: its own
+(`natural_advance`, the shaper's, or a tab's way to its stop, and 0 for a space collapsed at a line's
+end), and what the layout added before it (`space_before`, justification's room) and after it
+(`space_after`: letter- and word-spacing, `text-autospace`, a `text-spacing-trim` or ruby reduction,
+justification's room), so a caller that places glyphs itself, along a path or by its own spacing, has
+each glyph's own width apart from the line's. Each run records
 which face of the span's list shaped it, and flags a fallback face (M8).
 
 **Line-height and baseline alignment (L1).** `GLAYINLINE_TextStyle.line_height` is

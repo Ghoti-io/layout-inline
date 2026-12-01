@@ -328,8 +328,15 @@ TEST(KashidaLayout, LetterSpacingBelongsToTheLettersAndNotToTheStrokes) {
   EXPECT_EQ(count_glyph(line, kTatweel), 2u);
   for (size_t r = 0; r < line.run_count; ++r) {
     for (size_t g = 0; g < line.runs[r].glyph_count; ++g) {
-      if (line.runs[r].glyphs[g].glyph == kTatweel) {
-        EXPECT_EQ(line.runs[r].glyphs[g].advance, px(24)) << "a stroke takes no spacing";
+      const GLAYINLINE_PlacedGlyph & glyph = line.runs[r].glyphs[g];
+      if (glyph.glyph == kTatweel) {
+        EXPECT_EQ(glyph.advance, px(24)) << "a stroke takes no spacing";
+        EXPECT_EQ(glyph.natural_advance, px(24));
+      }
+      else if (glyph.glyph != kSpace) {
+        // A letter of a reshaped word too: its own advance, and the spacing after it.
+        EXPECT_EQ(glyph.natural_advance, glyph.advance - px(2)) << "glyph " << glyph.glyph;
+        EXPECT_EQ(glyph.space_after, px(2)) << "glyph " << glyph.glyph;
       }
     }
   }

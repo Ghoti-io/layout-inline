@@ -313,6 +313,9 @@ typedef struct LI_PlacedGlyph {
   GFNT_F26Dot6 y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
   GFNT_F26Dot6 advance;  ///< How far the pen moves along the line (right, or down); negative for a kern, or spacing past it.
   uint8_t synthetic;     ///< GFNT_SYNTHETIC_SMALL_CAP and GFNT_SYNTHETIC_POSITION, or 0.
+  GFNT_F26Dot6 natural_advance; ///< The shaper's advance (a tab's distance to its stop), before any spacing.
+  GFNT_F26Dot6 space_before;    ///< Room justification put before it; advance = before + natural + after.
+  GFNT_F26Dot6 space_after;     ///< Everything else spacing, trimming and justification added after it.
 } LI_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */

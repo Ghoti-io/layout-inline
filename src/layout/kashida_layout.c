@@ -201,6 +201,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
                 "letter spacing overflows a reshaped glyph advance");
           }
           out[pick].advance = (GFNT_F26Dot6)advance;
+          out[pick].spacing = (GFNT_F26Dot6)((int64_t)out[pick].spacing + spacing);
         }
       }
     }
@@ -217,6 +218,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
                     "word spacing overflows a reshaped glyph advance");
               }
               out[i].advance = (GFNT_F26Dot6)advance;
+              out[i].spacing = (GFNT_F26Dot6)((int64_t)out[i].spacing + word_spacing);
               break;
             }
           }

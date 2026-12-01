@@ -740,6 +740,18 @@ typedef struct GLAYINLINE_PlacedGlyph {
    * set) of the size. Its advance and offset are already scaled, and its ink box is.
    */
   uint8_t synthetic;
+  /**
+   * The glyph's own advance: the shaper's, at its face's size (kerning and a synthetic glyph's scale
+   * included), or for a tab the distance to its stop, and 0 for a space collapsed at a line's end. It
+   * leaves out what the layout adds around it: @p advance is @p space_before + this + @p space_after.
+   */
+  double natural_advance;
+  double space_before; ///< The room justification puts before the glyph (its pen is before that room).
+  /**
+   * What the layout adds after the glyph: letter- and word-spacing, `text-autospace`, a
+   * `text-spacing-trim` reduction or a ruby overhang's (both negative), and justification's room.
+   */
+  double space_after;
 } GLAYINLINE_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */

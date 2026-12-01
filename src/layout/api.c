@@ -629,6 +629,9 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
       g[k].y = from26(s->y, c->scale);
       g[k].advance = from26(s->advance, c->scale);
       g[k].synthetic = s->synthetic;
+      g[k].natural_advance = from26(s->natural_advance, c->scale);
+      g[k].space_before = from26(s->space_before, c->scale);
+      g[k].space_after = from26(s->space_after, c->scale);
     }
     r->glyphs = in[i].glyph_count ? g : NULL;
     c->glyphs += in[i].glyph_count;

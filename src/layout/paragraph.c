@@ -502,6 +502,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
             "letter or word spacing overflows a glyph advance");
       }
       last->advance = (GFNT_F26Dot6)advance;
+      last->spacing = (GFNT_F26Dot6)((int64_t)last->spacing + extra);
     }
     if (u->cp_end - u->cp_start == 1 && cps[u->cp_start] == 0x09
         && u->g_hi > u->g_lo) {
@@ -1152,6 +1153,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   unit->width = (GFNT_F26Dot6)((int64_t)object->advance + style->letter_spacing);
   unit->base_width = unit->width;
   p->glyphs[p->glyph_count].advance = unit->width;
+  p->glyphs[p->glyph_count].spacing = style->letter_spacing;
   p->glyph_count++;
   p->run_count++;
   return r;

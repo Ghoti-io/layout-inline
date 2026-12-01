@@ -402,6 +402,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
         if (!run.ellipsis && !run.hyphen) {
           check(pg.cluster >= line.start && pg.cluster <= line.end);
         }
+        // The advance is the glyph's own and what the layout added around it, each on the grid.
+        check(std::fabs(pg.space_before + pg.natural_advance + pg.space_after - pg.advance)
+            <= 2 * glayinline_paragraph_resolution(p));
       }
     }
     check(again.lines[i].start == line.start && again.lines[i].end == line.end

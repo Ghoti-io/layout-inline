@@ -82,6 +82,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         LI_PlacedGlyph * placed = &state->placed[(*state->glyph_used)++];
         GFNT_F26Dot6 advance = pg->tab && slice->src == p->glyphs
             ? state->tabadv[g] : pg->advance;
+        /* The glyph's own advance, before what the layout adds around it (a tab's is its stop). */
+        GFNT_F26Dot6 natural = pg->tab && slice->src == p->glyphs ? advance : pg->advance - pg->spacing;
         GFNT_F26Dot6 before = 0, after = 0, origin, l, t, r, b;
         GFNT_F26Dot6 trim_before = 0, trim_here = 0;
         GFNT_F26Dot6 shift = 0;
@@ -125,6 +127,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
                 || p->options.white_space == GLAYINLINE_WHITE_SPACE_NOWRAP
                 || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE_LINE)) {
           advance = 0;
+          natural = 0;   /* collapsed: the space is not there */
         }
         /* A space that hangs past the line's end takes no room back: negative word spacing leaves it
          * zero wide at the pen, as Chromium draws it. */
@@ -152,6 +155,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         placed->cluster = pg->cluster;
         placed->synthetic = pg->synthetic;
         placed->advance = before + advance + after;
+        placed->natural_advance = natural;
+        placed->space_before = before;
+        placed->space_after = placed->advance - before - natural;
         if (!state->vertical) {
           placed->pen_x = state->cursor;
           placed->pen_y = line->baseline - shift;

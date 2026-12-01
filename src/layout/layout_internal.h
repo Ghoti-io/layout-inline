@@ -61,6 +61,7 @@ typedef struct {
   bool tab;           // a tab: its advance is the distance to the next stop
   bool has_ink;
   uint8_t synthetic;  // GFNT_SYNTHETIC_*: a synthetic small capital or sub- or superscript
+  GFNT_F26Dot6 spacing; // the letter- and word-spacing folded into advance (advance less this is the shaper's)
   GFNT_F26Dot6 ix0, iy0, ix1, iy1;   // the outline's box in pixels from the pen, y up
 } PGlyph;
 
