@@ -333,7 +333,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 
 .PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing check-layout-unit-snapshot
 .PHONY: libver-gen
-.PHONY: oracle-build oracle-version oracle-corpus oracle-corpus-clean check-oracle check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-pango check-oracle-orientation check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-kashida check-layout check-layout-l1 check-layout-l1-mutations check-layout-l2 check-layout-l2-mutations check-layout-l3 check-layout-l3-mutations check-layout-l3b check-layout-l3b-mutations check-layout-l4 check-layout-l4-mutations
+.PHONY: oracle-build oracle-build-firefox oracle-version oracle-corpus oracle-corpus-clean check-oracle check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-pango check-oracle-orientation check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-kashida check-layout check-layout-l1 check-layout-l1-mutations check-layout-l2 check-layout-l2-mutations check-layout-l3 check-layout-l3-mutations check-layout-l3b check-layout-l3b-mutations check-layout-l4 check-layout-l4-mutations
 .PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
@@ -734,6 +734,11 @@ oracle-build: ## Build this library's oracle images (Chromium and Firefox) from 
 		-f $(ORACLE)/containers/chrome/Containerfile \
 		$(ORACLE)/containers/chrome
 	@printf "\n### Building the Firefox ESR oracle image ###\n"
+	podman build -t ghoti-layout-inline-oracle-firefox:153.4.0 \
+		-f $(ORACLE)/containers/firefox/Containerfile \
+		$(ORACLE)/containers/firefox
+
+oracle-build-firefox: ## Build only the Firefox ESR oracle image (the Chromium build is the long one)
 	podman build -t ghoti-layout-inline-oracle-firefox:153.4.0 \
 		-f $(ORACLE)/containers/firefox/Containerfile \
 		$(ORACLE)/containers/firefox
