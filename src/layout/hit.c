@@ -41,9 +41,20 @@
 
 typedef struct {
   size_t lo, hi;        // bytes
-  GFNT_F26Dot6 x0, x1;  // along the line, in the frame where it reads toward larger values; x0 <= x1
+  /* Along the line, in the frame where it reads toward larger values: the pen where the cluster begins and
+   * where its advance takes it. x0 > x1 when negative spacing takes the pen back; carets use the two as
+   * they are, and geometry uses box_left() and box_right(). */
+  GFNT_F26Dot6 x0, x1;
   bool rtl;
 } Box;
+
+static GFNT_F26Dot6 box_left(const Box * b) {
+  return b->x0 < b->x1 ? b->x0 : b->x1;
+}
+
+static GFNT_F26Dot6 box_right(const Box * b) {
+  return b->x0 < b->x1 ? b->x1 : b->x0;
+}
 
 static bool is_vertical(const LI_Layout * l) {
   return l->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
@@ -320,21 +331,32 @@ GLAYINLINE_Result glayinline_engine_layout_hit_test(const LI_Paragraph * p, cons
     bool leading;
 
     x = canon(l, is_vertical(l) ? y : x);
+    // The box the point is in; boxes are in visual order unless negative spacing took the pen back, so
+    // when none holds it, the first that ends past it.
     for (size_t i = 0; i < n; i++) {
-      if (x < boxes[i].x1) {
+      if (box_left(&boxes[i]) <= x && x < box_right(&boxes[i])) {
         pick = i;
         break;
+      }
+    }
+    for (size_t i = 0; pick == n && i < n; i++) {
+      if (x < box_right(&boxes[i])) {
+        pick = i;
       }
     }
     if (pick == n) {
       pick = n - 1;
       leading = false;   // past the last box: its far visual edge
     }
-    else if (x < boxes[pick].x0) {
+    else if (x < box_left(&boxes[pick])) {
       leading = true;    // before the first box (or in a gap): its near edge
     }
     else {
-      leading = x - boxes[pick].x0 < boxes[pick].x1 - x;   // the left half
+      leading = x - box_left(&boxes[pick]) < box_right(&boxes[pick]) - x;   // the left half
+    }
+    // A cluster whose pen went back has its start on the right: the half nearer the pen is the start.
+    if (boxes[pick].x0 > boxes[pick].x1) {
+      leading = !leading;
     }
     // `leading` here means the visual left; the logical start is the left
     // edge in a left-to-right box and the right edge in a right-to-left one.
@@ -463,8 +485,14 @@ GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
     for (size_t i = 0; i <= n; i++) {
       bool in = i < n && boxes[i].lo < end && boxes[i].hi > start;
 
-      if (in && open && boxes[i].x0 == cur.x + cur.width) {
-        cur.width = boxes[i].x1 - cur.x;   // along the line, in the boxes' frame for now
+      // A box that touches the open span on either side joins it (one whose pen went back touches it on
+      // the left).
+      if (in && open && (box_left(&boxes[i]) == cur.x + cur.width || box_right(&boxes[i]) == cur.x)) {
+        const GFNT_F26Dot6 left = box_left(&boxes[i]) < cur.x ? box_left(&boxes[i]) : cur.x;
+        const GFNT_F26Dot6 right = box_right(&boxes[i]) > cur.x + cur.width
+            ? box_right(&boxes[i]) : cur.x + cur.width;
+        cur.x = left;
+        cur.width = right - left;   // along the line, in the boxes' frame for now
         continue;
       }
       if (open) {
@@ -488,8 +516,8 @@ GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
         open = false;
       }
       if (in) {
-        cur.x = boxes[i].x0;
-        cur.width = boxes[i].x1 - boxes[i].x0;
+        cur.x = box_left(&boxes[i]);
+        cur.width = box_right(&boxes[i]) - box_left(&boxes[i]);
         open = true;
       }
     }

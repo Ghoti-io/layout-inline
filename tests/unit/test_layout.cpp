@@ -3782,6 +3782,85 @@ TEST(LayoutSpacing, EachCharacterIsFollowedByTheExtraSpace) {
   EXPECT_EQ(tight.layout.lines[0].extent, 3 * (kLetter - 32));
 }
 
+TEST(LayoutSpacing, NegativeSpacingLargerThanTheAdvanceMovesThePenBack) {
+  // CSS allows negative letter-spacing with no lower bound, and leaves the limit to the implementation.
+  // Here, as in Chromium: past a glyph's advance the pen goes back, each character's rectangle runs from
+  // where the pen ends to where it began, and text that measures less than nothing is a line of width 0.
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 3);
+  span.style.letter_spacing = -2 * kLetter;
+  Para para("ABC", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Error error{};
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, &error), GLAYINLINE_OK)
+      << (error.message ? error.message : "no diagnostic");
+  const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+  ASSERT_EQ(run.glyph_count, 3u);
+  for (size_t g = 0; g < 3; g++) {
+    EXPECT_EQ(run.glyphs[g].pen_x, -static_cast<double>(g) * kLetter) << g;
+    EXPECT_EQ(run.glyphs[g].advance, -kLetter) << g;
+  }
+  EXPECT_EQ(para.layout.lines[0].extent, 0);
+  double min = -1, max = -1;
+  ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+  EXPECT_EQ(min, 0);
+  EXPECT_EQ(max, 0);
+  GLAYINLINE_Rect rect{};
+  size_t count = 0;
+  ASSERT_EQ(glayinline_layout_range_rects(para.p, &para.layout, 1, 2, &rect, 1, &count), GLAYINLINE_OK);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(rect.x, -2 * kLetter) << "B's rectangle runs back from its pen";
+  EXPECT_EQ(rect.width, kLetter);
+  GLAYINLINE_Caret caret{};
+  ASSERT_EQ(glayinline_layout_caret(para.p, &para.layout, 1, GLAYINLINE_AFFINITY_DOWNSTREAM, &caret), GLAYINLINE_OK);
+  EXPECT_EQ(caret.x, -kLetter) << "the caret before B is at B's pen";
+  // B occupies -640 to -320 and begins on the right, at its pen: a point nearer the pen hits its start.
+  GLAYINLINE_Hit hit{};
+  ASSERT_EQ(glayinline_layout_hit_test(para.p, &para.layout, -1.25 * kLetter, 1, &hit), GLAYINLINE_OK);
+  EXPECT_EQ(hit.offset, 1u);
+  ASSERT_EQ(glayinline_layout_hit_test(para.p, &para.layout, -1.75 * kLetter, 1, &hit), GLAYINLINE_OK);
+  EXPECT_EQ(hit.offset, 2u);
+
+  // A line of width 0 is aligned as an empty one: centred, it starts at the middle.
+  GLAYINLINE_ParagraphOptions centred{};
+  centred.align = GLAYINLINE_ALIGN_CENTER;
+  Para middle("ABC", {span}, centred);
+  ASSERT_EQ(middle.lay(10 * kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(middle.layout.lines[0].offset, 5 * kLetter);
+  EXPECT_EQ(middle.layout.lines[0].runs[0].glyphs[0].pen_x, 5 * kLetter);
+}
+
+TEST(LayoutSpacing, NegativeWordSpacingCountsInTheRunningWidth) {
+  // With word-spacing -3 letters a space takes the pen back 720: "AB AB AB" runs to 640, -80, 560, -160 and
+  // 480. Lines break where the running width passes the room, so the whole text fits in 640, and that is
+  // its max-content width (no less: the first word alone needs it).
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 8);
+  span.style.word_spacing = -3 * kLetter;
+  Para para("AB AB AB", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  double max = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+  EXPECT_EQ(max, 2 * kLetter);
+  ASSERT_EQ(para.lay(max), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.line_count, 1u);
+  ASSERT_EQ(para.lay(max - 1), GLAYINLINE_OK);
+  EXPECT_GT(para.layout.line_count, 1u);
+
+  // A space that hangs at the end of a line takes no room back: zero wide at its pen.
+  GLAYINLINE_TextSpan wide = plain_span(font, 7);
+  wide.style.word_spacing = -3 * kLetter;
+  Para broken("AB ABAB", {wide});
+  ASSERT_EQ(broken.lay(700), GLAYINLINE_OK);
+  ASSERT_EQ(broken.layout.line_count, 2u);
+  const GLAYINLINE_LineRun & first = broken.layout.lines[0].runs[broken.layout.lines[0].run_count - 1];
+  const GLAYINLINE_PlacedGlyph & space = first.glyphs[first.glyph_count - 1];
+  EXPECT_EQ(space.cluster, 2u);
+  EXPECT_EQ(space.advance, 0);
+  EXPECT_EQ(space.pen_x, 2 * kLetter);
+}
+
 TEST(LayoutSpacing, ItCountsInTheLineBreakingToo) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 5);

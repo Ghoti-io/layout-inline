@@ -241,16 +241,16 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         trim_previous = glayinline_lay_text_spacing_half_ic(p, j - 1);
       }
     }
+    /* A trim takes at most what the unit occupies; a unit that negative spacing has given a negative
+     * width has nothing to give, and keeps its width. */
+    if (trim_previous > ew[j - 1]) trim_previous = ew[j - 1] > 0 ? ew[j - 1] : 0;
     if (trim_previous) {
-      if (trim_previous > ew[j - 1]) state.invalid = true;
-      else {
-        ew[j - 1] -= (GFNT_F26Dot6)trim_previous;
-        pos -= trim_previous;
-        spacing_trim[j - 1] += (GFNT_F26Dot6)trim_previous;
-      }
+      ew[j - 1] -= (GFNT_F26Dot6)trim_previous;
+      pos -= trim_previous;
+      spacing_trim[j - 1] += (GFNT_F26Dot6)trim_previous;
     }
     ew[j] = glayinline_lay_eff_width_at(p, unit, pos, tab_origin);
-    if (trim_current > ew[j]) trim_current = ew[j];
+    if (trim_current > ew[j]) trim_current = ew[j] > 0 ? ew[j] : 0;
     ew[j] -= (GFNT_F26Dot6)trim_current;
     spacing_trim[j] += (GFNT_F26Dot6)trim_current;
     pos += ew[j];

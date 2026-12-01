@@ -132,6 +132,21 @@ for _name, _text, _spacing, _room, _mode in (
     CASES.append((_name, _text, _mode, "mixed", _room, "start", "ltr", "auto",
                   {"wordSpacing": _spacing,
                    "driver": ("--word-spacing", _spacing[:-2])}))
+# Negative spacing past a glyph's advance: the pen goes back (Chromium; CSS Text 3 leaves the limit to the
+# implementation, and Firefox stops the pen at the line's start instead). A line whose text measures less than
+# nothing is aligned as an empty one, and text whose running width never passes the room does not wrap.
+for _name, _text, _prop, _value, _room, _align, _dir in (
+    ("letter-spacing-negative-past-advance", "ABa", "letterSpacing", "-40px", 200, "start", "ltr"),
+    ("letter-spacing-negative-past-advance-center", "ABa", "letterSpacing", "-40px", 200, "center", "ltr"),
+    ("letter-spacing-negative-past-advance-rtl", "ABa", "letterSpacing", "-40px", 200, "start", "rtl"),
+    ("letter-spacing-negative-wraps-as-usual", "ABab caBA", "letterSpacing", "-5px", 100, "start", "ltr"),
+    ("letter-spacing-negative-never-wraps", "ABa bca BAb", "letterSpacing", "-40px", 30, "start", "ltr"),
+    ("word-spacing-negative-past-advance", "AB ab ca BAbaBA", "wordSpacing", "-90px", 80, "start", "ltr"),
+):
+    CASES.append((_name, _text, "horizontal", "mixed", _room, _align, _dir, "auto",
+                  {_prop: _value,
+                   "driver": ("--letter-spacing" if _prop == "letterSpacing" else "--word-spacing",
+                              _value[:-2])}))
 # text-indent is from the start edge: the right one in a right-to-left paragraph; `each-line hanging`
 # indents every line but the first.
 for _name, _text, _indent, _room, _dir, _hanging in (
@@ -506,6 +521,7 @@ function measure(c) {
   }
   if (c.wordSpacing) d.style.wordSpacing = c.wordSpacing;
   if (c.textIndent) d.style.textIndent = c.textIndent;
+  if (c.letterSpacing) d.style.letterSpacing = c.letterSpacing;
   document.body.appendChild(d);
   const tn = c.secondSpan ? null : (c.flow ? d.childNodes[1]
       : c.verticalAlign ? d.firstChild.firstChild : d.firstChild);
@@ -570,6 +586,7 @@ def chrome_rects(cases):
                  flow=(c[8].get("flow") if len(c) > 8 else None),
                  wordSpacing=(c[8].get("wordSpacing") if len(c) > 8 else None),
                  textIndent=(c[8].get("textIndent") if len(c) > 8 else None),
+                 letterSpacing=(c[8].get("letterSpacing") if len(c) > 8 else None),
                  alignLast=(c[8].get("alignLast") if len(c) > 8 else None),
                  overflowWrap=(c[8].get("overflowWrap") if len(c) > 8 else None),
                  wordBreak=(c[8].get("wordBreak") if len(c) > 8 else None),

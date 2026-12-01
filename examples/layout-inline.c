@@ -37,7 +37,7 @@
  *                    [--text-autospace normal|no-autospace|ideograph-alpha|ideograph-numeric]
  *                    [--text-transform none|capitalize|uppercase|lowercase]
  *                    [--case-tailoring none|turkic|lithuanian]
- *                    [--space-share 0..1] [--word-spacing PX]
+ *                    [--space-share 0..1] [--word-spacing PX] [--letter-spacing PX]
  *                    [--line-height-normal|--line-height-multiple N|--line-height-length PX]
  *                    [--vertical-align KIND[:VALUE]] [--split-at BYTE --second-size PX]
  *                    [--second-vertical-align KIND[:VALUE]]
@@ -189,6 +189,7 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
   spans[0].style.vertical_align = style_options->vertical_align;
   spans[0].style.vertical_align_value = style_options->vertical_align_value;
   spans[0].style.word_spacing = style_options->word_spacing;
+  spans[0].style.letter_spacing = style_options->letter_spacing;
   spans[0].style.text_transform = style_options->text_transform;
   spans[0].style.case_tailoring = style_options->case_tailoring;
   base_span = spans[0];
@@ -722,6 +723,9 @@ int main(int argc, char ** argv) {
               == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
           ? amount
           : (double)llround(amount * 64.0);
+    }
+    else if (strcmp(argv[a], "--letter-spacing") == 0 && a + 1 < argc) {
+      style_options.letter_spacing = (double)llround(atof(argv[++a]) * 64.0);
     }
     else if (strcmp(argv[a], "--text-indent") == 0 && a + 1 < argc) {
       options.text_indent = (double)llround(atof(argv[++a]) * 64.0);

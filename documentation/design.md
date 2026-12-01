@@ -129,7 +129,7 @@ field by field with their recorded baseline).
 | Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
 | Ruby and emphasis marks | `GLAYINLINE_ParagraphOptions.annotations`, `GLAYINLINE_Annotation` | Chromium, Firefox (`check-layout-l4`) |
 | Decoration geometry | `glayinline_paragraph_decoration_layout()` | Chromium (`check-oracle-css`) |
-| Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `text_transform` | Chromium and Firefox (`check-oracle-css`) |
+| Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
 | Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
 | Japanese phrase breaking | `GLAYINLINE_WORD_BREAK_AUTO_PHRASE`, `content_language` | Chromium, with a first-party model (`check-phrase-model`) |
 
@@ -337,6 +337,19 @@ Word-spacing (`GLAYINLINE_TextStyle.word_spacing`) adds a signed amount after ea
 U+0020 space before line breaking; it affects wrapping and content-size
 measurements. Chromium's oracle shows U+3000 ideographic spaces are not affected.
 The CSS oracle covers positive and negative values, wrapping and vertical writing.
+
+Negative spacing has no lower bound (CSS Text 3 leaves the limit to the implementation),
+and past a glyph's advance it takes the pen back, as Chromium draws it; Firefox stops the
+pen at the line's start instead, so the two browsers disagree and this library follows
+Chromium. A glyph that went back has its pen on the right of its range rectangle, and a
+caret before it is at its pen. Lines break where the running width at a unit passes the
+room, so text whose running width never passes it never wraps; max-content is the largest
+running width (the least room in which nothing wraps, which can be less than Chromium
+reports, since Chromium starts its count again at each break opportunity), and neither it
+nor min-content is less than 0. A line whose text measures less than nothing has an
+extent of 0 and is aligned as an empty line, its glyphs before its start; a space that
+hangs at a line's end is zero wide rather than negative. The CSS oracle holds six cases
+(both properties, three alignments, right-to-left, wrapping and not).
 A tab advances to the next multiple of `tab_width`
 from the start of its line (0 means
 eight spaces of the first span's first face); stops restart on each line, a tab

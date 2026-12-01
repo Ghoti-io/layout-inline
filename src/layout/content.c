@@ -75,7 +75,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       fit -= trim_previous;
     }
     int64_t unit_width = glayinline_lay_eff_width(p, u, total);
-    if (trim_current > unit_width) trim_current = unit_width;
+    /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
+    if (trim_current > unit_width) trim_current = unit_width > 0 ? unit_width : 0;
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {
@@ -151,7 +152,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       fit -= trim_previous;
     }
     int64_t unit_width = glayinline_lay_eff_width(p, u, total);
-    if (trim_current > unit_width) trim_current = unit_width;
+    /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
+    if (trim_current > unit_width) trim_current = unit_width > 0 ? unit_width : 0;
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {

@@ -228,7 +228,8 @@ typedef struct GLAYINLINE_TextStyle {
   /** Whose line metrics a line takes from this span; zero is the font's own. */
   GFNT_LineMetricsPolicy line_metrics;
   /**
-   * Extra space after every character (negative tightens it).
+   * Extra space after every character (negative tightens it, and past a glyph's
+   * advance takes the pen back; documentation/design.md section 2.8).
    * It is added to the advance of the last glyph of each cluster, in reading
    * order. Ligatures are not switched off, as CSS does.
    */
@@ -238,7 +239,7 @@ typedef struct GLAYINLINE_TextStyle {
   double vertical_align_value; ///< A signed length or a signed fraction for a percentage; ignored otherwise.
   /** Optional object descriptor. Non-NULL only for a span of exactly one U+FFFC. */
   const GLAYINLINE_InlineObject * inline_object;
-  /** Extra space after U+0020 word separators (negative tightens it). */
+  /** Extra space after U+0020 word separators (negative tightens it, as letter_spacing). */
   double word_spacing;
   /** CSS `text-transform`; zero preserves source text. */
   GLAYINLINE_TextTransform text_transform;
@@ -726,7 +727,11 @@ typedef struct GLAYINLINE_Line {
    * alignment.
    */
   double offset;
-  double extent;    ///< The text's length along the line, not counting spaces that hang off the end.
+  /**
+   * The text's length along the line, not counting spaces that hang off the end; 0, not less, when
+   * negative spacing has taken the pen back past the line's start.
+   */
+  double extent;
   GLAYINLINE_Rect box;          ///< The line box.
   /**
    * The baseline: the y of the alphabetic baseline of a row; the x of the central axis of a

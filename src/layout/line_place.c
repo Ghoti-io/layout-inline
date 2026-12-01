@@ -122,9 +122,10 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
                 || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE_LINE)) {
           advance = 0;
         }
-        if (advance < 0) {
-          state->failed = true;
-          return;
+        /* A space that hangs past the line's end takes no room back: negative word spacing leaves it
+         * zero wide at the pen, as Chromium draws it. */
+        if (slice->hang && advance < 0) {
+          advance = 0;
         }
         if (!glayinline_lay_inline_shift(p, pr, state->line_ascent, state->line_descent, &shift)) {
           state->failed = true;
@@ -195,6 +196,11 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
       state->seen_text = true;
       line->extent += run->advance;
     }
+  }
+  /* Text that negative spacing has taken back past its start measures nothing, and its line is aligned
+   * as an empty one (Chromium); the glyphs keep their places, before the line's start. */
+  if (line->extent < 0) {
+    line->extent = 0;
   }
   if (state->ink_set) {
     line->ink.x = state->ink_l;

@@ -135,7 +135,8 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
       if (have_emergency && emergency_at == j - 1) emergency_fit -= trim_previous;
     }
     int64_t unit_width = glayinline_lay_eff_width_at(p, u, total, tab_origin);
-    if (trim_current > unit_width) trim_current = unit_width;
+    /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
+    if (trim_current > unit_width) trim_current = unit_width > 0 ? unit_width : 0;
     total += unit_width - trim_current;
     total -= glayinline_lay_ruby_right_refund(p, start, j, NULL, NULL);
     if (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
