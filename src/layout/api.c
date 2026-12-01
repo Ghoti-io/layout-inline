@@ -254,6 +254,7 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->features = s->features;
   o->feature_count = s->feature_count;
   o->variation = s->variation;
+  o->face_variations = s->face_variations;
   o->line_metrics = s->line_metrics;
   o->vertical_align = s->vertical_align;
   o->text_transform = s->text_transform;
@@ -594,6 +595,7 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->object = in[i].object;
     r->small_caps_scale = (double)in[i].small_caps_scale / 16384.0;   /* 2.14 to a ratio: exact */
     r->position_scale = (double)in[i].position_scale / 16384.0;
+    r->variation = in[i].variation;
     for (size_t k = 0; k < in[i].glyph_count; k++) {
       const LI_PlacedGlyph * s = &in[i].glyphs[k];
 

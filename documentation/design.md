@@ -129,6 +129,7 @@ field by field with their recorded baseline).
 | Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
 | Ruby and emphasis marks | `GLAYINLINE_ParagraphOptions.annotations`, `GLAYINLINE_Annotation` | Chromium, Firefox (`check-layout-l4`) |
 | Decoration geometry | `glayinline_paragraph_decoration_layout()` | Chromium (`check-oracle-css`) |
+| Locations of variable faces, per face | `GLAYINLINE_TextStyle.variation`, `face_variations`; `GLAYINLINE_LineRun.variation` | `font`'s shaping and metrics at the same locations (unit tests, §2.8) |
 | Capitals and positions, and their synthesis | `GLAYINLINE_TextStyle.caps`, `position`, `forbid_synthesis` | `font`'s shaping of the same text (unit tests; the synthesis is `font`'s, §2.8) |
 | Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
 | Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
@@ -669,6 +670,20 @@ those behaviors currently lack a pinned browser oracle. Shaping-facing CSS such 
 `font-optical-sizing`, `font-size-adjust` and
 `text-combine-upright`, plus `initial-letter`, also remains outside the current
 oracle matrix.
+
+**Locations in the design space.** `GLAYINLINE_TextStyle.variation` puts every
+face of the span's list at one location, and `face_variations` puts each at its
+own (one entry per face; a face the font provider adds is at `variation`). A
+location is in one face's normalized coordinates, and CSS clamps the weight,
+width and slant to each face's own range, so a list of several variable faces, or
+of variable and static ones, needs the second: font refuses a location with more
+coordinates than a face has axes. Every use of a face reads its own entry: the
+shaping (`font`'s `face_variations`, which also reads a borrowed mark's base at
+the base's location), the ink, the line metrics (`MVAR`) and the ligature carets.
+Each `GLAYINLINE_LineRun.variation` says where its face was used. The unit tests
+hold it with `variable-hvar.ttf`, whose weight moves advances, outlines and the
+ascent; the ligature carets have no fixture with a caret list and are read
+through the same lookup.
 
 **Capitals and positions.** `GLAYINLINE_TextStyle.caps`, `position` and
 `forbid_synthesis` are CSS Fonts 4's `font-variant-caps`, `font-variant-position`

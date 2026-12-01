@@ -155,7 +155,7 @@ static size_t add_group(const LI_Paragraph * p, const LI_Layout * layout,
       uint16_t upem = 0;
 
       have = gfnt_face_ligature_carets(run->face, first->glyph, 0,
-          style->variation, 0, carets, 64);
+          glayinline_lay_face_variation(style, run->face_index), 0, carets, 64);
       if (have == graphemes - 1 && gfnt_face_units_per_em(run->face, &upem, NULL)
               == GFNT_OK && upem) {
         GFNT_F16Dot16 scale = (GFNT_F16Dot16)(((int64_t)style->size * 1024

@@ -48,6 +48,7 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->language == b->language && a->content_language == b->content_language
       && a->features == b->features
       && a->feature_count == b->feature_count && a->variation == b->variation
+      && a->face_variations == b->face_variations
       && a->line_metrics == b->line_metrics && a->letter_spacing == b->letter_spacing
       && a->word_spacing == b->word_spacing
       && a->line_height.kind == b->line_height.kind

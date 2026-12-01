@@ -48,15 +48,14 @@ static GFNT_F26Dot6 scale_v(GFNT_F26Dot6 v, GFNT_F16Dot16 scale) {
 }
 
 /** The outline box of a glyph in pixels, read once. Only an OOM is an error. */
-GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
-    const LI_TextStyle * style, GFNT_F16Dot16 scale,
-    const GLAYINLINE_Allocator * allocator) {
+GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face, const GFNT_Variation * variation,
+    GFNT_F16Dot16 scale, const GLAYINLINE_Allocator * allocator) {
   GFNT_Outline * outline = NULL;
   GFNT_Box box;
   GFNT_Result r;
 
   pg->has_ink = false;
-  r = gfnt_face_glyph_outline(face, pg->glyph, style->variation, allocator,
+  r = gfnt_face_glyph_outline(face, pg->glyph, variation, allocator,
       &outline, NULL);
   if (r == GFNT_ERR_OOM) {
     return GLAYINLINE_ERR_OOM;
@@ -75,6 +74,10 @@ GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
   return GLAYINLINE_OK;
 }
 
+const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style, size_t face) {
+  return style->face_variations && face < style->face_count ? style->face_variations[face] : style->variation;
+}
+
 void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * style, GFNT_ShapeOptions * so) {
   /* caller_scale is the engine's 26.6 units per CSS pixel (64 when the API did not scale). */
   const double per_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
@@ -82,6 +85,7 @@ void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * s
 
   so->language = style->language;
   so->variation = style->variation;
+  so->face_variations = style->face_variations;   /* a list longer than the style's is given its own */
   so->caps = style->caps;
   so->position = style->position;
   so->forbid_synthesis = style->forbid_synthesis;
@@ -106,7 +110,8 @@ GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph 
   if ((sg->synthetic & GFNT_SYNTHETIC_POSITION) && run->position_scale > 0) {
     ink_scale = (ink_scale * run->position_scale + 8192) >> 14;
   }
-  return glayinline_lay_glyph_ink(pg, run->face, style, (GFNT_F16Dot16)ink_scale, allocator);
+  return glayinline_lay_glyph_ink(pg, run->face, glayinline_lay_face_variation(style, run->face_index),
+      (GFNT_F16Dot16)ink_scale, allocator);
 }
 
 static bool provider_skips(uint32_t cp) {
@@ -137,7 +142,8 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE,
         "a face has no units per em");
   }
-  if ((got = gfnt_face_line_metrics(face, style->line_metrics, style->variation, &m, &font_error))
+  if ((got = gfnt_face_line_metrics(face, style->line_metrics, glayinline_lay_face_variation(style, run->face_index),
+           &m, &font_error))
       != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's line metrics");
   }
@@ -1120,13 +1126,32 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       {
         GFNT_Error font_error;
         GFNT_Result shaped;
+        const GFNT_Variation ** located = NULL;
 
-        gfnt_error_clear(&font_error);
-        shaped = gfnt_faces_shape(flist, fcount, cs->cps + start, end - start, &so, allocator, &fr,
-            &font_error);
-        r = shaped == GFNT_OK ? GLAYINLINE_OK
-                              : glayinline_lay_error_font(error, shaped, &font_error, p->cp_byte ? p->cp_byte[start] : 0,
-                                    "could not shape an item of the text");
+        /* Faces the provider added have no entry in the style's per-face locations: they are at the
+         * span's location, and font is given a list as long as the faces. */
+        if (style->face_variations && fcount > style->face_count) {
+          located = allocator->calloc_fn(allocator->ctx, fcount, sizeof *located);
+          if (!located) {
+            r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+                "no memory for the faces' locations");
+          }
+          else {
+            for (size_t k = 0; k < fcount; k++) {
+              located[k] = glayinline_lay_face_variation(style, k);
+            }
+            so.face_variations = located;
+          }
+        }
+        if (r == GLAYINLINE_OK) {
+          gfnt_error_clear(&font_error);
+          shaped = gfnt_faces_shape(flist, fcount, cs->cps + start, end - start, &so, allocator, &fr,
+              &font_error);
+          r = shaped == GFNT_OK ? GLAYINLINE_OK
+                                : glayinline_lay_error_font(error, shaped, &font_error,
+                                      p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");
+        }
+        allocator->free_fn(allocator->ctx, located);
       }
       allocator->free_fn(allocator->ctx, features);
       if (r != GLAYINLINE_OK) {

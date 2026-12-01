@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
@@ -25,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include <ghoti.io/font/outline.h>
 #include <ghoti.io/layout-inline/layout.h>
 
 namespace {
@@ -608,6 +610,7 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
   const GFNT_Face * other_faces[] = {font.face};
   const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
   const GFNT_Variation somewhere{nullptr, 0, GFNT_DELTA_ROUND_HALF_UP};
+  const GFNT_Variation * each_somewhere[1] = {&somewhere};
   using Change = std::function<void(GLAYINLINE_TextStyle &)>;
   const std::vector<std::pair<const char *, Change>> changes = {
       {"faces", [&](GLAYINLINE_TextStyle & s) { s.faces = other_faces; }},
@@ -616,6 +619,7 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"content_language", [](GLAYINLINE_TextStyle & s) { s.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE; }},
       {"features", [&](GLAYINLINE_TextStyle & s) { s.features = &liga; s.feature_count = 1; }},
       {"variation", [&](GLAYINLINE_TextStyle & s) { s.variation = &somewhere; }},
+      {"face_variations", [&](GLAYINLINE_TextStyle & s) { s.face_variations = each_somewhere; }},
       {"line_metrics", [](GLAYINLINE_TextStyle & s) { s.line_metrics = GFNT_LINE_METRICS_HHEA; }},
       {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 64; }},
       {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 64; }},
@@ -3838,6 +3842,109 @@ GFNT_ShapedRun font_shapes(const Font & font, const std::u32string & text, GFNT_
   return keep->runs[0].run;
 }
 
+/** A committed fixture font, loaded from tests/data/fonts. */
+struct FileFont {
+  std::vector<uint8_t> bytes;
+  GFNT_Blob * blob = nullptr;
+  GFNT_Face * face = nullptr;
+  explicit FileFont(const char * name) {
+    std::ifstream in(glayinlinetest::data(std::string("fonts/") + name), std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    EXPECT_FALSE(bytes.empty()) << name;
+    EXPECT_EQ(gfnt_blob_create_memory(bytes.data(), bytes.size(), GFNT_BLOB_BORROWED, nullptr, nullptr, &blob,
+                  nullptr), GFNT_OK);
+    EXPECT_EQ(gfnt_face_load(blob, 0, nullptr, nullptr, &face, nullptr), GFNT_OK);
+  }
+  FileFont(const FileFont &) = delete;
+  FileFont & operator=(const FileFont &) = delete;
+  ~FileFont() {
+    gfnt_face_free(face);
+    gfnt_blob_destroy(blob);
+  }
+};
+
+TEST(LayoutVariation, EachFaceOfAListIsUsedAtItsOwnLocation) {
+  // The first face has only "A" and no axes, so "B" is the second's, a variable face whose weight changes its
+  // advance (HVAR), its outline (gvar) and its line metrics (MVAR). Given a location for the second face, B is
+  // shaped, inked and measured there, and its run says so; given each face's own default, B is at it even when
+  // the span's location is the heavy one. A location is in one face's coordinates, so the span's alone, given
+  // to a list with a face that has no axes, is refused with font's diagnostic.
+  Font plain({'A'}, true);
+  FileFont variable("variable-hvar.ttf");
+  const GFNT_Face * faces[2] = {plain.face, variable.face};
+  GFNT_F16Dot16 user[2] = {900 << 16, 100 << 16};
+  GFNT_F2Dot14 normal[2] = {0, 0};
+  ASSERT_EQ(gfnt_face_normalize(variable.face, user, 2, normal, 2, nullptr), GFNT_OK);
+  const GFNT_Variation heavy{normal, 2, GFNT_DELTA_ROUND_HALF_UP};
+  // What font says of B at the two locations.
+  uint32_t b_glyph = 0;
+  ASSERT_EQ(gfnt_face_glyph_for_codepoint(variable.face, 'B', &b_glyph, nullptr), GFNT_OK);
+  auto advance_at = [&](const GFNT_Variation * v) {
+    const uint32_t b = 'B';
+    GFNT_ShapeOptions so{};
+    so.variation = v;
+    GFNT_ShapedRun run{};
+    EXPECT_EQ(gfnt_face_shape(variable.face, &b, 1, &so, nullptr, &run, nullptr), GFNT_OK);
+    const double a = run.count ? run.glyphs[0].x_advance * kSize / 1000.0 : 0;
+    gfnt_shaped_run_free(&run);
+    return a;
+  };
+  auto ascent_at = [&](const GFNT_Variation * v) {
+    GFNT_LineMetrics m{};
+    EXPECT_EQ(gfnt_face_line_metrics(variable.face, GFNT_LINE_METRICS_FONT, v, &m, nullptr), GFNT_OK);
+    return m.ascent * kSize / 1000.0;
+  };
+  ASSERT_NE(advance_at(&heavy), advance_at(nullptr)) << "the fixture's weight must move B's advance";
+  ASSERT_NE(ascent_at(&heavy), ascent_at(nullptr)) << "and its ascent";
+
+  struct Case {
+    const char * name;
+    const GFNT_Variation * span;
+    std::vector<const GFNT_Variation *> each;
+    const GFNT_Variation * want;
+  };
+  for (const Case & c : {Case{"the second face's own", nullptr, {nullptr, &heavy}, &heavy},
+           Case{"each face's default, over the span's", &heavy, {nullptr, nullptr}, nullptr}}) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 2;
+    span.style.faces = faces;
+    span.style.face_count = 2;
+    span.style.size = kSize;
+    span.style.variation = c.span;
+    span.style.face_variations = c.each.empty() ? nullptr : c.each.data();
+    Para para("AB", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.name;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.run_count, 2u) << c.name;
+    const GLAYINLINE_LineRun & b = line.runs[1];
+    EXPECT_EQ(b.face_index, 1u) << c.name;
+    EXPECT_EQ(b.variation, c.want) << c.name;
+    EXPECT_EQ(line.runs[0].variation, c.each[0]) << c.name;
+    EXPECT_ON_GRID(b.glyphs[0].advance, advance_at(c.want), para.p) << c.name;
+    EXPECT_GE(line.ascent, ascent_at(c.want) - glayinline_paragraph_resolution(para.p)) << c.name;
+    // The ink: B's outline at the location, placed at its pen.
+    GFNT_Outline * outline = nullptr;
+    GFNT_Box box{};
+    ASSERT_EQ(gfnt_face_glyph_outline(variable.face, b_glyph, c.want, nullptr, &outline, nullptr), GFNT_OK);
+    ASSERT_EQ(gfnt_outline_bounds(outline, &box), GFNT_OK);
+    gfnt_outline_destroy(outline);
+    const double right = b.glyphs[0].x + box.x_max / 64.0 * kSize / 1000.0;
+    EXPECT_NEAR(line.ink.x + line.ink.width, right, 2 * glayinline_paragraph_resolution(para.p)) << c.name;
+  }
+  GLAYINLINE_TextSpan span{};
+  span.length = 2;
+  span.style.faces = faces;
+  span.style.face_count = 2;
+  span.style.size = kSize;
+  span.style.variation = &heavy;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Error error{};
+  EXPECT_EQ(glayinlinetest::create_in_64ths("AB", 2, &span, 1, nullptr, nullptr, &p, &error), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(error.font.result, GFNT_ERR_INVALID);
+  glayinline_paragraph_free(p);
+}
+
 TEST(LayoutCaps, SyntheticSmallCapitalsComeOutAsFontShapesThem) {
   // The face has no smcp, so small-caps makes the lowercase letter a synthetic capital: font scales its
   // advance (0.7 here, the face having no x-height), and the layout carries the flag and the run's scale,
@@ -4597,6 +4704,47 @@ const GFNT_Face * provide(void * ctx, uint32_t cp, GFNT_Tag, GFNT_Tag,
   a->codepoints.push_back(cp);
   a->primaries.push_back(primary);
   return a->answer;
+}
+
+TEST(LayoutProvider, AFaceTheProviderAddsIsAtTheSpansLocation) {
+  // The list's one face is given its own location (its default); B is in no face of it, and the provider
+  // answers with a variable face, which the per-face list has no entry for: it is shaped at the span's
+  // location, and font is given a location for every face it shapes with.
+  Font first({'A'}, true);
+  FileFont variable("variable-hvar.ttf");
+  GFNT_F16Dot16 user[2] = {900 << 16, 100 << 16};
+  GFNT_F2Dot14 normal[2] = {0, 0};
+  ASSERT_EQ(gfnt_face_normalize(variable.face, user, 2, normal, 2, nullptr), GFNT_OK);
+  const GFNT_Variation heavy{normal, 2, GFNT_DELTA_ROUND_HALF_UP};
+  const GFNT_Variation * own[1] = {nullptr};
+  const GFNT_Face * faces[1] = {first.face};
+  Asked asked;
+  asked.answer = variable.face;
+  GLAYINLINE_ParagraphOptions o{};
+  o.font_provider.ctx = &asked;
+  o.font_provider.font_for = provide;
+  GLAYINLINE_TextSpan span{};
+  span.length = 2;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.variation = &heavy;
+  span.style.face_variations = own;
+  Para para("AB", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[0].variation, nullptr);
+  EXPECT_EQ(line.runs[1].face, variable.face);
+  EXPECT_EQ(line.runs[1].variation, &heavy);
+  const uint32_t b = 'B';
+  GFNT_ShapeOptions so{};
+  so.variation = &heavy;
+  GFNT_ShapedRun run{};
+  ASSERT_EQ(gfnt_face_shape(variable.face, &b, 1, &so, nullptr, &run, nullptr), GFNT_OK);
+  EXPECT_ON_GRID(line.runs[1].glyphs[0].advance, run.glyphs[0].x_advance * kSize / 1000.0, para.p);
+  gfnt_shaped_run_free(&run);
 }
 
 TEST(LayoutProvider, ACharacterNoFaceHasIsAskedAboutAndItsFaceUsed) {

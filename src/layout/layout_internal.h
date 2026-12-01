@@ -320,8 +320,8 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
 
 /* paragraph.c */
-GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
-    const LI_TextStyle * style, GFNT_F16Dot16 scale,
+GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face, const GFNT_Variation * variation,
+    GFNT_F16Dot16 scale,
     const GLAYINLINE_Allocator * allocator);
 bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp);
 /*
@@ -345,6 +345,9 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
  * paragraph's caller_scale, not at its internal one). Direction and features are the caller's.
  */
 void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * style, GFNT_ShapeOptions * so);
+
+/* The location face @p face of @p style's list (or a provider's face after it) is used at. */
+const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style, size_t face);
 
 /*
  * A shaped glyph into @p pg: glyph, advance and offsets at @p scale (16.16 pixels per font unit), its synthetic

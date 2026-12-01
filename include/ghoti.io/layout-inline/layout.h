@@ -224,7 +224,19 @@ typedef struct GLAYINLINE_TextStyle {
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
-  const GFNT_Variation * variation; ///< The location in the design space, or NULL.
+  /**
+   * The location in the design space, or NULL: normalized coordinates of a face, so it suits only faces with
+   * those axes; font refuses it for a face with fewer (::GLAYINLINE_ERR_INVALID, with font's diagnostic).
+   * A list mixing faces gives @p face_variations.
+   */
+  const GFNT_Variation * variation;
+  /**
+   * Each face's own location, one entry per face of @p faces (NULL for that face's default), in place of
+   * @p variation: CSS clamps the weight, width and slant to each face's own range, so the faces of one list
+   * are located apart. Every use of a face (shaping, ink, line metrics, ligature carets) reads its entry. A
+   * face the font provider adds beyond the list is at @p variation. NULL to put every face at @p variation.
+   */
+  const GFNT_Variation * const * face_variations;
   /** Whose line metrics a line takes from this span; zero is the font's own. */
   GFNT_LineMetricsPolicy line_metrics;
   /**
@@ -712,6 +724,8 @@ typedef struct GLAYINLINE_LineRun {
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
   double small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0 when it has none.
   double position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0 when it has none.
+  /** The location its face was shaped at (the style's, borrowed), or NULL for the face's default. */
+  const GFNT_Variation * variation;
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

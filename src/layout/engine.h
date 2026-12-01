@@ -87,6 +87,7 @@ typedef struct LI_TextStyle {
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
   const GFNT_Variation * variation; ///< The location in the design space, or NULL.
+  const GFNT_Variation * const * face_variations; ///< One per face, in place of variation, or NULL.
   /** Whose line metrics a line takes from this span; zero is the font's own. */
   GFNT_LineMetricsPolicy line_metrics;
   /**
@@ -333,6 +334,7 @@ typedef struct LI_LineRun {
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
   GFNT_F2Dot14 small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0.
   GFNT_F2Dot14 position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0.
+  const GFNT_Variation * variation; ///< The location its face was shaped at, or NULL.
 } LI_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */
