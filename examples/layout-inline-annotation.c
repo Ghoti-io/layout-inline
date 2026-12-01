@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0-only */
 #include <ghoti.io/font/font.h>
 #include <ghoti.io/layout-inline/layout.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -150,10 +151,12 @@ int main(int argc, char ** argv) {
   options.text_orientation = GLAYINLINE_ORIENT_MIXED;
   options.annotations = double_side || triple_side ? annotation_list : &ruby;
   options.annotation_count = triple_side ? 3 : double_side ? 2 : 1;
+  /* This driver measures in 64ths of a CSS pixel (its 26.6 output format), so it says so. */
+  options.css_px_per_unit = 1.0 / 64;
   if (glayinline_paragraph_create(source, source_length, &span, 1, &options, NULL,
           &paragraph, &error) != GLAYINLINE_OK
       || glayinline_paragraph_layout(paragraph, fragments ? 300 * 64
-              : wrap_overhang ? 210 * 64 : GLAYINLINE_LAYOUT_UNBOUNDED,
+              : wrap_overhang ? 210 * 64 : GLAYINLINE_UNBOUNDED,
           &layout, &error) != GLAYINLINE_OK || !layout.line_count) {
     glayinline_error_dump(&error, stderr);
     glayinline_layout_free(&layout);
@@ -174,8 +177,8 @@ int main(int argc, char ** argv) {
       return 1;
     }
     if (double_side || triple_side) {
-      printf("{\"base\":[%d,%d,%d,%d],\"lines\":[", base.x, base.y,
-          base.width, base.height);
+      printf("{\"base\":[%lld,%lld,%lld,%lld],\"lines\":[", llround(base.x), llround(base.y),
+          llround(base.width), llround(base.height));
     }
     else {
       printf("{\"lines\":[");
@@ -183,16 +186,16 @@ int main(int argc, char ** argv) {
     for (size_t i = 0; i < layout.line_count; ++i) {
       const GLAYINLINE_Line * line = &layout.lines[i];
       if (i) putchar(',');
-      printf("{\"start\":%zu,\"end\":%zu,\"extent\":%d,\"runs\":[",
-          line->start, line->end, line->extent);
+      printf("{\"start\":%zu,\"end\":%zu,\"extent\":%lld,\"runs\":[",
+          line->start, line->end, llround(line->extent));
       for (size_t j = 0; j < line->run_count; ++j) {
         if (j) putchar(',');
-        printf("[%zu,%zu,%d,%d,[", line->runs[j].start, line->runs[j].end,
-            line->runs[j].pos, line->runs[j].advance);
+        printf("[%zu,%zu,%lld,%lld,[", line->runs[j].start, line->runs[j].end,
+            llround(line->runs[j].pos), llround(line->runs[j].advance));
         for (size_t k = 0; k < line->runs[j].glyph_count; ++k) {
           if (k) putchar(',');
-          printf("[%u,%d,%d]", line->runs[j].glyphs[k].cluster,
-              line->runs[j].glyphs[k].pen_x, line->runs[j].glyphs[k].advance);
+          printf("[%u,%lld,%lld]", line->runs[j].glyphs[k].cluster,
+              llround(line->runs[j].glyphs[k].pen_x), llround(line->runs[j].glyphs[k].advance));
         }
         printf("]]");
       }
@@ -200,8 +203,8 @@ int main(int argc, char ** argv) {
       for (size_t j = 0; j < line->annotation_count; ++j) {
         const GLAYINLINE_LineAnnotation * a = &line->annotations[j];
         if (j) putchar(',');
-        printf("{\"base_start\":%zu,\"base_end\":%zu,\"box\":[%d,%d,%d,%d],\"runs\":[",
-            a->base_start, a->base_end, a->box.x, a->box.y, a->box.width, a->box.height);
+        printf("{\"base_start\":%zu,\"base_end\":%zu,\"box\":[%lld,%lld,%lld,%lld],\"runs\":[",
+            a->base_start, a->base_end, llround(a->box.x), llround(a->box.y), llround(a->box.width), llround(a->box.height));
         for (size_t k = 0; k < a->run_count; ++k) {
           if (k) putchar(',');
           printf("[%zu,%zu]", a->runs[k].start, a->runs[k].end);
@@ -210,8 +213,8 @@ int main(int argc, char ** argv) {
         for (size_t k = 0; k < a->child_count; ++k) {
           const GLAYINLINE_LineAnnotation * c = &a->children[k];
           if (k) putchar(',');
-          printf("{\"base_start\":%zu,\"base_end\":%zu,\"box\":[%d,%d,%d,%d],\"runs\":[",
-              c->base_start, c->base_end, c->box.x, c->box.y, c->box.width, c->box.height);
+          printf("{\"base_start\":%zu,\"base_end\":%zu,\"box\":[%lld,%lld,%lld,%lld],\"runs\":[",
+              c->base_start, c->base_end, llround(c->box.x), llround(c->box.y), llround(c->box.width), llround(c->box.height));
           for (size_t m = 0; m < c->run_count; ++m) {
             if (m) putchar(',');
             printf("[%zu,%zu]", c->runs[m].start, c->runs[m].end);
@@ -247,8 +250,8 @@ int main(int argc, char ** argv) {
     gfnt_blob_destroy(blob);
     return 1;
   }
-  printf("[%d,%d,%d,%d,%d,%d,%d,%d]\n", box.x, box.y, box.width, box.height,
-      base.x, base.y, base.width, base.height);
+  printf("[%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld]\n", llround(box.x), llround(box.y), llround(box.width), llround(box.height),
+      llround(base.x), llround(base.y), llround(base.width), llround(base.height));
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
   gfnt_face_free(face);

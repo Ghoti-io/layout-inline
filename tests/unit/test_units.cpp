@@ -1,0 +1,406 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Layout Inline.
+ *
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
+ *
+ * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * The public unit (documentation/design.md section 3): lengths in the caller's own unit, as doubles, laid
+ * out at a scale of the paragraph's own. What a caller can rely on: a width that comes out, given back,
+ * breaks nowhere new, at any size; a line that fits exactly fits at any scale of the same text; a tiny
+ * span does not cost the paragraph its range; a long line is not refused; nothing that is not a length
+ * gets in.
+ */
+
+#include "test_helpers.h"
+#include "sfnt_builder.h"
+
+#include <ghoti.io/font/blob.h>
+#include <ghoti.io/layout-inline/layout.h>
+
+#include "../../src/layout/engine.h"
+extern "C" {
+#include "../../src/layout/layout_internal.h"
+}
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+
+/** A font of @p upem units per em mapping A to F with awkward advances, and the space. */
+struct Font {
+  std::vector<uint8_t> bytes;
+  GFNT_Blob * blob = nullptr;
+  GFNT_Face * face = nullptr;
+
+  explicit Font(uint16_t upem) {
+    const std::vector<uint32_t> chars = {'A', 'B', 'C', 'D', 'E', 'F', ' '};
+    // Advances in thousandths of an em, scaled to upem: nothing here is a round fraction of the em.
+    const int thousandths[] = {437, 512, 633, 371, 589, 466, 251};
+    std::vector<glayinlinetest::Segment4> segments;
+    std::vector<std::pair<uint32_t, uint16_t>> order;
+    for (size_t i = 0; i < chars.size(); ++i) {
+      order.push_back({chars[i], static_cast<uint16_t>(i + 1)});
+    }
+    std::sort(order.begin(), order.end());
+    for (const auto & o : order) {
+      segments.push_back({static_cast<uint16_t>(o.first), static_cast<uint16_t>(o.first),
+          static_cast<int16_t>(o.second - o.first), {}});
+    }
+    segments.push_back({0xFFFF, 0xFFFF, 1, {}});
+    const uint16_t glyphs = static_cast<uint16_t>(chars.size() + 1);
+    std::vector<std::pair<uint16_t, int16_t>> metrics(glyphs, {static_cast<uint16_t>(upem / 2), 0});
+    for (size_t i = 0; i < chars.size(); ++i) {
+      metrics[i + 1].first = static_cast<uint16_t>(thousandths[i] * upem / 1000);
+    }
+    std::vector<glayinlinetest::Table> tables = {
+        {GFNT_TAG('h', 'e', 'a', 'd'), glayinlinetest::build_head(upem, 0)},
+        {GFNT_TAG('h', 'h', 'e', 'a'),
+            glayinlinetest::build_hhea(static_cast<int16_t>(upem * 4 / 5), static_cast<int16_t>(-(upem / 5)), 0, glyphs)},
+        {GFNT_TAG('h', 'm', 't', 'x'), glayinlinetest::build_hmtx(metrics)},
+        {GFNT_TAG('m', 'a', 'x', 'p'), glayinlinetest::build_maxp(glyphs)},
+        {GFNT_TAG('c', 'm', 'a', 'p'),
+            glayinlinetest::build_cmap({{3, 1, glayinlinetest::build_cmap_format4(segments)}})},
+    };
+    bytes = glayinlinetest::build_sfnt(GFNT_FLAVOUR_TRUETYPE, tables);
+    EXPECT_EQ(gfnt_blob_create_memory(bytes.data(), bytes.size(), GFNT_BLOB_BORROWED, nullptr, nullptr, &blob,
+                  nullptr), GFNT_OK);
+    EXPECT_EQ(gfnt_face_load(blob, 0, nullptr, nullptr, &face, nullptr), GFNT_OK);
+  }
+  Font(const Font &) = delete;
+  Font & operator=(const Font &) = delete;
+  ~Font() {
+    gfnt_face_free(face);
+    gfnt_blob_destroy(blob);
+  }
+};
+
+const char kText[] = "ABC DEF ACE BAD FED CAB DAB BED FAD ACE CAFE BEAD DEAF FACE";
+
+/** A paragraph of @p text in one or more spans, and its layout. */
+struct Para {
+  const GFNT_Face * faces[1] = {nullptr};
+  std::vector<GLAYINLINE_TextSpan> spans;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  GLAYINLINE_Result created = GLAYINLINE_ERR_INTERNAL;
+
+  Para(const Font & font, const std::string & text, double size) {
+    faces[0] = font.face;
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    spans.push_back(span);
+    created = glayinline_paragraph_create(text.data(), text.size(), spans.data(), spans.size(), nullptr, nullptr,
+        &p, nullptr);
+  }
+  Para(const Font & font, const std::string & text, std::vector<std::pair<size_t, double>> runs) {
+    faces[0] = font.face;
+    for (const auto & r : runs) {
+      GLAYINLINE_TextSpan span{};
+      span.length = r.first;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = r.second;
+      spans.push_back(span);
+    }
+    created = glayinline_paragraph_create(text.data(), text.size(), spans.data(), spans.size(), nullptr, nullptr,
+        &p, nullptr);
+  }
+  ~Para() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  GLAYINLINE_Result lay(double width) {
+    glayinline_layout_free(&layout);
+    return glayinline_paragraph_layout(p, width, &layout, nullptr);
+  }
+  std::vector<size_t> starts() const {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < layout.line_count; i++) {
+      out.push_back(layout.lines[i].start);
+    }
+    return out;
+  }
+  double widest() const {
+    double w = 0;
+    for (size_t i = 0; i < layout.line_count; i++) {
+      w = layout.lines[i].extent > w ? layout.lines[i].extent : w;
+    }
+    return w;
+  }
+};
+
+}  // namespace
+
+TEST(Units, AWidthThatComesOutBreaksNowhereNewGivenBack) {
+  for (uint16_t upem : {1000, 2048}) {
+    Font font(upem);
+    for (double size : {0.3, 13.37, 1e-3, 1e5}) {
+      Para para(font, kText, size);
+      ASSERT_EQ(para.created, GLAYINLINE_OK) << upem << " " << size;
+      // The max-content width, given back, is one line.
+      double max = 0;
+      ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(max), GLAYINLINE_OK);
+      EXPECT_EQ(para.layout.line_count, 1u) << upem << " " << size;
+      EXPECT_EQ(para.layout.lines[0].extent, max) << upem << " " << size;
+      // A wrapped layout's widest line, given back, breaks in the same places.
+      ASSERT_EQ(para.lay(size * 9.3), GLAYINLINE_OK);
+      ASSERT_GT(para.layout.line_count, 2u) << upem << " " << size;
+      const std::vector<size_t> breaks = para.starts();
+      const double widest = para.widest();
+      ASSERT_EQ(para.lay(widest), GLAYINLINE_OK);
+      EXPECT_EQ(para.starts(), breaks) << upem << " " << size;
+      // And each line's own width, given back, holds that line.
+      for (size_t i = 0; i < para.layout.line_count; i++) {
+        const std::string line(kText + para.layout.lines[i].start, kText + para.layout.lines[i].end);
+        std::string trimmed = line;
+        while (!trimmed.empty() && trimmed.back() == ' ') {
+          trimmed.pop_back();
+        }
+        Para one(font, trimmed, size);
+        ASSERT_EQ(one.created, GLAYINLINE_OK);
+        ASSERT_EQ(one.lay(para.layout.lines[i].extent), GLAYINLINE_OK);
+        EXPECT_EQ(one.layout.line_count, 1u) << upem << " " << size << " line " << i;
+      }
+    }
+  }
+}
+
+TEST(Units, ALineThatFitsExactlyFitsAtEveryScale) {
+  // "ABC DEF" laid out in exactly the sum of its advances is one line, and in one step of the grid less it
+  // is two, at every size and for both units per em: at 2048, a scale with the em at 1024 26.6 units would
+  // halve the odd advances and round them.
+  for (uint16_t upem : {1000, 2048}) {
+  Font font(upem);
+  for (double size : {0.3, 1.0, 13.37, 16.0, 1e-3, 1e5}) {
+    Para para(font, "ABC DEF", size);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    // The advances in font units, as the font has them (2048's are the thousandths scaled and truncated).
+    double units = 0;
+    for (int t : {437, 512, 633, 251, 371, 589, 466}) {
+      units += t * upem / 1000;
+    }
+    const double exact = units / upem * size;
+    ASSERT_EQ(para.lay(exact), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.line_count, 1u) << size;
+    ASSERT_EQ(para.lay(exact - glayinline_paragraph_resolution(para.p)), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.line_count, 2u) << size;
+  }
+  }
+}
+
+TEST(Units, TheSameTextAtAnotherScaleBreaksTheSameAndScales) {
+  Font font(2048);
+  Para small(font, kText, 16.0);
+  Para large(font, kText, 16.0 * 3.7);
+  ASSERT_EQ(small.lay(150.0), GLAYINLINE_OK);
+  ASSERT_EQ(large.lay(150.0 * 3.7), GLAYINLINE_OK);
+  EXPECT_EQ(small.starts(), large.starts());
+  ASSERT_EQ(small.layout.line_count, large.layout.line_count);
+  for (size_t i = 0; i < small.layout.line_count; i++) {
+    EXPECT_NEAR(large.layout.lines[i].extent, small.layout.lines[i].extent * 3.7,
+        glayinline_paragraph_resolution(large.p) * 4) << i;
+  }
+}
+
+TEST(Units, ATinySpanAmongLargerTextCostsNothingButItsOwnAdvance) {
+  // 0.001 beside 16: the scale is bounded by the largest em, so the tiny span rounds on the paragraph's grid
+  // rather than shrinking its range; the breaks are those of the text without it.
+  // The text is long enough that a scale putting the tiny span's em at 16 px would not hold it.
+  Font font(1000);
+  std::string text;
+  for (int i = 0; i < 40; i++) {
+    text += i ? " " : "";
+    text += kText;
+  }
+  const std::string with = text + "A";
+  Para tiny(font, with, {{text.size(), 16.0}, {1, 0.001}});
+  Para plain(font, text, 16.0);
+  ASSERT_EQ(tiny.created, GLAYINLINE_OK);
+  ASSERT_EQ(tiny.lay(150.0), GLAYINLINE_OK);
+  ASSERT_EQ(plain.lay(150.0), GLAYINLINE_OK);
+  EXPECT_EQ(tiny.starts(), plain.starts());
+  double max_tiny = 0, max_plain = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(tiny.p, &max_tiny), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(plain.p, &max_plain), GLAYINLINE_OK);
+  EXPECT_NEAR(max_tiny, max_plain, 0.437 * 0.001 + glayinline_paragraph_resolution(tiny.p));
+}
+
+TEST(Units, ALongUnwrappedLineIsNotRefused) {
+  // 140,000 characters on one line at 16 px: about 1.04 million px, twice what 26.6 holds at an internal
+  // em of 1024 px (2^31 / 64 / 1024 = 32,768 ems, 524,288 px at 16 px).
+  Font font(2048);
+  std::string text;
+  for (int i = 0; i < 20000; i++) {
+    text += "ABC DEF";
+  }
+  Para para(font, text, 16.0);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  double max = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+  EXPECT_GT(max, 1e6);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.line_count, 1u);
+}
+
+TEST(Units, NothingThatIsNotALengthGetsIn) {
+  Font font(1000);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+  for (double size : {nan, inf, -inf, -1.0, 0.0}) {
+    Para para(font, "ABC", size);
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID) << size;
+    EXPECT_EQ(para.p, nullptr);
+  }
+  Para para(font, "ABC DEF", 16.0);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  for (double width : {nan, -inf, -1.0}) {
+    EXPECT_EQ(para.lay(width), GLAYINLINE_ERR_INVALID) << width;
+  }
+  EXPECT_EQ(para.lay(1e300), GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.line_count, 1u);
+  EXPECT_EQ(para.lay(0.0), GLAYINLINE_OK);
+  // A spacing that is not a number, an infinite one, and a negative tab width.
+  GLAYINLINE_TextSpan span{};
+  const GFNT_Face * faces[] = {font.face};
+  span.length = 3;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16.0;
+  span.style.letter_spacing = nan;
+  GLAYINLINE_Paragraph * p = nullptr;
+  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  span.style.letter_spacing = 0;
+  span.style.word_spacing = inf;
+  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  span.style.word_spacing = 0;
+  GLAYINLINE_ParagraphOptions o{};
+  o.tab_width = -1;
+  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(p, nullptr);
+}
+
+TEST(Units, HalfLeadingRoundsToWholeCssPixelsWhateverTheInternalScale) {
+  // 16 px text in a 19 px line: 3 px of leading, half of it 1.5, rounded toward zero to 1 CSS pixel as
+  // Chromium does, so the baseline is 0.8 em + 1 px below the line's top. The internal em here is 2000
+  // 26.6 units (upem 1000 doubled to reach 16 px), so "whole pixels" of the engine's own would be 1.024 CSS
+  // pixels; and with the caller's unit a quarter pixel the answer must be the same 1 px, in quarters.
+  Font font(1000);
+  for (double unit : {1.0, 0.25, 1.0 / 64}) {
+    const GFNT_Face * faces[1] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = 7;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = 16.0 / unit;
+    span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    span.style.line_height.value = 19.0 / unit;
+    GLAYINLINE_ParagraphOptions options{};
+    options.css_px_per_unit = unit;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("ABC DEF", 7, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    EXPECT_NEAR((layout.lines[0].baseline - layout.lines[0].box.y) * unit, 12.8 + 1.0,
+        glayinline_paragraph_resolution(p) * unit) << unit;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(Units, TheJapanesePhraseModelReadsTheCallersUnitAsCssPixels) {
+  // The model was trained on line widths in CSS px, in 10 px buckets. Whatever scale a paragraph is laid
+  // out at, the score of a boundary is the model's score for the caller's width read as CSS px: at 16 px
+  // with 1000 units per em the paragraph's scale is 125 to the pixel, not 64.
+  Font font(1000);
+  const std::string text = "\xE4\xBB\x8A\xE6\x97\xA5\xE3\x81\xAF\xE8\x89\xAF\xE3\x81\x84"
+                           "\xE5\xA4\xA9\xE6\xB0\x97\xE3\x81\xA7\xE3\x81\x99";  // 今日は良い天気です
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16.0;
+  span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+  GLAYINLINE_ParagraphOptions o{};
+  o.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  GLAYINLINE_Paragraph * p = nullptr;
+  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+  double scale = 0;
+  const LI_Paragraph * e = glayinline_engine_of(p, &scale);
+  ASSERT_NE(e, nullptr);
+  ASSERT_GT(e->unit_count, 3u);
+  EXPECT_NE(scale, 64.0);
+  size_t differ = 0;
+  for (double css_px : {40.0, 120.0, 300.0, 610.0}) {
+    const GFNT_F26Dot6 inside = static_cast<GFNT_F26Dot6>(css_px * scale + 0.5);
+    for (size_t b = 1; b < e->unit_count; b++) {
+      const int32_t got = glayinline_lay_phrase_score_at(e, 0, b, e->unit_count, inside);
+      const int32_t want = glayinline_phrase_japanese_boundary_score(e->cps, e->length, e->units[0].cp_start,
+          e->units[b - 1].cp_end, e->length, static_cast<GFNT_F26Dot6>(css_px * 64));
+      EXPECT_EQ(got, want) << css_px << " px, boundary " << b;
+      differ += glayinline_phrase_japanese_boundary_score(e->cps, e->length, e->units[0].cp_start,
+          e->units[b - 1].cp_end, e->length, inside) != want;
+    }
+  }
+  // The control: read at the paragraph's own scale instead, the width would score otherwise somewhere.
+  EXPECT_GT(differ, 0u);
+  glayinline_paragraph_free(p);
+
+  // A caller whose unit is a 64th of a pixel says so, and scores as the pixel caller did.
+  span.style.size = 16.0 * 64;
+  o.css_px_per_unit = 1.0 / 64;
+  p = nullptr;
+  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+  e = glayinline_engine_of(p, &scale);
+  for (double css_px : {40.0, 300.0}) {
+    const GFNT_F26Dot6 inside = static_cast<GFNT_F26Dot6>(css_px * 64 * scale + 0.5);
+    for (size_t b = 1; b < e->unit_count; b++) {
+      EXPECT_EQ(glayinline_lay_phrase_score_at(e, 0, b, e->unit_count, inside),
+          glayinline_phrase_japanese_boundary_score(e->cps, e->length, e->units[0].cp_start, e->units[b - 1].cp_end,
+              e->length, static_cast<GFNT_F26Dot6>(css_px * 64)))
+          << css_px << " px in 64ths, boundary " << b;
+    }
+  }
+  glayinline_paragraph_free(p);
+  for (double bad : {-1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    o.css_px_per_unit = bad;
+    p = nullptr;
+    EXPECT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
+        GLAYINLINE_ERR_INVALID) << bad;
+    EXPECT_EQ(p, nullptr);
+  }
+}
+
+int main(int argc, char ** argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

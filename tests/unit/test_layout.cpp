@@ -12,10 +12,12 @@
 #include "test_helpers.h"
 #include "sfnt_builder.h"
 #include "failing_allocator.h"
+#include "sixty_fourths.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -26,15 +28,21 @@
 
 namespace {
 
-constexpr GFNT_F26Dot6 kSize = 10 * 64;
-constexpr GFNT_F26Dot6 kLetter = 320;
-constexpr GFNT_F26Dot6 kSpace = 160;
+constexpr double kSize = 10 * 64;
+constexpr double kLetter = 320;
+constexpr double kSpace = 160;
 
-void snapshot_layout(const std::string & text, GFNT_F26Dot6 width, const GLAYINLINE_Layout & layout) {
+// A length the caller gives is rounded to the paragraph's grid (glayinline_paragraph_resolution), and
+// what comes back is on it: equal to within one step of the grid.
+#define EXPECT_ON_GRID(actual, expected, paragraph) \
+  EXPECT_NEAR((actual), (expected), glayinline_paragraph_resolution(paragraph))
+
+void snapshot_layout(const std::string & text, double width, const GLAYINLINE_Layout & layout) {
   const char * path = std::getenv("GHOTI_UNIT_LAYOUT_SNAPSHOT");
   if (!path || !*path) return;
   std::ofstream out(path, std::ios::app);
   if (!out) return;
+  out << std::setprecision(17);
   out << "{\"text\":\"";
   for (unsigned char c : text) out << "0123456789abcdef"[c >> 4] << "0123456789abcdef"[c & 15];
   out << "\",\"width\":" << width << ",\"result\":{\"w\":" << layout.width
@@ -174,7 +182,7 @@ struct Para {
   std::string text;
 
   Para(const std::string & text, std::vector<const GFNT_Face *> list,
-      const GLAYINLINE_ParagraphOptions & options = {}, GFNT_F26Dot6 size = kSize)
+      const GLAYINLINE_ParagraphOptions & options = {}, double size = kSize)
       : text(text) {
     GLAYINLINE_TextSpan span{};
     span.length = text.size();
@@ -185,16 +193,16 @@ struct Para {
     span.style.face_count = list.size();
     span.style.size = size;
     spans.push_back(span);
-    created = glayinline_paragraph_create(text.data(), text.size(), spans.data(),
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(),
         spans.size(), &options, nullptr, &p, nullptr);
   }
   Para(const std::string & text, std::vector<GLAYINLINE_TextSpan> given,
       const GLAYINLINE_ParagraphOptions & options = {})
       : spans(std::move(given)), text(text) {
-    created = glayinline_paragraph_create(text.data(), text.size(), spans.data(),
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(),
         spans.size(), &options, nullptr, &p, nullptr);
   }
-  GLAYINLINE_Result lay(GFNT_F26Dot6 width) {
+  GLAYINLINE_Result lay(double width) {
     glayinline_layout_free(&layout);
     GLAYINLINE_Result result = glayinline_paragraph_layout(p, width, &layout, nullptr);
     if (result == GLAYINLINE_OK) snapshot_layout(text, width, layout);
@@ -211,7 +219,7 @@ struct Para {
 struct FlowBands {
   size_t calls = 0;
   bool offset = true;
-  GFNT_F26Dot6 width = 800;
+  double width = 800;
   bool zero_width = false;
   bool retry_by_height = false;
   bool shrink_by_height = false;
@@ -222,7 +230,7 @@ struct FlowBands {
   bool invalid = false;
 };
 
-GLAYINLINE_Result flow_band(void * context, GFNT_F26Dot6 top, GFNT_F26Dot6 height,
+GLAYINLINE_Result flow_band(void * context, double top, double height,
     GLAYINLINE_Band * out) {
   auto & bands = *static_cast<FlowBands *>(context);
   ++bands.calls;
@@ -250,7 +258,7 @@ GLAYINLINE_Result flow_band(void * context, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
   return bands.result;
 }
 
-GLAYINLINE_Result negative_start_band(void *, GFNT_F26Dot6, GFNT_F26Dot6, GLAYINLINE_Band * out) {
+GLAYINLINE_Result negative_start_band(void *, double, double, GLAYINLINE_Band * out) {
   *out = {-128, 800, 0};
   return GLAYINLINE_OK;
 }
@@ -259,7 +267,7 @@ TEST(Layout, ALineOfLettersIsPlacedFromTheLeftOnTheBaseline) {
   Font font(latin());
   Para para("ABC", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Layout & l = para.layout;
   ASSERT_EQ(l.line_count, 1u);
   const GLAYINLINE_Line & line = l.lines[0];
@@ -280,7 +288,7 @@ TEST(Layout, ALineOfLettersIsPlacedFromTheLeftOnTheBaseline) {
   for (size_t i = 0; i < 3; ++i) {
     EXPECT_EQ(run.glyphs[i].glyph, i + 1);
     EXPECT_EQ(run.glyphs[i].cluster, i);
-    EXPECT_EQ(run.glyphs[i].pen_x, static_cast<GFNT_F26Dot6>(i) * kLetter);
+    EXPECT_EQ(run.glyphs[i].pen_x, static_cast<double>(i) * kLetter);
     EXPECT_EQ(run.glyphs[i].y, 512);
   }
 }
@@ -297,9 +305,9 @@ TEST(Layout, UppercaseExpansionKeepsSourceByteClusters) {
   span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE;
   GLAYINLINE_Paragraph * paragraph = nullptr;
   GLAYINLINE_Layout layout{};
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr,
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr,
                 nullptr, &paragraph, nullptr), GLAYINLINE_OK);
-  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(layout.line_count, 1u);
   EXPECT_EQ(layout.lines[0].start, 0u);
   EXPECT_EQ(layout.lines[0].end, text.size());
@@ -336,9 +344,9 @@ TEST(Layout, LowercaseUsesContextAndLanguageTailoring) {
     span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_LOWERCASE;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr,
                   nullptr, &paragraph, nullptr), GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 2u);
     EXPECT_EQ(layout.lines[0].runs[0].glyphs[1].glyph, 2u);
     glayinline_layout_free(&layout);
@@ -357,9 +365,9 @@ TEST(Layout, LowercaseUsesContextAndLanguageTailoring) {
     span.style.case_tailoring = GLAYINLINE_CASE_TAILORING_TURKIC;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr,
                   nullptr, &paragraph, nullptr), GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 1u);
     EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].glyph, 1u);
     glayinline_layout_free(&layout);
@@ -379,9 +387,9 @@ TEST(Layout, FullWidthAndFullSizeKanaTransformations) {
     span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 1u);
     EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].glyph, 1u);
     glayinline_layout_free(&layout);
@@ -399,9 +407,9 @@ TEST(Layout, FullWidthAndFullSizeKanaTransformations) {
         GLAYINLINE_TEXT_TRANSFORM_UPPERCASE | GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH);
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create("a", 1, &span, 1, nullptr, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths("a", 1, &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 1u);
     EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].glyph, 1u);
     glayinline_layout_free(&layout);
@@ -419,9 +427,9 @@ TEST(Layout, FullWidthAndFullSizeKanaTransformations) {
     span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr,
                   nullptr, &paragraph, nullptr), GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 1u);
     EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].glyph, 1u);
     glayinline_layout_free(&layout);
@@ -439,9 +447,9 @@ TEST(Layout, FullWidthAndFullSizeKanaTransformations) {
     span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_FULL_SIZE_KANA;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr,
                   nullptr, &paragraph, nullptr), GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 1u);
     EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].glyph, 1u);
     glayinline_layout_free(&layout);
@@ -480,7 +488,7 @@ TEST(LayoutAnnotation, RubyWidensItsBaseAndProducesASeparatePaintTrack) {
   Para para("AB", {font.face}, options);
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 minimum = 0;
+  double minimum = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, 3 * kLetter);
   ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
@@ -581,7 +589,7 @@ TEST(LayoutAnnotation, MergeConcatenatesAdjacentCompatibleRubyRecords) {
   options.annotation_count = 2;
   Para para("AB", {font.face}, options);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
   const GLAYINLINE_LineAnnotation & merged = para.layout.lines[0].annotations[0];
   EXPECT_EQ(merged.base_start, 0u);
@@ -611,8 +619,8 @@ TEST(LayoutAnnotation, EmphasisAddsOneMarkPerEligibleCluster) {
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(plain.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
-  ASSERT_EQ(plain.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_EQ(line.annotation_count, 3u);
   EXPECT_GT(line.ascent, 512);
@@ -672,7 +680,7 @@ TEST(LayoutAnnotation, AParagraphsEmphasisMarksNoPunctuation) {
   options.annotation_count = 1;
   Para para("A, B#", {font.face}, options);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_EQ(line.annotation_count, 3u);  // A, B and #: not the comma or the space
   EXPECT_EQ(line.annotations[0].base_start, 0u);
@@ -699,7 +707,7 @@ TEST(LayoutAnnotation, DefaultEmphasisSelectsMarkPerVerticalScriptCluster) {
   Para para("A中", {font.face}, options);
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_EQ(line.annotation_count, 2u);
   ASSERT_EQ(line.annotations[0].run_count, 1u);
@@ -814,7 +822,7 @@ TEST(LayoutAnnotation, RubyAutoOverhangReclaimsAdvanceFromVisualLeftInRtl) {
   }
   ASSERT_NE(base_glyph, nullptr);
   ASSERT_NE(following_glyph, nullptr);
-  EXPECT_EQ(following_glyph->pen_x + following_glyph->advance, base_glyph->pen_x);
+  EXPECT_DOUBLE_EQ(following_glyph->pen_x + following_glyph->advance, base_glyph->pen_x);
   ASSERT_EQ(line.annotation_count, 1u);
   EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
 }
@@ -842,7 +850,7 @@ TEST(LayoutAnnotation, RubyAutoOverhangUsesAdjacentMixedBidiText) {
   Para para("אבAג", {font.face}, options);
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_GE(line.run_count, 2u);
@@ -1010,7 +1018,7 @@ TEST(LayoutAnnotation, DoubleSidedRubyAndVerticalTracksUseOppositeSides) {
   options.annotation_count = 3;
   Para horizontal("日本", {font.face}, options);
   ASSERT_EQ(horizontal.created, GLAYINLINE_OK);
-  ASSERT_EQ(horizontal.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(horizontal.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(horizontal.layout.lines[0].annotation_count, 3u);
   GLAYINLINE_Rect base{};
   size_t rect_count = 0;
@@ -1028,7 +1036,7 @@ TEST(LayoutAnnotation, DoubleSidedRubyAndVerticalTracksUseOppositeSides) {
     options.writing_mode = mode;
     Para vertical("日本", {font.face}, options);
     ASSERT_EQ(vertical.created, GLAYINLINE_OK);
-    ASSERT_EQ(vertical.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(vertical.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     ASSERT_EQ(vertical.layout.lines[0].annotation_count, 3u);
     rect_count = 0;
     ASSERT_EQ(glayinline_layout_range_rects(vertical.p, &vertical.layout, 0, 6,
@@ -1128,7 +1136,7 @@ TEST(LayoutFlow, TextWrapBalanceUsesRepeatSafeCallbackBands) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions balance_options{};
   balance_options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para greedy("AB AB AB AB", {font.face});
   Para balanced("AB AB AB AB", {font.face}, balance_options);
   GLAYINLINE_Layout flow{};
@@ -1155,7 +1163,7 @@ TEST(LayoutFlow, TextWrapBalanceKeepsForcedBreakGroupsIndependent) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para greedy("AB AB AB AB\nAB AB AB AB", {font.face});
   Para balanced("AB AB AB AB\nAB AB AB AB", {font.face}, options);
   GLAYINLINE_Layout flow{};
@@ -1195,7 +1203,7 @@ TEST(LayoutFlow, TextWrapPrettyUsesRepeatSafeCallbackBands) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_PRETTY;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para greedy("AB AB AB AB", {font.face});
   Para pretty("AB AB AB AB", {font.face}, options);
   GLAYINLINE_Layout flow{};
@@ -1215,7 +1223,7 @@ TEST(LayoutFlow, AvoidShortLastLineUsesRepeatSafeCallbackBands) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para para("AB AB AB AB", {font.face}, options);
   GLAYINLINE_Layout flow{};
   ASSERT_EQ(para.created, GLAYINLINE_OK);
@@ -1247,7 +1255,7 @@ TEST(LayoutFlow, AvoidShortLastLineBoundsSpeculativeRetries) {
   GLAYINLINE_Layout flow{};
   FlowBands context;
   context.offset = false;
-  context.width = static_cast<GFNT_F26Dot6>(800 * (word_count - 1));
+  context.width = static_cast<double>(800 * (word_count - 1));
   context.shrink_by_height = true;
   GLAYINLINE_LineConstraint constraint{&context, flow_band};
 
@@ -1521,7 +1529,7 @@ TEST(LayoutColumns, BalanceMinimizesUnequalLineBoxHeights) {
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_TextSpan spans[4]{};
   const size_t lengths[] = {2, 2, 2, 1};
-  const GFNT_F26Dot6 heights[] = {10 * 64, 30 * 64, 10 * 64, 30 * 64};
+  const double heights[] = {10 * 64, 30 * 64, 10 * 64, 30 * 64};
   for (size_t i = 0; i < 4; i++) {
     spans[i].length = lengths[i];
     spans[i].style.faces = faces;
@@ -1548,7 +1556,7 @@ TEST(LayoutColumns, BalanceMinimizesUnequalLineBoxHeights) {
   EXPECT_EQ(columns.layout.lines[3].box.height, 30 * 64);
   glayinline_column_layout_free(&columns);
 
-  const GFNT_F26Dot6 minimax_heights[] = {40 * 64, 10 * 64, 10 * 64, 10 * 64};
+  const double minimax_heights[] = {40 * 64, 10 * 64, 10 * 64, 10 * 64};
   for (size_t i = 0; i < 4; i++) spans[i].style.line_height.value = minimax_heights[i];
   Para minimax("A\nB\nC\nD", {spans[0], spans[1], spans[2], spans[3]});
   ASSERT_EQ(minimax.created, GLAYINLINE_OK);
@@ -1949,12 +1957,12 @@ TEST(LayoutLineBox, ExplicitLengthLineHeightCentersLeadingAroundTheBaseline) {
   span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 20 * 64 + 3};
   Para para("A", {span});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_LAYOUT_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
-  EXPECT_EQ(line.box.height, 20 * 64 + 3);
-  EXPECT_EQ(line.ascent + line.descent, line.box.height);
+  EXPECT_ON_GRID(line.box.height, 20 * 64 + 3, para.p);
+  EXPECT_DOUBLE_EQ(line.ascent + line.descent, line.box.height);
   EXPECT_EQ(line.ascent, 16 * 64);
-  EXPECT_EQ(line.descent, 4 * 64 + 3);
+  EXPECT_ON_GRID(line.descent, 4 * 64 + 3, para.p);
   EXPECT_EQ(line.runs[0].glyphs[0].y, line.baseline);
 }
 
@@ -1971,10 +1979,10 @@ TEST(LayoutLineBox, MultipleLineHeightUsesFontSizeDespiteLineGap) {
   span.style.face_count = 1;
   span.style.size = 20 * 64;
   span.style.line_metrics = GFNT_LINE_METRICS_FONT;
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 0x18000};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1.5};
   Para para("A", {span});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_LAYOUT_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.lines[0].box.height, 30 * 64);
 }
 
@@ -1995,11 +2003,11 @@ TEST(LayoutLineBox, StrutContributesToSmallAndEmptyLines) {
   options.strut = true;
   Para para("A\n\nB\n", {large, small}, options);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_LAYOUT_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
   GLAYINLINE_ParagraphOptions no_strut{};
   Para without("A\n\nB\n", {large, small}, no_strut);
   ASSERT_EQ(without.created, GLAYINLINE_OK);
-  ASSERT_EQ(glayinline_paragraph_layout(without.p, GLAYINLINE_LAYOUT_UNBOUNDED, &without.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(without.p, GLAYINLINE_UNBOUNDED, &without.layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 4u);
   EXPECT_EQ(para.layout.lines[1].box.height, 60 * 64);
   EXPECT_EQ(para.layout.lines[2].box.height, 60 * 64);
@@ -2042,7 +2050,7 @@ TEST(LayoutLineBox, TopAndBottomAlignmentUnionMixedSizeInlineBoxes) {
     large.style.vertical_align = align;
     Para para("AB", {small, large});
     ASSERT_EQ(para.created, GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_LAYOUT_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
     const GLAYINLINE_Line & line = para.layout.lines[0];
     ASSERT_EQ(line.run_count, 2u);
     EXPECT_EQ(line.box.height, 20 * 64);
@@ -2061,7 +2069,7 @@ TEST(LayoutLineBox, MiddleUsesOs2XHeightRatherThanParentAscent) {
   middle.style.vertical_align = GLAYINLINE_VERTICAL_ALIGN_MIDDLE;
   Para para("AB", {baseline, middle});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_LAYOUT_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.lines[0].run_count, 2u);
   EXPECT_EQ(para.layout.lines[0].runs[1].glyphs[0].y
       - para.layout.lines[0].runs[0].glyphs[0].y, 3 * 64);
@@ -2083,7 +2091,7 @@ TEST(LayoutLineBox, BaselineShiftMovesGlyphsAcrossTheLineAxisInEveryWritingMode)
     options.writing_mode = mode;
     Para para("AB", {base, raised}, options);
     ASSERT_EQ(para.created, GLAYINLINE_OK);
-    ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_LAYOUT_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
     const GLAYINLINE_PlacedGlyph & a = para.layout.lines[0].runs[0].glyphs[0];
     const GLAYINLINE_PlacedGlyph & b = para.layout.lines[0].runs[1].glyphs[0];
     if (mode == GLAYINLINE_WRITING_HORIZONTAL_TB) EXPECT_EQ(std::abs(a.y - b.y), 64);
@@ -2103,7 +2111,7 @@ TEST(LayoutLineBox, RangeRectPreservesNegativeDescentFromLargeBaselineShift) {
   raised.style.vertical_align_value = 30 * 64;
   Para para("AB", {raised});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_LT(para.layout.lines[0].descent, 0);
 
   GLAYINLINE_Rect rect{};
@@ -2126,7 +2134,7 @@ TEST(LayoutLineBox, RangeRectPreservesNegativeAscentFromLargeBaselineShift) {
   lowered.style.vertical_align_value = -30 * 64;
   Para para("AB", {lowered});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_LT(para.layout.lines[0].ascent, 0);
 
   GLAYINLINE_Rect rect{};
@@ -2147,16 +2155,16 @@ TEST(LayoutLineBox, InvalidSelectorsAreRejectedAtParagraphCreation) {
   span.style.size = kSize;
   span.style.line_height.kind = static_cast<GLAYINLINE_LineHeightKind>(99);
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  EXPECT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
   span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, -1};
-  EXPECT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
   span.style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0};
   span.style.vertical_align = static_cast<GLAYINLINE_VerticalAlign>(99);
-  EXPECT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
 }
@@ -2169,18 +2177,20 @@ TEST(LayoutLineBox, ComputedMetricsOutsidePublicRangeAreRejected) {
   spans[0].style.faces = spans[1].style.faces = faces;
   spans[0].style.face_count = spans[1].style.face_count = 1;
   spans[0].style.size = spans[1].style.size = kSize;
-  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, INT32_MAX};
+  // A multiple past what the engine holds, and a span so much larger than the other that the smaller one
+  // is nothing on the paragraph's grid: both outside the range, refused as limits.
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1e9};
   spans[1].style.size = 65537;
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  EXPECT_EQ(glayinline_paragraph_create("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr),
-      GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinlinetest::create_in_64ths("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr),
+      GLAYINLINE_ERR_LIMIT);
   EXPECT_EQ(paragraph, nullptr);
 
   paragraph = nullptr;
   spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0};
-  spans[1].style.size = INT32_MAX;
-  EXPECT_EQ(glayinline_paragraph_create("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr),
-      GLAYINLINE_ERR_INVALID);
+  spans[1].style.size = 1e300;
+  EXPECT_EQ(glayinlinetest::create_in_64ths("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr),
+      GLAYINLINE_ERR_LIMIT);
   EXPECT_EQ(paragraph, nullptr);
 }
 
@@ -2201,26 +2211,26 @@ TEST(LayoutInlineObject, OneReplacementCharacterBecomesAnAtomicCallerOwnedRun) {
   span.style.inline_object = &object;
   const std::string text = "\xEF\xBF\xBC";
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr, nullptr,
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
   GLAYINLINE_Layout layout{};
   ASSERT_EQ(glayinline_paragraph_layout(paragraph, 1200, &layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(layout.line_count, 1u);
   ASSERT_EQ(layout.lines[0].run_count, 1u);
   const GLAYINLINE_LineRun & run = layout.lines[0].runs[0];
-  const GFNT_F26Dot6 baseline_y = run.glyphs[0].y;
+  const double baseline_y = run.glyphs[0].y;
   EXPECT_EQ(run.face, nullptr);
   EXPECT_EQ(run.object, &identity);
   ASSERT_EQ(run.glyph_count, 1u);
   EXPECT_EQ(run.glyphs[0].glyph, GFNT_GLYPH_NONE);
-  EXPECT_EQ(run.glyphs[0].advance, 900);
-  EXPECT_EQ(run.advance, 900);
+  EXPECT_ON_GRID(run.glyphs[0].advance, 900, paragraph);
+  EXPECT_ON_GRID(run.advance, 900, paragraph);
   EXPECT_EQ(layout.lines[0].ascent, object.ascent);
   EXPECT_EQ(layout.lines[0].descent, object.descent);
   EXPECT_EQ(layout.ink.width, 0);
-  GFNT_F26Dot6 min_content = 0;
+  double min_content = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(paragraph, &min_content), GLAYINLINE_OK);
-  EXPECT_EQ(min_content, object.advance);
+  EXPECT_ON_GRID(min_content, object.advance, paragraph);
   GLAYINLINE_Hit hit{};
   ASSERT_EQ(glayinline_layout_hit_test(paragraph, &layout, 400, 300, &hit), GLAYINLINE_OK);
   EXPECT_TRUE(hit.offset == 0 || hit.offset == text.size());
@@ -2229,14 +2239,14 @@ TEST(LayoutInlineObject, OneReplacementCharacterBecomesAnAtomicCallerOwnedRun) {
   ASSERT_EQ(glayinline_layout_range_rects(paragraph, &layout, 0, text.size(), &rect, 1, &count),
       GLAYINLINE_OK);
   ASSERT_EQ(count, 1u);
-  EXPECT_EQ(rect.width, object.advance);
+  EXPECT_ON_GRID(rect.width, object.advance, paragraph);
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
 
   object.align = GLAYINLINE_VERTICAL_ALIGN_LENGTH;
   object.align_value = 64;
   paragraph = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr, nullptr,
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
   layout = {};
   ASSERT_EQ(glayinline_paragraph_layout(paragraph, 1200, &layout, nullptr), GLAYINLINE_OK);
@@ -2262,23 +2272,25 @@ TEST(LayoutInlineObject, InvalidDescriptorOrRangeIsRejected) {
   span.style.inline_object = &object;
   const std::string marker = "\xEF\xBF\xBC";
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  EXPECT_EQ(glayinline_paragraph_create(marker.data(), marker.size(), &span, 1, nullptr, nullptr,
+  EXPECT_EQ(glayinlinetest::create_in_64ths(marker.data(), marker.size(), &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_ERR_INVALID);
   object.advance = 10;
   const std::string wrong = "A";
   span.length = wrong.size();
-  EXPECT_EQ(glayinline_paragraph_create(wrong.data(), wrong.size(), &span, 1, nullptr, nullptr,
+  EXPECT_EQ(glayinlinetest::create_in_64ths(wrong.data(), wrong.size(), &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_ERR_INVALID);
 }
 
 TEST(LayoutInlineObject, RejectsAccumulatedAdvanceOutsideCoordinateRange) {
+  // Each advance alone is inside the range the paragraph's grid holds (half of 26.6's), and three of them
+  // together are not: the engine refuses the sum where it makes it, and nothing wraps.
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};
-  GLAYINLINE_InlineObject objects[2]{};
-  GLAYINLINE_TextSpan spans[2]{};
-  const std::string text = "\xEF\xBF\xBC\xEF\xBF\xBC";
-  for (size_t i = 0; i < 2; i++) {
-    objects[i].advance = INT32_MAX / 2 + 1;
+  GLAYINLINE_InlineObject objects[3]{};
+  GLAYINLINE_TextSpan spans[3]{};
+  const std::string text = "\xEF\xBF\xBC\xEF\xBF\xBC\xEF\xBF\xBC";
+  for (size_t i = 0; i < 3; i++) {
+    objects[i].advance = 1;
     objects[i].ascent = 32;
     spans[i].length = 3;
     spans[i].style.faces = faces;
@@ -2287,15 +2299,31 @@ TEST(LayoutInlineObject, RejectsAccumulatedAdvanceOutsideCoordinateRange) {
     spans[i].style.inline_object = &objects[i];
   }
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans, 2, nullptr, nullptr,
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
-  GFNT_F26Dot6 width = 0;
+  const double step = glayinline_paragraph_resolution(paragraph);
+  glayinline_paragraph_free(paragraph);
+  for (size_t i = 0; i < 3; i++) {
+    objects[i].advance = 0.9 * (INT32_MAX / 2) * step;
+  }
+  paragraph = nullptr;
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, nullptr, nullptr,
+                  &paragraph, nullptr), GLAYINLINE_OK);
+  double width = 0;
   EXPECT_EQ(glayinline_paragraph_max_content(paragraph, &width), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(glayinline_paragraph_min_content(paragraph, &width), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_Layout layout{};
-  EXPECT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr),
+  EXPECT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr),
       GLAYINLINE_ERR_INVALID);
   glayinline_layout_free(&layout);
+  // One past half of 26.6's range on its own is refused where it comes in.
+  for (size_t i = 0; i < 3; i++) {
+    objects[i].advance = (INT32_MAX / 2 + 2) * step;
+  }
+  GLAYINLINE_Paragraph * big = nullptr;
+  EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, nullptr, nullptr, &big, nullptr),
+      GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(big, nullptr);
   glayinline_paragraph_free(paragraph);
 }
 
@@ -2309,7 +2337,7 @@ TEST(LayoutInlineObject, ReplacementCharacterWithoutDescriptorStaysText) {
   span.style.size = kSize;
   const std::string marker = "\xEF\xBF\xBC";
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(marker.data(), marker.size(), &span, 1, nullptr, nullptr,
+  ASSERT_EQ(glayinlinetest::create_in_64ths(marker.data(), marker.size(), &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
   GLAYINLINE_Layout layout{};
   ASSERT_EQ(glayinline_paragraph_layout(paragraph, 1000, &layout, nullptr), GLAYINLINE_OK);
@@ -2340,7 +2368,7 @@ TEST(LayoutInlineObject, PlacedInEveryWritingModeAndKeepsBaseByteGeometry) {
     GLAYINLINE_ParagraphOptions options{};
     options.writing_mode = mode;
     GLAYINLINE_Paragraph * paragraph = nullptr;
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
                     &paragraph, nullptr), GLAYINLINE_OK);
     GLAYINLINE_Layout layout{};
     ASSERT_EQ(glayinline_paragraph_layout(paragraph, 1000, &layout, nullptr), GLAYINLINE_OK);
@@ -2356,7 +2384,7 @@ TEST(LayoutInlineObject, PlacedInEveryWritingModeAndKeepsBaseByteGeometry) {
         GLAYINLINE_OK);
     ASSERT_EQ(count, 1u);
     if (mode == GLAYINLINE_WRITING_HORIZONTAL_TB) {
-      EXPECT_EQ(rect.width, object.advance);
+      EXPECT_ON_GRID(rect.width, object.advance, paragraph);
       EXPECT_EQ(rect.height, object.ascent + object.descent);
       EXPECT_EQ(rect.y, layout.lines[0].box.y);
       EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].y, layout.lines[0].baseline);
@@ -2479,10 +2507,10 @@ TEST(Layout, LinesBreakAfterSpacesAndTheSpacesHang) {
     EXPECT_EQ(l.lines[i].start, starts[i]) << i;
     EXPECT_EQ(l.lines[i].end, ends[i]) << i;
     EXPECT_EQ(l.lines[i].extent, 2 * kLetter) << i;
-    EXPECT_EQ(l.lines[i].box.y, static_cast<GFNT_F26Dot6>(i) * 640) << i;
+    EXPECT_EQ(l.lines[i].box.y, static_cast<double>(i) * 640) << i;
   }
   EXPECT_EQ(l.height, 3 * 640);
-  EXPECT_EQ(l.width, 900);
+  EXPECT_ON_GRID(l.width, 900, para.p);
 }
 
 TEST(Layout, AWordWiderThanTheLineOverflowsRatherThanSplits) {
@@ -2506,7 +2534,7 @@ TEST(Layout, AWordTooWideIsBrokenAtTheNextOpportunity) {
 TEST(Layout, ANewlineEndsALineAndATrailingOneStartsAnEmptyLine) {
   Font font(latin());
   Para para("AB\nC\n", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Layout & l = para.layout;
   ASSERT_EQ(l.line_count, 3u);
   EXPECT_EQ(l.lines[0].end, 3u);
@@ -2523,7 +2551,7 @@ TEST(Layout, AnEmptyParagraphIsOneLineOfTheFirstFacesHeight) {
   Font font(latin());
   Para para("", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
   EXPECT_EQ(para.layout.lines[0].run_count, 0u);
   EXPECT_EQ(para.layout.lines[0].box.height, 640);
@@ -2531,7 +2559,7 @@ TEST(Layout, AnEmptyParagraphIsOneLineOfTheFirstFacesHeight) {
 
 TEST(Layout, ALineIsAlignedInTheWidthItWasLaidOutTo) {
   Font font(latin());
-  struct Case { GLAYINLINE_Align align; GFNT_F26Dot6 x; };
+  struct Case { GLAYINLINE_Align align; double x; };
   for (const Case & c : {Case{GLAYINLINE_ALIGN_START, 0}, Case{GLAYINLINE_ALIGN_LEFT, 0},
            Case{GLAYINLINE_ALIGN_CENTER, 180}, Case{GLAYINLINE_ALIGN_RIGHT, 360},
            Case{GLAYINLINE_ALIGN_END, 360}}) {
@@ -2540,10 +2568,10 @@ TEST(Layout, ALineIsAlignedInTheWidthItWasLaidOutTo) {
     Para para("AB", {font.face}, o);
     ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
     const GLAYINLINE_Line & line = para.layout.lines[0];
-    EXPECT_EQ(line.offset, c.x) << c.align;
-    EXPECT_EQ(line.runs[0].pos, c.x) << c.align;
-    EXPECT_EQ(line.runs[0].glyphs[0].pen_x, c.x) << c.align;
-    EXPECT_EQ(line.runs[0].glyphs[1].pen_x, c.x + kLetter) << c.align;
+    EXPECT_ON_GRID(line.offset, c.x, para.p) << c.align;
+    EXPECT_EQ(line.runs[0].pos, line.offset) << c.align;
+    EXPECT_EQ(line.runs[0].glyphs[0].pen_x, line.offset) << c.align;
+    EXPECT_DOUBLE_EQ(line.runs[0].glyphs[1].pen_x, line.offset + kLetter) << c.align;
   }
 }
 
@@ -2573,7 +2601,7 @@ TEST(Layout, MixedTextIsReorderedByLevelRuns) {
   o.direction = GFNT_BIDI_LTR;
   // A, space, alef, bet, space, B: the Hebrew pair reads right to left inside.
   Para para("A \xD7\x90\xD7\x91 B", {font.face}, o);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_GE(line.run_count, 3u);
   size_t rtl = 0;
@@ -2586,7 +2614,7 @@ TEST(Layout, MixedTextIsReorderedByLevelRuns) {
   }
   EXPECT_EQ(rtl, 1u);
   // Runs tile the line without a gap.
-  GFNT_F26Dot6 at = 0;
+  double at = 0;
   for (size_t i = 0; i < line.run_count; ++i) {
     EXPECT_EQ(line.runs[i].pos, at) << i;
     at += line.runs[i].advance;
@@ -2607,7 +2635,7 @@ TEST(Layout, ALineTakesTheTallestSpansMetrics) {
   b.style.size = 20 * 64;
   Para para("ABCD", {a, b});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   EXPECT_EQ(line.ascent, 1024);
   EXPECT_EQ(line.descent, 256);
@@ -2624,7 +2652,7 @@ TEST(Layout, ACharacterTheFirstFaceLacksComesFromTheNextAndIsFlagged) {
   Font second({'B'});
   Para para("AB", std::vector<const GFNT_Face *>{first.face, second.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_EQ(line.run_count, 2u);
   EXPECT_EQ(line.runs[0].face, first.face);
@@ -2640,11 +2668,11 @@ TEST(Layout, ACharacterTheFirstFaceLacksComesFromTheNextAndIsFlagged) {
 TEST(Layout, ALayoutAtAnotherWidthNeedsNoNewParagraph) {
   Font font(latin());
   Para para("AB CD", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.line_count, 1u);
   ASSERT_EQ(para.lay(700), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.line_count, 2u);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.line_count, 1u);
 }
 
@@ -2658,34 +2686,34 @@ TEST(Layout, BadArgumentsAreRefused) {
   span.style.size = kSize;
   GLAYINLINE_Paragraph * p = nullptr;
   // The span does not cover the text.
-  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(p, nullptr);
   span.length = 3;
   span.style.size = 0;
-  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   span.style.size = kSize;
   span.style.faces = nullptr;
-  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   span.style.faces = faces;
-  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, nullptr, 0, nullptr, nullptr, &p, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, nullptr, 0, nullptr, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   // A span boundary inside a two-byte character.
   GLAYINLINE_TextSpan two[2] = {span, span};
   two[0].length = 1;
   two[1].length = 1;
-  EXPECT_EQ(glayinline_paragraph_create("\xD7\x90", 2, two, 2, nullptr, nullptr, &p,
+  EXPECT_EQ(glayinlinetest::create_in_64ths("\xD7\x90", 2, two, 2, nullptr, nullptr, &p,
                 nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_ParagraphOptions bad{};
   bad.align = static_cast<GLAYINLINE_Align>(99);
   span.length = 3;
-  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &bad, nullptr, &p, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, &span, 1, &bad, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   bad = {};
   bad.text_wrap_style = static_cast<GLAYINLINE_TextWrapStyle>(99);
-  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &bad, nullptr, &p, nullptr),
+  EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, &span, 1, &bad, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   GLAYINLINE_Layout layout{};
   EXPECT_EQ(glayinline_paragraph_layout(nullptr, 100, &layout, nullptr), GLAYINLINE_ERR_INVALID);
@@ -2697,7 +2725,7 @@ TEST(Layout, AnIllFormedByteIsOneReplacementCharacter) {
   Font font(latin());
   Para para("A\xFF" "B", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
   EXPECT_EQ(para.layout.lines[0].runs[0].glyph_count, 3u);
   EXPECT_EQ(para.layout.lines[0].end, 3u);
@@ -2717,7 +2745,7 @@ TEST(Layout, EveryAllocationFailureIsReportedAndNothingLeaks) {
     glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr,
                   counting.get(), &p, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(p, 700, &l, nullptr), GLAYINLINE_OK);
     requests = counting.requests();
@@ -2730,7 +2758,7 @@ TEST(Layout, EveryAllocationFailureIsReportedAndNothingLeaks) {
     glayinlinetest::FailingAllocator failing(fail);
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), &span, 1,
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1,
         nullptr, failing.get(), &p, nullptr);
     if (r == GLAYINLINE_OK) {
       r = glayinline_paragraph_layout(p, 700, &l, nullptr);
@@ -2745,7 +2773,7 @@ TEST(Layout, EveryAllocationFailureIsReportedAndNothingLeaks) {
 TEST(LayoutContent, MinIsTheWidestUnbreakableStretchAndMaxIsTheWidestLine) {
   Font font(latin());
   Para para("AB CDE F", {font.face});
-  GFNT_F26Dot6 min = 0, max = 0;
+  double min = 0, max = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
   EXPECT_EQ(min, 3 * kLetter);
@@ -2758,7 +2786,7 @@ TEST(LayoutContent, MinIsTheWidestUnbreakableStretchAndMaxIsTheWidestLine) {
 
 TEST(LayoutContent, OverflowWrapCreatesEmergencyBreaksWithSpecifiedMinContent) {
   Font font(latin());
-  GFNT_F26Dot6 anywhere_min = 0, break_word_min = 0;
+  double anywhere_min = 0, break_word_min = 0;
   GLAYINLINE_ParagraphOptions anywhere{};
   anywhere.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
   GLAYINLINE_ParagraphOptions break_word{};
@@ -2781,7 +2809,7 @@ TEST(LayoutContent, WordBreakBreakAllTurnsLetterBoundariesIntoOrdinaryBreaks) {
   GLAYINLINE_ParagraphOptions options{};
   options.word_break = GLAYINLINE_WORD_BREAK_BREAK_ALL;
   Para para("ABCD", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0;
+  double minimum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, kLetter);
@@ -2794,7 +2822,7 @@ TEST(LayoutContent, WordBreakBreakWordAliasesAnywhereIncludingMinContent) {
   GLAYINLINE_ParagraphOptions options{};
   options.word_break = GLAYINLINE_WORD_BREAK_BREAK_WORD;
   Para para("ABCD", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0;
+  double minimum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, kLetter);
@@ -2808,7 +2836,7 @@ TEST(LayoutContent, WordBreakBreakWordOverridesOverflowWrapForMinContent) {
   options.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD;
   options.word_break = GLAYINLINE_WORD_BREAK_BREAK_WORD;
   Para para("ABCD", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0;
+  double minimum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, kLetter);
@@ -2869,7 +2897,7 @@ TEST(LayoutContent, TextWrapBalanceKeepsLineCountWithinForcedBreakGroups) {
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
   Para para("AB AB AB AB\nAB AB AB AB", {font.face}, options);
   Para greedy("AB AB AB AB\nAB AB AB AB", {font.face});
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
 
   ASSERT_EQ(glayinline_paragraph_layout(greedy.p, width, &greedy.layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(greedy.layout.line_count, 4u);
@@ -2897,7 +2925,7 @@ TEST(LayoutContent, TextWrapPrettyUsesTheDocumentedBalancedPolicy) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_PRETTY;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para automatic("AB AB AB AB", {font.face});
   Para pretty("AB AB AB AB", {font.face}, options);
 
@@ -2930,7 +2958,7 @@ TEST(LayoutContent, TextWrapAddedPoliciesKeepShortAndUnboundedParagraphsValid) {
         &wrapped.layout, nullptr), GLAYINLINE_OK);
     EXPECT_EQ(wrapped.layout.line_count, 4u);
     glayinline_layout_free(&wrapped.layout); /* an out layout is written, not released: the first one is the caller's */
-    ASSERT_EQ(glayinline_paragraph_layout(wrapped.p, GLAYINLINE_LAYOUT_UNBOUNDED,
+    ASSERT_EQ(glayinline_paragraph_layout(wrapped.p, GLAYINLINE_UNBOUNDED,
         &wrapped.layout, nullptr), GLAYINLINE_OK);
     EXPECT_EQ(wrapped.layout.line_count, 2u);
   }
@@ -2940,7 +2968,7 @@ TEST(LayoutContent, TextWrapAvoidShortLastLineMovesBreakWhenTheLastLineIsShort) 
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para greedy("AB AB AB AB", {font.face});
   Para avoiding("AB AB AB AB", {font.face}, options);
 
@@ -2957,7 +2985,7 @@ TEST(LayoutContent, TextWrapAvoidShortLastLineHandlesForcedBreakGroupsIndependen
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para para("AB AB AB AB\nAB AB AB AB", {font.face}, options);
 
   ASSERT_EQ(glayinline_paragraph_layout(para.p, width, &para.layout, nullptr), GLAYINLINE_OK);
@@ -3016,7 +3044,7 @@ TEST(LayoutTabs, TextWrapAvoidShortLastLineReflowsAroundPositionedTabs) {
   greedy_options.tab_width = 800;
   GLAYINLINE_ParagraphOptions avoiding_options = greedy_options;
   avoiding_options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
-  const GFNT_F26Dot6 width = 2000;
+  const double width = 2000;
   const std::string text = "AB\tAB AB AB AB AB AB";
   Para greedy(text, {font.face}, greedy_options);
   Para avoiding(text, {font.face}, avoiding_options);
@@ -3041,7 +3069,7 @@ TEST(LayoutTabs, TextWrapBalanceMeasuresTabStopsAtEachCandidatePosition) {
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
   options.tab_width = 800;
   options.tabs_from_container = true;
-  const GFNT_F26Dot6 width = 2000;
+  const double width = 2000;
   Para para("AB\tAB AB AB AB AB", {font.face}, options);
 
   ASSERT_EQ(glayinline_paragraph_layout(para.p, width, &para.layout, nullptr), GLAYINLINE_OK);
@@ -3070,7 +3098,7 @@ TEST(LayoutAnnotation, TextWrapAvoidShortLastLineReflowsAnnotatedText) {
   greedy_options.annotation_count = 1;
   GLAYINLINE_ParagraphOptions avoiding_options = greedy_options;
   avoiding_options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para greedy("AB AB AB AB", {font.face}, greedy_options);
   Para avoiding("AB AB AB AB", {font.face}, avoiding_options);
 
@@ -3106,7 +3134,7 @@ TEST(LayoutAnnotation, TextWrapBalanceMeasuresRubyReservedAdvance) {
   options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
   options.annotations = &ruby;
   options.annotation_count = 1;
-  const GFNT_F26Dot6 width = 6 * kLetter + 2 * kSpace;
+  const double width = 6 * kLetter + 2 * kSpace;
   Para para("AB AB AB AB", {font.face}, options);
 
   ASSERT_EQ(glayinline_paragraph_layout(para.p, width, &para.layout, nullptr), GLAYINLINE_OK);
@@ -3123,7 +3151,7 @@ TEST(LayoutContent, WhiteSpacePreKeepsSoftLineBreaksAndTrailingSpaces) {
   options.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
   options.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
   Para para("AB  \nC", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0, maximum = 0;
+  double minimum = 0, maximum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, 2 * kLetter + 2 * kSpace);
@@ -3151,7 +3179,7 @@ TEST(LayoutContent, WhiteSpaceBreakSpacesWrapsAndCountsEachPreservedSpace) {
   GLAYINLINE_ParagraphOptions options{};
   options.white_space = GLAYINLINE_WHITE_SPACE_BREAK_SPACES;
   Para para("AB  CD", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0, maximum = 0;
+  double minimum = 0, maximum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, 2 * kLetter + kSpace);
@@ -3183,7 +3211,7 @@ TEST(LayoutContent, WhiteSpaceNormalCollapsesAndWrapsWhitespace) {
   GLAYINLINE_ParagraphOptions options{};
   options.white_space = GLAYINLINE_WHITE_SPACE_NORMAL;
   Para para(" A   B ", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0, maximum = 0;
+  double minimum = 0, maximum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, kLetter);
@@ -3199,7 +3227,7 @@ TEST(LayoutContent, WhiteSpaceNowrapCollapsesAndKeepsOneLine) {
   GLAYINLINE_ParagraphOptions options{};
   options.white_space = GLAYINLINE_WHITE_SPACE_NOWRAP;
   Para para("A   AB\nB", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0, maximum = 0;
+  double minimum = 0, maximum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &maximum), GLAYINLINE_OK);
@@ -3215,7 +3243,7 @@ TEST(LayoutContent, WhiteSpacePreLineCollapsesSpacesAndPreservesBreaks) {
   GLAYINLINE_ParagraphOptions options{};
   options.white_space = GLAYINLINE_WHITE_SPACE_PRE_LINE;
   Para para("A   B\n C", {font.face}, options);
-  GFNT_F26Dot6 minimum = 0, maximum = 0;
+  double minimum = 0, maximum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &maximum), GLAYINLINE_OK);
@@ -3243,13 +3271,13 @@ TEST(LayoutContent, WhiteSpacePreKeepsConsecutiveAndTrailingHardBreaks) {
 TEST(LayoutContent, NoLineIsWiderThanTheMaxOrNarrowerThanItsMinimumAllows) {
   Font font(latin());
   Para para("AB CDE F ABCDEF AB C\nDE FABC D", {font.face});
-  GFNT_F26Dot6 min = 0, max = 0;
+  double min = 0, max = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
-  for (GFNT_F26Dot6 width = 0; width <= max + 200; width += 37) {
+  for (double width = 0; width <= max + 200; width += 37) {
     ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
     for (size_t i = 0; i < para.layout.line_count; ++i) {
-      const GFNT_F26Dot6 w = para.layout.lines[i].extent;
+      const double w = para.layout.lines[i].extent;
       EXPECT_LE(w, std::max(width, min)) << "width " << width << " line " << i;
       EXPECT_LE(w, max) << "width " << width;
     }
@@ -3265,9 +3293,9 @@ TEST(LayoutContent, NoLineIsWiderThanTheMaxOrNarrowerThanItsMinimumAllows) {
 TEST(LayoutHit, APointIsTheNearerEdgeOfTheCharacterUnderIt) {
   Font font(latin());
   Para para("ABC", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   GLAYINLINE_Hit h{};
-  struct Case { GFNT_F26Dot6 x; size_t offset; GLAYINLINE_Affinity affinity; };
+  struct Case { double x; size_t offset; GLAYINLINE_Affinity affinity; };
   for (const Case & c : {Case{-50, 0, GLAYINLINE_AFFINITY_DOWNSTREAM},
            Case{0, 0, GLAYINLINE_AFFINITY_DOWNSTREAM},
            Case{100, 0, GLAYINLINE_AFFINITY_DOWNSTREAM},
@@ -3304,7 +3332,7 @@ TEST(LayoutHit, TheLineIsTheOneUnderThePoint) {
 TEST(LayoutHit, NothingLandsAfterANewline) {
   Font font(latin());
   Para para("AB\nC", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   GLAYINLINE_Hit h{};
   ASSERT_EQ(glayinline_layout_hit_test(para.p, &para.layout, 5000, 10, &h), GLAYINLINE_OK);
   EXPECT_EQ(h.offset, 2u);
@@ -3394,7 +3422,7 @@ TEST(LayoutHit, RightToLeftTextIsHitFromTheRight) {
 TEST(LayoutRects, ARangeIsOneRectangleWhereItIsContiguous) {
   Font font(latin());
   Para para("ABCD", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   GLAYINLINE_Rect r[4];
   size_t n = 0;
   ASSERT_EQ(glayinline_layout_range_rects(para.p, &para.layout, 1, 3, r, 4, &n), GLAYINLINE_OK);
@@ -3432,7 +3460,7 @@ TEST(LayoutRects, ABidirectionalRangeCanBeTwoSeparateRectangles) {
   o.direction = GFNT_BIDI_LTR;
   // A, space, then alef and bet read right to left: bet is on the left of alef.
   Para para("A \xD7\x90\xD7\x91 B", {font.face}, o);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   GLAYINLINE_Rect r[4];
   size_t n = 0;
   // The bytes of "A ", and alef: the space is at [320, 480), bet at [480, 800)
@@ -3454,12 +3482,12 @@ TEST(LayoutJustify, SpacesGrowSoAFullLineFillsTheWidth) {
   ASSERT_EQ(para.layout.line_count, 2u);
   const GLAYINLINE_Line & l0 = para.layout.lines[0];
   EXPECT_TRUE(l0.justified);
-  EXPECT_EQ(l0.extent, 1500);
+  EXPECT_ON_GRID(l0.extent, 1500, para.p);
   EXPECT_EQ(l0.offset, 0);
   const GLAYINLINE_LineRun & run = l0.runs[0];
   ASSERT_GE(run.glyph_count, 5u);
-  EXPECT_EQ(run.glyphs[2].advance, kSpace + 60);    // the one space that counts
-  EXPECT_EQ(run.glyphs[3].pen_x, 2 * kLetter + kSpace + 60);
+  EXPECT_ON_GRID(run.glyphs[2].advance, kSpace + 60, para.p);    // the one space that counts
+  EXPECT_ON_GRID(run.glyphs[3].pen_x, 2 * kLetter + kSpace + 60, para.p);
   EXPECT_EQ(run.glyphs[5].advance, kSpace);         // the hanging one is left
   const GLAYINLINE_Line & l1 = para.layout.lines[1];
   EXPECT_FALSE(l1.justified);
@@ -3479,7 +3507,7 @@ TEST(LayoutJustify, ALineEndingInANewlineOrWithNoSpaceIsLeftAlone) {
   ASSERT_EQ(word.layout.line_count, 2u);
   EXPECT_FALSE(word.layout.lines[0].justified);   // only a hanging space
   Para unbounded("AB CD", {font.face}, o);
-  ASSERT_EQ(unbounded.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(unbounded.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_FALSE(unbounded.layout.lines[0].justified);
 }
 
@@ -3490,7 +3518,7 @@ TEST(LayoutJustify, WhiteSpacePreAndAlignLastJustifyIncludeTrailingSpaces) {
   options.align = GLAYINLINE_ALIGN_JUSTIFY;
   options.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
   Para para("AB  \nCD  \nEF", {font.face}, options);
-  const GFNT_F26Dot6 width = 200 * 64;
+  const double width = 200 * 64;
 
   ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 3u);
@@ -3511,9 +3539,12 @@ TEST(LayoutJustify, TheRemainderIsSharedOutOneUnitAtATime) {
   ASSERT_EQ(para.lay(1441), GLAYINLINE_OK);
   const GLAYINLINE_Line & l = para.layout.lines[0];
   EXPECT_TRUE(l.justified);
-  EXPECT_EQ(l.extent, 1441);   // 161 over two spaces: 81 and 80
-  EXPECT_EQ(l.runs[0].glyphs[1].advance, kSpace + 81);
-  EXPECT_EQ(l.runs[0].glyphs[3].advance, kSpace + 80);
+  // 161 over two spaces, on the paragraph's grid: the first takes the one step the halves cannot share.
+  const double step = glayinline_paragraph_resolution(para.p);
+  const double first = l.runs[0].glyphs[1].advance - kSpace, second = l.runs[0].glyphs[3].advance - kSpace;
+  EXPECT_ON_GRID(l.extent, 1441, para.p);
+  EXPECT_NEAR(first - second, step, step * 1e-9);
+  EXPECT_NEAR(first + second, l.extent - 1280, step * 1e-9);
 }
 
 std::vector<uint32_t> latin_ellipsis() {
@@ -3616,7 +3647,7 @@ TEST(LayoutTruncate, EveryAllocationFailureWhileJustifyingAndTruncatingIsReporte
     glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
                   counting.get(), &p, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(p, 700, &l, nullptr), GLAYINLINE_OK);
     EXPECT_TRUE(l.truncated);
@@ -3629,7 +3660,7 @@ TEST(LayoutTruncate, EveryAllocationFailureWhileJustifyingAndTruncatingIsReporte
     glayinlinetest::FailingAllocator failing(fail);
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
         failing.get(), &p, nullptr);
     if (r == GLAYINLINE_OK) {
       r = glayinline_paragraph_layout(p, 700, &l, nullptr);
@@ -3641,7 +3672,7 @@ TEST(LayoutTruncate, EveryAllocationFailureWhileJustifyingAndTruncatingIsReporte
   }
 }
 
-GLAYINLINE_TextSpan plain_span(const Font & font, size_t length, GFNT_F26Dot6 size = kSize) {
+GLAYINLINE_TextSpan plain_span(const Font & font, size_t length, double size = kSize) {
   static const GFNT_Face * faces[1];
   faces[0] = font.face;
   GLAYINLINE_TextSpan span{};
@@ -3658,14 +3689,14 @@ TEST(LayoutSpacing, EachCharacterIsFollowedByTheExtraSpace) {
   span.style.letter_spacing = 64;
   Para para("ABC", {span});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
   EXPECT_EQ(run.glyphs[1].pen_x, kLetter + 64);
   EXPECT_EQ(run.glyphs[2].pen_x, 2 * (kLetter + 64));
   EXPECT_EQ(para.layout.lines[0].extent, 3 * (kLetter + 64));
   span.style.letter_spacing = -32;
   Para tight("ABC", {span});
-  ASSERT_EQ(tight.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(tight.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(tight.layout.lines[0].extent, 3 * (kLetter - 32));
 }
 
@@ -3675,7 +3706,7 @@ TEST(LayoutSpacing, ItCountsInTheLineBreakingToo) {
   span.style.letter_spacing = 80;
   Para para("AB CD", {span});
   // With the spacing "AB" is 800, the space 240 and "CD" 800.
-  GFNT_F26Dot6 max = 0;
+  double max = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
   EXPECT_EQ(max, 800 + 240 + 800);
   ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
@@ -3687,16 +3718,16 @@ TEST(LayoutSpacing, WordSpacingIsAppliedToSpaceBeforeBreakingAndMeasurement) {
   GLAYINLINE_TextSpan span = plain_span(font, 3);
   Para ordinary("A B", {span});
   ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 ordinary_max = 0;
+  double ordinary_max = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(ordinary.p, &ordinary_max), GLAYINLINE_OK);
-  ASSERT_EQ(ordinary.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(ordinary.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
 
   span.style.word_spacing = 64;
   Para spaced("A B", {span});
   ASSERT_EQ(spaced.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 spaced_max = 0;
+  double spaced_max = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(spaced.p, &spaced_max), GLAYINLINE_OK);
-  ASSERT_EQ(spaced.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(spaced.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(spaced_max, ordinary_max + 64);
   EXPECT_EQ(spaced.layout.lines[0].extent, ordinary.layout.lines[0].extent + 64);
   EXPECT_EQ(spaced.layout.lines[0].runs[0].glyphs[2].pen_x,
@@ -3705,9 +3736,9 @@ TEST(LayoutSpacing, WordSpacingIsAppliedToSpaceBeforeBreakingAndMeasurement) {
   span.style.word_spacing = -32;
   Para tight("A B", {span});
   ASSERT_EQ(tight.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 tight_max = 0;
+  double tight_max = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(tight.p, &tight_max), GLAYINLINE_OK);
-  ASSERT_EQ(tight.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(tight.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(tight_max, ordinary_max - 32);
   EXPECT_EQ(tight.layout.lines[0].extent, ordinary.layout.lines[0].extent - 32);
 }
@@ -3717,12 +3748,12 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   GLAYINLINE_ParagraphOptions normal_options{};
   Para normal("日A", {font.face}, normal_options);
   ASSERT_EQ(normal.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 minimum = 0, maximum = 0;
+  double minimum = 0, maximum = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(normal.p, &minimum), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(normal.p, &maximum), GLAYINLINE_OK);
   EXPECT_EQ(minimum, kLetter);
   EXPECT_EQ(maximum, 2 * kLetter + kLetter / 8);
-  ASSERT_EQ(normal.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(normal.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(normal.layout.lines[0].run_count, 2u);
   EXPECT_EQ(normal.layout.lines[0].extent, maximum);
   EXPECT_EQ(normal.layout.lines[0].runs[0].glyphs[0].advance, kLetter + kLetter / 8);
@@ -3739,7 +3770,7 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   ASSERT_EQ(disabled.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(disabled.p, &maximum), GLAYINLINE_OK);
   EXPECT_EQ(maximum, 2 * kLetter);
-  ASSERT_EQ(disabled.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(disabled.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(disabled.layout.lines[0].extent, 2 * kLetter);
 }
 
@@ -3747,7 +3778,7 @@ TEST(LayoutSpacing, TextAutospaceCanSelectTheLetterAndNumberClasses) {
   Font font({0x65E5, 'A', '1'});
   GLAYINLINE_ParagraphOptions alpha_options{};
   alpha_options.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_ALPHA;
-  GFNT_F26Dot6 width = 0;
+  double width = 0;
   Para alpha("日A", {font.face}, alpha_options);
   ASSERT_EQ(alpha.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(alpha.p, &width), GLAYINLINE_OK);
@@ -3771,13 +3802,13 @@ TEST(LayoutSpacing, TextAutospaceCanSelectTheLetterAndNumberClasses) {
 
 TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll) {
   Font font({0x65E5, 0x300C, 0x300D});
-  GFNT_F26Dot6 width = 0;
+  double width = 0;
 
   Para normal("「「日」」", {font.face});
   ASSERT_EQ(normal.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(normal.p, &width), GLAYINLINE_OK);
   EXPECT_EQ(width, 4 * kLetter);
-  ASSERT_EQ(normal.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(normal.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(normal.layout.line_count, 1u);
   const GLAYINLINE_LineRun & normal_run = normal.layout.lines[0].runs[0];
   ASSERT_EQ(normal_run.glyph_count, 5u);
@@ -3793,7 +3824,7 @@ TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll
   ASSERT_EQ(all.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(all.p, &width), GLAYINLINE_OK);
   EXPECT_EQ(width, 5 * kLetter);
-  ASSERT_EQ(all.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(all.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(all.layout.line_count, 1u);
   EXPECT_EQ(all.layout.lines[0].extent, 5 * kLetter);
 }
@@ -3804,7 +3835,7 @@ TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
   trim_options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START;
   Para trim("日\n「日", {font.face}, trim_options);
   ASSERT_EQ(trim.created, GLAYINLINE_OK);
-  ASSERT_EQ(trim.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(trim.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(trim.layout.line_count, 2u);
   ASSERT_EQ(trim.layout.lines[1].runs[0].glyph_count, 2u);
   EXPECT_EQ(trim.layout.lines[1].runs[0].glyphs[0].advance, kLetter / 2);
@@ -3814,7 +3845,7 @@ TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
   first_options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST;
   Para first("日\n「日", {font.face}, first_options);
   ASSERT_EQ(first.created, GLAYINLINE_OK);
-  ASSERT_EQ(first.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(first.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(first.layout.line_count, 2u);
   EXPECT_EQ(first.layout.lines[1].runs[0].glyphs[0].advance, kLetter);
 }
@@ -3842,7 +3873,7 @@ TEST(LayoutSpacing, TextSpacingTrimNormalUsesHalfWidthClosingMarkOnlyToFit) {
   const std::string text = "日日日」";
   Para normal(text, {font.face});
   ASSERT_EQ(normal.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 maximum = 0;
+  double maximum = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(normal.p, &maximum), GLAYINLINE_OK);
   EXPECT_EQ(maximum, 4 * kLetter);
   ASSERT_EQ(normal.lay(3 * kLetter + kLetter / 2), GLAYINLINE_OK);
@@ -3871,14 +3902,14 @@ TEST(LayoutSpacing, TextSpacingTrimUsesJapaneseColonClass) {
   span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
   Para japanese(text, {span});
   ASSERT_EQ(japanese.created, GLAYINLINE_OK);
-  ASSERT_EQ(japanese.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(japanese.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(japanese.layout.line_count, 1u);
   EXPECT_EQ(japanese.layout.lines[0].extent, 3 * kLetter);
 
   span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED;
   Para unspecified(text, {span});
   ASSERT_EQ(unspecified.created, GLAYINLINE_OK);
-  ASSERT_EQ(unspecified.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(unspecified.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(unspecified.layout.line_count, 1u);
   EXPECT_EQ(unspecified.layout.lines[0].extent, 5 * kLetter / 2);
 }
@@ -3897,11 +3928,43 @@ TEST(LayoutSpacing, TextSpacingTrimKeepsACombiningMarkClusterPlaceable) {
   EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter + kLetter / 2);
 }
 
+TEST(LayoutDecoration, SkipInkClearanceIsACssPixel) {
+  // An underline clears ink by its thickness or one CSS pixel, whichever is more, so a 0.1 px line and a
+  // 1 px line leave the same gaps. The paragraph's internal em is not 64 units to the CSS pixel here (10 px
+  // text is laid out at an em of at least 16), so a clearance of one of the engine's own pixels would give
+  // the thin line different gaps from the 1 px one.
+  Font font(latin(), true);
+  Para para("A B", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  std::vector<std::vector<double>> edges;
+  for (double thickness : {0.1 * 64, 1.0 * 64}) {
+    GLAYINLINE_DecorationLayout skipped{};
+    ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, para.text.size(),
+                  GLAYINLINE_DECORATION_UNDERLINE, -2 * 64, thickness,
+                  GLAYINLINE_DECORATION_SKIP_INK_ALL, &skipped, nullptr), GLAYINLINE_OK);
+    std::vector<double> e;
+    for (size_t i = 0; i < skipped.segment_count; i++) {
+      e.push_back(skipped.segments[i].box.x);
+      e.push_back(skipped.segments[i].box.x + skipped.segments[i].box.width);
+    }
+    edges.push_back(e);
+    glayinline_decoration_layout_free(&skipped);
+  }
+  // Unskipped, the underline is one segment over the whole line, 0 to 5/2 letters.
+  ASSERT_FALSE(edges[1].size() == 2 && edges[1][0] == 0 && edges[1][1] == 5 * kLetter / 2)
+      << "ink must move an edge of the underline for this to say anything";
+  ASSERT_EQ(edges[0].size(), edges[1].size());
+  for (size_t i = 0; i < edges[0].size(); i++) {
+    EXPECT_ON_GRID(edges[0][i], edges[1][i], para.p) << i;
+  }
+}
+
 TEST(LayoutDecoration, ResolvesRangesAndSkipsGlyphInk) {
   Font font(latin(), true);
   Para para("A B", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
 
   GLAYINLINE_DecorationLayout continuous{};
@@ -3920,7 +3983,7 @@ TEST(LayoutDecoration, ResolvesRangesAndSkipsGlyphInk) {
                 GLAYINLINE_DECORATION_UNDERLINE, -2 * 64, 64,
                 GLAYINLINE_DECORATION_SKIP_INK_ALL, &skipped, nullptr), GLAYINLINE_OK);
   ASSERT_GT(skipped.segment_count, 0u);
-  GFNT_F26Dot6 skipped_width = 0;
+  double skipped_width = 0;
   for (size_t i = 0; i < skipped.segment_count; i++) {
     skipped_width += skipped.segments[i].box.width;
   }
@@ -3962,8 +4025,8 @@ TEST(LayoutDecoration, RejectsMismatchedLayoutsAndInvalidRanges) {
   Para other("日A", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(other.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
-  ASSERT_EQ(other.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(other.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   GLAYINLINE_DecorationLayout result{};
 
   EXPECT_EQ(glayinline_paragraph_decoration_layout(para.p, &other.layout, 0, 2,
@@ -3981,7 +4044,7 @@ TEST(LayoutDecoration, RejectsMismatchedLayoutsAndInvalidRanges) {
                 GLAYINLINE_DECORATION_UNDERLINE, 0, 64,
                 GLAYINLINE_DECORATION_SKIP_INK_NONE, &japanese, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(japanese.segment_count, 1u);
-  GFNT_F26Dot6 japanese_advance = 0;
+  double japanese_advance = 0;
   for (size_t ri = 0; ri < para.layout.lines[0].run_count; ri++) {
     for (size_t gi = 0; gi < para.layout.lines[0].runs[ri].glyph_count; gi++) {
       const GLAYINLINE_PlacedGlyph & glyph = para.layout.lines[0].runs[ri].glyphs[gi];
@@ -4004,7 +4067,7 @@ TEST(LayoutDecoration, MapsVerticalAndSidewaysInkToTheInlineAxis) {
     options.text_orientation = mode.second;
     Para para("AB", {font.face}, options);
     ASSERT_EQ(para.created, GLAYINLINE_OK);
-    ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     ASSERT_EQ(para.layout.line_count, 1u);
 
     GLAYINLINE_DecorationLayout continuous{};
@@ -4020,7 +4083,7 @@ TEST(LayoutDecoration, MapsVerticalAndSidewaysInkToTheInlineAxis) {
     ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, para.text.size(),
                   GLAYINLINE_DECORATION_UNDERLINE, 64, 64,
                   GLAYINLINE_DECORATION_SKIP_INK_ALL, &skipped, nullptr), GLAYINLINE_OK);
-    GFNT_F26Dot6 visible = 0;
+    double visible = 0;
     for (size_t i = 0; i < skipped.segment_count; i++) {
       EXPECT_EQ(skipped.segments[i].box.x, para.layout.lines[0].baseline + 64);
       EXPECT_EQ(skipped.segments[i].box.width, 64);
@@ -4038,7 +4101,7 @@ TEST(LayoutDecoration, KeepsBidiRangeSegmentsDisjoint) {
   options.direction = GFNT_BIDI_LTR;
   Para para("ABאב", {font.face}, options);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
 
   const GLAYINLINE_PlacedGlyph * alef = nullptr, * bet = nullptr;
@@ -4079,7 +4142,7 @@ TEST(LayoutDecoration, ResetsGlyphInkStateBetweenLines) {
   ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, para.text.size(),
                 GLAYINLINE_DECORATION_UNDERLINE, -2 * 64, 64,
                 GLAYINLINE_DECORATION_SKIP_INK_ALL, &skipped, nullptr), GLAYINLINE_OK);
-  GFNT_F26Dot6 second_line_visible = 0;
+  double second_line_visible = 0;
   for (size_t i = 0; i < skipped.segment_count; i++) {
     if (skipped.segments[i].line == 1) {
       second_line_visible += skipped.segments[i].box.width;
@@ -4095,7 +4158,7 @@ TEST(LayoutTabs, ATabGoesToTheNextStopFromTheStartOfTheLine) {
   o.tab_width = 1000;
   Para para("A\tB\t\tC", {font.face}, o);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
   ASSERT_EQ(run.glyph_count, 6u);
   EXPECT_EQ(run.glyphs[1].advance, 680);     // 320 to 1000
@@ -4103,7 +4166,7 @@ TEST(LayoutTabs, ATabGoesToTheNextStopFromTheStartOfTheLine) {
   EXPECT_EQ(run.glyphs[3].advance, 1000 - 320);
   EXPECT_EQ(run.glyphs[4].advance, 1000);    // a tab on a stop goes a whole width
   EXPECT_EQ(run.glyphs[5].pen_x, 3000);
-  GFNT_F26Dot6 max = 0;
+  double max = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
   EXPECT_EQ(max, 3000 + kLetter);
 }
@@ -4111,7 +4174,7 @@ TEST(LayoutTabs, ATabGoesToTheNextStopFromTheStartOfTheLine) {
 TEST(LayoutTabs, TheDefaultStopIsEightSpacesAndALineBreaksAfterATab) {
   Font font(latin());
   Para para("A\tB", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.lines[0].runs[0].glyphs[2].pen_x, 8 * kSpace);
   GLAYINLINE_ParagraphOptions o{};
   o.tab_width = 1000;
@@ -4127,7 +4190,7 @@ TEST(LayoutTabs, StopsRestartOnEachLine) {
   GLAYINLINE_ParagraphOptions o{};
   o.tab_width = 1000;
   Para para("A\tB\nC\tD", {font.face}, o);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 2u);
   EXPECT_EQ(para.layout.lines[1].runs[0].glyphs[2].pen_x, 1000);
 }
@@ -4138,12 +4201,12 @@ TEST(LayoutTabs, ContainerOriginIncludesTheFirstLineIndent) {
   options.tab_width = 1000;
   options.text_indent = 200;
   Para line_origin("A\tB", {font.face}, options);
-  ASSERT_EQ(line_origin.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(line_origin.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const auto line_tab = line_origin.layout.lines[0].runs[0].glyphs[1].advance;
 
   options.tabs_from_container = true;
   Para container_origin("A\tB", {font.face}, options);
-  ASSERT_EQ(container_origin.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(container_origin.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const auto container_tab = container_origin.layout.lines[0].runs[0].glyphs[1].advance;
   EXPECT_EQ(line_tab, 680);
   EXPECT_EQ(container_tab, 480);
@@ -4153,7 +4216,7 @@ TEST(LayoutInk, TheInkBoxIsTheOutlinesAtTheirPlacedPositions) {
   Font font(latin(), true);
   Para para("A B", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   // The square spans x 50..450 and y 0..700 of 1000 units: at 10 pixels, 32..288
   // across and 448 high above the baseline at 512.
   const GLAYINLINE_Line & line = para.layout.lines[0];
@@ -4184,7 +4247,7 @@ TEST(LayoutInk, AlignmentMovesTheInkAndSpacesHaveNone) {
 TEST(LayoutInk, AFaceWithNoOutlinesHasNoInk) {
   Font font(latin());
   Para para("AB", {font.face});
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.ink.width, 0);
   EXPECT_EQ(para.layout.ink.height, 0);
   EXPECT_EQ(para.layout.lines[0].ink.width, 0);
@@ -4219,7 +4282,7 @@ TEST(LayoutProvider, ACharacterNoFaceHasIsAskedAboutAndItsFaceUsed) {
   EXPECT_EQ(asked.codepoints[0], uint32_t('B'));
   ASSERT_EQ(asked.primaries.size(), 1u);
   EXPECT_EQ(asked.primaries[0], first.face);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   bool found = false;
   for (size_t i = 0; i < line.run_count; ++i) {
@@ -4241,7 +4304,7 @@ TEST(LayoutProvider, ARefusalLeavesTheFirstFacesNotdefAndTheListIsNotAskedForWha
   o.font_provider.ctx = &asked;
   o.font_provider.font_for = provide;
   Para para("AAB", {first.face}, o);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(asked.codepoints.size(), 1u);
   const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
   EXPECT_EQ(run.face, first.face);
@@ -4269,7 +4332,7 @@ TEST(LayoutProvider, EveryAllocationFailureWithInkTabsAndAProviderIsReported) {
     glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
                   counting.get(), &p, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(p, 900, &l, nullptr), GLAYINLINE_OK);
     EXPECT_GT(l.ink.width, 0);
@@ -4282,7 +4345,7 @@ TEST(LayoutProvider, EveryAllocationFailureWithInkTabsAndAProviderIsReported) {
     glayinlinetest::FailingAllocator failing(fail);
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
         failing.get(), &p, nullptr);
     if (r == GLAYINLINE_OK) {
       r = glayinline_paragraph_layout(p, 900, &l, nullptr);
@@ -4318,11 +4381,11 @@ TEST(LayoutHit, ALigatureIsDividedBetweenItsCharacters) {
   Fixture font;
   Para para("fi", {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_EQ(line.run_count, 1u);
   ASSERT_EQ(line.runs[0].glyph_count, 1u) << "the fixture ligates f i";
-  const GFNT_F26Dot6 width = line.runs[0].glyphs[0].advance;
+  const double width = line.runs[0].glyphs[0].advance;
   GLAYINLINE_Caret c{};
   ASSERT_EQ(glayinline_layout_caret(para.p, &para.layout, 1, GLAYINLINE_AFFINITY_DOWNSTREAM, &c),
       GLAYINLINE_OK);
@@ -4415,7 +4478,7 @@ TEST(LayoutHyphen, MinContentNeverCountsAHyphenAtTheEndOfTheTextAndNeverExceedsM
   // The soft hyphen after C is the last character: there is no line after it to break to.
   Para para("ABC\xC2\xAD", {font.face}, hyphenating(GLAYINLINE_HYPHENS_MANUAL));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  GFNT_F26Dot6 min = 0, max = 0;
+  double min = 0, max = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
   EXPECT_EQ(max, 3 * kLetter);
@@ -4586,7 +4649,7 @@ TEST(LayoutHyphen, MinContentIsTheWidestStretchBetweenPointsHyphenIncluded) {
   o.hyphenator.points = mark_points;
   Para auto_para("ABCDEF", {font.face}, o);
   Para plain("ABCDEF", {font.face});
-  GFNT_F26Dot6 narrow = 0, whole = 0;
+  double narrow = 0, whole = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(auto_para.p, &narrow), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_min_content(plain.p, &whole), GLAYINLINE_OK);
   EXPECT_EQ(narrow, 3 * kLetter) << "AB, a hyphen";
@@ -4649,7 +4712,7 @@ TEST(LayoutHyphen, EveryAllocationFailureWhileHyphenatingIsReportedAndNothingLea
     glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
                   counting.get(), &p, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(p, 1000, &l, nullptr), GLAYINLINE_OK);
     EXPECT_GT(l.line_count, 3u);
@@ -4662,7 +4725,7 @@ TEST(LayoutHyphen, EveryAllocationFailureWhileHyphenatingIsReportedAndNothingLea
     glayinlinetest::FailingAllocator failing(fail);
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
         failing.get(), &p, nullptr);
     if (r == GLAYINLINE_OK) {
       r = glayinline_paragraph_layout(p, 1000, &l, nullptr);

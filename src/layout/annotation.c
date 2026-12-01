@@ -24,7 +24,7 @@
  * Ruby and emphasis annotations: validation, shaping and the tree kept with the paragraph.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -41,7 +41,7 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
-static bool annotation_style_equal(const GLAYINLINE_TextStyle * a, const GLAYINLINE_TextStyle * b) {
+static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
   return a->faces == b->faces && a->face_count == b->face_count && a->size == b->size
       && a->language == b->language && a->features == b->features
       && a->feature_count == b->feature_count && a->variation == b->variation
@@ -56,7 +56,7 @@ static bool annotation_style_equal(const GLAYINLINE_TextStyle * a, const GLAYINL
       && a->case_tailoring == b->case_tailoring;
 }
 
-static bool annotation_merge_compatible(const GLAYINLINE_Annotation * a, const GLAYINLINE_Annotation * b) {
+static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {
   return a->merge && b->merge && a->kind == GLAYINLINE_ANNOTATION_RUBY
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && a->base_end == b->base_start
       && a->position == b->position && a->align == b->align
@@ -65,11 +65,11 @@ static bool annotation_merge_compatible(const GLAYINLINE_Annotation * a, const G
       && annotation_style_equal(&a->style, &b->style);
 }
 
-bool glayinline_lay_annotation_tree_valid(const GLAYINLINE_Annotation * items, size_t count,
+bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
   if (depth > 64 || (count && !items)) return false;
   for (size_t i = 0; i < count; i++) {
-    const GLAYINLINE_Annotation * a = &items[i];
+    const LI_Annotation * a = &items[i];
     const bool text_mark = a->kind == GLAYINLINE_ANNOTATION_RUBY
         || (a->kind == GLAYINLINE_ANNOTATION_EMPHASIS
             && a->mark_kind == GLAYINLINE_EMPHASIS_MARK_STRING);
@@ -89,7 +89,7 @@ bool glayinline_lay_annotation_tree_valid(const GLAYINLINE_Annotation * items, s
     if (a->merge && !((i && annotation_merge_compatible(&items[i - 1], a))
             || (i + 1 < count && annotation_merge_compatible(a, &items[i + 1])))) return false;
     for (size_t j = 0; j < i; j++) {
-      const GLAYINLINE_Annotation * b = &items[j];
+      const LI_Annotation * b = &items[j];
       const bool disjoint = a->base_end <= b->base_start || b->base_end <= a->base_start;
       const bool coincident = a->base_start == b->base_start && a->base_end == b->base_end;
       if (!disjoint && !coincident) return false;
@@ -100,7 +100,7 @@ bool glayinline_lay_annotation_tree_valid(const GLAYINLINE_Annotation * items, s
   return true;
 }
 
-bool glayinline_lay_annotation_byte_cp(const GLAYINLINE_Paragraph * p, size_t byte, size_t * cp) {
+bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp) {
   size_t lo = 0, hi = p->length + 1;
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
@@ -114,7 +114,7 @@ bool glayinline_lay_annotation_byte_cp(const GLAYINLINE_Paragraph * p, size_t by
 
 
 
-GLAYINLINE_Result glayinline_lay_create_annotations(GLAYINLINE_Paragraph * p, const GLAYINLINE_Annotation * items,
+GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   if (!count) return GLAYINLINE_OK;
@@ -123,8 +123,8 @@ GLAYINLINE_Result glayinline_lay_create_annotations(GLAYINLINE_Paragraph * p, co
   p->annotation_count = count;
   size_t out_i = 0;
   for (size_t i = 0; i < count; i++) {
-    GLAYINLINE_Annotation merged_source;
-    const GLAYINLINE_Annotation * source = &items[i];
+    LI_Annotation merged_source;
+    const LI_Annotation * source = &items[i];
     size_t group_end = i + 1;
     size_t merged_text_length = source->text_length;
     while (group_end < count && annotation_merge_compatible(&items[group_end - 1],
@@ -139,10 +139,10 @@ GLAYINLINE_Result glayinline_lay_create_annotations(GLAYINLINE_Paragraph * p, co
       source = &merged_source;
     }
     PAnnotation * annotation = &p->annotations[out_i];
-    GLAYINLINE_TextSpan span;
-    GLAYINLINE_ParagraphOptions options = p->options;
+    LI_TextSpan span;
+    LI_ParagraphOptions options = p->options;
     GLAYINLINE_Error child_error;
-    GLAYINLINE_Layout annotation_layout = {0};
+    LI_Layout annotation_layout = {0};
     size_t text_length = source->text_length;
     const char * text = source->text;
     GLAYINLINE_Result r;
@@ -217,23 +217,23 @@ GLAYINLINE_Result glayinline_lay_create_annotations(GLAYINLINE_Paragraph * p, co
     options.hanging_indent = false;
     options.annotations = source->children;
     options.annotation_count = source->child_count;
-    r = glayinline_paragraph_create(annotation->text, text_length, &span, 1, &options,
+    r = glayinline_engine_paragraph_create(annotation->text, text_length, &span, 1, &options,
         allocator, &annotation->shaped, &child_error);
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not shape ruby annotation text");
     }
-    if (glayinline_paragraph_max_content(annotation->shaped, &annotation->advance) != GLAYINLINE_OK) {
+    if (glayinline_engine_paragraph_max_content(annotation->shaped, &annotation->advance) != GLAYINLINE_OK) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, source->base_start, GFNT_GLYPH_NONE,
           "ruby annotation advance exceeds the supported range");
     }
-    r = glayinline_paragraph_layout(annotation->shaped, GLAYINLINE_LAYOUT_UNBOUNDED,
+    r = glayinline_engine_paragraph_layout(annotation->shaped, LI_LAYOUT_UNBOUNDED,
         &annotation_layout, &child_error);
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not measure ruby annotation text");
     }
     annotation->ascent = annotation_layout.lines[0].ascent;
     annotation->descent = annotation_layout.lines[0].descent;
-    glayinline_layout_free(&annotation_layout);
+    glayinline_engine_layout_free(&annotation_layout);
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS) {
       if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT) {
         PAnnotation alternate = {0};
@@ -345,7 +345,7 @@ GFNT_F26Dot6 glayinline_lay_ruby_unit_share(const PAnnotation * annotation, size
 }
 
 /** Return AUTO advance that a plain unit immediately after ruby can reclaim. */
-GFNT_F26Dot6 glayinline_lay_ruby_right_refund(const GLAYINLINE_Paragraph * p, size_t line_start,
+GFNT_F26Dot6 glayinline_lay_ruby_right_refund(const LI_Paragraph * p, size_t line_start,
     size_t neighbor, const PAnnotation ** group_out, size_t * group_start) {
   const Unit * unit;
   GFNT_F26Dot6 best = 0;

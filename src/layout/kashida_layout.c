@@ -24,7 +24,7 @@
  * Kashida in a laid-out paragraph: reshaping a word with tatweels and fitting a stroke.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -64,7 +64,7 @@ static size_t shaped_cp(const PGlyph * g, size_t first_cp, size_t at_tw, size_t 
  * @p ok is false where there is no such place: a unit of another run or face, a window the probe
  * cannot shape as the paragraph was, a font with no tatweel, or no growth.
  */
-static GLAYINLINE_Result kashida_reshape(const GLAYINLINE_Paragraph * p, const KPoint * pt, size_t n_tw,
+static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * pt, size_t n_tw,
     PGlyph * out, size_t out_cap, KReshape * k, bool * ok, GLAYINLINE_Error * error) {
   PGlyph gw[KASHIDA_PROBE], gc[KASHIDA_PROBE];
   uint32_t s[KASHIDA_PROBE];
@@ -246,7 +246,7 @@ static GLAYINLINE_Result kashida_reshape(const GLAYINLINE_Paragraph * p, const K
 
 /** What the chooser asks of a paragraph: whether a tatweel can go in front of a code point. */
 typedef struct {
-  const GLAYINLINE_Paragraph * p;
+  const LI_Paragraph * p;
   const size_t * unit_at;      // per code point: the unit that starts there, or SIZE_MAX
   size_t word, word_end;       // the word: the chooser counts from its start
   KPoint pt;                   // the last place allowed
@@ -263,7 +263,7 @@ typedef struct {
 static bool kashida_allowed(void * vctx, size_t word_before) {
   KashidaProbe * c = vctx;
   const size_t before = c->word + word_before;
-  const GLAYINLINE_Paragraph * p = c->p;
+  const LI_Paragraph * p = c->p;
   PGlyph out[KASHIDA_PROBE];
   KReshape info;
   KPoint pt;
@@ -307,7 +307,7 @@ static bool kashida_allowed(void * vctx, size_t word_before) {
  * shaping the point with a few counts: the best is left in @p out and @p k. @p fits is false if
  * not even one fits.
  */
-GLAYINLINE_Result glayinline_lay_kashida_fit(const GLAYINLINE_Paragraph * p, const KPoint * pt, GFNT_F26Dot6 share,
+GLAYINLINE_Result glayinline_lay_kashida_fit(const LI_Paragraph * p, const KPoint * pt, GFNT_F26Dot6 share,
     PGlyph * out, KReshape * k, bool * fits, GLAYINLINE_Error * error) {
   PGlyph trial[KASHIDA_PROBE];
   KReshape one, two, tk;
@@ -380,7 +380,7 @@ GLAYINLINE_Result glayinline_lay_kashida_fit(const GLAYINLINE_Paragraph * p, con
 /**
  * For ::GLAYINLINE_JUSTIFY_KASHIDA, choose the place of every word that has one. Horizontal text only.
  */
-GLAYINLINE_Result glayinline_lay_find_kashida(GLAYINLINE_Paragraph * p, GLAYINLINE_Error * error) {
+GLAYINLINE_Result glayinline_lay_find_kashida(LI_Paragraph * p, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * a = p->allocator;
   size_t * unit_at;
   GLAYINLINE_Result r = GLAYINLINE_OK;

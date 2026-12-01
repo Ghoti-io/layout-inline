@@ -25,7 +25,7 @@
  * ideograph predicates, text-autospace and text-spacing-trim.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -55,7 +55,7 @@ bool glayinline_lay_css_collapsible_space(uint32_t cp) {
   return cp == 0x20 || cp == 0x09 || glayinline_lay_css_segment_break(cp);
 }
 
-bool glayinline_lay_paragraph_hard_break(const GLAYINLINE_Paragraph * p, uint32_t cp) {
+bool glayinline_lay_paragraph_hard_break(const LI_Paragraph * p, uint32_t cp) {
   if (p->options.white_space == GLAYINLINE_WHITE_SPACE_NORMAL
       || p->options.white_space == GLAYINLINE_WHITE_SPACE_NOWRAP) {
     return false;
@@ -130,14 +130,14 @@ static bool autospace_ideograph(uint32_t cp) {
       || (cp >= 0x31C0 && cp <= 0x31FF) || guni_script(cp) == GUNI_SCRIPT_HAN;
 }
 
-uint32_t glayinline_lay_autospace_base_cp(const GLAYINLINE_Paragraph * p, const Unit * unit) {
+uint32_t glayinline_lay_autospace_base_cp(const LI_Paragraph * p, const Unit * unit) {
   for (size_t i = unit->cp_start; i < unit->cp_end; i++) {
     if (!(guni_general_category_mask(p->cps[i]) & GUNI_GC_MASK_M)) return p->cps[i];
   }
   return p->cps[unit->cp_start];
 }
 
-static bool autospace_non_ideographic_letter(const GLAYINLINE_Paragraph * p, const Unit * unit,
+static bool autospace_non_ideographic_letter(const LI_Paragraph * p, const Unit * unit,
     uint32_t cp) {
   uint32_t category = guni_general_category_mask(cp);
   GUNI_EastAsianWidth width = guni_east_asian_width(cp);
@@ -149,7 +149,7 @@ static bool autospace_non_ideographic_letter(const GLAYINLINE_Paragraph * p, con
   return (category & (GUNI_GC_MASK_L | GUNI_GC_MASK_M)) != 0;
 }
 
-static bool autospace_non_ideographic_number(const GLAYINLINE_Paragraph * p, const Unit * unit,
+static bool autospace_non_ideographic_number(const LI_Paragraph * p, const Unit * unit,
     uint32_t cp) {
   GUNI_EastAsianWidth width = guni_east_asian_width(cp);
 
@@ -159,11 +159,11 @@ static bool autospace_non_ideographic_number(const GLAYINLINE_Paragraph * p, con
 }
 
 /** Return the CSS 0.125ic advance at an ideograph/non-ideograph boundary. */
-GFNT_F26Dot6 glayinline_lay_autospace_boundary(const GLAYINLINE_Paragraph * p,
+GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right) {
   bool left_ideo, right_ideo, left_alpha, right_alpha, left_number, right_number;
   const Unit * ideograph;
-  const GLAYINLINE_TextStyle * style;
+  const LI_TextStyle * style;
   int64_t ic, gap;
 
   if (p->options.text_autospace == GLAYINLINE_TEXT_AUTOSPACE_NONE || left->hard || right->hard
@@ -202,7 +202,7 @@ GFNT_F26Dot6 glayinline_lay_autospace_boundary(const GLAYINLINE_Paragraph * p,
 #define TEXT_SPACING_GC_CLOSE (GUNI_GC_MASK(GUNI_GC_FINAL_PUNCTUATION) \
     | GUNI_GC_MASK(GUNI_GC_CLOSE_PUNCTUATION))
 
-static uint32_t text_spacing_cp(const GLAYINLINE_Paragraph * p, const Unit * unit) {
+static uint32_t text_spacing_cp(const LI_Paragraph * p, const Unit * unit) {
   return glayinline_lay_autospace_base_cp(p, unit);
 }
 
@@ -215,7 +215,7 @@ bool glayinline_lay_text_spacing_ideograph(uint32_t cp) {
       && (width == GUNI_EAW_WIDE || width == GUNI_EAW_FULLWIDTH);
 }
 
-TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const GLAYINLINE_Paragraph * p,
+TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const LI_Paragraph * p,
     const Unit * unit) {
   uint32_t cp = text_spacing_cp(p, unit);
   uint32_t category = guni_general_category_mask(cp);
@@ -235,7 +235,7 @@ TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const GLAYINLINE_
    * Japanese convention treats fullwidth colon/semicolon as middle dots and
    * ideographic/fullwidth comma and full stop as closing punctuation. */
   if (cp == 0xFF1A || cp == 0xFF1B) {
-    const GLAYINLINE_TextStyle * style = &p->styles[p->runs[unit->run].span];
+    const LI_TextStyle * style = &p->styles[p->runs[unit->run].span];
     if (style->content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE) {
       return TEXT_SPACING_MIDDLE;
     }
@@ -248,10 +248,10 @@ TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const GLAYINLINE_
 }
 
 /** Half an ideographic advance, only for punctuation that is actually full-width in this face. */
-int64_t glayinline_lay_text_spacing_half_ic(const GLAYINLINE_Paragraph * p, size_t index) {
+int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index) {
   const Unit * unit = &p->units[index];
   const PRun * run = &p->runs[unit->run];
-  const GLAYINLINE_TextStyle * style = &p->styles[run->span];
+  const LI_TextStyle * style = &p->styles[run->span];
   int64_t ic = p->ideographic_advance[run->span] > 0
       ? p->ideographic_advance[run->span] : style->size;
 
@@ -267,11 +267,11 @@ int64_t glayinline_lay_text_spacing_half_ic(const GLAYINLINE_Paragraph * p, size
   return ic / 2;
 }
 
-static bool text_spacing_is_space(const Unit * unit, const GLAYINLINE_Paragraph * p) {
+static bool text_spacing_is_space(const Unit * unit, const LI_Paragraph * p) {
   return unit->cp_end == unit->cp_start + 1 && p->cps[unit->cp_start] == 0x3000;
 }
 
-bool glayinline_lay_text_spacing_open_at_start(const GLAYINLINE_Paragraph * p, size_t start) {
+bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start) {
   if (start >= p->unit_count
       || glayinline_lay_text_spacing_punctuation(p, &p->units[start]) != TEXT_SPACING_OPEN) return false;
   if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START) return true;
@@ -280,12 +280,12 @@ bool glayinline_lay_text_spacing_open_at_start(const GLAYINLINE_Paragraph * p, s
 }
 
 /** Whether an opening mark collapses against its previous character on this line. */
-bool glayinline_lay_text_spacing_trim_open_pair(const GLAYINLINE_Paragraph * p, size_t left, size_t right) {
+bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t left, size_t right) {
   const Unit * before = &p->units[left], *open = &p->units[right];
   TextSpacingPunctuation previous = glayinline_lay_text_spacing_punctuation(p, before);
   TextSpacingPunctuation current = glayinline_lay_text_spacing_punctuation(p, open);
-  const GLAYINLINE_TextStyle * before_style = &p->styles[p->runs[before->run].span];
-  const GLAYINLINE_TextStyle * open_style = &p->styles[p->runs[open->run].span];
+  const LI_TextStyle * before_style = &p->styles[p->runs[before->run].span];
+  const LI_TextStyle * open_style = &p->styles[p->runs[open->run].span];
 
   if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL || before->hard) {
     return false;
@@ -299,12 +299,12 @@ bool glayinline_lay_text_spacing_trim_open_pair(const GLAYINLINE_Paragraph * p, 
 }
 
 /** Whether a closing mark collapses against its following character on this line. */
-bool glayinline_lay_text_spacing_trim_close_pair(const GLAYINLINE_Paragraph * p, size_t left, size_t right) {
+bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right) {
   const Unit * close = &p->units[left], *after = &p->units[right];
   TextSpacingPunctuation previous = glayinline_lay_text_spacing_punctuation(p, close);
   TextSpacingPunctuation current = glayinline_lay_text_spacing_punctuation(p, after);
-  const GLAYINLINE_TextStyle * close_style = &p->styles[p->runs[close->run].span];
-  const GLAYINLINE_TextStyle * after_style = &p->styles[p->runs[after->run].span];
+  const LI_TextStyle * close_style = &p->styles[p->runs[close->run].span];
+  const LI_TextStyle * after_style = &p->styles[p->runs[after->run].span];
 
   if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL || close->hard) {
     return false;

@@ -34,7 +34,7 @@
  * box, so nothing lands after it.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/unicode/break.h>
 #include <string.h>
 #include "layout_internal.h"
@@ -45,16 +45,16 @@ typedef struct {
   bool rtl;
 } Box;
 
-static bool is_vertical(const GLAYINLINE_Layout * l) {
+static bool is_vertical(const LI_Layout * l) {
   return l->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
 }
 
-static bool is_flipped(const GLAYINLINE_Layout * l) {
+static bool is_flipped(const LI_Layout * l) {
   return l->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
 }
 
 /** A coordinate along the line, turned to the frame the boxes are in (and back: it is its own inverse). */
-static GFNT_F26Dot6 canon(const GLAYINLINE_Layout * l, GFNT_F26Dot6 c) {
+static GFNT_F26Dot6 canon(const LI_Layout * l, GFNT_F26Dot6 c) {
   return is_flipped(l) ? l->height - c : c;
 }
 
@@ -64,7 +64,7 @@ static bool is_newline(uint32_t cp) {
 }
 
 /** The index of the code point that starts at byte @p b, or the count. */
-static size_t cp_of_byte(const GLAYINLINE_Paragraph * p, size_t b) {
+static size_t cp_of_byte(const LI_Paragraph * p, size_t b) {
   size_t lo = 0, hi = p->length;
 
   while (lo < hi) {
@@ -81,7 +81,7 @@ static size_t cp_of_byte(const GLAYINLINE_Paragraph * p, size_t b) {
 }
 
 /** Where a line's text ends, not counting a newline that ended it. */
-static size_t text_end(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Line * line) {
+static size_t text_end(const LI_Paragraph * p, const LI_Line * line) {
   size_t c = cp_of_byte(p, line->end);
 
   if (c > cp_of_byte(p, line->start) && is_newline(p->cps[c - 1])) {
@@ -98,9 +98,9 @@ static GFNT_F26Dot6 mul_div(GFNT_F26Dot6 a, size_t num, size_t den) {
  * Append the boxes of one glyph group (glyphs [g0, g1) of a run, one cluster)
  * covering the bytes [lo, hi). Returns the new count.
  */
-static size_t add_group(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout * layout,
-    const GLAYINLINE_LineRun * run, size_t g0, size_t g1, size_t lo, size_t hi, Box * boxes, size_t n) {
-  const GLAYINLINE_PlacedGlyph * first = &run->glyphs[g0];
+static size_t add_group(const LI_Paragraph * p, const LI_Layout * layout,
+    const LI_LineRun * run, size_t g0, size_t g1, size_t lo, size_t hi, Box * boxes, size_t n) {
+  const LI_PlacedGlyph * first = &run->glyphs[g0];
   GFNT_F26Dot6 x0 = canon(layout, is_vertical(layout) ? first->pen_y : first->pen_x), x1 = x0;
   bool rtl = (run->level & 1) != 0;
   size_t c0 = cp_of_byte(p, lo), c1 = cp_of_byte(p, hi);
@@ -140,7 +140,7 @@ static size_t add_group(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout 
     size_t have = 0;
 
     if (g1 - g0 == 1 && run->face && run->orientation != GLAYINLINE_ORIENT_RUN_UPRIGHT) {
-      const GLAYINLINE_TextStyle * style = &p->styles[run->span];
+      const LI_TextStyle * style = &p->styles[run->span];
       uint16_t upem = 0;
 
       have = gfnt_face_ligature_carets(run->face, first->glyph, 0,
@@ -178,8 +178,8 @@ static size_t add_group(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout 
 }
 
 /** The boxes of a line, in visual order. Free with the paragraph's allocator. */
-static GLAYINLINE_Result line_boxes(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout * layout,
-    const GLAYINLINE_Line * line, Box ** out, size_t * count) {
+static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * layout,
+    const LI_Line * line, Box ** out, size_t * count) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   Box * boxes = allocator->calloc_fn(allocator->ctx, p->length + 2, sizeof *boxes);
   size_t n = 0;
@@ -188,7 +188,7 @@ static GLAYINLINE_Result line_boxes(const GLAYINLINE_Paragraph * p, const GLAYIN
     return GLAYINLINE_ERR_OOM;
   }
   for (size_t k = 0; k < line->run_count; k++) {
-    const GLAYINLINE_LineRun * run = &line->runs[k];
+    const LI_LineRun * run = &line->runs[k];
     bool rtl = (run->level & 1) != 0;
     size_t g = 0;
 
@@ -219,7 +219,7 @@ static GLAYINLINE_Result line_boxes(const GLAYINLINE_Paragraph * p, const GLAYIN
 }
 
 /** Line metrics used for base-text selection exclude separately painted annotation tracks. */
-static void base_line_metrics(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Line * line,
+static void base_line_metrics(const LI_Paragraph * p, const LI_Line * line,
     GFNT_F26Dot6 * ascent, GFNT_F26Dot6 * descent) {
   int64_t over = 0, under = 0;
   *ascent = line->ascent;
@@ -240,11 +240,11 @@ static void base_line_metrics(const GLAYINLINE_Paragraph * p, const GLAYINLINE_L
   *descent -= (GFNT_F26Dot6)under;
 }
 
-static bool valid(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout * l) {
+static bool valid(const LI_Paragraph * p, const LI_Layout * l) {
   return p && l && l->lines && l->line_count;
 }
 
-static bool annotation_contains(const GLAYINLINE_LineAnnotation * a, GFNT_F26Dot6 x, GFNT_F26Dot6 y) {
+static bool annotation_contains(const LI_LineAnnotation * a, GFNT_F26Dot6 x, GFNT_F26Dot6 y) {
   if (x >= a->box.x && x < a->box.x + a->box.width
       && y >= a->box.y && y < a->box.y + a->box.height) return true;
   for (size_t i = 0; i < a->child_count; i++) {
@@ -253,16 +253,16 @@ static bool annotation_contains(const GLAYINLINE_LineAnnotation * a, GFNT_F26Dot
   return false;
 }
 
-static const GLAYINLINE_LineAnnotation * annotation_at(const GLAYINLINE_LineAnnotation * annotations,
+static const LI_LineAnnotation * annotation_at(const LI_LineAnnotation * annotations,
     size_t count, GFNT_F26Dot6 x, GFNT_F26Dot6 y) {
   for (size_t i = 0; i < count; i++) {
-    const GLAYINLINE_LineAnnotation * a = &annotations[i];
+    const LI_LineAnnotation * a = &annotations[i];
     if (annotation_contains(a, x, y)) return a;
   }
   return NULL;
 }
 
-GLAYINLINE_Result glayinline_layout_hit_test(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout * l,
+GLAYINLINE_Result glayinline_engine_layout_hit_test(const LI_Paragraph * p, const LI_Layout * l,
     GFNT_F26Dot6 x, GFNT_F26Dot6 y, GLAYINLINE_Hit * out) {
   size_t li = 0;
   Box * boxes = NULL;
@@ -298,10 +298,10 @@ GLAYINLINE_Result glayinline_layout_hit_test(const GLAYINLINE_Paragraph * p, con
   hit.offset = l->lines[li].start;
   hit.affinity = GLAYINLINE_AFFINITY_DOWNSTREAM;
   {
-    const GLAYINLINE_LineAnnotation * annotation = annotation_at(l->lines[li].annotations,
+    const LI_LineAnnotation * annotation = annotation_at(l->lines[li].annotations,
         l->lines[li].annotation_count, x, y);
     if (annotation) {
-    const GLAYINLINE_Rect box = annotation->box;
+    const LI_Rect box = annotation->box;
       const GFNT_F26Dot6 along = is_vertical(l) ? y : x;
       const GFNT_F26Dot6 start = is_vertical(l) ? box.y : box.x;
       const GFNT_F26Dot6 extent = is_vertical(l) ? box.height : box.width;
@@ -352,12 +352,12 @@ GLAYINLINE_Result glayinline_layout_hit_test(const GLAYINLINE_Paragraph * p, con
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout * l,
-    size_t offset, GLAYINLINE_Affinity affinity, GLAYINLINE_Caret * out) {
+GLAYINLINE_Result glayinline_engine_layout_caret(const LI_Paragraph * p, const LI_Layout * l,
+    size_t offset, GLAYINLINE_Affinity affinity, LI_Caret * out) {
   size_t li = (size_t)-1;
   Box * boxes = NULL;
   size_t n = 0;
-  GLAYINLINE_Caret caret;
+  LI_Caret caret;
   GLAYINLINE_Result r;
   size_t total;
 
@@ -435,8 +435,8 @@ GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragraph * p, const 
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_Layout * l, size_t start, size_t end, GLAYINLINE_Rect * out,
+GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
+    const LI_Layout * l, size_t start, size_t end, LI_Rect * out,
     size_t capacity, size_t * count) {
   size_t total = 0;
 
@@ -444,12 +444,12 @@ GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_Paragraph * p,
     return GLAYINLINE_ERR_INVALID;
   }
   for (size_t li = 0; end > start && li < l->line_count; li++) {
-    const GLAYINLINE_Line * line = &l->lines[li];
+    const LI_Line * line = &l->lines[li];
     Box * boxes = NULL;
     size_t n = 0;
     bool open = false;
     GFNT_F26Dot6 base_ascent, base_descent;
-    GLAYINLINE_Rect cur = {0, 0, 0, 0};   // x and width: the span along the line, in the boxes' frame
+    LI_Rect cur = {0, 0, 0, 0};   // x and width: the span along the line, in the boxes' frame
     GLAYINLINE_Result r;
 
     if (line->end <= start || line->start >= end) {
@@ -468,7 +468,7 @@ GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_Paragraph * p,
         continue;
       }
       if (open) {
-        GLAYINLINE_Rect rect = cur;
+        LI_Rect rect = cur;
 
         if (is_vertical(l)) {
           const GFNT_F26Dot6 cross_extent = base_ascent + base_descent;

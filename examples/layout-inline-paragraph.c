@@ -113,7 +113,7 @@ int main(int argc, char ** argv) {
       options.justify_last = true;
     }
     else if (!strcmp(argv[a], "--space-share") && a + 1 < argc) {
-      options.space_share = (GFNT_F16Dot16)(atof(argv[++a]) * 65536.0 + 0.5);
+      options.space_share = atof(argv[++a]);
     }
     else if (!strcmp(argv[a], "--bidi") && a + 1 < argc) {
       const char * v = argv[++a];
@@ -150,16 +150,18 @@ int main(int argc, char ** argv) {
   span.length = strlen(text);
   span.style.faces = faces;
   span.style.face_count = fallback ? 2 : 1;
-  span.style.size = (GFNT_F26Dot6)(size * 64);
+  span.style.size = (double)(size * 64);
+  /* This driver measures in 64ths of a CSS pixel (its 26.6 output format), so it says so. */
+  options.css_px_per_unit = 1.0 / 64;
   if (glayinline_paragraph_create(text, span.length, &span, 1, &options, NULL, &paragraph,
           &error) != GLAYINLINE_OK
-      || glayinline_paragraph_layout(paragraph, (GFNT_F26Dot6)(width * 64), &layout, &error)
+      || glayinline_paragraph_layout(paragraph, (double)(width * 64), &layout, &error)
           != GLAYINLINE_OK) {
     glayinline_error_dump(&error, stderr);
     return 1;
   }
-  w = (layout.width + 63) / 64 + 2 * margin;
-  h = (layout.height + 63) / 64 + 2 * margin;
+  w = (int)ceil(layout.width / 64.0) + 2 * margin;
+  h = (int)ceil(layout.height / 64.0) + 2 * margin;
   canvas = malloc((size_t)w * h);
   memset(canvas, 255, (size_t)w * h);
   if (guides) {
@@ -195,7 +197,7 @@ int main(int argc, char ** argv) {
         // Advances here are fractional and the oracles compare unfitted shapes, so the
         // glyphs are drawn as the font drew them.
         ro.hint_mode = GFNT_HINT_MODE_NONE;
-        ro.origin_x = turned ? 0 : pg->x - gx * 64;
+        ro.origin_x = turned ? 0 : (GFNT_F26Dot6)llround(pg->x) - gx * 64;
         if (gfnt_face_render_glyph(run->face, pg->glyph, size, &ro, NULL, &cov, NULL)
                 != GFNT_OK) {
           continue;

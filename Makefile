@@ -12,6 +12,12 @@ PROJECT := layout-inline
 # uses it yet.
 DEPS := cutil unicode font
 
+# The Ghoti libraries this one may include or link (check-edges), and no exemption from check-libm: the
+# conversions between the caller's doubles and the engine's 26.6 are exact, and libm's implementations
+# differ by platform.
+EDGES_ALLOWED := cutil|unicode|font
+LIBM_EXEMPT := no
+
 BUILD ?= release
 MAJOR_VERSION := 0
 MINOR_VERSION := 0.0
@@ -152,8 +158,21 @@ endif
 
 PKG_CONFIG_LOOKUP_PATH := $(if $(PKG_CONFIG_PATH_ENV),$(PKG_CONFIG_PATH_ENV):)$(PC_INSTALL_PATH)
 
+# A 32-bit x86 host computes a double in SSE, not in the x87 stack, whose 80-bit
+# registers round a sum twice; the conversions between the caller's doubles and
+# the engine's 26.6 must give the same bits everywhere. -ffp-contract=off is
+# named, not inherited: a fused multiply-add rounds once where the code rounds
+# twice, GCC contracts by default in the GNU modes and clang's default is "on".
+# tools/check-fp-contract.sh fails when a compile-flag set lacks it, and
+# tools/check-no-x87.sh when an object holds an x87 instruction.
+ifneq ($(filter i386 i486 i586 i686,$(shell uname -m)),)
+ARCH_FP_FLAGS := -msse2 -mfpmath=sse
+else
+ARCH_FP_FLAGS :=
+endif
+
 CXX := g++
-CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g $(EXTRA_CXXFLAGS)
+CXXFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wno-error=unused-function -Wfatal-errors -std=c++20 -O1 -g -ffp-contract=off $(ARCH_FP_FLAGS) $(EXTRA_CXXFLAGS)
 CC := cc
 # -Wstrict-aliasing=1 and -fstrict-aliasing, named rather than inherited.
 # -Wall sets the aliasing warning to level 3, which is silent on the probe
@@ -164,7 +183,7 @@ CC := cc
 # shape is reported at level 1 and silent at 0, 2, and 3. Do not simplify it
 # to `*(int *)&local`, which fires at every level from 1 up and certifies
 # nothing. check-aliasing is the measurement.
-CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wfloat-conversion -fstrict-aliasing -Wstrict-aliasing=1 -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -g $(EXTRA_CFLAGS)
+CFLAGS := -pedantic-errors -Wall -Wextra -Werror -Wfloat-conversion -fstrict-aliasing -Wstrict-aliasing=1 -Wno-error=unused-function -Wfatal-errors -std=c17 $(OPT_CFLAGS) -ffp-contract=off -fno-math-errno $(ARCH_FP_FLAGS) -g $(EXTRA_CFLAGS)
 ifeq ($(OS_NAME), Windows)
 CFLAGS += -DGLAYINLINE_STATIC
 CXXFLAGS += -DGLAYINLINE_STATIC
@@ -213,7 +232,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 #
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
-TEST_GATES ?= check-symbols check-aliasing check-stamps examples check-layout-unit-snapshot check-phrase-model check-seeds fuzz-replay
+TEST_GATES ?= check-symbols check-aliasing check-stamps examples check-layout-unit-snapshot check-phrase-model check-seeds fuzz-replay check-fp-contract check-edges check-libm check-no-x87 check-gates
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1
 
@@ -334,7 +353,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing check-layout-unit-snapshot
 .PHONY: libver-gen
 .PHONY: oracle-build oracle-build-firefox oracle-version oracle-corpus oracle-corpus-clean check-oracle check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-pango check-oracle-orientation check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-kashida check-layout check-layout-l1 check-layout-l1-mutations check-layout-l2 check-layout-l2-mutations check-layout-l3 check-layout-l3-mutations check-layout-l3b check-layout-l3b-mutations check-layout-l4 check-layout-l4-mutations
-.PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model
+.PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model check-fp-contract check-edges check-libm check-no-x87 check-gates
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -358,6 +377,22 @@ EMPTY :=
 SPACE := $(EMPTY) $(EMPTY)
 DEP_LIB_DIRS := $(subst $(SPACE),:,$(strip $(patsubst -L%,%,$(filter -L%,$(DEP_LIBS)))))
 TEST_LD_PATH := $(APP_DIR):$(LIB_INSTALL_PATH)/$(SUITE)$(if $(DEP_LIB_DIRS),:$(DEP_LIB_DIRS))
+
+check-edges: $(APP_DIR)/$(TARGET) ## Fail on an #include or NEEDED edge outside EDGES_ALLOWED
+	@tools/check-edges.sh --allowed '$(EDGES_ALLOWED)' --self $(PROJECT) --includes .
+	@tools/check-edges.sh --allowed '$(EDGES_ALLOWED)' --self $(PROJECT) --links $(APP_DIR)
+
+check-gates: ## Prove each gate fails on its planted violation and passes its control
+	@CC='$(CC)' GATE_PROJECT='$(PROJECT)' GATE_ALLOWED='$(EDGES_ALLOWED)' GATE_LIBM_EXEMPT='$(LIBM_EXEMPT)' tools/check-gates.sh
+
+check-fp-contract: ## Fail if a compile-flag set lacks -ffp-contract=off (a fused multiply-add changes bits)
+	@tools/check-fp-contract.sh
+
+check-libm: $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET) ## Fail if any libm function is referenced or defined
+	@tools/check-libm.sh $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET)
+
+check-no-x87: $(APP_DIR)/$(STATIC_TARGET) ## Fail if an x86 object holds an x87 instruction
+	@tools/check-no-x87.sh $(APP_DIR)/$(STATIC_TARGET)
 
 check-phrase-model: ## Check that the first-party Japanese phrase model is reproducible
 	@python3 tools/layout/train_phrase_model.py --check
@@ -844,7 +879,7 @@ check-oracle: check-oracle-layout check-oracle-css check-oracle-css-l1 check-ora
 FUZZ_CC ?= clang
 FUZZ_CXX ?= clang++
 FUZZ_CC_OK := $(shell which $(FUZZ_CC) 2>/dev/null)
-FUZZ_SAN := -fsanitize=address,$(UBSAN_CHECKS) -fno-omit-frame-pointer -g -O1 -fstrict-aliasing
+FUZZ_SAN := -fsanitize=address,$(UBSAN_CHECKS) -fno-omit-frame-pointer -g -O1 -fstrict-aliasing -ffp-contract=off $(ARCH_FP_FLAGS)
 FUZZ_LIB_FLAGS := $(FUZZ_SAN) -fsanitize=fuzzer-no-link
 FUZZ_BIN_FLAGS := $(FUZZ_SAN) -fsanitize=fuzzer
 FUZZ_DIR := $(BUILD_DIR)/fuzz
@@ -913,12 +948,12 @@ FUZZ_REPLAY_UNSEEDED :=
 $(FUZZ_REPLAY_DIR)/%$(EXE_EXTENSION): tests/fuzz/%.cpp tests/fuzz/replay_main.cpp $(APP_DIR)/$(STATIC_TARGET) \
 		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET)
 	@mkdir -p $(@D)
-	@$(CXX) -std=c++20 -O1 -g -w -DGLAYINLINE_STATIC $(INCLUDE) -o $@ $< tests/fuzz/replay_main.cpp $(LDFLAGS) $(SELF_LIBRARY) -lm
+	@$(CXX) -std=c++20 -O1 -g -w -ffp-contract=off $(ARCH_FP_FLAGS) -DGLAYINLINE_STATIC $(INCLUDE) -o $@ $< tests/fuzz/replay_main.cpp $(LDFLAGS) $(SELF_LIBRARY) -lm
 
 $(FUZZ_REPLAY_DIR)/planted$(EXE_EXTENSION): tests/fuzz/fuzz_layout.cpp tests/fuzz/replay_main.cpp \
 		$(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET)
 	@mkdir -p $(@D)
-	@$(CXX) -std=c++20 -O1 -g -w -DGLAYINLINE_STATIC -DGLAYINLINE_REPLAY_PLANT $(INCLUDE) -o $@ $< tests/fuzz/replay_main.cpp $(LDFLAGS) $(SELF_LIBRARY) -lm
+	@$(CXX) -std=c++20 -O1 -g -w -ffp-contract=off $(ARCH_FP_FLAGS) -DGLAYINLINE_STATIC -DGLAYINLINE_REPLAY_PLANT $(INCLUDE) -o $@ $< tests/fuzz/replay_main.cpp $(LDFLAGS) $(SELF_LIBRARY) -lm
 
 fuzz-replay: $(addprefix $(FUZZ_REPLAY_DIR)/,$(addsuffix $(EXE_EXTENSION),$(FUZZ_REPLAY_HARNESSES) planted)) ## Replay every harness's committed seeds
 	@seeds=$$(ls tests/fuzz/corpus/layout/*.seed); \
@@ -966,7 +1001,7 @@ check-seeds: ## Fail if a fuzz seed is named so that .gitignore swallows it
 
 $(FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(CC) $(CXX) $(LIB_CFLAGS) $(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE) $(SELF_LIBRARY) $(DEP_LIBS) $(AS_NEEDED) $(TESTFLAGS) $(TEST_LDFLAGS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(TEST_DATA)' > $@.new
+	@printf '%s\n' '$(CC) $(CXX) $(LIB_CFLAGS) $(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE) $(SELF_LIBRARY) $(DEP_LIBS) $(AS_NEEDED) $(TESTFLAGS) $(TEST_LDFLAGS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(TEST_DATA) $(ARCH_FP_FLAGS)' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
 
 $(ASAN_FLAGS_STAMP): force-flags

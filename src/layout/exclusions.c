@@ -24,7 +24,7 @@
  * The built-in band callback for exclusions.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -46,7 +46,7 @@
  * is integer arithmetic, exact on every target (AD-22). Coordinates, sizes and
  * margins are int32; sums of a few of them fit int64; the only products wider
  * than that are the two below, and each fits uint64 because its factors are
- * bounded by the validation in glayinline_exclusions_band(): a circle's radius plus
+ * bounded by the validation in glayinline_engine_exclusions_band(): a circle's radius plus
  * margin is under 2^32 (its box lies inside the int32 range), and a polygon
  * edge's two factors are each under 2^32 (a difference of two int32).
  */
@@ -107,7 +107,7 @@ static void flow_include_x(int64_t x_floor, int64_t x_ceil, int64_t * lo,
  * maximum are the minimum of the floors and the maximum of the ceilings, as
  * floor and ceiling are monotone).
  */
-static bool flow_polygon_slab(const GLAYINLINE_FlowPoint * points, size_t count,
+static bool flow_polygon_slab(const LI_FlowPoint * points, size_t count,
     int64_t y0, int64_t y1, int64_t * x0, int64_t * x1, int64_t * bottom) {
   bool found = false;
   int64_t lo = 0, hi = 0, min_y = points[0].y, max_y = points[0].y;
@@ -117,7 +117,7 @@ static bool flow_polygon_slab(const GLAYINLINE_FlowPoint * points, size_t count,
   }
   if (y1 <= min_y || y0 >= max_y) return false;
   for (size_t i = 0; i < count; i++) {
-    const GLAYINLINE_FlowPoint a = points[i], b = points[(i + 1) % count];
+    const LI_FlowPoint a = points[i], b = points[(i + 1) % count];
     const int64_t ay = a.y, by = b.y;
     if (ay > max_y) max_y = ay;
     if (ay >= y0 && ay <= y1) flow_include_x(a.x, a.x, &lo, &hi, &found);
@@ -150,7 +150,7 @@ static bool flow_polygon_slab(const GLAYINLINE_FlowPoint * points, size_t count,
  * whole units (the floor of the left edge, the ceiling of the right), and the
  * y below which the exclusion ends.
  */
-static bool flow_exclusion_slab(const GLAYINLINE_Exclusion * item, GFNT_F26Dot6 top,
+static bool flow_exclusion_slab(const LI_Exclusion * item, GFNT_F26Dot6 top,
     GFNT_F26Dot6 height, int64_t * x0, int64_t * x1, int64_t * bottom) {
   const int64_t margin = item->margin;
   const int64_t y0 = (int64_t)top - margin;
@@ -158,7 +158,7 @@ static bool flow_exclusion_slab(const GLAYINLINE_Exclusion * item, GFNT_F26Dot6 
   int64_t lo = 0, hi = 0, lower = 0;
   switch (item->shape) {
     case GLAYINLINE_EXCLUSION_RECTANGLE: {
-      const GLAYINLINE_Rect r = item->geometry.rectangle;
+      const LI_Rect r = item->geometry.rectangle;
       const int64_t upper = (int64_t)r.y - margin;
       lower = (int64_t)r.y + r.height + margin;
       if (y1 <= upper || y0 >= lower) return false;
@@ -167,7 +167,7 @@ static bool flow_exclusion_slab(const GLAYINLINE_Exclusion * item, GFNT_F26Dot6 
       break;
     }
     case GLAYINLINE_EXCLUSION_CIRCLE: {
-      const GLAYINLINE_FlowPoint center = item->geometry.circle.center;
+      const LI_FlowPoint center = item->geometry.circle.center;
       const int64_t radius = (int64_t)item->geometry.circle.radius + margin;
       const int64_t top_edge = (int64_t)center.y - radius;
       lower = (int64_t)center.y + radius;
@@ -201,9 +201,9 @@ static bool flow_exclusion_slab(const GLAYINLINE_Exclusion * item, GFNT_F26Dot6 
   return true;
 }
 
-GLAYINLINE_Result glayinline_exclusions_band(void * ctx, GFNT_F26Dot6 top,
-    GFNT_F26Dot6 height, GLAYINLINE_Band * out) {
-  const GLAYINLINE_Exclusions * exclusions = ctx;
+GLAYINLINE_Result glayinline_engine_exclusions_band(void * ctx, GFNT_F26Dot6 top,
+    GFNT_F26Dot6 height, LI_Band * out) {
+  const LI_Exclusions * exclusions = ctx;
   int64_t start, end, next_top;
   bool blocked = false;
   if (!exclusions || !out || top < 0 || height < 0 || exclusions->width < 0
@@ -215,7 +215,7 @@ GLAYINLINE_Result glayinline_exclusions_band(void * ctx, GFNT_F26Dot6 top,
     return GLAYINLINE_ERR_INVALID;
   }
   for (size_t i = 0; i < exclusions->count; i++) {
-    const GLAYINLINE_Exclusion * item = &exclusions->items[i];
+    const LI_Exclusion * item = &exclusions->items[i];
     int64_t left, right;
     int64_t bottom;
     bool affects = false;
@@ -223,7 +223,7 @@ GLAYINLINE_Result glayinline_exclusions_band(void * ctx, GFNT_F26Dot6 top,
         || item->side > GLAYINLINE_EXCLUSION_TEXT_LEFT || item->shape < GLAYINLINE_EXCLUSION_RECTANGLE
         || item->shape > GLAYINLINE_EXCLUSION_POLYGON) return GLAYINLINE_ERR_INVALID;
     if (item->shape == GLAYINLINE_EXCLUSION_RECTANGLE) {
-      const GLAYINLINE_Rect r = item->geometry.rectangle;
+      const LI_Rect r = item->geometry.rectangle;
       const int64_t right_edge = (int64_t)r.x + r.width + item->margin;
       const int64_t bottom_edge = (int64_t)r.y + r.height + item->margin;
       if (r.width < 0 || r.height < 0 || (int64_t)r.x - item->margin < INT32_MIN
@@ -232,7 +232,7 @@ GLAYINLINE_Result glayinline_exclusions_band(void * ctx, GFNT_F26Dot6 top,
     }
     if (item->shape == GLAYINLINE_EXCLUSION_CIRCLE) {
       const int64_t radius = (int64_t)item->geometry.circle.radius + item->margin;
-      const GLAYINLINE_FlowPoint center = item->geometry.circle.center;
+      const LI_FlowPoint center = item->geometry.circle.center;
       if (item->geometry.circle.radius < 0 || (int64_t)center.x - radius < INT32_MIN
           || (int64_t)center.x + radius > INT32_MAX || (int64_t)center.y - radius < INT32_MIN
           || (int64_t)center.y + radius > INT32_MAX) return GLAYINLINE_ERR_INVALID;
@@ -243,7 +243,7 @@ GLAYINLINE_Result glayinline_exclusions_band(void * ctx, GFNT_F26Dot6 top,
     }
     if (item->shape == GLAYINLINE_EXCLUSION_POLYGON) {
       for (size_t j = 0; j < item->geometry.polygon.count; j++) {
-        const GLAYINLINE_FlowPoint point = item->geometry.polygon.points[j];
+        const LI_FlowPoint point = item->geometry.polygon.points[j];
         if ((int64_t)point.x - item->margin < INT32_MIN
             || (int64_t)point.x + item->margin > INT32_MAX
             || (int64_t)point.y - item->margin < INT32_MIN

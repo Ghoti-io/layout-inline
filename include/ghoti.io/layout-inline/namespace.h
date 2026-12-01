@@ -266,6 +266,41 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_max_content)
 #define glayinline_paragraph_min_content                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_min_content)
+#define glayinline_engine_column_layout_free \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_column_layout_free)
+#define glayinline_engine_decoration_layout_free \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_decoration_layout_free)
+#define glayinline_engine_emphasis_marks_unit \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_emphasis_marks_unit)
+#define glayinline_engine_exclusions_band \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_exclusions_band)
+#define glayinline_engine_layout_caret \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_caret)
+#define glayinline_engine_layout_free \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_free)
+#define glayinline_engine_layout_hit_test \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_hit_test)
+#define glayinline_engine_layout_range_rects \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_range_rects)
+#define glayinline_engine_paragraph_create \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_create)
+#define glayinline_engine_paragraph_decoration_layout \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_decoration_layout)
+#define glayinline_engine_paragraph_free \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_free)
+#define glayinline_engine_paragraph_layout \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_layout)
+#define glayinline_engine_paragraph_layout_columns \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_layout_columns)
+#define glayinline_engine_paragraph_layout_flow \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_layout_flow)
+#define glayinline_engine_paragraph_max_content \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_max_content)
+#define glayinline_engine_paragraph_min_content \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_min_content)
+#define glayinline_paragraph_resolution \
+  GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_resolution)
+#define glayinline_engine_of GHOTIIO_LAYOUT_INLINE(glayinline_engine_of)
 /// @endcond
 
 #endif // GHOTI_IO_GLAYINLINE_NAMESPACE_H

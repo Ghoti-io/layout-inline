@@ -31,6 +31,7 @@
 
 #include "test_helpers.h"
 #include "failing_allocator.h"
+#include "sixty_fourths.h"
 
 #include <cstdint>
 #include <cstring>
@@ -44,11 +45,11 @@
 
 namespace {
 
-constexpr GFNT_F26Dot6 px(int n) {
+constexpr double px(int n) {
   return n * 64;
 }
 
-constexpr GFNT_F26Dot6 kSize = px(100);
+constexpr double kSize = px(100);
 
 struct Font {
   std::vector<uint8_t> bytes;
@@ -96,10 +97,10 @@ struct Para {
     o.direction = direction;
     o.align = align;
     o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
-    created = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p,
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p,
         nullptr);
   }
-  GLAYINLINE_Result lay(GFNT_F26Dot6 room) {
+  GLAYINLINE_Result lay(double room) {
     glayinline_layout_free(&layout);
     return glayinline_paragraph_layout(p, room, &layout, nullptr);
   }
@@ -223,7 +224,7 @@ TEST(LayoutVertical, SidewaysLrIsSidewaysRlTurnedHalfAWay) {
   ASSERT_EQ(rl.lay(px(350)), GLAYINLINE_OK);
   ASSERT_EQ(lr.lay(px(350)), GLAYINLINE_OK);
   ASSERT_EQ(rl.layout.line_count, lr.layout.line_count);
-  const GFNT_F26Dot6 w = rl.layout.width, h = rl.layout.height;
+  const double w = rl.layout.width, h = rl.layout.height;
   EXPECT_EQ(lr.layout.width, w);
   EXPECT_EQ(lr.layout.height, h);
   for (size_t i = 0; i < rl.layout.line_count; ++i) {
@@ -258,7 +259,7 @@ TEST(LayoutVertical, ThePunctuationTakesItsVerticalFormAndStaysUpright) {
   ASSERT_EQ(line.runs[0].glyph_count, 4u);
   // The ideographic comma's vertical form is another glyph from its horizontal one.
   Para row(font, "\xE3\x80\x81", GLAYINLINE_WRITING_HORIZONTAL_TB);
-  ASSERT_EQ(row.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(row.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_NE(line.runs[0].glyphs[1].glyph, row.layout.lines[0].runs[0].glyphs[0].glyph);
 }
 
@@ -336,7 +337,7 @@ TEST(LayoutVertical, RightToLeftSetsTheTextAgainstTheBottomButKeepsItReadingDown
 TEST(LayoutVertical, ContentWidthsAreMeasuredAlongTheLine) {
   Font font;
   Para para(font, cjk(2), GLAYINLINE_WRITING_VERTICAL_RL);
-  GFNT_F26Dot6 min = 0, max = 0;
+  double min = 0, max = 0;
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
   EXPECT_EQ(min, px(100)) << "an ideograph is the least that fits";
@@ -346,7 +347,7 @@ TEST(LayoutVertical, ContentWidthsAreMeasuredAlongTheLine) {
 TEST(LayoutVertical, UnboundedLayoutIsAsLongAsTheLongestLine) {
   Font font;
   Para para(font, std::string(kJi) + kHon + "\n" + kGo, GLAYINLINE_WRITING_VERTICAL_RL);
-  ASSERT_EQ(para.lay(GLAYINLINE_LAYOUT_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.line_count, 2u);
   EXPECT_EQ(para.layout.height, px(200));
   EXPECT_EQ(para.layout.width, px(200));
@@ -394,7 +395,7 @@ TEST(LayoutVertical, HitTestingAndCaretsAgreeInSidewaysLr) {
   const std::string text = std::string(kJi) + "AB" + kHon + kGo + kJi;
   Para para(font, text, GLAYINLINE_WRITING_SIDEWAYS_LR);
   ASSERT_EQ(para.lay(px(350)), GLAYINLINE_OK);
-  const GFNT_F26Dot6 h = para.layout.height;
+  const double h = para.layout.height;
   GLAYINLINE_Caret c;
   ASSERT_EQ(glayinline_layout_caret(para.p, &para.layout, 0, GLAYINLINE_AFFINITY_DOWNSTREAM, &c), GLAYINLINE_OK);
   EXPECT_EQ(c.y, h) << "the text begins at the bottom";
@@ -486,7 +487,7 @@ struct Justified {
     o.justify = how;
     o.direction = direction;
     o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
-    EXPECT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
+    EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
         GLAYINLINE_OK);
   }
   ~Justified() {
@@ -507,7 +508,7 @@ TEST(LayoutJustifyIdeographs, AutoSpreadsTheSlackOverTheGapsBetweenIdeographs) {
   ASSERT_EQ(line.runs[0].glyph_count, 5u);
   for (size_t g = 0; g < 4; ++g) {
     EXPECT_EQ(line.runs[0].glyphs[g].advance, px(100) + 480) << g << ": 7.5 pixels more";
-    EXPECT_EQ(line.runs[0].glyphs[g].pen_y, static_cast<GFNT_F26Dot6>(g) * (px(100) + 480)) << g;
+    EXPECT_EQ(line.runs[0].glyphs[g].pen_y, static_cast<double>(g) * (px(100) + 480)) << g;
   }
   EXPECT_EQ(line.runs[0].glyphs[4].advance, px(100)) << "none after the last of the line";
   EXPECT_EQ(line.extent, px(530));
@@ -644,7 +645,7 @@ TEST(LayoutVertical, UprightTextAtAnOddLevelIsStoredVisuallyWithItsClustersToMat
     o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    ASSERT_EQ(glayinline_paragraph_create(bad.data(), bad.size(), &span, 1, &o, nullptr, &p, nullptr),
+    ASSERT_EQ(glayinlinetest::create_in_64ths(bad.data(), bad.size(), &span, 1, &o, nullptr, &p, nullptr),
         GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(p, px(415), &l, nullptr), GLAYINLINE_OK);
     EXPECT_EQ(l.line_count, 2u) << "four to a column, as the room allows";
@@ -680,7 +681,7 @@ struct Hyphenated {
     o.writing_mode = mode;
     o.text_orientation = orientation;
     o.hyphens = how;
-    EXPECT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
+    EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
         GLAYINLINE_OK);
   }
   ~Hyphenated() {
@@ -781,9 +782,9 @@ TEST(LayoutVertical, RubyAndEmphasisTracksUseTheColumnCrossAxis) {
     options.annotation_count = 2;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
         &paragraph, nullptr), GLAYINLINE_OK) << mode;
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK)
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK)
         << mode;
     ASSERT_EQ(layout.line_count, 1u) << mode;
     const GLAYINLINE_Line & line = layout.lines[0];
@@ -844,9 +845,9 @@ TEST(LayoutVertical, InterCharacterRubyUsesTheOuterSideOfTheColumn) {
     options.annotation_count = 1;
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Layout layout{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
         &paragraph, nullptr), GLAYINLINE_OK) << mode;
-    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK)
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK)
         << mode;
     ASSERT_EQ(layout.line_count, 1u) << mode;
     ASSERT_EQ(layout.lines[0].annotation_count, 1u) << mode;
@@ -869,10 +870,10 @@ TEST(LayoutVertical, ABadModeIsRefused) {
   GLAYINLINE_ParagraphOptions o{};
   GLAYINLINE_Paragraph * p = nullptr;
   o.writing_mode = static_cast<GLAYINLINE_WritingMode>(9);
-  EXPECT_EQ(glayinline_paragraph_create("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
   o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
   o.text_orientation = static_cast<GLAYINLINE_TextOrientation>(9);
-  EXPECT_EQ(glayinline_paragraph_create("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
 }
 
 TEST(LayoutVertical, EveryAllocationFailureIsSurvived) {
@@ -894,7 +895,7 @@ TEST(LayoutVertical, EveryAllocationFailureIsSurvived) {
       glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
       GLAYINLINE_Paragraph * p = nullptr;
       GLAYINLINE_Layout l{};
-      ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, counting.get(), &p,
+      ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, counting.get(), &p,
                     nullptr), GLAYINLINE_OK);
       ASSERT_EQ(glayinline_paragraph_layout(p, px(250), &l, nullptr), GLAYINLINE_OK);
       requests = counting.requests();
@@ -907,7 +908,7 @@ TEST(LayoutVertical, EveryAllocationFailureIsSurvived) {
       glayinlinetest::FailingAllocator failing(fail);
       GLAYINLINE_Paragraph * p = nullptr;
       GLAYINLINE_Layout l{};
-      GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, failing.get(),
+      GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, failing.get(),
           &p, nullptr);
       if (r == GLAYINLINE_OK) {
         r = glayinline_paragraph_layout(p, px(250), &l, nullptr);

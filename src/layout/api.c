@@ -1,0 +1,1211 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Layout Inline.
+ *
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
+ *
+ * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * The public API: the caller's lengths, as doubles, converted to the engine's 26.6 at one scale per
+ * paragraph and back (documentation/design.md section 3).
+ *
+ * The scale. The engine works in 26.6 fixed point; a paragraph is laid out at a scale s, in 26.6 units per
+ * caller unit, chosen so that the first span's em is a whole power-of-two multiple of its face's units per
+ * em: s = upem * 2^j / size. Every advance of that face, a whole number of font units, is then a whole
+ * number of 26.6 units, so nothing that sums them rounds: the result in the caller's units is the same at
+ * any scale of the same form, and a line that fits exactly fits. j is the smallest power that puts the
+ * smallest em in the paragraph (spans and annotations) at 16 px or more, bounded above so that the largest
+ * em stays at most 256 px, which keeps at least 131,072 of the largest ems inside 26.6's range; a span
+ * small enough that both cannot hold rounds instead. Below j = 0 the first face is no longer exact; only a
+ * paragraph whose em is more than 256 px at j = 0 (units per em above 16,384) goes there.
+ *
+ * Conversion. A length goes in as round_half_away(v * s) and comes out as v = n / s. For an integer n under 2^52 the
+ * round trip round_half_away((n / s) * s) is n, so a width this library returns, passed back as an inline size,
+ * is the same 26.6 width and breaks the same way. Every input is checked: NaN is refused, an infinity is
+ * refused except GLAYINLINE_UNBOUNDED where a width may be unbounded, a negative value where none is
+ * meaningful is refused, and a value outside 26.6's range at the scale is GLAYINLINE_ERR_LIMIT.
+ */
+
+#include "engine.h"
+#include "layout_internal.h"
+
+#include <ghoti.io/font/face.h>
+#include <stdint.h>
+#include <string.h>
+
+/** The smallest em the scale aims for, and the largest it allows, in 26.6 (16 px and 256 px). */
+#define API_MIN_EM (16.0 * 64.0)
+#define API_MAX_EM (256.0 * 64.0)
+/** The largest magnitude a converted length may have: inside int32, with room for the engine's sums. */
+#define API_LIMIT ((double)(INT32_MAX / 2))
+
+/* ------------------------------------------------------------------- exact arithmetic, without libm */
+/* Nothing here is approximate, so nothing here needs libm, whose implementations differ by platform:
+   halving and doubling are exact in binary, and so is the fractional part of a double under 2^52. */
+
+/** Not a number, or an infinity. */
+static bool not_finite(double v) {
+  return !(v - v == 0.0);
+}
+
+static double magnitude(double v) {
+  return v < 0 ? -v : v;
+}
+
+/** @p v times 2^@p e. */
+static double times_pow2(double v, int e) {
+  for (; e > 0; e--) {
+    v *= 2.0;
+  }
+  for (; e < 0; e++) {
+    v *= 0.5;
+  }
+  return v;
+}
+
+/** @p v rounded to the nearest integer, halves away from zero; |v| under 2^52. */
+static int64_t round_half_away(double v) {
+  int64_t t = (int64_t)v;   /* toward zero */
+  double frac = v - (double)t; /* exact */
+
+  if (frac >= 0.5) {
+    t++;
+  }
+  else if (frac <= -0.5) {
+    t--;
+  }
+  return t;
+}
+
+struct GLAYINLINE_Paragraph {
+  LI_Paragraph * engine;
+  double scale;                   ///< 26.6 units per caller unit.
+  const GLAYINLINE_Allocator * allocator;
+  LI_InlineObject * objects;      ///< The inline-object descriptors the engine keeps pointers to.
+  size_t object_count;
+};
+
+/* ------------------------------------------------------------------------------------------ the scale */
+
+static void sizes_of_annotations(const GLAYINLINE_Annotation * a, size_t count, double * lo, double * hi) {
+  for (size_t i = 0; a && i < count; i++) {
+    if (a[i].style.size > 0) {
+      *lo = a[i].style.size < *lo ? a[i].style.size : *lo;
+      *hi = a[i].style.size > *hi ? a[i].style.size : *hi;
+    }
+    sizes_of_annotations(a[i].children, a[i].child_count, lo, hi);
+  }
+}
+
+/**
+ * The scale, in 26.6 units per caller unit, for a paragraph whose first span has @p size and its face @p upem
+ * units per em, and whose ems run from @p lo to @p hi (all positive and finite): s = upem * 2^j * 64 / size /
+ * 64, with j = min(max(j0, 0), jcap), where j0 is the smallest power that puts the smallest em at API_MIN_EM
+ * or more and jcap the largest that keeps the largest em at API_MAX_EM or less. j is not negative unless
+ * jcap is, which keeps the first face exact.
+ */
+static double choose_scale(double size, double upem, double lo, double hi) {
+  int j0 = -64;
+  int jcap = 64;
+  int j;
+
+  while (j0 < 64 && lo * times_pow2(upem, j0) / size < API_MIN_EM) {
+    j0++;
+  }
+  while (jcap > -64 && hi * times_pow2(upem, jcap) / size > API_MAX_EM) {
+    jcap--;
+  }
+  j = j0 > 0 ? j0 : 0;
+  if (j > jcap) {
+    j = jcap;
+  }
+  return times_pow2(upem, j) / size;
+}
+
+/* -------------------------------------------------------------------------------------- conversions */
+
+/** A length in: finite, nonnegative unless @p sign, inside range. */
+static GLAYINLINE_Result to26(double v, double scale, bool sign, GFNT_F26Dot6 * out) {
+  double w;
+
+  if (not_finite(v) || (!sign && v < 0)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  w = v * scale;
+  if (magnitude(w) > API_LIMIT) {
+    return GLAYINLINE_ERR_LIMIT;
+  }
+  *out = (GFNT_F26Dot6)round_half_away(w);
+  return GLAYINLINE_OK;
+}
+
+/** A ratio in (a multiple, a fraction): finite, nonnegative unless @p sign, as 16.16. */
+static GLAYINLINE_Result to16(double v, bool sign, int32_t * out) {
+  if (not_finite(v) || (!sign && v < 0)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if (magnitude(v) >= 32767.0) {
+    return GLAYINLINE_ERR_LIMIT;
+  }
+  *out = (int32_t)round_half_away(v * 65536.0);
+  return GLAYINLINE_OK;
+}
+
+static double from26(GFNT_F26Dot6 v, double scale) {
+  return (double)v / scale;
+}
+
+static GLAYINLINE_Rect rect_out(LI_Rect r, double scale) {
+  GLAYINLINE_Rect o = {from26(r.x, scale), from26(r.y, scale), from26(r.width, scale), from26(r.height, scale)};
+
+  return o;
+}
+
+static GLAYINLINE_Result rect_in(GLAYINLINE_Rect r, double scale, bool sized, LI_Rect * out) {
+  GLAYINLINE_Result res;
+
+  if ((res = to26(r.x, scale, true, &out->x)) != GLAYINLINE_OK || (res = to26(r.y, scale, true, &out->y)) != GLAYINLINE_OK
+      || (res = to26(r.width, scale, !sized, &out->width)) != GLAYINLINE_OK
+      || (res = to26(r.height, scale, !sized, &out->height)) != GLAYINLINE_OK) {
+    return res;
+  }
+  return GLAYINLINE_OK;
+}
+
+/** A vertical-align or inline-object alignment value: a length, a percentage (a fraction), or nothing. */
+static GLAYINLINE_Result align_in(GLAYINLINE_VerticalAlign kind, double v, double scale, int32_t * out) {
+  *out = 0;
+  if (kind == GLAYINLINE_VERTICAL_ALIGN_LENGTH) {
+    GFNT_F26Dot6 n = 0;
+    GLAYINLINE_Result r = to26(v, scale, true, &n);
+
+    *out = n;
+    return r;
+  }
+  if (kind == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE) {
+    return to16(v, true, out);
+  }
+  return not_finite(v) ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
+}
+
+typedef struct {
+  const GLAYINLINE_Allocator * allocator;
+  double scale;
+  LI_InlineObject * objects;
+  size_t object_count;
+  size_t object_cap;
+} Convert;
+
+static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * o, const LI_InlineObject ** out) {
+  LI_InlineObject * n;
+  GLAYINLINE_Result r;
+
+  if (c->object_count == c->object_cap) {
+    size_t cap = c->object_cap ? 2 * c->object_cap : 8;
+    LI_InlineObject * grown = c->allocator->realloc_fn(c->allocator->ctx, c->objects, cap * sizeof *grown);
+
+    if (!grown) {
+      return GLAYINLINE_ERR_OOM;
+    }
+    c->objects = grown;
+    c->object_cap = cap;
+  }
+  n = &c->objects[c->object_count];
+  memset(n, 0, sizeof *n);
+  if ((r = to26(o->advance, c->scale, false, &n->advance)) != GLAYINLINE_OK
+      || (r = to26(o->ascent, c->scale, true, &n->ascent)) != GLAYINLINE_OK
+      || (r = to26(o->descent, c->scale, true, &n->descent)) != GLAYINLINE_OK
+      || (r = align_in(o->align, o->align_value, c->scale, &n->align_value)) != GLAYINLINE_OK) {
+    return r;
+  }
+  n->align = o->align;
+  n->break_before = o->break_before;
+  n->break_after = o->break_after;
+  n->user = o->user;
+  /* The index, not the address: the array may still move. Fixed up once it is complete. */
+  *out = (const LI_InlineObject *)(uintptr_t)(c->object_count + 1);
+  c->object_count++;
+  return GLAYINLINE_OK;
+}
+
+static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, LI_TextStyle * o) {
+  GLAYINLINE_Result r;
+
+  memset(o, 0, sizeof *o);
+  o->faces = s->faces;
+  o->face_count = s->face_count;
+  o->language = s->language;
+  o->content_language = s->content_language;
+  o->features = s->features;
+  o->feature_count = s->feature_count;
+  o->variation = s->variation;
+  o->line_metrics = s->line_metrics;
+  o->vertical_align = s->vertical_align;
+  o->text_transform = s->text_transform;
+  o->case_tailoring = s->case_tailoring;
+  o->line_height.kind = s->line_height.kind;
+  if (not_finite(s->size) || !(s->size > 0)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
+      || (r = to26(s->letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
+      || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
+      || (r = align_in(s->vertical_align, s->vertical_align_value, c->scale, &o->vertical_align_value)) != GLAYINLINE_OK) {
+    return r;
+  }
+  if (o->size <= 0) {
+    return GLAYINLINE_ERR_LIMIT; /* a span too small to be told from nothing beside the paragraph's largest */
+  }
+  if (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE) {
+    r = to16(s->line_height.value, false, &o->line_height.value);
+  }
+  else if (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH) {
+    GFNT_F26Dot6 n = 0;
+
+    r = to26(s->line_height.value, c->scale, false, &n);
+    o->line_height.value = n;
+  }
+  else {
+    r = not_finite(s->line_height.value) ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
+  }
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  if (s->inline_object) {
+    return object_in(c, s->inline_object, &o->inline_object);
+  }
+  return GLAYINLINE_OK;
+}
+
+static void annotations_free(const GLAYINLINE_Allocator * a, LI_Annotation * items, size_t count) {
+  for (size_t i = 0; items && i < count; i++) {
+    annotations_free(a, (LI_Annotation *)items[i].children, items[i].child_count);
+  }
+  if (items) {
+    a->free_fn(a->ctx, items);
+  }
+}
+
+static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation * in, size_t count,
+    LI_Annotation ** out) {
+  LI_Annotation * items;
+
+  *out = NULL;
+  if (!count) {
+    return GLAYINLINE_OK;
+  }
+  if (!in) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  items = c->allocator->malloc_fn(c->allocator->ctx, count * sizeof *items);
+  if (!items) {
+    return GLAYINLINE_ERR_OOM;
+  }
+  memset(items, 0, count * sizeof *items);
+  for (size_t i = 0; i < count; i++) {
+    GLAYINLINE_Result r;
+    LI_Annotation * children = NULL;
+
+    items[i].base_start = in[i].base_start;
+    items[i].base_end = in[i].base_end;
+    items[i].kind = in[i].kind;
+    items[i].position = in[i].position;
+    items[i].text = in[i].text;
+    items[i].text_length = in[i].text_length;
+    items[i].align = in[i].align;
+    items[i].merge = in[i].merge;
+    items[i].group_break = in[i].group_break;
+    items[i].overhang = in[i].overhang;
+    items[i].mark_kind = in[i].mark_kind;
+    items[i].filled = in[i].filled;
+    items[i].child_count = in[i].child_count;
+    if ((r = style_in(c, &in[i].style, &items[i].style)) != GLAYINLINE_OK
+        || (r = annotations_in(c, in[i].children, in[i].child_count, &children)) != GLAYINLINE_OK) {
+      items[i].children = children;
+      annotations_free(c->allocator, items, i + 1);
+      return r;
+    }
+    items[i].children = children;
+  }
+  *out = items;
+  return GLAYINLINE_OK;
+}
+
+/** Turn the index placeholders object_in left into addresses, once the array no longer moves. */
+static void fix_objects(Convert * c, LI_TextStyle * s) {
+  if (s->inline_object) {
+    s->inline_object = &c->objects[(uintptr_t)s->inline_object - 1];
+  }
+}
+
+static void fix_annotation_objects(Convert * c, LI_Annotation * a, size_t count) {
+  for (size_t i = 0; a && i < count; i++) {
+    fix_objects(c, &a[i].style);
+    fix_annotation_objects(c, (LI_Annotation *)a[i].children, a[i].child_count);
+  }
+}
+
+/* ------------------------------------------------------------------------------------- the paragraph */
+
+GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, const GLAYINLINE_TextSpan * spans,
+    size_t span_count, const GLAYINLINE_ParagraphOptions * options, const GLAYINLINE_Allocator * allocator,
+    GLAYINLINE_Paragraph ** out, GLAYINLINE_Error * error) {
+  GLAYINLINE_ParagraphOptions zero;
+  LI_ParagraphOptions o;
+  LI_TextSpan * li_spans = NULL;
+  LI_Annotation * annotations = NULL;
+  GLAYINLINE_Paragraph * p = NULL;
+  Convert c;
+  GLAYINLINE_Result r;
+  uint16_t upem = 0;
+  double lo, hi;
+
+  if (!allocator) {
+    allocator = glayinline_allocator_default();
+  }
+  if (!out || !spans || !span_count || (!text && length)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a paragraph needs an output, at least one span, and its text");
+  }
+  if (!options) {
+    memset(&zero, 0, sizeof zero);
+    options = &zero;
+  }
+  /* The scale, from the first span's face and every em in the paragraph. */
+  lo = INFINITY;
+  hi = 0;
+  for (size_t i = 0; i < span_count; i++) {
+    double s = spans[i].style.size;
+
+    if (not_finite(s) || !(s > 0)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "a span's size must be finite and more than zero");
+    }
+    lo = s < lo ? s : lo;
+    hi = s > hi ? s : hi;
+  }
+  sizes_of_annotations(options->annotations, options->annotation_count, &lo, &hi);
+  if (!spans[0].style.faces || !spans[0].style.face_count || !spans[0].style.faces[0]
+      || gfnt_face_units_per_em(spans[0].style.faces[0], &upem, NULL) != GFNT_OK || !upem) {
+    upem = 1000; /* the engine refuses a style with no face; the scale is then only used to say so */
+  }
+  memset(&c, 0, sizeof c);
+  c.allocator = allocator;
+  c.scale = choose_scale(spans[0].style.size, upem, lo, hi);
+
+  li_spans = allocator->malloc_fn(allocator->ctx, span_count * sizeof *li_spans);
+  if (!li_spans) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+  }
+  memset(li_spans, 0, span_count * sizeof *li_spans);
+  r = GLAYINLINE_OK;
+  for (size_t i = 0; i < span_count && r == GLAYINLINE_OK; i++) {
+    li_spans[i].length = spans[i].length;
+    r = style_in(&c, &spans[i].style, &li_spans[i].style);
+  }
+  memset(&o, 0, sizeof o);
+  if (r == GLAYINLINE_OK) {
+    o.direction = options->direction;
+    o.align = options->align;
+    o.line_break = options->line_break;
+    o.max_lines = options->max_lines;
+    o.ellipsis = options->ellipsis;
+    o.font_provider = options->font_provider;
+    o.hyphens = options->hyphens;
+    o.hyphenator = options->hyphenator;
+    o.justify = options->justify;
+    o.justify_last = options->justify_last;
+    o.writing_mode = options->writing_mode;
+    o.text_orientation = options->text_orientation;
+    o.strut = options->strut;
+    o.hanging_indent = options->hanging_indent;
+    o.tabs_from_container = options->tabs_from_container;
+    o.annotation_count = options->annotation_count;
+    o.align_last = options->align_last;
+    o.overflow_wrap = options->overflow_wrap;
+    o.word_break = options->word_break;
+    o.white_space = options->white_space;
+    o.text_wrap_style = options->text_wrap_style;
+    o.text_autospace = options->text_autospace;
+    o.text_spacing_trim = options->text_spacing_trim;
+    o.caller_scale = c.scale;
+    if (options->css_px_per_unit != 0) {
+      if (not_finite(options->css_px_per_unit) || !(options->css_px_per_unit > 0)) {
+        r = GLAYINLINE_ERR_INVALID;
+      }
+      else {
+        o.caller_scale = c.scale / options->css_px_per_unit; /* 26.6 units per CSS pixel */
+      }
+    }
+    if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
+        && (r = to26(options->text_indent, c.scale, true, &o.text_indent)) == GLAYINLINE_OK
+        && (r = to16(options->space_share, false, &o.space_share)) == GLAYINLINE_OK) {
+      if (o.space_share > 0x10000) {
+        r = GLAYINLINE_ERR_INVALID;
+      }
+      else {
+        r = annotations_in(&c, options->annotations, options->annotation_count, &annotations);
+        o.annotations = annotations;
+      }
+    }
+  }
+  if (r != GLAYINLINE_OK) {
+    annotations_free(allocator, annotations, options->annotation_count);
+    allocator->free_fn(allocator->ctx, li_spans);
+    allocator->free_fn(allocator->ctx, c.objects);
+    return glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
+        r == GLAYINLINE_ERR_LIMIT ? "a length is outside the range this paragraph's scale holds"
+        : r == GLAYINLINE_ERR_OOM ? "out of memory"
+                                  : "a length is not a number, is infinite, or is negative where it may not be");
+  }
+  for (size_t i = 0; i < span_count; i++) {
+    fix_objects(&c, &li_spans[i].style);
+  }
+  fix_annotation_objects(&c, annotations, options->annotation_count);
+
+  p = allocator->malloc_fn(allocator->ctx, sizeof *p);
+  if (!p) {
+    r = GLAYINLINE_ERR_OOM;
+  }
+  else {
+    memset(p, 0, sizeof *p);
+    r = glayinline_engine_paragraph_create(text, length, li_spans, span_count, &o, allocator, &p->engine, error);
+  }
+  annotations_free(allocator, annotations, options->annotation_count);
+  allocator->free_fn(allocator->ctx, li_spans);
+  if (r != GLAYINLINE_OK) {
+    if (p) {
+      allocator->free_fn(allocator->ctx, p);
+    }
+    allocator->free_fn(allocator->ctx, c.objects);
+    return r == GLAYINLINE_ERR_OOM && !p ? glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE, "out of memory") : r;
+  }
+  p->scale = c.scale;
+  p->allocator = allocator;
+  p->objects = c.objects;
+  p->object_count = c.object_count;
+  *out = p;
+  return GLAYINLINE_OK;
+}
+
+void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph) {
+  if (!paragraph) {
+    return;
+  }
+  glayinline_engine_paragraph_free(paragraph->engine);
+  paragraph->allocator->free_fn(paragraph->allocator->ctx, paragraph->objects);
+  paragraph->allocator->free_fn(paragraph->allocator->ctx, paragraph);
+}
+
+const LI_Paragraph * glayinline_engine_of(const GLAYINLINE_Paragraph * paragraph, double * scale) {
+  if (scale) {
+    *scale = paragraph ? paragraph->scale : 0;
+  }
+  return paragraph ? paragraph->engine : NULL;
+}
+
+double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph) {
+  return paragraph ? 1.0 / paragraph->scale : 0.0;
+}
+
+bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
+  return glayinline_engine_emphasis_marks_unit(codepoints, count);
+}
+
+/* ------------------------------------------------------------------------------------------ layouts */
+
+/** What a public layout keeps: the engine's own layout (hit tests and carets read it) and the converted
+ *  arrays, in one block. */
+typedef struct {
+  LI_Layout engine;
+  void * arena;
+} LayoutStorage;
+
+typedef struct {
+  size_t runs;
+  size_t glyphs;
+  size_t annotations;
+} Counts;
+
+static void count_runs(const LI_LineRun * runs, size_t n, Counts * k) {
+  k->runs += n;
+  for (size_t i = 0; i < n; i++) {
+    k->glyphs += runs[i].glyph_count;
+  }
+}
+
+static void count_annotations(const LI_LineAnnotation * a, size_t n, Counts * k) {
+  k->annotations += n;
+  for (size_t i = 0; i < n; i++) {
+    count_runs(a[i].runs, a[i].run_count, k);
+    count_annotations(a[i].children, a[i].child_count, k);
+  }
+}
+
+typedef struct {
+  GLAYINLINE_LineRun * runs;
+  GLAYINLINE_PlacedGlyph * glyphs;
+  GLAYINLINE_LineAnnotation * annotations;
+  double scale;
+} Cursor;
+
+static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, size_t n) {
+  GLAYINLINE_LineRun * first = c->runs;
+
+  for (size_t i = 0; i < n; i++) {
+    GLAYINLINE_LineRun * r = c->runs++;
+    GLAYINLINE_PlacedGlyph * g = c->glyphs;
+
+    r->face = in[i].face;
+    r->span = in[i].span;
+    r->face_index = in[i].face_index;
+    r->fallback = in[i].fallback;
+    r->ellipsis = in[i].ellipsis;
+    r->hyphen = in[i].hyphen;
+    r->level = in[i].level;
+    r->orientation = in[i].orientation;
+    r->start = in[i].start;
+    r->end = in[i].end;
+    r->glyph_count = in[i].glyph_count;
+    r->pos = from26(in[i].pos, c->scale);
+    r->advance = from26(in[i].advance, c->scale);
+    r->object = in[i].object;
+    for (size_t k = 0; k < in[i].glyph_count; k++) {
+      const LI_PlacedGlyph * s = &in[i].glyphs[k];
+
+      g[k].glyph = s->glyph;
+      g[k].cluster = s->cluster;
+      g[k].pen_x = from26(s->pen_x, c->scale);
+      g[k].pen_y = from26(s->pen_y, c->scale);
+      g[k].x = from26(s->x, c->scale);
+      g[k].y = from26(s->y, c->scale);
+      g[k].advance = from26(s->advance, c->scale);
+    }
+    r->glyphs = in[i].glyph_count ? g : NULL;
+    c->glyphs += in[i].glyph_count;
+  }
+  return n ? first : NULL;
+}
+
+static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_LineAnnotation * in, size_t n) {
+  GLAYINLINE_LineAnnotation * first = c->annotations;
+
+  c->annotations += n;
+  for (size_t i = 0; i < n; i++) {
+    GLAYINLINE_LineAnnotation * a = &first[i];
+
+    a->base_start = in[i].base_start;
+    a->base_end = in[i].base_end;
+    a->box = rect_out(in[i].box, c->scale);
+    a->run_count = in[i].run_count;
+    a->kind = in[i].kind;
+    a->position = in[i].position;
+    a->annotation_index = in[i].annotation_index;
+    a->child_count = in[i].child_count;
+    a->runs = runs_out(c, in[i].runs, in[i].run_count);
+    a->children = annotations_out(c, in[i].children, in[i].child_count);
+  }
+  return n ? first : NULL;
+}
+
+/** Fill @p out from the engine's @p engine (which it takes over), at @p scale. */
+static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * engine, GLAYINLINE_Layout * out,
+    GLAYINLINE_Error * error) {
+  const GLAYINLINE_Allocator * a = p->allocator;
+  LayoutStorage * st;
+  Counts k = {0, 0, 0};
+  size_t bytes;
+  Cursor c;
+  char * arena;
+
+  for (size_t i = 0; i < engine->line_count; i++) {
+    count_runs(engine->lines[i].runs, engine->lines[i].run_count, &k);
+    count_annotations(engine->lines[i].annotations, engine->lines[i].annotation_count, &k);
+  }
+  bytes = engine->line_count * sizeof(GLAYINLINE_Line) + k.runs * sizeof(GLAYINLINE_LineRun)
+      + k.annotations * sizeof(GLAYINLINE_LineAnnotation) + k.glyphs * sizeof(GLAYINLINE_PlacedGlyph);
+  st = a->malloc_fn(a->ctx, sizeof *st);
+  arena = st ? a->malloc_fn(a->ctx, bytes ? bytes : 1) : NULL;
+  if (!st || !arena) {
+    if (st) {
+      a->free_fn(a->ctx, st);
+    }
+    glayinline_engine_layout_free(engine);
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+  }
+  memset(arena, 0, bytes ? bytes : 1);
+  st->engine = *engine;
+  st->arena = arena;
+  /* Lines, runs, annotations and glyphs, in that order and alignment: every type is a struct of
+     pointer-aligned members except the glyphs, which come last. */
+  memset(out, 0, sizeof *out);
+  out->lines = (GLAYINLINE_Line *)arena;
+  c.runs = (GLAYINLINE_LineRun *)(arena + engine->line_count * sizeof(GLAYINLINE_Line));
+  c.annotations = (GLAYINLINE_LineAnnotation *)((char *)c.runs + k.runs * sizeof(GLAYINLINE_LineRun));
+  c.glyphs = (GLAYINLINE_PlacedGlyph *)((char *)c.annotations + k.annotations * sizeof(GLAYINLINE_LineAnnotation));
+  c.scale = p->scale;
+  for (size_t i = 0; i < engine->line_count; i++) {
+    const LI_Line * s = &engine->lines[i];
+    GLAYINLINE_Line * l = &out->lines[i];
+
+    l->start = s->start;
+    l->end = s->end;
+    l->run_count = s->run_count;
+    l->offset = from26(s->offset, p->scale);
+    l->extent = from26(s->extent, p->scale);
+    l->box = rect_out(s->box, p->scale);
+    l->baseline = from26(s->baseline, p->scale);
+    l->ascent = from26(s->ascent, p->scale);
+    l->descent = from26(s->descent, p->scale);
+    l->truncated = s->truncated;
+    l->justified = s->justified;
+    l->ink = rect_out(s->ink, p->scale);
+    l->annotation_count = s->annotation_count;
+    l->runs = runs_out(&c, s->runs, s->run_count);
+    l->annotations = annotations_out(&c, s->annotations, s->annotation_count);
+  }
+  out->line_count = engine->line_count;
+  out->writing_mode = engine->writing_mode;
+  out->width = from26(engine->width, p->scale);
+  out->height = from26(engine->height, p->scale);
+  out->truncated = engine->truncated;
+  out->ink = rect_out(engine->ink, p->scale);
+  out->allocator = a;
+  out->storage_ = st;
+  out->paragraph_ = p;
+  memset(engine, 0, sizeof *engine);
+  return GLAYINLINE_OK;
+}
+
+void glayinline_layout_free(GLAYINLINE_Layout * layout) {
+  LayoutStorage * st;
+
+  if (!layout || !layout->storage_) {
+    if (layout) {
+      memset(layout, 0, sizeof *layout);
+    }
+    return;
+  }
+  st = layout->storage_;
+  glayinline_engine_layout_free(&st->engine);
+  layout->allocator->free_fn(layout->allocator->ctx, st->arena);
+  layout->allocator->free_fn(layout->allocator->ctx, st);
+  memset(layout, 0, sizeof *layout);
+}
+
+/** The engine's layout behind a public one made from @p paragraph, or NULL. */
+static const LI_Layout * engine_layout(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout) {
+  if (!paragraph || !layout || !layout->storage_ || layout->paragraph_ != paragraph) {
+    return NULL;
+  }
+  return &((const LayoutStorage *)layout->storage_)->engine;
+}
+
+/** A width the caller gives along the lines: GLAYINLINE_UNBOUNDED, or finite and nonnegative. */
+static GLAYINLINE_Result width_in(double width, double scale, GFNT_F26Dot6 * out) {
+  if (not_finite(width) && width > 0) { /* +infinity: NaN compares false */
+    *out = LI_LAYOUT_UNBOUNDED;
+    return GLAYINLINE_OK;
+  }
+  return to26(width, scale, false, out);
+}
+
+static GLAYINLINE_Result refuse(GLAYINLINE_Error * error, GLAYINLINE_Result r) {
+  return glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
+      r == GLAYINLINE_ERR_LIMIT ? "a length is outside the range this paragraph's scale holds"
+                                : "a length is not a number, is infinite, or is negative where it may not be");
+}
+
+GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph, double width,
+    GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  LI_Layout engine;
+  GFNT_F26Dot6 w;
+  GLAYINLINE_Result r;
+
+  if (!paragraph || !out) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a paragraph and an output are required");
+  }
+  if ((r = width_in(width, paragraph->scale, &w)) != GLAYINLINE_OK) {
+    return refuse(error, r);
+  }
+  memset(&engine, 0, sizeof engine);
+  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w, &engine, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  return layout_out(paragraph, &engine, out, error);
+}
+
+GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * paragraph, double * out) {
+  GFNT_F26Dot6 v = 0;
+  GLAYINLINE_Result r;
+
+  if (!paragraph || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = glayinline_engine_paragraph_min_content(paragraph->engine, &v)) == GLAYINLINE_OK) {
+    *out = from26(v, paragraph->scale);
+  }
+  return r;
+}
+
+GLAYINLINE_Result glayinline_paragraph_max_content(const GLAYINLINE_Paragraph * paragraph, double * out) {
+  GFNT_F26Dot6 v = 0;
+  GLAYINLINE_Result r;
+
+  if (!paragraph || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = glayinline_engine_paragraph_max_content(paragraph->engine, &v)) == GLAYINLINE_OK) {
+    *out = from26(v, paragraph->scale);
+  }
+  return r;
+}
+
+/* ------------------------------------------------------------------------------- hit testing */
+
+GLAYINLINE_Result glayinline_layout_hit_test(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    double x, double y, GLAYINLINE_Hit * out) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  GFNT_F26Dot6 ix, iy;
+  GLAYINLINE_Result r;
+
+  if (!e || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = to26(x, paragraph->scale, true, &ix)) != GLAYINLINE_OK || (r = to26(y, paragraph->scale, true, &iy)) != GLAYINLINE_OK) {
+    return r;
+  }
+  return glayinline_engine_layout_hit_test(paragraph->engine, e, ix, iy, out);
+}
+
+GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    size_t offset, GLAYINLINE_Affinity affinity, GLAYINLINE_Caret * out) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  LI_Caret c;
+  GLAYINLINE_Result r;
+
+  if (!e || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = glayinline_engine_layout_caret(paragraph->engine, e, offset, affinity, &c)) != GLAYINLINE_OK) {
+    return r;
+  }
+  out->line = c.line;
+  out->x = from26(c.x, paragraph->scale);
+  out->y = from26(c.y, paragraph->scale);
+  out->length = from26(c.length, paragraph->scale);
+  out->horizontal = c.horizontal;
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    size_t start, size_t end, GLAYINLINE_Rect * out, size_t capacity, size_t * count) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  LI_Rect * rects = NULL;
+  GLAYINLINE_Result r;
+
+  if (!e || !count || (capacity && !out)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if (capacity) {
+    rects = paragraph->allocator->malloc_fn(paragraph->allocator->ctx, capacity * sizeof *rects);
+    if (!rects) {
+      return GLAYINLINE_ERR_OOM;
+    }
+  }
+  r = glayinline_engine_layout_range_rects(paragraph->engine, e, start, end, rects, capacity, count);
+  for (size_t i = 0; rects && i < capacity && i < *count; i++) {
+    out[i] = rect_out(rects[i], paragraph->scale);
+  }
+  if (rects) {
+    paragraph->allocator->free_fn(paragraph->allocator->ctx, rects);
+  }
+  return r;
+}
+
+/* ------------------------------------------------------------------------------------ decorations */
+
+typedef struct {
+  LI_DecorationLayout engine;
+  GLAYINLINE_DecorationSegment * segments;
+} DecorationStorage;
+
+GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_DecorationLine line, double offset,
+    double thickness, GLAYINLINE_DecorationSkipInk skip_ink, GLAYINLINE_DecorationLayout * out, GLAYINLINE_Error * error) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  const GLAYINLINE_Allocator * a;
+  DecorationStorage * st;
+  GFNT_F26Dot6 o, t;
+  GLAYINLINE_Result r;
+
+  if (!e || !out) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a paragraph, a layout made from it and an output are required");
+  }
+  if ((r = to26(offset, paragraph->scale, true, &o)) != GLAYINLINE_OK
+      || (r = to26(thickness, paragraph->scale, false, &t)) != GLAYINLINE_OK) {
+    return refuse(error, r);
+  }
+  a = paragraph->allocator;
+  st = a->malloc_fn(a->ctx, sizeof *st);
+  if (!st) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+  }
+  memset(st, 0, sizeof *st);
+  r = glayinline_engine_paragraph_decoration_layout(paragraph->engine, e, start, end, line, o, t, skip_ink, &st->engine,
+      error);
+  if (r != GLAYINLINE_OK) {
+    a->free_fn(a->ctx, st);
+    return r;
+  }
+  if (st->engine.segment_count) {
+    st->segments = a->malloc_fn(a->ctx, st->engine.segment_count * sizeof *st->segments);
+    if (!st->segments) {
+      glayinline_engine_decoration_layout_free(&st->engine);
+      a->free_fn(a->ctx, st);
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+    }
+    for (size_t i = 0; i < st->engine.segment_count; i++) {
+      st->segments[i].line = st->engine.segments[i].line;
+      st->segments[i].box = rect_out(st->engine.segments[i].box, paragraph->scale);
+    }
+  }
+  memset(out, 0, sizeof *out);
+  out->segments = st->segments;
+  out->segment_count = st->engine.segment_count;
+  out->allocator = a;
+  out->storage_ = st;
+  return GLAYINLINE_OK;
+}
+
+void glayinline_decoration_layout_free(GLAYINLINE_DecorationLayout * layout) {
+  DecorationStorage * st;
+
+  if (!layout || !layout->storage_) {
+    if (layout) {
+      memset(layout, 0, sizeof *layout);
+    }
+    return;
+  }
+  st = (DecorationStorage *)layout->storage_;
+  glayinline_engine_decoration_layout_free(&st->engine);
+  if (st->segments) {
+    layout->allocator->free_fn(layout->allocator->ctx, st->segments);
+  }
+  layout->allocator->free_fn(layout->allocator->ctx, st);
+  memset(layout, 0, sizeof *layout);
+}
+
+/* ---------------------------------------------------------------------------------------- columns */
+
+typedef struct {
+  LI_ColumnLayout engine;
+} ColumnStorage;
+
+GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_ColumnOptions * options, GLAYINLINE_ColumnLayout * out, GLAYINLINE_Error * error) {
+  LI_ColumnOptions o;
+  ColumnStorage * st;
+  const GLAYINLINE_Allocator * a;
+  GLAYINLINE_Result r;
+
+  if (!paragraph || !options || !out) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a paragraph, column options and an output are required");
+  }
+  memset(&o, 0, sizeof o);
+  o.count = options->count;
+  o.fill = options->fill;
+  o.overflow = options->overflow;
+  o.orphans = options->orphans;
+  o.widows = options->widows;
+  if ((r = to26(options->inline_size, paragraph->scale, false, &o.inline_size)) != GLAYINLINE_OK
+      || (r = to26(options->inline_gap, paragraph->scale, false, &o.inline_gap)) != GLAYINLINE_OK
+      || (r = width_in(options->block_extent, paragraph->scale, &o.block_extent)) != GLAYINLINE_OK) {
+    return refuse(error, r);
+  }
+  a = paragraph->allocator;
+  st = a->malloc_fn(a->ctx, sizeof *st);
+  if (!st) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+  }
+  memset(st, 0, sizeof *st);
+  if ((r = glayinline_engine_paragraph_layout_columns(paragraph->engine, &o, &st->engine, error)) != GLAYINLINE_OK) {
+    a->free_fn(a->ctx, st);
+    return r;
+  }
+  memset(out, 0, sizeof *out);
+  out->column_count = st->engine.column_count;
+  out->column_line_starts = st->engine.column_line_starts;
+  out->next_byte = st->engine.next_byte;
+  out->complete = st->engine.complete;
+  {
+    /* The lines go through layout_out, which takes the engine's layout over; the column record keeps the
+       starts, which it owns apart from the layout. */
+    LI_Layout lines = st->engine.layout;
+
+    memset(&st->engine.layout, 0, sizeof st->engine.layout);
+    if ((r = layout_out(paragraph, &lines, &out->layout, error)) != GLAYINLINE_OK) {
+      glayinline_engine_column_layout_free(&st->engine);
+      a->free_fn(a->ctx, st);
+      memset(out, 0, sizeof *out);
+      return r;
+    }
+  }
+  out->storage_ = st;
+  return GLAYINLINE_OK;
+}
+
+void glayinline_column_layout_free(GLAYINLINE_ColumnLayout * layout) {
+  ColumnStorage * st;
+  const GLAYINLINE_Allocator * a;
+
+  if (!layout || !layout->storage_) {
+    if (layout) {
+      memset(layout, 0, sizeof *layout);
+    }
+    return;
+  }
+  st = layout->storage_;
+  a = layout->layout.allocator;
+  glayinline_layout_free(&layout->layout);
+  glayinline_engine_column_layout_free(&st->engine);
+  if (a) {
+    a->free_fn(a->ctx, st);
+  }
+  memset(layout, 0, sizeof *layout);
+}
+
+/* -------------------------------------------------------------------------------------- flow */
+
+/** The bridge between the engine's band question, in 26.6, and the caller's, in its own units. */
+typedef struct {
+  const GLAYINLINE_LineConstraint * constraint;
+  double scale;
+  LI_Exclusions exclusions;     ///< When the caller's band is glayinline_exclusions_band: its exclusions, in 26.6.
+  bool built_in;
+} Bridge;
+
+static GLAYINLINE_Result bridge_band(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Band * out) {
+  Bridge * b = ctx;
+  GLAYINLINE_Band band;
+  GLAYINLINE_Result r;
+  double t = from26(top, b->scale);
+
+  if (b->built_in) {
+    return glayinline_engine_exclusions_band(&b->exclusions, top, height, out);
+  }
+  memset(&band, 0, sizeof band);
+  r = b->constraint->band(b->constraint->ctx, t, from26(height, b->scale), &band);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  if ((r = to26(band.start, b->scale, true, &out->start)) != GLAYINLINE_OK
+      || (r = to26(band.width, b->scale, false, &out->width)) != GLAYINLINE_OK) {
+    return r;
+  }
+  /* No later room: next_top at or before top, or not a number at all. */
+  if (!(band.next_top > t) || not_finite(band.next_top)) {
+    out->next_top = top;
+    return band.next_top != band.next_top ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
+  }
+  return to26(band.next_top, b->scale, true, &out->next_top);
+}
+
+static void exclusions_free(const GLAYINLINE_Allocator * a, LI_Exclusions * e) {
+  for (size_t i = 0; e->items && i < e->count; i++) {
+    if (e->items[i].shape == GLAYINLINE_EXCLUSION_POLYGON && e->items[i].geometry.polygon.points) {
+      a->free_fn(a->ctx, (void *)e->items[i].geometry.polygon.points);
+    }
+  }
+  if (e->items) {
+    a->free_fn(a->ctx, (void *)e->items);
+  }
+  memset(e, 0, sizeof *e);
+}
+
+/** @p in at @p scale into @p out, which exclusions_free releases. */
+static GLAYINLINE_Result exclusions_in(const GLAYINLINE_Allocator * a, const GLAYINLINE_Exclusions * in, double scale,
+    LI_Exclusions * out) {
+  LI_Exclusion * items;
+  GLAYINLINE_Result r;
+
+  memset(out, 0, sizeof *out);
+  if (!in || (in->count && !in->items)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = to26(in->start, scale, true, &out->start)) != GLAYINLINE_OK
+      || (r = to26(in->width, scale, false, &out->width)) != GLAYINLINE_OK) {
+    return r;
+  }
+  if (!in->count) {
+    return GLAYINLINE_OK;
+  }
+  items = a->malloc_fn(a->ctx, in->count * sizeof *items);
+  if (!items) {
+    return GLAYINLINE_ERR_OOM;
+  }
+  memset(items, 0, in->count * sizeof *items);
+  out->items = items;
+  out->count = in->count;
+  for (size_t i = 0; i < in->count; i++) {
+    const GLAYINLINE_Exclusion * x = &in->items[i];
+
+    items[i].shape = x->shape;
+    items[i].side = x->side;
+    if ((r = to26(x->margin, scale, false, &items[i].margin)) != GLAYINLINE_OK) {
+      break;
+    }
+    if (x->shape == GLAYINLINE_EXCLUSION_RECTANGLE) {
+      r = rect_in(x->geometry.rectangle, scale, true, &items[i].geometry.rectangle);
+    }
+    else if (x->shape == GLAYINLINE_EXCLUSION_CIRCLE) {
+      if ((r = to26(x->geometry.circle.center.x, scale, true, &items[i].geometry.circle.center.x)) == GLAYINLINE_OK
+          && (r = to26(x->geometry.circle.center.y, scale, true, &items[i].geometry.circle.center.y)) == GLAYINLINE_OK) {
+        r = to26(x->geometry.circle.radius, scale, false, &items[i].geometry.circle.radius);
+      }
+    }
+    else if (x->shape == GLAYINLINE_EXCLUSION_POLYGON) {
+      size_t n = x->geometry.polygon.count;
+      LI_FlowPoint * pts;
+
+      if (n && !x->geometry.polygon.points) {
+        r = GLAYINLINE_ERR_INVALID;
+        break;
+      }
+      pts = n ? a->malloc_fn(a->ctx, n * sizeof *pts) : NULL;
+      if (n && !pts) {
+        r = GLAYINLINE_ERR_OOM;
+        break;
+      }
+      items[i].geometry.polygon.points = pts;
+      items[i].geometry.polygon.count = n;
+      for (size_t k = 0; k < n && r == GLAYINLINE_OK; k++) {
+        if ((r = to26(x->geometry.polygon.points[k].x, scale, true, &pts[k].x)) == GLAYINLINE_OK) {
+          r = to26(x->geometry.polygon.points[k].y, scale, true, &pts[k].y);
+        }
+      }
+    }
+    if (r != GLAYINLINE_OK) {
+      break;
+    }
+  }
+  if (r != GLAYINLINE_OK) {
+    exclusions_free(a, out);
+  }
+  return r;
+}
+
+GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  Bridge b;
+  LI_LineConstraint c;
+  LI_Layout engine;
+  GLAYINLINE_Result r;
+
+  if (!paragraph || !constraint || !constraint->band || !out) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a paragraph, a constraint with a band and an output are required");
+  }
+  memset(&b, 0, sizeof b);
+  b.constraint = constraint;
+  b.scale = paragraph->scale;
+  if (constraint->band == glayinline_exclusions_band) {
+    /* The built-in band, at this paragraph's scale, so the engine reads exactly what it would have. */
+    if ((r = exclusions_in(paragraph->allocator, constraint->ctx, paragraph->scale, &b.exclusions)) != GLAYINLINE_OK) {
+      return r == GLAYINLINE_ERR_OOM ? glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE, "out of memory") : refuse(error, r);
+    }
+    b.built_in = true;
+  }
+  c.ctx = &b;
+  c.band = bridge_band;
+  memset(&engine, 0, sizeof engine);
+  r = glayinline_engine_paragraph_layout_flow(paragraph->engine, &c, &engine, error);
+  exclusions_free(paragraph->allocator, &b.exclusions);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  return layout_out(paragraph, &engine, out, error);
+}
+
+/**
+ * The built-in band, asked directly: the exclusions at a scale of their own, a power of two that puts the
+ * largest coordinate near the top of 26.6's range, and the answer back. Passed to
+ * glayinline_paragraph_layout_flow(), it is not called here: the flow converts the exclusions at the
+ * paragraph's scale and asks the engine.
+ */
+GLAYINLINE_Result glayinline_exclusions_band(void * ctx, double top, double height, GLAYINLINE_Band * out) {
+  const GLAYINLINE_Exclusions * in = ctx;
+  const GLAYINLINE_Allocator * a = glayinline_allocator_default();
+  double big = magnitude(top) + magnitude(height);
+  double scale;
+  LI_Exclusions e;
+  LI_Band band;
+  GFNT_F26Dot6 t, h;
+  GLAYINLINE_Result r;
+
+  if (!in || !out || not_finite(top) || not_finite(height) || height < 0) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  big = magnitude(in->start) + magnitude(in->width) > big ? magnitude(in->start) + magnitude(in->width) : big;
+  for (size_t i = 0; in->items && i < in->count; i++) {
+    const GLAYINLINE_Exclusion * x = &in->items[i];
+    double m = magnitude(x->margin);
+
+    if (x->shape == GLAYINLINE_EXCLUSION_RECTANGLE) {
+      m += magnitude(x->geometry.rectangle.x) + magnitude(x->geometry.rectangle.y) + magnitude(x->geometry.rectangle.width)
+          + magnitude(x->geometry.rectangle.height);
+    }
+    else if (x->shape == GLAYINLINE_EXCLUSION_CIRCLE) {
+      m += magnitude(x->geometry.circle.center.x) + magnitude(x->geometry.circle.center.y) + magnitude(x->geometry.circle.radius);
+    }
+    else {
+      for (size_t k = 0; x->geometry.polygon.points && k < x->geometry.polygon.count; k++) {
+        double v = magnitude(x->geometry.polygon.points[k].x) + magnitude(x->geometry.polygon.points[k].y);
+
+        m = v > m ? v : m;
+      }
+    }
+    big = m > big ? m : big;
+  }
+  if (not_finite(big)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  scale = 64.0;
+  if (big > 0) {
+    scale = 1.0;
+    while (big * scale * 2.0 <= API_LIMIT / 4) {
+      scale *= 2.0;
+    }
+    while (big * scale > API_LIMIT / 4) {
+      scale *= 0.5;
+    }
+  }
+  if ((r = exclusions_in(a, in, scale, &e)) != GLAYINLINE_OK) {
+    return r;
+  }
+  if ((r = to26(top, scale, true, &t)) == GLAYINLINE_OK && (r = to26(height, scale, false, &h)) == GLAYINLINE_OK
+      && (r = glayinline_engine_exclusions_band(&e, t, h, &band)) == GLAYINLINE_OK) {
+    out->start = from26(band.start, scale);
+    out->width = from26(band.width, scale);
+    out->next_top = band.next_top > t ? from26(band.next_top, scale) : top;
+  }
+  exclusions_free(a, &e);
+  return r;
+}

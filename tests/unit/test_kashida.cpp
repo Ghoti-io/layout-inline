@@ -41,6 +41,7 @@
 
 extern "C" {
 #include "../../src/layout/kashida.h"
+#include "sixty_fourths.h"
 }
 
 namespace {
@@ -162,7 +163,7 @@ TEST(Kashida, AlefMaqsuraCountsAsAYeh) {
 // `arabic-join.ttf`: every letter 34 pixels wide at size 100, a space 30, a tatweel 24, and
 // lam + alef one 62-pixel glyph. Glyph 3 is the tatweel and glyph 1 the space.
 
-constexpr GFNT_F26Dot6 px(int n) { return n * 64; }
+constexpr double px(int n) { return n * 64; }
 constexpr uint32_t kTatweel = 3, kSpace = 1, kTatweelHeh = 68;
 
 struct Font {
@@ -192,9 +193,9 @@ struct Para {
   const GFNT_Face * faces[1];
   GLAYINLINE_Result created = GLAYINLINE_ERR_INTERNAL;
 
-  Para(const Font & font, const std::string & text, GLAYINLINE_Justify how, GFNT_F16Dot16 space_share = 0,
+  Para(const Font & font, const std::string & text, GLAYINLINE_Justify how, double space_share = 0,
       GFNT_BidiDirection direction = GFNT_BIDI_RTL, bool justify_last = false,
-      GFNT_F26Dot6 letter_spacing = 0) {
+      double letter_spacing = 0) {
     faces[0] = font.face;
     GLAYINLINE_TextSpan span{};
     span.length = text.size();
@@ -208,7 +209,7 @@ struct Para {
     o.space_share = space_share;
     o.direction = direction;
     o.justify_last = justify_last;
-    created = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr);
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr);
   }
   ~Para() {
     glayinline_layout_free(&layout);
@@ -240,8 +241,8 @@ const GLAYINLINE_LineRun & text_run(const GLAYINLINE_Line & line) {
 }
 
 // The space between the words (the trailing one hangs, in a run of its own, and is not widened).
-GFNT_F26Dot6 space_advance(const GLAYINLINE_Line & line) {
-  GFNT_F26Dot6 widest = -1;
+double space_advance(const GLAYINLINE_Line & line) {
+  double widest = -1;
   for (size_t r = 0; r < line.run_count; ++r) {
     for (size_t g = 0; g < line.runs[r].glyph_count; ++g) {
       if (line.runs[r].glyphs[g].glyph == kSpace && line.runs[r].glyphs[g].advance > widest) {
@@ -297,7 +298,7 @@ TEST(KashidaLayout, LessThanOneTatweelIsNoStroke) {
 
 TEST(KashidaLayout, TheSpacesTakeTheSlackWhenTheStrokesTakeNone) {
   Font font;
-  Para kashida(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 0x10000);
+  Para kashida(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 1.0);
   Para words(font, kText, GLAYINLINE_JUSTIFY_INTER_WORD);
   ASSERT_EQ(glayinline_paragraph_layout(kashida.p, px(400), &kashida.layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_layout(words.p, px(400), &words.layout, nullptr), GLAYINLINE_OK);
@@ -337,10 +338,10 @@ TEST(KashidaLayout, LetterSpacingBelongsToTheLettersAndNotToTheStrokes) {
 
 TEST(KashidaLayout, TheSlackIsSharedByTheRatio) {
   Font font;
-  GFNT_F26Dot6 previous_space = -1;
+  double previous_space = -1;
   size_t previous_strokes = 99;
   for (int q = 0; q <= 4; ++q) {
-    Para para(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, q * 0x4000);
+    Para para(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, q * 0.25);
     ASSERT_EQ(glayinline_paragraph_layout(para.p, px(432), &para.layout, nullptr), GLAYINLINE_OK);
     const GLAYINLINE_Line & line = para.layout.lines[0];
     EXPECT_EQ(line.extent, px(432)) << q << "/4";
@@ -360,7 +361,7 @@ TEST(KashidaLayout, AStrokeIsDrawnWhereTheWordIsAndAsOneWithIt) {
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_GE(line.run_count, 1u);
   const GLAYINLINE_LineRun & run = text_run(line);
-  GFNT_F26Dot6 at = run.pos;
+  double at = run.pos;
   for (size_t g = 0; g < run.glyph_count; ++g) {
     const GLAYINLINE_PlacedGlyph & pl = run.glyphs[g];
     EXPECT_EQ(pl.pen_x, at) << g << ": glyphs follow one another with no gap";
@@ -504,9 +505,9 @@ TEST(KashidaLayout, TheStrokeLiesInTheGapItNames) {
 
 TEST(KashidaLayout, TheRatioIsChecked) {
   Font font;
-  Para fine(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 0x10000);
+  Para fine(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 1.0);
   EXPECT_EQ(fine.created, GLAYINLINE_OK);
-  Para over(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 0x10001);
+  Para over(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 1.0 + 1.0 / 65536);
   EXPECT_EQ(over.created, GLAYINLINE_ERR_INVALID);
   Para under(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, -1);
   EXPECT_EQ(under.created, GLAYINLINE_ERR_INVALID);
@@ -546,7 +547,7 @@ TEST(KashidaLayout, EveryAllocationFailsCleanly) {
     glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, counting.get(), &p,
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, counting.get(), &p,
                   nullptr), GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(p, px(400), &l, nullptr), GLAYINLINE_OK);
     requests = counting.requests();
@@ -558,7 +559,7 @@ TEST(KashidaLayout, EveryAllocationFailsCleanly) {
     glayinlinetest::FailingAllocator failing(fail);
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
-    GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, failing.get(), &p,
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, failing.get(), &p,
         nullptr);
     if (r == GLAYINLINE_OK) {
       r = glayinline_paragraph_layout(p, px(400), &l, nullptr);

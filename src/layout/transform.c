@@ -24,7 +24,7 @@
  * text-transform: case, full-width and full-size kana mappings.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -98,7 +98,7 @@ static uint32_t full_size_kana_scalar(uint32_t cp) {
 
 /** Apply CSS text transforms while retaining a monotone map to source UTF-8 bytes. */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
-    const size_t * source_bytes, const GLAYINLINE_TextSpan * spans, size_t span_count,
+    const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
     const size_t * source_span_cp, GLAYINLINE_WhiteSpace white_space, const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout) {
@@ -128,7 +128,7 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
   for (size_t i = 0; i < source_length; i++) {
     uint32_t piece[GUNI_CASE_MAX_EXPANSION * GUNI_NORM_MAX_EXPANSION_NFKD];
     size_t piece_length = 1;
-    const GLAYINLINE_TextStyle * style;
+    const LI_TextStyle * style;
     GUNI_CaseTailoring tailoring;
     GUNI_GeneralCategory category = guni_general_category(source[i]);
 

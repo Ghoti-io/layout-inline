@@ -24,7 +24,7 @@
  * Measuring a line: its metrics, inline boxes and the strings shaped for hyphens and ellipses.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -42,7 +42,7 @@
 #include "layout_internal.h"
 
 /** Shape a short string in a span's style and first face. */
-GLAYINLINE_Result glayinline_lay_shape_string(const GLAYINLINE_Paragraph * p, size_t span,
+GLAYINLINE_Result glayinline_lay_shape_string(const LI_Paragraph * p, size_t span,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force,
     GLAYINLINE_Error * error) {
@@ -51,11 +51,11 @@ GLAYINLINE_Result glayinline_lay_shape_string(const GLAYINLINE_Paragraph * p, si
 }
 
 /** As glayinline_lay_shape_string(), in a given direction: @p rtl 1 or 0, or -1 for the paragraph's own. */
-GLAYINLINE_Result glayinline_lay_shape_string_dir(const GLAYINLINE_Paragraph * p, size_t span,
+GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t span,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error) {
-  const GLAYINLINE_TextStyle * style = &p->styles[span];
+  const LI_TextStyle * style = &p->styles[span];
   GFNT_ShapeOptions so;
   GFNT_FaceRuns fr;
   GLAYINLINE_Result r = GLAYINLINE_OK;
@@ -93,7 +93,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const GLAYINLINE_Paragraph * p
   run->orient = !text_count ? GLAYINLINE_ORIENT_RUN_HORIZONTAL
       : force >= 0 ? (uint8_t)force : glayinline_lay_string_orientation(p, span, text[0]);
   glayinline_lay_scale_metrics(run->face, style, run);
-  if (!glayinline_lay_set_inline_metrics(run, style)) {
+  if (!glayinline_lay_set_inline_metrics(p, run, style)) {
     gfnt_face_runs_free(&fr);
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a span has invalid computed line metrics");
@@ -136,7 +136,7 @@ typedef struct {
   GFNT_F26Dot6 l, t, r, b;
 } InkBox;
 
-bool glayinline_lay_inline_shift(const GLAYINLINE_Paragraph * p, const PRun * run,
+bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out) {
   const PRun * root = &p->fallback_metrics;
   int64_t shift;
@@ -156,7 +156,7 @@ bool glayinline_lay_inline_shift(const GLAYINLINE_Paragraph * p, const PRun * ru
 }
 
 /** Measure the shaped units that will be placed on one line. */
-LayoutLineState glayinline_lay_measure_line(const GLAYINLINE_Paragraph * p, size_t start, size_t end,
+LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim) {
   LayoutLineState state = {0};
@@ -167,7 +167,7 @@ LayoutLineState glayinline_lay_measure_line(const GLAYINLINE_Paragraph * p, size
 
   for (size_t j = start; j < end; j++) {
     const PRun * run = &p->runs[p->units[j].run];
-    const GLAYINLINE_TextStyle * style = &p->styles[run->span];
+    const LI_TextStyle * style = &p->styles[run->span];
     if (style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL
         || run->vertical_align != GLAYINLINE_VERTICAL_ALIGN_BASELINE) inline_mode = true;
   }

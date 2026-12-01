@@ -24,7 +24,7 @@
  * Making a paragraph: itemise, shape and keep the units.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -49,7 +49,7 @@ static GFNT_F26Dot6 scale_v(GFNT_F26Dot6 v, GFNT_F16Dot16 scale) {
 
 /** The outline box of a glyph in pixels, read once. Only an OOM is an error. */
 GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
-    const GLAYINLINE_TextStyle * style, GFNT_F16Dot16 scale,
+    const LI_TextStyle * style, GFNT_F16Dot16 scale,
     const GLAYINLINE_Allocator * allocator) {
   GFNT_Outline * outline = NULL;
   GFNT_Box box;
@@ -87,7 +87,7 @@ bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp) {
   return gfnt_face_glyph_for_codepoint(face, cp, &g, NULL) == GFNT_OK && g != 0;
 }
 
-void glayinline_lay_scale_metrics(const GFNT_Face * face, const GLAYINLINE_TextStyle * style,
+void glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
     PRun * run) {
   GFNT_LineMetrics m;
   uint16_t upem = 0;
@@ -113,7 +113,7 @@ void glayinline_lay_scale_metrics(const GFNT_Face * face, const GLAYINLINE_TextS
 }
 
 /* Prepare the per-run inline box. Arithmetic is kept in 64 bits until range checked. */
-bool glayinline_lay_set_inline_metrics(PRun * run, const GLAYINLINE_TextStyle * style) {
+bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style) {
   int64_t content = (int64_t)run->ascent + run->descent;
   int64_t natural = content + run->gap;
   int64_t height = natural;
@@ -136,7 +136,12 @@ bool glayinline_lay_set_inline_metrics(PRun * run, const GLAYINLINE_TextStyle * 
   }
   if (height < 0 || height > INT32_MAX || natural > INT32_MAX) return false;
   leading = height - content;
-  int64_t half_leading = (leading / 2 / GFNT_F26DOT6_ONE) * GFNT_F26DOT6_ONE;
+  /* Toward zero to whole CSS pixels. The quotient is truncated by the cast; the product is the
+   * nearest engine unit to that many pixels (exact at 64 to the pixel). */
+  const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
+  const double whole = (double)(int64_t)((double)(leading / 2) / css_px) * css_px;
+  if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
+  int64_t half_leading = (int64_t)(whole + (whole < 0 ? -0.5 : 0.5));
   if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
   run->half_leading = (GFNT_F26Dot6)half_leading;
   run->line_height = (GFNT_F26Dot6)height;
@@ -178,7 +183,7 @@ bool glayinline_lay_set_inline_metrics(PRun * run, const GLAYINLINE_TextStyle * 
 
 /** The features of a span, cut to [from, to) of the whole text and rebased. */
 static GFNT_ShapeFeature * cut_features(const GLAYINLINE_Allocator * allocator,
-    const GLAYINLINE_TextStyle * style, size_t span_start, size_t from, size_t to,
+    const LI_TextStyle * style, size_t span_start, size_t from, size_t to,
     size_t * count) {
   GFNT_ShapeFeature * out;
   size_t n = 0;
@@ -213,15 +218,15 @@ static GFNT_ShapeFeature * cut_features(const GLAYINLINE_Allocator * allocator,
   return out;
 }
 
-void glayinline_paragraph_free(GLAYINLINE_Paragraph * p) {
+void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   if (!p) {
     return;
   }
   const GLAYINLINE_Allocator * allocator = p->allocator;
 
   for (size_t i = 0; i < p->annotation_count; i++) {
-    glayinline_paragraph_free(p->annotations[i].shaped);
-    glayinline_paragraph_free(p->annotations[i].alternate_shaped);
+    glayinline_engine_paragraph_free(p->annotations[i].shaped);
+    glayinline_engine_paragraph_free(p->annotations[i].alternate_shaped);
     allocator->free_fn(allocator->ctx, p->annotations[i].text);
   }
 
@@ -246,7 +251,7 @@ void glayinline_paragraph_free(GLAYINLINE_Paragraph * p) {
 }
 
 /** Append the units of one face run, in logical order. */
-static GLAYINLINE_Result add_units(GLAYINLINE_Paragraph * p, const GFNT_FaceRun * fr,
+static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     size_t item_start, bool rtl, bool stored_reversed, size_t run, size_t glyph_base,
     const uint32_t * cps, GLAYINLINE_Error * error) {
   size_t first = item_start + fr->start;
@@ -301,7 +306,7 @@ static GLAYINLINE_Result add_units(GLAYINLINE_Paragraph * p, const GFNT_FaceRun 
     Unit * u = &p->units[i];
     bool all_space = u->cp_end > u->cp_start;
 
-    GLAYINLINE_TextStyle * style = &p->styles[p->runs[run].span];
+    LI_TextStyle * style = &p->styles[p->runs[run].span];
 
     if (u->g_hi > u->g_lo) {
       for (size_t g = u->g_lo; g < u->g_hi; g++) p->glyphs[g].unit = i;
@@ -347,16 +352,16 @@ static GLAYINLINE_Result add_units(GLAYINLINE_Paragraph * p, const GFNT_FaceRun 
   return GLAYINLINE_OK;
 }
 
-/** Everything the stages of glayinline_paragraph_create() share. */
+/** Everything the stages of glayinline_engine_paragraph_create() share. */
 typedef struct {
   const char * text;
   size_t length;
-  const GLAYINLINE_TextSpan * spans;
+  const LI_TextSpan * spans;
   size_t span_count;
-  const GLAYINLINE_ParagraphOptions * options;
+  const LI_ParagraphOptions * options;
   const GLAYINLINE_Allocator * allocator;
   GLAYINLINE_Error * error;
-  GLAYINLINE_Paragraph * p;
+  LI_Paragraph * p;
   uint32_t * cps;
   uint8_t * levels;
   uint8_t * ori;               // per code point, in vertical text: ORI_UPRIGHT or ORI_SIDEWAYS
@@ -380,8 +385,8 @@ typedef struct {
 } CreateState;
 
 /** Refuse an option, a style or a span list the paragraph cannot be made from. */
-static GLAYINLINE_Result create_validate(const char * text, size_t length, const GLAYINLINE_TextSpan * spans,
-    size_t span_count, const GLAYINLINE_ParagraphOptions * options, GLAYINLINE_Error * error) {
+static GLAYINLINE_Result create_validate(const char * text, size_t length, const LI_TextSpan * spans,
+    size_t span_count, const LI_ParagraphOptions * options, GLAYINLINE_Error * error) {
   (void)text;
   if ((unsigned)options->direction > GFNT_BIDI_AUTO
       || (unsigned)options->align > GLAYINLINE_ALIGN_JUSTIFY
@@ -404,7 +409,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
     size_t sum = 0;
 
     for (size_t i = 0; i < span_count; i++) {
-      const GLAYINLINE_TextStyle * s = &spans[i].style;
+      const LI_TextStyle * s = &spans[i].style;
 
       if (!s->faces || !s->face_count || s->size <= 0) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -427,7 +432,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
             "a span has an invalid line-height, vertical alignment, or text transform");
       }
       if (s->inline_object) {
-        const GLAYINLINE_InlineObject * object = s->inline_object;
+        const LI_InlineObject * object = s->inline_object;
         if (object->advance < 0 || object->ascent < 0 || object->descent < 0
             || (int64_t)object->ascent + object->descent > INT32_MAX
             || (unsigned)object->align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM) {
@@ -459,10 +464,10 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
 static GLAYINLINE_Result create_allocate(CreateState * cs) {
   const size_t length = cs->length;
   const size_t span_count = cs->span_count;
-  const GLAYINLINE_ParagraphOptions * options = cs->options;
+  const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   p = cs->p = allocator->calloc_fn(allocator->ctx, 1, sizeof *p);
@@ -509,10 +514,10 @@ static GLAYINLINE_Result create_allocate(CreateState * cs) {
 static GLAYINLINE_Result create_decode(CreateState * cs) {
   const char * text = cs->text;
   const size_t length = cs->length;
-  const GLAYINLINE_TextSpan * spans = cs->spans;
+  const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   {
@@ -562,12 +567,12 @@ static GLAYINLINE_Result create_decode(CreateState * cs) {
 /** Apply text-transform, then check the annotation ranges and the inline-object spans. */
 static GLAYINLINE_Result create_transform(CreateState * cs) {
   const size_t length = cs->length;
-  const GLAYINLINE_TextSpan * spans = cs->spans;
+  const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
-  const GLAYINLINE_ParagraphOptions * options = cs->options;
+  const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   cs->source_span_cp = ALLOC(cs->source_span_cp, span_count + 1);
@@ -630,7 +635,7 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
 
 /** Mark the whitespace that white-space collapsing removes. */
 static GLAYINLINE_Result create_collapse(CreateState * cs) {
-  const GLAYINLINE_ParagraphOptions * options = cs->options;
+  const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
   GLAYINLINE_Result r = GLAYINLINE_OK;
@@ -687,11 +692,11 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
 
 /** Copy the span styles, mapping shaping-feature ranges across a text transform. */
 static GLAYINLINE_Result create_styles(CreateState * cs) {
-  const GLAYINLINE_TextSpan * spans = cs->spans;
+  const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   for (size_t i = 0; i < span_count; i++) {
@@ -726,12 +731,12 @@ static GLAYINLINE_Result create_styles(CreateState * cs) {
 
 /** Bidirectional levels, vertical orientation, item edges and break opportunities. */
 static GLAYINLINE_Result create_analyse(CreateState * cs) {
-  const GLAYINLINE_TextSpan * spans = cs->spans;
+  const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
-  const GLAYINLINE_ParagraphOptions * options = cs->options;
+  const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   cs->levels = ALLOC(cs->levels, cs->n);
@@ -872,14 +877,14 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
 /** Shape one U+FFFC that carries an inline-object descriptor: one run, one glyph, one unit. */
 static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, size_t end, size_t span,
     size_t * glyph_cap) {
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
-  const GLAYINLINE_TextStyle * style = &cs->spans[span].style;
+  const LI_TextStyle * style = &cs->spans[span].style;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
-  const GLAYINLINE_InlineObject * object = style->inline_object;
-  GLAYINLINE_TextStyle object_style = *style;
+  const LI_InlineObject * object = style->inline_object;
+  LI_TextStyle object_style = *style;
   PRun * run = &p->runs[p->run_count];
   PGlyph * glyph;
   Unit * unit;
@@ -909,7 +914,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   run->object = object;
   object_style.vertical_align = object->align;
   object_style.vertical_align_value = object->align_value;
-  if (!glayinline_lay_set_inline_metrics(run, &object_style)) {
+  if (!glayinline_lay_set_inline_metrics(p, run, &object_style)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, p->cp_byte[start], GFNT_GLYPH_NONE,
         "an inline object has invalid computed line metrics");
     return r;
@@ -944,11 +949,11 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
 
 /** Shape every item into runs, glyphs and units. */
 static GLAYINLINE_Result create_shape(CreateState * cs) {
-  const GLAYINLINE_TextSpan * spans = cs->spans;
+  const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   if (cs->n) {
@@ -974,7 +979,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       GFNT_ShapeOptions so;
       GFNT_ShapeFeature * features;
       size_t feature_count;
-      const GLAYINLINE_TextStyle * style;
+      const LI_TextStyle * style;
       bool rtl;
       bool upright;
       bool rev;
@@ -1114,7 +1119,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         pr->orient = p->vertical ? (upright ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW)
                                  : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
         glayinline_lay_scale_metrics(pr->face, style, pr);
-        if (!glayinline_lay_set_inline_metrics(pr, style)) {
+        if (!glayinline_lay_set_inline_metrics(p, pr, style)) {
           r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
               "a span has an invalid line-height or vertical alignment");
           break;
@@ -1171,8 +1176,8 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
 
 /** Put the break opportunities, collapsed spaces and hard breaks onto the units. */
 static GLAYINLINE_Result create_units(CreateState * cs) {
-  const GLAYINLINE_ParagraphOptions * options = cs->options;
-  GLAYINLINE_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * options = cs->options;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   {
@@ -1230,7 +1235,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       u->hard = glayinline_lay_paragraph_hard_break(p, last)
           && !(last == 0x0D && u->cp_end < cs->n && glayinline_lay_css_segment_break(cs->cps[u->cp_end]));
       if (u->object) {
-        const GLAYINLINE_InlineObject * object = p->runs[u->run].object;
+        const LI_InlineObject * object = p->runs[u->run].object;
         u->opportunity = u->opportunity || object->break_after;
         if (u->cp_start && i > 0) {
           p->units[i - 1].opportunity = p->units[i - 1].opportunity || object->break_before;
@@ -1250,10 +1255,10 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
 /** Hyphenation points, annotations, kashida, the tab width and the fallback metrics. */
 static GLAYINLINE_Result create_finish(CreateState * cs) {
   const char * text = cs->text;
-  const GLAYINLINE_TextSpan * spans = cs->spans;
-  const GLAYINLINE_ParagraphOptions * options = cs->options;
+  const LI_TextSpan * spans = cs->spans;
+  const LI_ParagraphOptions * options = cs->options;
   GLAYINLINE_Error * error = cs->error;
-  GLAYINLINE_Paragraph * p = cs->p;
+  LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   r = glayinline_lay_mark_hyphens(p, text, cs->span_cp, error);
@@ -1290,7 +1295,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   }
   p->fallback_metrics.face = spans[0].style.faces[0];
   glayinline_lay_scale_metrics(p->fallback_metrics.face, &spans[0].style, &p->fallback_metrics);
-  if (!glayinline_lay_set_inline_metrics(&p->fallback_metrics, &spans[0].style)) {
+  if (!glayinline_lay_set_inline_metrics(p, &p->fallback_metrics, &spans[0].style)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the root span has an invalid line-height or vertical alignment");
     return r;
@@ -1318,14 +1323,14 @@ static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->emergency_opp);
   cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
   cs->allocator->free_fn(cs->allocator->ctx, cs->scripts);
-  glayinline_paragraph_free(cs->p);
+  glayinline_engine_paragraph_free(cs->p);
 }
 
-GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length,
-    const GLAYINLINE_TextSpan * spans, size_t span_count,
-    const GLAYINLINE_ParagraphOptions * options, const GLAYINLINE_Allocator * allocator,
-    GLAYINLINE_Paragraph ** out, GLAYINLINE_Error * error) {
-  static const GLAYINLINE_ParagraphOptions zero;
+GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t length,
+    const LI_TextSpan * spans, size_t span_count,
+    const LI_ParagraphOptions * options, const GLAYINLINE_Allocator * allocator,
+    LI_Paragraph ** out, GLAYINLINE_Error * error) {
+  static const LI_ParagraphOptions zero;
   CreateState state;
   CreateState * cs = &state;
   GLAYINLINE_Result r;

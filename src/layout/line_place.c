@@ -24,7 +24,7 @@
  * Placing a line: slices in visual order, glyph positions and alignment.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -42,15 +42,15 @@
 #include "layout_internal.h"
 
 /** Place the visual slices of a measured line, including glyph ink and justification. */
-void glayinline_lay_place_line(PlacementState * state, GLAYINLINE_Line * line, size_t slice_count) {
-  const GLAYINLINE_Paragraph * p = state->paragraph;
+void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t slice_count) {
+  const LI_Paragraph * p = state->paragraph;
 
   line->runs = &state->runs[*state->run_used];
   line->run_count = slice_count;
   for (size_t v = 0; v < slice_count; v++) {
     const Slice * slice = &state->slices[state->order[v]];
     const PRun * pr = slice->pr;
-    GLAYINLINE_LineRun * run = &state->runs[(*state->run_used)++];
+    LI_LineRun * run = &state->runs[(*state->run_used)++];
     const size_t run_first = *state->glyph_used;
 
     run->face = pr->face;
@@ -75,7 +75,7 @@ void glayinline_lay_place_line(PlacementState * state, GLAYINLINE_Line * line, s
       }
       for (size_t q = 0; q < glyph_count; q++) {
         const PGlyph * pg = &glyphs[q];
-        GLAYINLINE_PlacedGlyph * placed = &state->placed[(*state->glyph_used)++];
+        LI_PlacedGlyph * placed = &state->placed[(*state->glyph_used)++];
         GFNT_F26Dot6 advance = pg->tab && slice->src == p->glyphs
             ? state->tabadv[g] : pg->advance;
         GFNT_F26Dot6 before = 0, after = 0, origin, l, t, r, b;
@@ -205,7 +205,7 @@ void glayinline_lay_place_line(PlacementState * state, GLAYINLINE_Line * line, s
 }
 
 /** Apply paragraph alignment and convert a line from line-relative to physical coordinates. */
-static void align_line(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * line,
+static void align_line(const LI_Paragraph * p, LI_Line * line,
     GFNT_F26Dot6 band_start, GFNT_F26Dot6 available, GFNT_F26Dot6 block_extent,
     bool para_rtl, bool vertical) {
   GFNT_F26Dot6 slack = available - line->extent;
@@ -281,11 +281,11 @@ static void align_line(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * line,
     }
   }
   for (size_t k = 0; k < line->run_count; k++) {
-    GLAYINLINE_LineRun * run = (GLAYINLINE_LineRun *)&line->runs[k];
+    LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
     run->pos += shift;
     for (size_t g = 0; g < run->glyph_count; g++) {
-      GLAYINLINE_PlacedGlyph * glyph = (GLAYINLINE_PlacedGlyph *)&run->glyphs[g];
+      LI_PlacedGlyph * glyph = (LI_PlacedGlyph *)&run->glyphs[g];
 
       if (vertical) {
         glyph->pen_x += across;
@@ -310,14 +310,14 @@ static void align_line(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * line,
       line->ink.y = bh - (line->ink.y + line->ink.height);
     }
     for (size_t k = 0; k < line->run_count; k++) {
-      GLAYINLINE_LineRun * run = (GLAYINLINE_LineRun *)&line->runs[k];
+      LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
       run->pos = bh - (run->pos + run->advance);
       if (run->orientation == GLAYINLINE_ORIENT_RUN_CW) {
         run->orientation = GLAYINLINE_ORIENT_RUN_CCW;
       }
       for (size_t g = 0; g < run->glyph_count; g++) {
-        GLAYINLINE_PlacedGlyph * glyph = (GLAYINLINE_PlacedGlyph *)&run->glyphs[g];
+        LI_PlacedGlyph * glyph = (LI_PlacedGlyph *)&run->glyphs[g];
 
         glyph->pen_x = bw - glyph->pen_x;
         glyph->pen_y = bh - glyph->pen_y;
@@ -329,18 +329,18 @@ static void align_line(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * line,
 }
 
 /** Align every line and union the placed glyph ink boxes. */
-GLAYINLINE_Rect glayinline_lay_align_lines(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * lines, size_t line_count,
+LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size_t line_count,
     const GFNT_F26Dot6 * band_starts, const GFNT_F26Dot6 * band_widths,
     GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent,
     bool para_rtl, bool vertical) {
-  GLAYINLINE_Rect ink = {0, 0, 0, 0};
+  LI_Rect ink = {0, 0, 0, 0};
   bool ink_any = false;
 
   for (size_t li = 0; li < line_count; li++) {
-    GLAYINLINE_Line * line = &lines[li];
+    LI_Line * line = &lines[li];
 
     GFNT_F26Dot6 available = band_widths[li];
-    if (default_width == GLAYINLINE_LAYOUT_UNBOUNDED) available = widest;
+    if (default_width == LI_LAYOUT_UNBOUNDED) available = widest;
     align_line(p, line, band_starts[li], available, block_extent, para_rtl, vertical);
     if (line->ink.width || line->ink.height) {
       if (ink_any) {

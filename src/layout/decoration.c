@@ -24,7 +24,7 @@
  * Text-decoration geometry.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -51,7 +51,7 @@ typedef struct {
   bool whitespace, has_ink;
 } DecorationGlyph;
 
-static bool paragraph_byte_boundary(const GLAYINLINE_Paragraph * p, size_t byte,
+static bool paragraph_byte_boundary(const LI_Paragraph * p, size_t byte,
     size_t * cp_index) {
   size_t lo = 0, hi = p->length + 1;
 
@@ -65,7 +65,7 @@ static bool paragraph_byte_boundary(const GLAYINLINE_Paragraph * p, size_t byte,
   return true;
 }
 
-static const Unit * paragraph_unit_for_cp(const GLAYINLINE_Paragraph * p, size_t cp,
+static const Unit * paragraph_unit_for_cp(const LI_Paragraph * p, size_t cp,
     size_t * unit_index) {
   size_t lo = 0, hi = p->unit_count;
 
@@ -79,8 +79,8 @@ static const Unit * paragraph_unit_for_cp(const GLAYINLINE_Paragraph * p, size_t
   return &p->units[lo];
 }
 
-static const PGlyph * paragraph_glyph_for_placed(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_LineRun * run, const GLAYINLINE_PlacedGlyph * placed, const Unit ** out_unit) {
+static const PGlyph * paragraph_glyph_for_placed(const LI_Paragraph * p,
+    const LI_LineRun * run, const LI_PlacedGlyph * placed, const Unit ** out_unit) {
   size_t cp, ui;
   const Unit * unit;
   const PRun * source_run;
@@ -105,16 +105,16 @@ static bool decoration_interval_before(const DecorationInterval * a,
   return a->start < b->start || (a->start == b->start && a->end < b->end);
 }
 
-GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_DecorationLine line,
+GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragraph * p,
+    const LI_Layout * layout, size_t start, size_t end, GLAYINLINE_DecorationLine line,
     GFNT_F26Dot6 offset, GFNT_F26Dot6 thickness, GLAYINLINE_DecorationSkipInk skip_ink,
-    GLAYINLINE_DecorationLayout * out, GLAYINLINE_Error * error) {
+    LI_DecorationLayout * out, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator;
   size_t total_glyphs = 0, capacity, segment_count = 0;
   DecorationGlyph * glyphs = NULL;
   DecorationInterval * selected = NULL;
   DecorationInterval * gaps = NULL;
-  GLAYINLINE_DecorationSegment * segments = NULL;
+  LI_DecorationSegment * segments = NULL;
 
   if (!p || !layout || !out || !layout->allocator || layout->paragraph_ != p
       || end < start || end > p->cp_byte[p->length]
@@ -126,11 +126,11 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
   }
   allocator = layout->allocator;
   if (start == end) {
-    *out = (GLAYINLINE_DecorationLayout){NULL, 0, allocator, NULL};
+    *out = (LI_DecorationLayout){NULL, 0, allocator, NULL};
     return GLAYINLINE_OK;
   }
   for (size_t li = 0; li < layout->line_count; li++) {
-    const GLAYINLINE_Line * current = &layout->lines[li];
+    const LI_Line * current = &layout->lines[li];
     for (size_t ri = 0; ri < current->run_count; ri++) {
       if (current->runs[ri].glyph_count > SIZE_MAX - total_glyphs) {
         return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
@@ -167,7 +167,7 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
   }
 
   for (size_t li = 0; li < layout->line_count; li++) {
-    const GLAYINLINE_Line * current = &layout->lines[li];
+    const LI_Line * current = &layout->lines[li];
     const bool vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
     const int64_t cross = (int64_t)current->baseline + offset;
     const int64_t cross_end = cross + thickness;
@@ -185,10 +185,10 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
     }
 
     for (size_t ri = 0; ri < current->run_count; ri++) {
-      const GLAYINLINE_LineRun * run = &current->runs[ri];
+      const LI_LineRun * run = &current->runs[ri];
       if (run->ellipsis) continue;
       for (size_t gi = 0; gi < run->glyph_count; gi++) {
-        const GLAYINLINE_PlacedGlyph * placed = &run->glyphs[gi];
+        const LI_PlacedGlyph * placed = &run->glyphs[gi];
         const Unit * unit = NULL;
         const PGlyph * source;
         size_t cp;
@@ -296,7 +296,10 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
 
     if (skip_ink != GLAYINLINE_DECORATION_SKIP_INK_NONE
         && line != GLAYINLINE_DECORATION_LINE_THROUGH) {
-      const int64_t clearance = thickness > 64 ? thickness : 64;
+      /* At least one CSS pixel each side, which is caller_scale of the engine's units (64 unscaled). */
+      const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
+      const int64_t one_px = (int64_t)(css_px + 0.5);
+      const int64_t clearance = thickness > one_px ? thickness : one_px;
       for (size_t i = 0; i < count; i++) {
         if (glyphs[i].has_ink) {
           gaps[gap_count++] = (DecorationInterval){
@@ -323,12 +326,12 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
         if (gap_start > last) gap_start = last;
         if (gap_end > last) gap_end = last;
         if (gap_start > cursor) {
-          GLAYINLINE_Rect box = vertical
-              ? (GLAYINLINE_Rect){(GFNT_F26Dot6)cross, (GFNT_F26Dot6)cursor,
+          LI_Rect box = vertical
+              ? (LI_Rect){(GFNT_F26Dot6)cross, (GFNT_F26Dot6)cursor,
                   thickness, (GFNT_F26Dot6)(gap_start - cursor)}
-              : (GLAYINLINE_Rect){(GFNT_F26Dot6)cursor, (GFNT_F26Dot6)cross,
+              : (LI_Rect){(GFNT_F26Dot6)cursor, (GFNT_F26Dot6)cross,
                   (GFNT_F26Dot6)(gap_start - cursor), thickness};
-          segments[segment_count++] = (GLAYINLINE_DecorationSegment){li, box};
+          segments[segment_count++] = (LI_DecorationSegment){li, box};
         }
         if (gap_end > cursor) cursor = gap_end;
         if (cursor >= last) break;
@@ -343,15 +346,15 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
     segments = NULL;
   }
   else {
-    GLAYINLINE_DecorationSegment * compact = allocator->realloc_fn(allocator->ctx,
+    LI_DecorationSegment * compact = allocator->realloc_fn(allocator->ctx,
         segments, segment_count * sizeof *segments);
     if (compact) segments = compact;
   }
-  *out = (GLAYINLINE_DecorationLayout){segments, segment_count, allocator, segments};
+  *out = (LI_DecorationLayout){segments, segment_count, allocator, segments};
   return GLAYINLINE_OK;
 }
 
-void glayinline_decoration_layout_free(GLAYINLINE_DecorationLayout * layout) {
+void glayinline_engine_decoration_layout_free(LI_DecorationLayout * layout) {
   if (!layout || !layout->allocator) return;
   layout->allocator->free_fn(layout->allocator->ctx, (void *)layout->storage_);
   memset(layout, 0, sizeof *layout);

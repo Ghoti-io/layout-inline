@@ -24,7 +24,7 @@
  * Line breaking: greedy, balanced and the last-line adjustment.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -41,14 +41,14 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
-static size_t break_lines(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
+static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
 
 
 
 /** The width of a unit at @p pos from @p origin: a tab goes to the next stop. */
-int64_t glayinline_lay_eff_width_at(const GLAYINLINE_Paragraph * p, const Unit * u,
+int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin) {
   if (!u->tab || p->tab_width <= 0) {
     return u->width;
@@ -59,14 +59,14 @@ int64_t glayinline_lay_eff_width_at(const GLAYINLINE_Paragraph * p, const Unit *
 }
 
 /** The width of a unit measured from the line start (the legacy tab origin). */
-int64_t glayinline_lay_eff_width(const GLAYINLINE_Paragraph * p, const Unit * u, int64_t pos) {
+int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos) {
   return glayinline_lay_eff_width_at(p, u, pos, 0);
 }
 
-int32_t glayinline_lay_phrase_score_at(const GLAYINLINE_Paragraph * p, size_t line_start,
+int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start,
     size_t boundary, size_t fit_end, GFNT_F26Dot6 line_width) {
   const Unit * first, * left;
-  const GLAYINLINE_TextStyle * line_style, * left_style, * right_style;
+  const LI_TextStyle * line_style, * left_style, * right_style;
 
   if (p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE
       || line_start >= boundary || boundary >= p->unit_count) return 0;
@@ -81,13 +81,22 @@ int32_t glayinline_lay_phrase_score_at(const GLAYINLINE_Paragraph * p, size_t li
     right_style = &p->styles[p->runs[right->run].span];
     if (right_style->content_language != GLAYINLINE_CONTENT_LANGUAGE_JAPANESE) return 0;
   }
-  return glayinline_phrase_japanese_boundary_score(p->cps, p->length,
-      first->cp_start, left->cp_end,
-      fit_end == p->unit_count ? p->length : p->units[fit_end - 1].cp_end,
-      line_width);
+  {
+    /* The model reads the line's width in CSS pixels (26.6 at 64 to the pixel): the caller's unit is the
+       pixel, so the width goes over in the caller's units, whatever scale the paragraph is laid out at. */
+    const double per_unit = p->options.caller_scale > 0 ? p->options.caller_scale : 64.0;
+    const double px26 = (double)line_width * 64.0 / per_unit;
+    const GFNT_F26Dot6 model_width = line_width <= 0 ? line_width : px26 >= (double)INT32_MAX ? INT32_MAX
+                                                                                              : (GFNT_F26Dot6)px26;
+
+    return glayinline_phrase_japanese_boundary_score(p->cps, p->length,
+        first->cp_start, left->cp_end,
+        fit_end == p->unit_count ? p->length : p->units[fit_end - 1].cp_end,
+        model_width);
+  }
 }
 
-BreakResult glayinline_lay_break_one_line(const GLAYINLINE_Paragraph * p, size_t start,
+BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit) {
   BreakResult result = {p->unit_count, false};
@@ -97,7 +106,7 @@ BreakResult glayinline_lay_break_one_line(const GLAYINLINE_Paragraph * p, size_t
   GFNT_F26Dot6 emergency_fit = 0;
   size_t cands = 0;
   bool have_emergency = false;
-  bool bounded = width != GLAYINLINE_LAYOUT_UNBOUNDED;
+  bool bounded = width != LI_LAYOUT_UNBOUNDED;
   bool can_wrap = p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
       && p->options.white_space != GLAYINLINE_WHITE_SPACE_NOWRAP;
 
@@ -203,13 +212,13 @@ BreakResult glayinline_lay_break_one_line(const GLAYINLINE_Paragraph * p, size_t
 }
 
 /** Apply the paragraph's first-line or hanging indent to a callback band. */
-bool glayinline_lay_indent_band(const GLAYINLINE_Paragraph * p, size_t line, GLAYINLINE_Band * band) {
+bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, LI_Band * band) {
   const bool apply = p->options.hanging_indent ? line > 0 : line == 0;
   if (!apply || !p->options.text_indent) return true;
   int64_t start = (int64_t)band->start + p->options.text_indent;
   int64_t width = (int64_t)band->width - p->options.text_indent;
-  if (band->width == GLAYINLINE_LAYOUT_UNBOUNDED && p->options.text_indent < 0) {
-    width = GLAYINLINE_LAYOUT_UNBOUNDED;
+  if (band->width == LI_LAYOUT_UNBOUNDED && p->options.text_indent < 0) {
+    width = LI_LAYOUT_UNBOUNDED;
   }
   if (width < 0) width = 0;
   if (start < INT32_MIN || start > INT32_MAX || width > INT32_MAX
@@ -222,14 +231,14 @@ bool glayinline_lay_indent_band(const GLAYINLINE_Paragraph * p, size_t line, GLA
 
 
 /** Greedy line count for one forced-break group at a candidate measure. */
-static size_t count_group_lines(const GLAYINLINE_Paragraph * p, size_t start, size_t end,
+static size_t count_group_lines(const LI_Paragraph * p, size_t start, size_t end,
     size_t first_line, GFNT_F26Dot6 width, size_t * starts, bool * hyphened,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths,
     size_t * cand_at, GFNT_F26Dot6 * cand_fit) {
   size_t lines = 0;
 
   while (start < end) {
-    GLAYINLINE_Band band = {0, width, 0};
+    LI_Band band = {0, width, 0};
     GFNT_F26Dot6 tab_origin;
     BreakResult result;
 
@@ -248,7 +257,7 @@ static size_t count_group_lines(const GLAYINLINE_Paragraph * p, size_t start, si
 }
 
 /** Width of a candidate line, excluding collapsed hanging spaces and its forced break unit. */
-static int64_t balanced_line_width(const GLAYINLINE_Paragraph * p, size_t start, size_t end,
+static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t end,
     bool hyphenate, int64_t tab_origin, int64_t available) {
   int64_t width = 0;
   int64_t pos = 0;
@@ -311,7 +320,7 @@ static int64_t balanced_line_width(const GLAYINLINE_Paragraph * p, size_t start,
 }
 
 /** Fixed-point variance score for a line sequence; smaller means better balance. */
-static uint64_t balance_variance(const GLAYINLINE_Paragraph * p, size_t first_line,
+static uint64_t balance_variance(const LI_Paragraph * p, size_t first_line,
     size_t line_count, size_t end, const size_t * starts, const bool * hyphened,
     const GFNT_F26Dot6 * band_starts) {
   int64_t widths[10], total = 0, largest = 0;
@@ -343,7 +352,7 @@ static uint64_t balance_variance(const GLAYINLINE_Paragraph * p, size_t first_li
 }
 
 /** Reflow the end of a short final line within its forced-break group. */
-static void avoid_short_last_line(const GLAYINLINE_Paragraph * p, size_t line_count,
+static void avoid_short_last_line(const LI_Paragraph * p, size_t line_count,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths,
     size_t * starts, bool * hyphened) {
   size_t group_start = 0, first_line = 0;
@@ -400,7 +409,7 @@ static void avoid_short_last_line(const GLAYINLINE_Paragraph * p, size_t line_co
 }
 
 /** Balance short forced-break groups by selecting soft-wrap points near their average line width. */
-size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
+size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths) {
   size_t lines = 0, group_start = 0;
@@ -408,12 +417,12 @@ size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_
   if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE) {
     lines = break_lines(p, width, starts, hyphened, cand_at, cand_fit,
         band_starts, band_widths);
-    if (width != GLAYINLINE_LAYOUT_UNBOUNDED && lines > 1) {
+    if (width != LI_LAYOUT_UNBOUNDED && lines > 1) {
       avoid_short_last_line(p, lines, band_starts, band_widths, starts, hyphened);
     }
     return lines;
   }
-  if (width == GLAYINLINE_LAYOUT_UNBOUNDED || p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_AUTO
+  if (width == LI_LAYOUT_UNBOUNDED || p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_AUTO
       || p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_STABLE) {
     return break_lines(p, width, starts, hyphened, cand_at, cand_fit,
         band_starts, band_widths);
@@ -448,7 +457,7 @@ size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_
         for (size_t line = 0; line + 1 < auto_lines; line++) {
           const size_t lines_left = auto_lines - line;
           const size_t max_point = point_count - lines_left;
-          GLAYINLINE_Band band = {0, width, 0};
+          LI_Band band = {0, width, 0};
           int64_t remaining, target;
           int64_t best_difference = INT64_MAX;
           size_t best_point = SIZE_MAX, best_end = 0;
@@ -498,7 +507,7 @@ size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_
           next_point = best_point + 1;
         }
         if (feasible) {
-          GLAYINLINE_Band band = {0, width, 0};
+          LI_Band band = {0, width, 0};
           if (!glayinline_lay_indent_band(p, lines, &band)) band.width = width;
           int64_t last_width = balanced_line_width(p, current, group_end, false,
               p->options.tabs_from_container ? band.start : 0, band.width);
@@ -520,7 +529,7 @@ size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_
     if (!balanced) {
       lines = group_first_line;
       while (group_start < group_end) {
-        GLAYINLINE_Band band = {0, width, 0};
+        LI_Band band = {0, width, 0};
         BreakResult result;
 
         if (!glayinline_lay_indent_band(p, lines, &band)) band.width = width;
@@ -539,7 +548,7 @@ size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_
     }
   }
   if (p->units[p->unit_count - 1].hard) {
-    GLAYINLINE_Band band = {0, width, 0};
+    LI_Band band = {0, width, 0};
     (void)glayinline_lay_indent_band(p, lines, &band);
     band_starts[lines] = band.start;
     band_widths[lines] = band.width;
@@ -549,7 +558,7 @@ size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_
   return lines;
 }
 
-static size_t break_lines(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
+static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths) {
   size_t lines = 0;
@@ -558,7 +567,7 @@ static size_t break_lines(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
   if (p->unit_count == 0) {
     starts[0] = 0;
     hyphened[0] = false;
-    GLAYINLINE_Band band = {0, width, 0};
+    LI_Band band = {0, width, 0};
     if (!glayinline_lay_indent_band(p, 0, &band)) return 1;
     band_starts[0] = band.start;
     band_widths[0] = band.width;
@@ -568,7 +577,7 @@ static size_t break_lines(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
     BreakResult result;
 
     starts[lines] = i;
-    GLAYINLINE_Band band = {0, width, 0};
+    LI_Band band = {0, width, 0};
     if (!glayinline_lay_indent_band(p, lines, &band)) {
       // Creation has no error channel here; an unrepresentable indent is rejected by layout.
       band.width = width;
@@ -582,7 +591,7 @@ static size_t break_lines(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
   }
   // A text ending in a newline has an empty last line.
   if (p->units[p->unit_count - 1].hard) {
-    GLAYINLINE_Band band = {0, width, 0};
+    LI_Band band = {0, width, 0};
     (void)glayinline_lay_indent_band(p, lines, &band);
     band_starts[lines] = band.start;
     band_widths[lines] = band.width;

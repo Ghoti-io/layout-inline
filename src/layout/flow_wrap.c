@@ -24,7 +24,7 @@
  * The text-wrap optimiser for flow layouts.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -45,8 +45,8 @@
 #define FLOW_AVOID_CALLBACK_LIMIT 512
 
 typedef struct {
-  const GLAYINLINE_Paragraph * paragraph;
-  const GLAYINLINE_LineConstraint * constraint;
+  const LI_Paragraph * paragraph;
+  const LI_LineConstraint * constraint;
   LayoutState * state;
   size_t group_end, first_line, target_lines;
   size_t nodes, node_limit, callback_calls, callback_limit;
@@ -66,7 +66,7 @@ typedef struct {
   bool found, exhausted;
 } FlowWrapSearch;
 
-static bool flow_band_valid(const GLAYINLINE_Band * band) {
+static bool flow_band_valid(const LI_Band * band) {
   return band->width >= 0 && band->next_top >= 0
       && (int64_t)band->start + band->width <= INT32_MAX;
 }
@@ -74,10 +74,10 @@ static bool flow_band_valid(const GLAYINLINE_Band * band) {
 /** Measure a candidate against the callback's actual-height band, retrying changed bands. */
 static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
     bool hyphenated, size_t line, GFNT_F26Dot6 top, GFNT_F26Dot6 * out_top,
-    GLAYINLINE_Band * out_band,
+    LI_Band * out_band,
     LayoutLineState * out_measure, int64_t * out_advance) {
-  const GLAYINLINE_Paragraph * p = search->paragraph;
-  GLAYINLINE_Band raw = {0}, band = {0};
+  const LI_Paragraph * p = search->paragraph;
+  LI_Band raw = {0}, band = {0};
   GLAYINLINE_Result result;
   size_t retry_limit = p->unit_count > (SIZE_MAX - 16) / 2
       ? SIZE_MAX : p->unit_count * 2 + 16;
@@ -91,13 +91,13 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
   for (size_t retry = 0; retry <= retry_limit; retry++) {
     LayoutLineState measured;
     GFNT_F26Dot6 tab_origin;
-    GLAYINLINE_Band actual = {0};
+    LI_Band actual = {0};
 
     band = raw;
     if (!glayinline_lay_indent_band(p, line, &band)) return false;
     if (!band.width && band.next_top > top) {
       top = band.next_top;
-      raw = (GLAYINLINE_Band){0};
+      raw = (LI_Band){0};
       if (++search->callback_calls > search->callback_limit) {
         search->exhausted = true;
         return false;
@@ -183,7 +183,7 @@ static uint64_t flow_wrap_score(const int64_t * advances, size_t count) {
 
 static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
     size_t slot, GFNT_F26Dot6 top) {
-  const GLAYINLINE_Paragraph * p = search->paragraph;
+  const LI_Paragraph * p = search->paragraph;
   const size_t left = search->target_lines - slot;
 
   if (search->exhausted || ++search->nodes > search->node_limit) {
@@ -226,7 +226,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
   const size_t first_end = start + 1;
   for (size_t end = first_end; end <= last_end && !search->exhausted; end++) {
     bool hyphenated;
-    GLAYINLINE_Band band = {0};
+    LI_Band band = {0};
     LayoutLineState measured = {0};
     int64_t advance = 0;
 
@@ -256,8 +256,8 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
 }
 
 /** Optimize stable flow groups without changing their greedy line count or forced breaks. */
-void glayinline_lay_flow_wrap_optimize(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_LineConstraint * constraint, LayoutState * state) {
+void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
+    const LI_LineConstraint * constraint, LayoutState * state) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   const size_t count = state->line_count;
   size_t * old_starts = NULL;
@@ -318,7 +318,7 @@ void glayinline_lay_flow_wrap_optimize(const GLAYINLINE_Paragraph * p,
     int64_t old_advances[FLOW_WRAP_LINES_MAX];
     bool old_measurable = true;
     for (size_t i = 0; i < group_lines; i++) {
-      GLAYINLINE_Band band = {0};
+      LI_Band band = {0};
       LayoutLineState measured = {0};
       GFNT_F26Dot6 measured_old_top = old_tops[first_line + i];
       if (!flow_wrap_measure(&search, old_starts[first_line + i],
@@ -382,8 +382,8 @@ done:
 }
 
 /** Apply the whitespace-only last-line move using the callback band at each candidate height. */
-void glayinline_lay_flow_avoid_short_last_line(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_LineConstraint * constraint, LayoutState * state) {
+void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
+    const LI_LineConstraint * constraint, LayoutState * state) {
   size_t group_start = 0, first_line = 0;
   FlowWrapSearch measure_search = {0};
 
@@ -402,7 +402,7 @@ void glayinline_lay_flow_avoid_short_last_line(const GLAYINLINE_Paragraph * p,
       const size_t last = after_group - 1, previous = last - 1;
       const size_t previous_start = state->starts[previous];
       const size_t last_start = state->starts[last];
-      GLAYINLINE_Band old_last_band = {0};
+      LI_Band old_last_band = {0};
       LayoutLineState old_last_measure = {0};
       int64_t old_last_advance = 0;
       GFNT_F26Dot6 old_last_top = state->line_tops[last];
@@ -415,13 +415,13 @@ void glayinline_lay_flow_avoid_short_last_line(const GLAYINLINE_Paragraph * p,
           && old_last_advance < old_last_band.width / 3) {
         size_t best_boundary = 0;
         int64_t best_advance = INT64_MAX;
-        GLAYINLINE_Band best_previous_band = {0}, best_last_band = {0};
+        LI_Band best_previous_band = {0}, best_last_band = {0};
         LayoutLineState best_last_measure = {0};
         GFNT_F26Dot6 best_previous_top = 0, best_last_top = 0;
 
         for (size_t boundary = last_start; boundary > previous_start + 1
                 && !measure_search.exhausted;) {
-          GLAYINLINE_Band previous_band = {0}, last_band = {0};
+          LI_Band previous_band = {0}, last_band = {0};
           LayoutLineState previous_measure = {0}, last_measure = {0};
           int64_t previous_advance = 0, last_advance = 0;
           GFNT_F26Dot6 new_previous_top = state->line_tops[previous];

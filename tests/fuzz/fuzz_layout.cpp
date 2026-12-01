@@ -43,6 +43,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -56,6 +57,7 @@
 #include <ghoti.io/layout-inline/layout.h>
 
 #include "../sfnt_builder.h"
+#include "../sixty_fourths.h"
 
 namespace {
 
@@ -197,10 +199,10 @@ bool inside(const GLAYINLINE_Rect & r, const GLAYINLINE_Layout & l) {
                   : r.y >= -slack && static_cast<int64_t>(r.y) + r.height <= l.height + slack;
 }
 
-GLAYINLINE_Result fuzz_band(void * context, GFNT_F26Dot6 top, GFNT_F26Dot6,
+GLAYINLINE_Result fuzz_band(void * context, double top, double,
     GLAYINLINE_Band * out) {
-  const GFNT_F26Dot6 width = *static_cast<const GFNT_F26Dot6 *>(context);
-  out->start = (top / (20 * 64) & 1) ? 32 : 0;
+  const double width = *static_cast<const double *>(context);
+  out->start = (static_cast<int64_t>(std::floor(top / (20 * 64))) & 1) ? 32 : 0;
   out->width = width;
   out->next_top = 0;
   return GLAYINLINE_OK;
@@ -244,7 +246,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   const bool kashida = (b & 0x03) == 1 && (room_byte & 0x80);
   if (kashida) {
     o.justify = GLAYINLINE_JUSTIFY_KASHIDA;
-    o.space_share = static_cast<GFNT_F16Dot16>((room_byte & 0x7F) * 0x200);
+    o.space_share = (room_byte & 0x7F) / 128.0;
   }
   o.direction = static_cast<GFNT_BidiDirection>(((b >> 2) & 0x03) % 3);
   o.line_break = static_cast<GLAYINLINE_LineBreak>(((b >> 4) & 0x03));
@@ -254,8 +256,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     o.max_lines = 1 + (b & 1);
     o.ellipsis = "A";
   }
-  const GFNT_F26Dot6 room = room_byte == 0 ? GLAYINLINE_LAYOUT_UNBOUNDED
-                                           : static_cast<GFNT_F26Dot6>(room_byte) * 64;
+  const double room = room_byte == 0 ? GLAYINLINE_UNBOUNDED
+                                           : static_cast<double>(room_byte) * 64;
   const GFNT_Face * faces[1] = {kashida && arabic->face ? arabic->face : face->face};
   GLAYINLINE_TextSpan span{};
   span.length = text.size();
@@ -305,19 +307,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     o.annotation_count = 1;
   }
   GLAYINLINE_Paragraph * p = nullptr;
-  const GLAYINLINE_Result created = glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o,
+  const GLAYINLINE_Result created = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o,
       nullptr, &p, nullptr);
   if (created != GLAYINLINE_OK) {
     check(created == GLAYINLINE_ERR_INVALID || created == GLAYINLINE_ERR_LIMIT || created == GLAYINLINE_ERR_OOM);
     return 0;
   }
   GLAYINLINE_Layout l{}, again{}, flow{}, flow_again{};
-  GFNT_F26Dot6 min = 0, max = 0;
+  double min = 0, max = 0;
 
   check(glayinline_paragraph_layout(p, room, &l, nullptr) == GLAYINLINE_OK);
   check(glayinline_paragraph_layout(p, room, &again, nullptr) == GLAYINLINE_OK);
-  GFNT_F26Dot6 flow_width = room == GLAYINLINE_LAYOUT_UNBOUNDED ? 8 * 20 * 64
-      : std::max<GFNT_F26Dot6>(64, room / 2);
+  double flow_width = room == GLAYINLINE_UNBOUNDED ? 8 * 20 * 64
+      : std::max<double>(64, room / 2);
   GLAYINLINE_LineConstraint constraint{&flow_width, fuzz_band};
   check(glayinline_paragraph_layout_flow(p, &constraint, &flow, nullptr) == GLAYINLINE_OK);
   check(glayinline_paragraph_layout_flow(p, &constraint, &flow_again, nullptr) == GLAYINLINE_OK);
@@ -332,9 +334,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
       && flow.height == flow_again.height);
 
   GLAYINLINE_ColumnOptions column_options{};
-  column_options.inline_size = std::max<GFNT_F26Dot6>(64, flow_width);
-  column_options.inline_gap = static_cast<GFNT_F26Dot6>(data[3] & 0x1F) * 32;
-  column_options.block_extent = static_cast<GFNT_F26Dot6>(1 + ((data[3] >> 2) & 0x3F)) * 32;
+  column_options.inline_size = std::max<double>(64, flow_width);
+  column_options.inline_gap = static_cast<double>(data[3] & 0x1F) * 32;
+  column_options.block_extent = static_cast<double>(1 + ((data[3] >> 2) & 0x3F)) * 32;
   column_options.count = 1 + ((data[3] >> 1) & 0x03);
   column_options.fill = (data[3] & 0x40) ? GLAYINLINE_COLUMN_FILL_AUTO : GLAYINLINE_COLUMN_FILL_BALANCE;
   column_options.overflow = (data[3] & 0x80)
@@ -419,7 +421,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
         && line.run_count == repeated.run_count
         && line.annotation_count == repeated.annotation_count);
     if (o.writing_mode == GLAYINLINE_WRITING_HORIZONTAL_TB) {
-      const GFNT_F26Dot6 expected_start = ((line.box.y / (20 * 64)) & 1) ? 32 : 0;
+      const double expected_start =
+          (static_cast<int64_t>(std::floor(line.box.y / (20 * 64))) & 1) ? 32 : 0;
       check(line.box.x == expected_start && line.box.width == flow_width);
     }
     for (size_t j = 0; j < line.run_count; ++j) {
@@ -455,8 +458,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     check(c.line < l.line_count && c.length >= 0);
     check(c.horizontal == (o.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB));
     // The middle of the bar, nudged into the line.
-    const GFNT_F26Dot6 px = c.horizontal ? c.x + c.length / 2 : c.x;
-    const GFNT_F26Dot6 py = c.horizontal ? c.y : c.y + c.length / 2;
+    const double px = c.horizontal ? c.x + c.length / 2 : c.x;
+    const double py = c.horizontal ? c.y : c.y + c.length / 2;
     check(glayinline_layout_hit_test(p, &l, px, py, &hit) == GLAYINLINE_OK);
     check(hit.offset <= text.size() && hit.line < l.line_count);
     GLAYINLINE_Caret back;
@@ -479,8 +482,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     GLAYINLINE_Hit hit{};
     if (glayinline_layout_caret(p, &flow, off, GLAYINLINE_AFFINITY_DOWNSTREAM, &caret) != GLAYINLINE_OK) continue;
     check(caret.line < flow.line_count && caret.length >= 0);
-    const GFNT_F26Dot6 x = caret.horizontal ? caret.x + caret.length / 2 : caret.x;
-    const GFNT_F26Dot6 y = caret.horizontal ? caret.y : caret.y + caret.length / 2;
+    const double x = caret.horizontal ? caret.x + caret.length / 2 : caret.x;
+    const double y = caret.horizontal ? caret.y : caret.y + caret.length / 2;
     check(glayinline_layout_hit_test(p, &flow, x, y, &hit) == GLAYINLINE_OK);
     check(hit.line < flow.line_count && hit.offset <= text.size());
   }
@@ -502,10 +505,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     GLAYINLINE_ParagraphOptions object_options = o;
     GLAYINLINE_Paragraph * object_paragraph = nullptr;
     GLAYINLINE_Layout object_layout{};
-    GFNT_F26Dot6 object_min = 0, object_max = 0;
-    object.advance = static_cast<GFNT_F26Dot6>(1 + (b & 0x3F)) * 64;
-    object.ascent = static_cast<GFNT_F26Dot6>(1 + ((a >> 2) & 0x1F)) * 32;
-    object.descent = static_cast<GFNT_F26Dot6>(1 + ((a >> 4) & 0x0F)) * 16;
+    double object_min = 0, object_max = 0;
+    object.advance = static_cast<double>(1 + (b & 0x3F)) * 64;
+    object.ascent = static_cast<double>(1 + ((a >> 2) & 0x1F)) * 32;
+    object.descent = static_cast<double>(1 + ((a >> 4) & 0x0F)) * 16;
     object.break_before = (a & 1) != 0;
     object.break_after = (b & 1) != 0;
     object.user = &object;
@@ -518,7 +521,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
     object_options.ellipsis = nullptr;
     object_options.annotations = nullptr;
     object_options.annotation_count = 0;
-    check(glayinline_paragraph_create(marker, 3, &object_span, 1, &object_options, nullptr,
+    check(glayinlinetest::create_in_64ths(marker, 3, &object_span, 1, &object_options, nullptr,
         &object_paragraph, nullptr) == GLAYINLINE_OK);
     check(glayinline_paragraph_layout(object_paragraph, room, &object_layout, nullptr) == GLAYINLINE_OK);
     check(object_layout.line_count >= 1 && object_layout.lines[0].run_count == 1);

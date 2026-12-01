@@ -24,7 +24,7 @@
  * Justification: marking opportunities and spreading a line's slack.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -46,7 +46,7 @@
  * that take the space (bit 0: before the glyph, bit 1: after it, in the order the glyphs are
  * placed). Returns how many there are. Only units with glyphs can hold one.
  */
-static size_t mark_justification(const GLAYINLINE_Paragraph * p, size_t ua, size_t hang_from,
+static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_from,
     uint8_t * gjf) {
   const GLAYINLINE_Justify mode = p->options.justify;
   size_t n = 0;
@@ -98,11 +98,11 @@ static size_t mark_justification(const GLAYINLINE_Paragraph * p, size_t ua, size
 }
 
 /** Distribute line slack through spaces and any eligible Arabic joining strokes. */
-GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, GLAYINLINE_Line * line,
+GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Line * line,
     size_t ua, size_t ub, size_t hang_from, GFNT_F26Dot6 natural, GFNT_F26Dot6 width,
     size_t li, size_t total_lines, bool bounded, bool truncated,
     GFNT_F26Dot6 * extra, GFNT_F26Dot6 * extra_rem, GLAYINLINE_Error * error) {
-  const GLAYINLINE_Paragraph * p = state->paragraph;
+  const LI_Paragraph * p = state->paragraph;
   const bool paragraph_last = li + 1 == total_lines;
   const bool hard_last = ub > ua && p->units[ub - 1].hard;
   const bool align_last = paragraph_last || hard_last;

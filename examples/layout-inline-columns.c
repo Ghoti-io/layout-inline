@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-3.0-only */
 #include <ghoti.io/font/font.h>
 #include <ghoti.io/layout-inline/layout.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -50,7 +51,7 @@ int main(int argc, char ** argv) {
   span.style.size = 20 * 64;
   if (varied || discriminating) {
     const size_t lengths[] = {4, 4, 4, 3};
-    const GFNT_F26Dot6 sizes[] = {discriminating ? 40 * 64 : 10 * 64,
+    const double sizes[] = {discriminating ? 40 * 64 : 10 * 64,
         discriminating ? 10 * 64 : 30 * 64, 10 * 64,
         discriminating ? 10 * 64 : 30 * 64};
     for (size_t i = 0; i < 4; i++) {
@@ -71,6 +72,8 @@ int main(int argc, char ** argv) {
     options.orphans = 3;
     options.widows = 2;
   }
+  /* This driver measures in 64ths of a CSS pixel (its 26.6 output format), so it says so. */
+  paragraph_options.css_px_per_unit = 1.0 / 64;
   if (glayinline_paragraph_create(text, text_length, (varied || discriminating) ? varied_spans : &span,
           (varied || discriminating) ? 4 : 1, &paragraph_options, NULL,
           &paragraph, &error) != GLAYINLINE_OK
@@ -94,8 +97,8 @@ int main(int argc, char ** argv) {
   for (size_t i = 0; i < columns.layout.line_count; i++) {
     const GLAYINLINE_Rect box = columns.layout.lines[i].box;
     if (i) putchar(',');
-    printf("[%d,%d,%d,%d,%d]", box.x, box.y, box.width, box.height,
-        columns.layout.lines[i].extent);
+    printf("[%lld,%lld,%lld,%lld,%lld]", llround(box.x), llround(box.y), llround(box.width), llround(box.height),
+        llround(columns.layout.lines[i].extent));
   }
   puts("]}");
   glayinline_column_layout_free(&columns);

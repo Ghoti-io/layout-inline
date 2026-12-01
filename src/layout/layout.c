@@ -24,7 +24,7 @@
  * Laying a paragraph out: the layout state, the line loop and the public layout calls.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -41,17 +41,17 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
-static GLAYINLINE_Result paragraph_layout_internal(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
-    const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
+static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_F26Dot6 width,
+    const LI_LineConstraint * constraint, LI_Layout * out, GLAYINLINE_Error * error);
 
-void glayinline_layout_free(GLAYINLINE_Layout * layout) {
+void glayinline_engine_layout_free(LI_Layout * layout) {
   if (!layout || !layout->allocator) {
     return;
   }
   for (size_t li = 0; li < layout->line_count; li++) {
-    GLAYINLINE_Line * line = &layout->lines[li];
+    LI_Line * line = &layout->lines[li];
     glayinline_lay_free_line_annotation_tree(layout->allocator,
-        (GLAYINLINE_LineAnnotation *)line->annotations, line->annotation_count);
+        (LI_LineAnnotation *)line->annotations, line->annotation_count);
   }
   layout->allocator->free_fn(layout->allocator->ctx, layout->lines);
   layout->allocator->free_fn(layout->allocator->ctx, layout->storage_);
@@ -59,11 +59,11 @@ void glayinline_layout_free(GLAYINLINE_Layout * layout) {
 }
 
 typedef struct {
-  const GLAYINLINE_Paragraph * paragraph;
+  const LI_Paragraph * paragraph;
   Slice * slices;
   uint8_t * levels;
   size_t * order;
-  GLAYINLINE_Line * line;
+  LI_Line * line;
   size_t unit_start, unit_end, hang_from, slice_count;
   bool hyphenated, truncated, vertical;
   PGlyph * hyphen_glyphs, * ellipsis_glyphs;
@@ -74,12 +74,12 @@ typedef struct {
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
-static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const GLAYINLINE_Paragraph * p,
-    GFNT_F26Dot6 width, const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Error * error) {
+static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Paragraph * p,
+    GFNT_F26Dot6 width, const LI_LineConstraint * constraint, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
   GFNT_F26Dot6 max_content;
 
-  if (glayinline_paragraph_max_content(p, &max_content) != GLAYINLINE_OK) {
+  if (glayinline_engine_paragraph_max_content(p, &max_content) != GLAYINLINE_OK) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "paragraph content width exceeds the 26.6 coordinate range");
   }
@@ -148,7 +148,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const GLAYIN
         ? SIZE_MAX : 2 * p->unit_count + 16;
     bool trailing_empty = false;
     do {
-      GLAYINLINE_Band raw_band = {0}, band = {0};
+      LI_Band raw_band = {0}, band = {0};
       size_t line_start = unit;
       BreakResult br;
       LayoutLineState measured;
@@ -193,7 +193,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const GLAYIN
         }
         height = measured.thickness;
         {
-          GLAYINLINE_Band actual = {0};
+          LI_Band actual = {0};
           if (++attempts > callback_budget) {
             return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
                 "line constraint did not stabilize within its callback budget");
@@ -273,7 +273,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const GLAYIN
   }
   state->runs_bytes = (p->unit_count + state->line_count + 2) * sizeof *state->runs;
   state->stroke_room = p->kcount * (KASHIDA_COPIES_MAX + 4);
-  if (p->kcount && width != GLAYINLINE_LAYOUT_UNBOUNDED) {
+  if (p->kcount && width != LI_LAYOUT_UNBOUNDED) {
     const size_t per_line = (size_t)(width / p->kmin_adv) + 1;
 
     if (state->line_count <= (SIZE_MAX / 8) / per_line
@@ -290,8 +290,8 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const GLAYIN
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
   }
-  state->runs = (GLAYINLINE_LineRun *)state->storage;
-  state->placed = (GLAYINLINE_PlacedGlyph *)(state->storage + state->runs_bytes);
+  state->runs = (LI_LineRun *)state->storage;
+  state->placed = (LI_PlacedGlyph *)(state->storage + state->runs_bytes);
   return GLAYINLINE_OK;
 }
 
@@ -299,9 +299,9 @@ static void layout_state_free(LayoutState * state) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
 
   for (size_t li = 0; state->lines && li < state->line_count; li++) {
-    GLAYINLINE_Line * line = &state->lines[li];
+    LI_Line * line = &state->lines[li];
     glayinline_lay_free_line_annotation_tree(allocator,
-        (GLAYINLINE_LineAnnotation *)line->annotations, line->annotation_count);
+        (LI_LineAnnotation *)line->annotations, line->annotation_count);
   }
 
   allocator->free_fn(allocator->ctx, state->starts);
@@ -327,14 +327,14 @@ static void layout_state_free(LayoutState * state) {
 }
 
 /** Transfer the completed buffers to the public result, then release scratch storage. */
-static void layout_state_finish(LayoutState * state, GLAYINLINE_Layout * out,
-    const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width, bool vertical, GFNT_F26Dot6 y,
-    GFNT_F26Dot6 widest, size_t line_count, bool truncated, GLAYINLINE_Rect ink) {
+static void layout_state_finish(LayoutState * state, LI_Layout * out,
+    const LI_Paragraph * p, GFNT_F26Dot6 width, bool vertical, GFNT_F26Dot6 y,
+    GFNT_F26Dot6 widest, size_t line_count, bool truncated, LI_Rect ink) {
   out->lines = state->lines;
   out->line_count = line_count;
   out->writing_mode = p->mode;
-  out->width = vertical ? y : width == GLAYINLINE_LAYOUT_UNBOUNDED ? widest : width;
-  out->height = vertical ? (width == GLAYINLINE_LAYOUT_UNBOUNDED ? widest : width) : y;
+  out->width = vertical ? y : width == LI_LAYOUT_UNBOUNDED ? widest : width;
+  out->height = vertical ? (width == LI_LAYOUT_UNBOUNDED ? widest : width) : y;
   out->truncated = truncated;
   out->ink = ink;
   out->allocator = state->allocator;
@@ -347,9 +347,9 @@ static void layout_state_finish(LayoutState * state, GLAYINLINE_Layout * out,
 
 /** Assemble logical units into bidi-reordered visual run slices and establish the line box. */
 static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Error * error) {
-  const GLAYINLINE_Paragraph * p = state->paragraph;
+  const LI_Paragraph * p = state->paragraph;
   const size_t ua = state->unit_start, ub = state->unit_end;
-  GLAYINLINE_Line * line = state->line;
+  LI_Line * line = state->line;
   size_t ns = 0;
 
   for (size_t j = ua; j < ub; j++) {
@@ -442,7 +442,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
 }
 
 /** Record the phase results and apply physical alignment to every line. */
-static void layout_process_finish(LayoutState * state, const GLAYINLINE_Paragraph * p,
+static void layout_process_finish(LayoutState * state, const LI_Paragraph * p,
     GFNT_F26Dot6 width, bool vertical, bool para_rtl, PGlyph * spool,
     size_t spool_len, size_t spool_cap, size_t run_used, size_t glyph_used,
     bool truncated, GFNT_F26Dot6 y, GFNT_F26Dot6 widest) {
@@ -459,7 +459,7 @@ static void layout_process_finish(LayoutState * state, const GLAYINLINE_Paragrap
 }
 
 /** Run measurement, justification, visual-run construction, placement, then alignment. */
-static GLAYINLINE_Result layout_process_lines(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
+static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     bool vertical, bool para_rtl, LayoutState * state, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
   size_t * starts = state->starts, * order = state->order;
@@ -471,9 +471,9 @@ static GLAYINLINE_Result layout_process_lines(const GLAYINLINE_Paragraph * p, GF
   PGlyph * spool = state->spool;
   size_t spool_len = state->spool_len, spool_cap = state->spool_cap;
   bool * hyphened = state->hyphened;
-  GLAYINLINE_Line * lines = state->lines;
-  GLAYINLINE_LineRun * runs = state->runs;
-  GLAYINLINE_PlacedGlyph * placed = state->placed;
+  LI_Line * lines = state->lines;
+  LI_LineRun * runs = state->runs;
+  LI_PlacedGlyph * placed = state->placed;
   size_t line_count = state->line_count, total_lines = state->total_lines;
   GFNT_F26Dot6 * band_starts = state->band_starts, * band_widths = state->band_widths;
   GFNT_F26Dot6 * line_tops = state->line_tops;
@@ -485,7 +485,7 @@ static GLAYINLINE_Result layout_process_lines(const GLAYINLINE_Paragraph * p, GF
   for (size_t li = 0; li < line_count; li++) {
     size_t ua = starts[li];
     size_t ub = starts[li + 1];
-    GLAYINLINE_Line * line = &lines[li];
+    LI_Line * line = &lines[li];
     GFNT_F26Dot6 line_width = band_widths[li];
     GFNT_F26Dot6 line_top = line_tops[li];
     GFNT_F26Dot6 tab_origin = p->options.tabs_from_container ? band_starts[li] : 0;
@@ -504,7 +504,7 @@ static GLAYINLINE_Result layout_process_lines(const GLAYINLINE_Paragraph * p, GF
     PRun hy_run;
     bool hy_line = false;
     bool trunc_line = false;
-    bool bounded = line_width != GLAYINLINE_LAYOUT_UNBOUNDED;
+    bool bounded = line_width != LI_LAYOUT_UNBOUNDED;
 
     line_state.start_offset = band_starts[li];
 
@@ -647,13 +647,13 @@ static GLAYINLINE_Result layout_process_lines(const GLAYINLINE_Paragraph * p, GF
 
 
 
-GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
-    GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+GLAYINLINE_Result glayinline_engine_paragraph_layout(const LI_Paragraph * p, GFNT_F26Dot6 width,
+    LI_Layout * out, GLAYINLINE_Error * error) {
   return paragraph_layout_internal(p, width, NULL, out, error);
 }
 
-static GLAYINLINE_Result paragraph_layout_internal(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
-    const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_F26Dot6 width,
+    const LI_LineConstraint * constraint, LI_Layout * out, GLAYINLINE_Error * error) {
   LayoutState state = {0};
   bool para_rtl;
   const bool vertical = p ? p->vertical : false;
@@ -661,14 +661,14 @@ static GLAYINLINE_Result paragraph_layout_internal(const GLAYINLINE_Paragraph * 
 
   glayinline_error_clear(error);
   if (!p || !out || width < 0 || (constraint && !constraint->band)) return GLAYINLINE_ERR_INVALID;
-  if (!constraint && width != GLAYINLINE_LAYOUT_UNBOUNDED
+  if (!constraint && width != LI_LAYOUT_UNBOUNDED
       && (int64_t)width - p->options.text_indent > INT32_MAX) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "line indentation exceeds the supported coordinate range");
   }
   para_rtl = (p->para_level & 1) != 0;
   state.allocator = p->allocator;
-  r = layout_state_allocate(&state, p, constraint ? GLAYINLINE_LAYOUT_UNBOUNDED : width,
+  r = layout_state_allocate(&state, p, constraint ? LI_LAYOUT_UNBOUNDED : width,
       constraint, error);
   if (r != GLAYINLINE_OK) goto done;
   if (constraint && !state.more) {
@@ -679,10 +679,10 @@ static GLAYINLINE_Result paragraph_layout_internal(const GLAYINLINE_Paragraph * 
   if (r != GLAYINLINE_OK) goto done;
   r = glayinline_lay_add_line_annotations(p, state.lines, state.line_count, error);
   if (r != GLAYINLINE_OK) goto done;
-  state.ink = (GLAYINLINE_Rect){0};
+  state.ink = (LI_Rect){0};
   bool ink_set = false;
   for (size_t li = 0; li < state.line_count; li++) {
-    const GLAYINLINE_Rect * ink = &state.lines[li].ink;
+    const LI_Rect * ink = &state.lines[li].ink;
     if (ink->width <= 0 || ink->height <= 0) continue;
     if (!ink_set) {
       state.ink = *ink;
@@ -709,8 +709,8 @@ done:
   return r;
 }
 
-GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+GLAYINLINE_Result glayinline_engine_paragraph_layout_flow(const LI_Paragraph * p,
+    const LI_LineConstraint * constraint, LI_Layout * out, GLAYINLINE_Error * error) {
   if (!constraint) return GLAYINLINE_ERR_INVALID;
-  return paragraph_layout_internal(p, GLAYINLINE_LAYOUT_UNBOUNDED, constraint, out, error);
+  return paragraph_layout_internal(p, LI_LAYOUT_UNBOUNDED, constraint, out, error);
 }

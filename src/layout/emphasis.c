@@ -26,7 +26,7 @@
  * emphasis annotations and for any caller that draws the marks itself.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/unicode/char.h>
 #include <ghoti.io/unicode/norm.h>
 
@@ -53,7 +53,7 @@ static bool is_marked_punctuation(uint32_t cp) {
   return false;
 }
 
-bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
+bool glayinline_engine_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
   GUNI_GeneralCategory gc;
 
   if (!codepoints || count == 0) {

@@ -12,7 +12,7 @@ tests, gates and differentials; the names changed (`gfnt_paragraph_*` is
 
 ## What is implemented
 
-`glayinline_paragraph_create()` itemises UTF-8 text by span, script and bidirectional level, shapes it with each span's fallback list of faces, and keeps it; `glayinline_paragraph_layout(width)` breaks it into lines at UAX #14 opportunities, orders each line visually, aligns it and returns positioned glyphs in 26.6 pixels with line metrics, so a resize does not shape again. `glayinline_paragraph_min_content()`/`_max_content()` give the constraint widths, and `glayinline_layout_hit_test()`, `_caret()` and `_range_rects()` map between points and byte offsets. Beyond that, all built, each with an option whose zero is the older behaviour:
+`glayinline_paragraph_create()` itemises UTF-8 text by span, script and bidirectional level, shapes it with each span's fallback list of faces, and keeps it; `glayinline_paragraph_layout(width)` breaks it into lines at UAX #14 opportunities, orders each line visually, aligns it and returns positioned glyphs with line metrics, so a resize does not shape again. Lengths in and out are `double`s in the caller's own unit (pixels, user units, points); the library keeps them exact on a grid of its own, `glayinline_paragraph_resolution()` says how fine, and a width it returns, given back, breaks the same way (design §3). `glayinline_paragraph_min_content()`/`_max_content()` give the constraint widths, and `glayinline_layout_hit_test()`, `_caret()` and `_range_rects()` map between points and byte offsets. Beyond that, all built, each with an option whose zero is the older behaviour:
   - **Line box:** `line-height`, `vertical-align`, an optional strut, `text-indent` (first line or hanging), tab stops from the line or the container, `max_lines` with an ellipsis, and the ink box.
   - **Inline objects:** an atomic U+FFFC with a caller-given advance, ascent, descent and alignment; the library places it and returns the caller's pointer, and never paints it.
   - **Flow and columns:** `glayinline_paragraph_layout_flow()` asks a caller's callback for the room on each line, and `GLAYINLINE_Exclusions` supplies it for rectangles, circles and polygons; `glayinline_paragraph_layout_columns()` fills equal columns with orphans, widows and a resume offset.
@@ -27,7 +27,9 @@ tests, gates and differentials; the names changed (`gfnt_paragraph_*` is
 **Not built**, stated rather than approximated: lines split into several segments by a box in the middle, `hanging-punctuation`, `initial-letter`, `text-combine-upright`, `font-optical-sizing`, `font-size-adjust`, synthesised small caps, bold and oblique, optimal (Knuth–Plass) breaking, ruby beyond the subset `GLAYINLINE_Annotation` documents, decoration offsets derived from a face, and kashida in vertical text (design §2.7).
 
 - Results in the suite's vocabulary, and a diagnostic (`GLAYINLINE_Error`) that keeps
-  font's own when a failure began there.
+  font's own when a failure began there. A length that is NaN, infinite (other than an unbounded width) or
+  negative where a negative has no meaning is `GLAYINLINE_ERR_INVALID`, and one beyond the paragraph's
+  range is `GLAYINLINE_ERR_LIMIT`, never a wrapped value.
 
 [documentation/design.md](documentation/design.md) is the design, and
 `layout.h` the reference.
@@ -56,10 +58,10 @@ int main(int argc, char ** argv) {
   span.length = strlen(text);
   span.style.faces = faces;
   span.style.face_count = 1;
-  span.style.size = 16 * 64; /* 16 px, in 26.6 */
+  span.style.size = 16; /* 16 px: lengths are in whatever unit the caller uses */
   if (glayinline_paragraph_create(text, span.length, &span, 1, NULL, NULL, &paragraph, NULL)
           == GLAYINLINE_OK
-      && glayinline_paragraph_layout(paragraph, 120 * 64, &layout, NULL) == GLAYINLINE_OK) {
+      && glayinline_paragraph_layout(paragraph, 120, &layout, NULL) == GLAYINLINE_OK) {
     printf("%zu lines\n", layout.line_count);
     glayinline_layout_free(&layout);
   }

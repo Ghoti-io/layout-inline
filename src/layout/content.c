@@ -24,7 +24,7 @@
  * Min-content and max-content widths.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -43,7 +43,7 @@
 
 /* ------------------------------------------------------------ content widths */
 
-GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * p,
+GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p,
     GFNT_F26Dot6 * out) {
   int64_t total = 0, fit = 0, widest = 0;
   bool line_start = true;
@@ -113,7 +113,7 @@ GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * 
     // which the line does not wrap needs no more than the line.
     GFNT_F26Dot6 max = 0;
 
-    if (glayinline_paragraph_max_content(p, &max) != GLAYINLINE_OK) return GLAYINLINE_ERR_INVALID;
+    if (glayinline_engine_paragraph_max_content(p, &max) != GLAYINLINE_OK) return GLAYINLINE_ERR_INVALID;
     if (widest > max) {
       widest = max;
     }
@@ -122,7 +122,7 @@ GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * 
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_paragraph_max_content(const GLAYINLINE_Paragraph * p,
+GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p,
     GFNT_F26Dot6 * out) {
   int64_t total = 0, fit = 0, widest = 0;
   bool line_start = true;

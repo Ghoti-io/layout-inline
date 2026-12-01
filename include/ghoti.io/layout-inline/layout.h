@@ -31,7 +31,9 @@
  * L2) and places them. The paragraph is not shaped again for a new width, which
  * is what makes resizing cheap.
  *
- * Positions are in 26.6 pixels, y down, with the origin at the top left of the
+ * Lengths are doubles in the caller's own unit (CSS pixels, SVG user units, anything used
+ * consistently), for every input and every result: sizes, widths, spacing, positions. Positions are
+ * y down, with the origin at the top left of the
  * paragraph's box, and a glyph's pen position is the same number the painter
  * uses: measuring and painting are one code path.
  *
@@ -75,6 +77,7 @@
 #include <ghoti.io/font/variation.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <math.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -82,7 +85,7 @@ extern "C" {
 #endif
 
 /** @brief A width that never wraps: the text breaks only at newline characters. */
-#define GLAYINLINE_LAYOUT_UNBOUNDED INT32_MAX
+#define GLAYINLINE_UNBOUNDED INFINITY
 
 /** @brief Which way lines run and stack, after CSS `writing-mode`. */
 typedef enum GLAYINLINE_WritingMode {
@@ -129,25 +132,25 @@ typedef enum GLAYINLINE_Orientation {
   GLAYINLINE_ORIENT_RUN_CCW             ///< Drawn turned a quarter counterclockwise about their origin.
 } GLAYINLINE_Orientation;
 
-/** @brief A rectangle in the paragraph's coordinates, 26.6 pixels, y down. */
+/** @brief A rectangle in the paragraph's coordinates, in the caller's unit, y down. */
 typedef struct GLAYINLINE_Rect {
-  GFNT_F26Dot6 x;       ///< The left edge.
-  GFNT_F26Dot6 y;       ///< The top edge.
-  GFNT_F26Dot6 width;   ///< The width.
-  GFNT_F26Dot6 height;  ///< The height.
+  double x;       ///< The left edge.
+  double y;       ///< The top edge.
+  double width;   ///< The width.
+  double height;  ///< The height.
 } GLAYINLINE_Rect;
 
 /** @brief The source of an inline run's line height. Values are nonnegative. */
 typedef enum GLAYINLINE_LineHeightKind {
   GLAYINLINE_LINE_HEIGHT_NORMAL = 0, ///< Use the face's current metrics path.
-  GLAYINLINE_LINE_HEIGHT_MULTIPLE,   ///< 16.16 multiple of style size (1.0 = 0x10000).
-  GLAYINLINE_LINE_HEIGHT_LENGTH      ///< 26.6 pixel line height.
+  GLAYINLINE_LINE_HEIGHT_MULTIPLE,   ///< A multiple of the style's size (1.0 is the size).
+  GLAYINLINE_LINE_HEIGHT_LENGTH      ///< A line height, a length in the caller's unit.
 } GLAYINLINE_LineHeightKind;
 
 /** @brief A tagged line-height value; a zeroed value is normal. */
 typedef struct GLAYINLINE_LineHeight {
   GLAYINLINE_LineHeightKind kind;
-  int32_t value; ///< 16.16 for MULTIPLE; 26.6 pixels for LENGTH; ignored for NORMAL.
+  double value; ///< A multiple for MULTIPLE; a length for LENGTH; ignored for NORMAL.
 } GLAYINLINE_LineHeight;
 
 /** @brief Baseline alignment of an inline run; zero initialization means BASELINE. */
@@ -155,8 +158,8 @@ typedef enum GLAYINLINE_VerticalAlign {
   GLAYINLINE_VERTICAL_ALIGN_BASELINE = 0,
   GLAYINLINE_VERTICAL_ALIGN_SUB,
   GLAYINLINE_VERTICAL_ALIGN_SUPER,
-  GLAYINLINE_VERTICAL_ALIGN_LENGTH,      ///< Signed 26.6 pixels; positive raises in horizontal text.
-  GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE,  ///< Signed 16.16 of this style's computed line-height.
+  GLAYINLINE_VERTICAL_ALIGN_LENGTH,      ///< A signed length; positive raises in horizontal text.
+  GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE,  ///< A signed fraction of this style's computed line-height (1.0 is all of it).
   GLAYINLINE_VERTICAL_ALIGN_TEXT_TOP,
   GLAYINLINE_VERTICAL_ALIGN_TEXT_BOTTOM,
   GLAYINLINE_VERTICAL_ALIGN_MIDDLE,
@@ -165,17 +168,17 @@ typedef enum GLAYINLINE_VerticalAlign {
 } GLAYINLINE_VerticalAlign;
 
 /**
- * @brief Metrics and caller identity for an atomic U+FFFC inline object, in 26.6 pixels.
+ * @brief Metrics and caller identity for an atomic U+FFFC inline object, in the caller's unit.
  *
  * The descriptor and @p user remain owned by the caller and must outlive the paragraph and its
  * layouts. A true break flag adds a UAX #14 opportunity at that edge; it does not force a break.
  */
 typedef struct GLAYINLINE_InlineObject {
-  GFNT_F26Dot6 advance; ///< Length along the line; zero is allowed.
-  GFNT_F26Dot6 ascent;  ///< Distance above the baseline (or half-thickness in vertical text).
-  GFNT_F26Dot6 descent; ///< Distance below the baseline (or half-thickness in vertical text).
+  double advance; ///< Length along the line; zero is allowed.
+  double ascent;  ///< Distance above the baseline (or half-thickness in vertical text).
+  double descent; ///< Distance below the baseline (or half-thickness in vertical text).
   GLAYINLINE_VerticalAlign align; ///< Baseline alignment, using the same choices as text styles.
-  int32_t align_value; ///< Signed 26.6 length or signed 16.16 percentage for align.
+  double align_value; ///< A signed length, or a signed fraction for a percentage, for align.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   void * user; ///< Caller-owned object identity, returned on its line run.
@@ -215,7 +218,7 @@ typedef enum GLAYINLINE_ContentLanguage {
 typedef struct GLAYINLINE_TextStyle {
   const GFNT_Face * const * faces; ///< The fallback list, most preferred first.
   size_t face_count;               ///< How many; at least one.
-  GFNT_F26Dot6 size;               ///< Pixels per em, 26.6; more than zero.
+  double size;                     ///< The font size (an em) in the caller's unit; finite and more than zero.
   GFNT_Tag language;               ///< The OpenType language system tag, or 0.
   GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
   /** Features; a range counts code points from the start of the span. */
@@ -225,18 +228,18 @@ typedef struct GLAYINLINE_TextStyle {
   /** Whose line metrics a line takes from this span; zero is the font's own. */
   GFNT_LineMetricsPolicy line_metrics;
   /**
-   * Extra space after every character, in 26.6 pixels (negative tightens it).
+   * Extra space after every character (negative tightens it).
    * It is added to the advance of the last glyph of each cluster, in reading
    * order. Ligatures are not switched off, as CSS does.
    */
-  GFNT_F26Dot6 letter_spacing;
-  GLAYINLINE_LineHeight line_height; ///< Zero is NORMAL; other kinds use nonnegative 16.16 or 26.6 values.
+  double letter_spacing;
+  GLAYINLINE_LineHeight line_height; ///< Zero is NORMAL; other kinds take a nonnegative value.
   GLAYINLINE_VerticalAlign vertical_align; ///< Zero is BASELINE; selectors with values use the field below.
-  int32_t vertical_align_value; ///< Signed 26.6 length or signed 16.16 percentage; ignored otherwise.
+  double vertical_align_value; ///< A signed length or a signed fraction for a percentage; ignored otherwise.
   /** Optional object descriptor. Non-NULL only for a span of exactly one U+FFFC. */
   const GLAYINLINE_InlineObject * inline_object;
-  /** Extra space after U+0020 word separators, in 26.6 pixels (negative tightens it). */
-  GFNT_F26Dot6 word_spacing;
+  /** Extra space after U+0020 word separators (negative tightens it). */
+  double word_spacing;
   /** CSS `text-transform`; zero preserves source text. */
   GLAYINLINE_TextTransform text_transform;
   /** Language-specific casing for text_transform; zero uses default Unicode rules. */
@@ -516,22 +519,22 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   const char * ellipsis;
   /**
-   * The distance between tab stops, from the start of each line, in 26.6
+   * The distance between tab stops, from the start of each line, in the caller's unit
    * pixels; 0 for eight spaces of the first span's first face.
    */
-  GFNT_F26Dot6 tab_width;
+  double tab_width;
   GFNT_FontProvider font_provider; ///< Or zeroed for none.
   GLAYINLINE_Hyphens hyphens;            ///< What hyphenation is done.
   GLAYINLINE_Hyphenator hyphenator;      ///< Or zeroed for none; read only for ::GLAYINLINE_HYPHENS_AUTO.
   GLAYINLINE_Justify justify;            ///< Where a justified line's slack goes.
   /**
-   * For ::GLAYINLINE_JUSTIFY_KASHIDA, the part of the slack that goes to the spaces, as 16.16 from 0
-   * (all of it to the strokes: the default) to 0x10000 (all of it to the spaces, which is
+   * For ::GLAYINLINE_JUSTIFY_KASHIDA, the part of the slack that goes to the spaces, from 0
+   * (all of it to the strokes: the default) to 1 (all of it to the spaces, which is
    * ::GLAYINLINE_JUSTIFY_INTER_WORD). CSS `text-kashida-space` is one minus this. What the strokes
    * cannot take (no word with a place on the line, or a stroke at its longest) goes to the spaces,
    * and what the spaces cannot take (none on the line) to the strokes.
    */
-  GFNT_F16Dot16 space_share;
+  double space_share;
   /**
    * Justify the last line of the paragraph, and a line that ends at a newline, as the others
    * (CSS `text-align-last: justify`). Only with ::GLAYINLINE_ALIGN_JUSTIFY.
@@ -542,8 +545,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_TextOrientation text_orientation;
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
-  /** Indent the first line in 26.6 pixels; with hanging_indent, indent every later line instead. */
-  GFNT_F26Dot6 text_indent;
+  /** Indent the first line; with hanging_indent, indent every later line instead. */
+  double text_indent;
   bool hanging_indent;
   /** Measure tab stops from the paragraph origin instead of each line's start. */
   bool tabs_from_container;
@@ -557,13 +560,23 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.
+  /**
+   * How many CSS pixels one of the caller's units is; 0 means 1, the caller's unit being the CSS pixel.
+   * Three things read it, each defined in CSS pixels whatever the unit: half-leading, rounded toward zero to
+   * whole pixels as Chromium does (::GLAYINLINE_LINE_HEIGHT_MULTIPLE and ::GLAYINLINE_LINE_HEIGHT_LENGTH);
+   * the skip-ink clearance of a decoration, at least one pixel; and the Japanese phrase model
+   * (::GLAYINLINE_WORD_BREAK_AUTO_PHRASE), trained on line widths in CSS pixels. A caller laying out in SVG
+   * user units under a transform, or in fractions of a pixel, says how many pixels its unit is. Finite and
+   * more than zero when given.
+   */
+  double css_px_per_unit;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */
 typedef struct GLAYINLINE_Band {
-  GFNT_F26Dot6 start;    ///< Start along the line (x in horizontal text, y in vertical text; may be negative).
-  GFNT_F26Dot6 width;    ///< Available length along the line; zero means no room at this position.
-  GFNT_F26Dot6 next_top; ///< Next block position with room, or <= top when there is none.
+  double start;    ///< Start along the line (x in horizontal text, y in vertical text; may be negative).
+  double width;    ///< Available length along the line; zero means no room at this position.
+  double next_top; ///< Next block position with room, or <= top when there is none.
 } GLAYINLINE_Band;
 
 /**
@@ -574,8 +587,8 @@ typedef struct GLAYINLINE_Band {
  * arguments and must not base its output on invocation count or order. The context and any data it
  * reads must remain valid and unchanged for the duration of layout.
  */
-typedef GLAYINLINE_Result (*GLAYINLINE_LineBandFn)(void * ctx, GFNT_F26Dot6 top,
-    GFNT_F26Dot6 height, GLAYINLINE_Band * out);
+typedef GLAYINLINE_Result (*GLAYINLINE_LineBandFn)(void * ctx, double top,
+    double height, GLAYINLINE_Band * out);
 
 /** @brief Per-line constraint callback and context. */
 typedef struct GLAYINLINE_LineConstraint {
@@ -583,10 +596,10 @@ typedef struct GLAYINLINE_LineConstraint {
   GLAYINLINE_LineBandFn band;
 } GLAYINLINE_LineConstraint;
 
-/** @brief A point in paragraph coordinates, 26.6 pixels, y down. */
+/** @brief A point in paragraph coordinates, in the caller's unit, y down. */
 typedef struct GLAYINLINE_FlowPoint {
-  GFNT_F26Dot6 x;
-  GFNT_F26Dot6 y;
+  double x;
+  double y;
 } GLAYINLINE_FlowPoint;
 
 /** @brief The geometry used by the built-in exclusion constraint. */
@@ -606,10 +619,10 @@ typedef enum GLAYINLINE_ExclusionSide {
 typedef struct GLAYINLINE_Exclusion {
   GLAYINLINE_ExclusionShape shape;
   GLAYINLINE_ExclusionSide side;
-  GFNT_F26Dot6 margin; ///< Nonnegative expansion around the shape.
+  double margin; ///< Nonnegative expansion around the shape.
   union {
     GLAYINLINE_Rect rectangle;
-    struct { GLAYINLINE_FlowPoint center; GFNT_F26Dot6 radius; } circle;
+    struct { GLAYINLINE_FlowPoint center; double radius; } circle;
     struct { const GLAYINLINE_FlowPoint * points; size_t count; } polygon;
   } geometry;
 } GLAYINLINE_Exclusion;
@@ -624,8 +637,8 @@ typedef struct GLAYINLINE_Exclusion {
 typedef struct GLAYINLINE_Exclusions {
   const GLAYINLINE_Exclusion * items;
   size_t count;
-  GFNT_F26Dot6 start;
-  GFNT_F26Dot6 width;
+  double start;
+  double width;
 } GLAYINLINE_Exclusions;
 
 /** @brief A shaped, itemised paragraph. Opaque; free with ::glayinline_paragraph_free(). */
@@ -641,11 +654,11 @@ typedef struct GLAYINLINE_Paragraph GLAYINLINE_Paragraph;
 typedef struct GLAYINLINE_PlacedGlyph {
   uint32_t glyph;        ///< The glyph ID in the run's face.
   uint32_t cluster;      ///< The byte offset in the text of the first character it stands for.
-  GFNT_F26Dot6 pen_x;    ///< The pen position before the glyph: along a horizontal line, else on its axis.
-  GFNT_F26Dot6 pen_y;    ///< The pen position's y: the baseline for a horizontal line, the place along a vertical one.
-  GFNT_F26Dot6 x;        ///< The glyph origin's x.
-  GFNT_F26Dot6 y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
-  GFNT_F26Dot6 advance;  ///< How far the pen moves along the line (right, or down); negative never, except a kern.
+  double pen_x;    ///< The pen position before the glyph: along a horizontal line, else on its axis.
+  double pen_y;    ///< The pen position's y: the baseline for a horizontal line, the place along a vertical one.
+  double x;        ///< The glyph origin's x.
+  double y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
+  double advance;  ///< How far the pen moves along the line (right, or down); negative never, except a kern.
 } GLAYINLINE_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
@@ -671,8 +684,8 @@ typedef struct GLAYINLINE_LineRun {
    * vertical text its top edge (the edge with the smaller coordinate, whichever way the line
    * reads).
    */
-  GFNT_F26Dot6 pos;
-  GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
+  double pos;
+  double advance;         ///< The run's length along the line: its width, or its height.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
 } GLAYINLINE_LineRun;
 
@@ -709,20 +722,20 @@ typedef struct GLAYINLINE_Line {
    * Where the line's text begins along the line (its left edge, or its top edge), after
    * alignment.
    */
-  GFNT_F26Dot6 offset;
-  GFNT_F26Dot6 extent;    ///< The text's length along the line, not counting spaces that hang off the end.
+  double offset;
+  double extent;    ///< The text's length along the line, not counting spaces that hang off the end.
   GLAYINLINE_Rect box;          ///< The line box.
   /**
    * The baseline: the y of the alphabetic baseline of a row; the x of the central axis of a
    * column, on which its upright glyphs are centred.
    */
-  GFNT_F26Dot6 baseline;
+  double baseline;
   /**
    * Above the baseline, the greatest of its runs' faces; in a column half the thickness, on
    * either side of the central axis.
    */
-  GFNT_F26Dot6 ascent;
-  GFNT_F26Dot6 descent;   ///< Below it, positive.
+  double ascent;
+  double descent;   ///< Below it, positive.
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
   GLAYINLINE_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
@@ -740,8 +753,8 @@ typedef struct GLAYINLINE_Layout {
    * when unbounded) and the height the lines stacked. For a column layout the height is the room
    * (or the longest line) and the width the columns side by side.
    */
-  GFNT_F26Dot6 width;
-  GFNT_F26Dot6 height;
+  double width;
+  double height;
   bool truncated;        ///< True when text was dropped by the line limit or the width.
   /**
    * The ink box: the union of the lines' ink, from the glyphs' outline bounds at
@@ -771,7 +784,7 @@ typedef enum GLAYINLINE_DecorationSkipInk {
 /** @brief One continuous visible piece of a text-decoration line. */
 typedef struct GLAYINLINE_DecorationSegment {
   size_t line; ///< Index in the source layout.
-  GLAYINLINE_Rect box; ///< Physical rectangle in 26.6 pixels.
+  GLAYINLINE_Rect box; ///< Physical rectangle.
 } GLAYINLINE_DecorationSegment;
 
 /** @brief Result of ::glayinline_paragraph_decoration_layout(). */
@@ -796,9 +809,9 @@ typedef enum GLAYINLINE_ColumnOverflow {
 
 /** @brief Constraints for laying a paragraph into a fixed set of equal columns. */
 typedef struct GLAYINLINE_ColumnOptions {
-  GFNT_F26Dot6 inline_size; ///< Width in horizontal writing; height in vertical writing.
-  GFNT_F26Dot6 inline_gap; ///< Gap between columns, zero when omitted.
-  GFNT_F26Dot6 block_extent; ///< Height in horizontal writing; width in vertical writing.
+  double inline_size; ///< Width in horizontal writing; height in vertical writing.
+  double inline_gap; ///< Gap between columns, zero when omitted.
+  double block_extent; ///< Height in horizontal writing; width in vertical writing.
   size_t count; ///< Number of columns.
   GLAYINLINE_ColumnFill fill; ///< Zero selects balanced filling, the CSS initial value.
   GLAYINLINE_ColumnOverflow overflow; ///< Zero guarantees progress through over-tall lines.
@@ -829,9 +842,11 @@ typedef struct GLAYINLINE_ColumnLayout {
  * @param out Receives the paragraph; written only on success.
  * @param error Receives a diagnostic on failure, or NULL.
  * @return ::GLAYINLINE_OK; ::GLAYINLINE_ERR_INVALID for a NULL argument, spans that do not tile
- *   the text or end inside a character, or a style with no face or no size; the
- *   errors of ::gfnt_faces_shape(); ::GLAYINLINE_ERR_LIMIT for a text longer than
- *   the bidirectional algorithm takes; ::GLAYINLINE_ERR_OOM.
+ *   the text or end inside a character, a style with no face or a size that is not more than
+ *   zero, or a length that is NaN, infinite, or negative where it may not be; the errors of
+ *   ::gfnt_faces_shape(); ::GLAYINLINE_ERR_LIMIT for a text longer than the bidirectional
+ *   algorithm takes, a length beyond the paragraph's range, or a span too small to be told from
+ *   nothing beside its largest (documentation/design.md section 3); ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length,
     const GLAYINLINE_TextSpan * spans, size_t span_count,
@@ -840,6 +855,21 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_create(const char * text, 
 
 /** @brief Release a paragraph. NULL is harmless. */
 GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
+
+/**
+ * @brief The smallest step between two lengths the paragraph tells apart, in the caller's unit.
+ *
+ * A paragraph is laid out on a grid of its own (documentation/design.md section 3): a length the caller
+ * gives is rounded to it on the way in, and every length that comes out is on it. It is at most 1/1024 of
+ * the em of the paragraph's smallest span (annotations included) when the paragraph's ems are within a
+ * factor of 16 of each other, and otherwise at most 1/8192 of the largest span's em, a smaller span then
+ * rounding on it. A length that comes out (a line's width, the max-content width), given back, is the same
+ * length on the grid.
+ *
+ * @param paragraph The paragraph, or NULL.
+ * @return The step, more than zero; 0 for NULL.
+ */
+GLAYINLINE_API double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph);
 
 /**
  * @brief Break the paragraph into lines no wider than a width, and place them.
@@ -851,13 +881,14 @@ GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
  * Spaces at the end of a line hang: they are placed but not counted in the
  * line's width. The paragraph is not changed and can be laid out again.
  *
- * @param width The room along the lines in 26.6 pixels (their width; their height in vertical
- *   text), or ::GLAYINLINE_LAYOUT_UNBOUNDED.
+ * @param width The room along the lines (their width; their height in vertical text), or
+ *   ::GLAYINLINE_UNBOUNDED.
  * @param out Receives the layout; written only on success.
- * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID, ::GLAYINLINE_ERR_OOM.
+ * @return ::GLAYINLINE_OK; ::GLAYINLINE_ERR_INVALID for a width that is NaN, negative or -infinity;
+ *   ::GLAYINLINE_ERR_LIMIT for a finite width beyond the paragraph's range; ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph,
-    GFNT_F26Dot6 width, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
+    double width, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
 
 /**
  * @brief Resolve one CSS text-decoration line to physical rectangles over an existing layout.
@@ -878,16 +909,17 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Pa
  * @param line Decoration kind.
  * @param offset Signed physical cross-axis offset from the line baseline (y in horizontal text,
  *   x in vertical text).
- * @param thickness Positive line thickness in 26.6 pixels.
+ * @param thickness Positive line thickness.
  * @param skip_ink Glyph interruption policy.
  * @param out Receives owned geometry; it must be zero-initialised or previously freed, then freed
  *   with ::glayinline_decoration_layout_free().
  * @param error Receives a diagnostic on failure, or NULL.
- * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID for mismatched inputs or bad values, ::GLAYINLINE_ERR_OOM.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID for mismatched inputs or bad values,
+ *   ::GLAYINLINE_ERR_LIMIT for an offset or thickness beyond the paragraph's range, ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_DecorationLine line,
-    GFNT_F26Dot6 offset, GFNT_F26Dot6 thickness, GLAYINLINE_DecorationSkipInk skip_ink,
+    double offset, double thickness, GLAYINLINE_DecorationSkipInk skip_ink,
     GLAYINLINE_DecorationLayout * out, GLAYINLINE_Error * error);
 
 /** @brief Free decoration geometry. NULL or a zeroed result is harmless. */
@@ -910,8 +942,8 @@ GLAYINLINE_API void glayinline_decoration_layout_free(GLAYINLINE_DecorationLayou
  * @param out Receives the result; written only on success.
  * @param error Receives a diagnostic on failure, or NULL.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID for invalid options or truncated input,
- *   ::GLAYINLINE_ERR_LIMIT for an over-tall placed line under the ERROR policy, or
- *   ::GLAYINLINE_ERR_OOM.
+ *   ::GLAYINLINE_ERR_LIMIT for an over-tall placed line under the ERROR policy or a length beyond
+ *   the paragraph's range, or ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_ColumnOptions * options, GLAYINLINE_ColumnLayout * out, GLAYINLINE_Error * error);
@@ -933,14 +965,22 @@ GLAYINLINE_API void glayinline_column_layout_free(GLAYINLINE_ColumnLayout * layo
  * ::glayinline_paragraph_layout(). A zero-width band with no next_top also overflows one stretch to
  * ensure progress. Errors from the initial forward-pass queries propagate; errors or invalid bands
  * from hypothetical optimization queries make those candidates unavailable. Negative starts are
- * allowed; widths must be nonnegative and the band end must fit in the 26.6 coordinate range.
+ * allowed; widths must be nonnegative and finite. The callback is asked and answers in the caller's
+ * unit; a band beyond the paragraph's range is ::GLAYINLINE_ERR_LIMIT.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
 
-/** @brief Callback for a ::GLAYINLINE_Exclusions value, usable in a line constraint. */
-GLAYINLINE_API GLAYINLINE_Result glayinline_exclusions_band(void * ctx, GFNT_F26Dot6 top,
-    GFNT_F26Dot6 height, GLAYINLINE_Band * out);
+/**
+ * @brief Callback for a ::GLAYINLINE_Exclusions value, usable in a line constraint.
+ *
+ * Its geometry is in the caller's unit, as @p top and @p height are. Inside
+ * ::glayinline_paragraph_layout_flow() it is resolved on the paragraph's grid; called on its own, on a
+ * power-of-two grid of its own chosen from the geometry's extent. ::GLAYINLINE_ERR_INVALID for a NULL
+ * argument, a NaN or infinite value, or a negative height, width, radius or margin.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_exclusions_band(void * ctx, double top,
+    double height, GLAYINLINE_Band * out);
 
 /** @brief Release a layout. A zeroed one, or one already freed, is harmless. */
 GLAYINLINE_API void glayinline_layout_free(GLAYINLINE_Layout * layout);
@@ -953,18 +993,18 @@ GLAYINLINE_API void glayinline_layout_free(GLAYINLINE_Layout * layout);
  * min-content width, and no line of any layout is wider than it unless the
  * line holds one such stretch.
  *
- * @param out Receives the width in 26.6 pixels. Written only on success.
+ * @param out Receives the width. Written only on success.
  * @return ::GLAYINLINE_OK or ::GLAYINLINE_ERR_INVALID.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * paragraph,
-    GFNT_F26Dot6 * out);
+    double * out);
 
 /**
  * @brief The width of the widest line when only newline characters break: the
  *   max-content width. A layout to any narrower width is no wider than this.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_max_content(const GLAYINLINE_Paragraph * paragraph,
-    GFNT_F26Dot6 * out);
+    double * out);
 
 /**
  * @brief Which side of a boundary between two characters a caret belongs to.
@@ -993,9 +1033,9 @@ typedef struct GLAYINLINE_Hit {
  */
 typedef struct GLAYINLINE_Caret {
   size_t line;          ///< The line.
-  GFNT_F26Dot6 x;       ///< The bar's x (its left end, for a horizontal bar).
-  GFNT_F26Dot6 y;       ///< The bar's y (its top end, for a vertical bar).
-  GFNT_F26Dot6 length;  ///< The line's thickness.
+  double x;       ///< The bar's x (its left end, for a horizontal bar).
+  double y;       ///< The bar's y (its top end, for a vertical bar).
+  double length;  ///< The line's thickness.
   bool horizontal;      ///< True in a column layout.
 } GLAYINLINE_Caret;
 
@@ -1012,10 +1052,11 @@ typedef struct GLAYINLINE_Caret {
  * @param paragraph The paragraph @p layout was made from.
  * @param layout The layout.
  * @param out Receives the result. Written only on success.
- * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID, ::GLAYINLINE_ERR_OOM.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a NaN or infinite point among them), ::GLAYINLINE_ERR_LIMIT
+ *   for a point beyond the paragraph's range, ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_layout_hit_test(const GLAYINLINE_Paragraph * paragraph,
-    const GLAYINLINE_Layout * layout, GFNT_F26Dot6 x, GFNT_F26Dot6 y, GLAYINLINE_Hit * out);
+    const GLAYINLINE_Layout * layout, double x, double y, GLAYINLINE_Hit * out);
 
 /**
  * @brief Where the caret for a byte offset is.

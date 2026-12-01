@@ -24,7 +24,7 @@
  * Laying a paragraph out in columns.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -48,7 +48,7 @@ static bool column_shift_coord(GFNT_F26Dot6 * value, GFNT_F26Dot6 delta) {
   return true;
 }
 
-static bool column_shift_rect(GLAYINLINE_Rect * rect, GFNT_F26Dot6 dx, GFNT_F26Dot6 dy) {
+static bool column_shift_rect(LI_Rect * rect, GFNT_F26Dot6 dx, GFNT_F26Dot6 dy) {
   int64_t x = (int64_t)rect->x + dx;
   int64_t y = (int64_t)rect->y + dy;
   int64_t right = x + rect->width;
@@ -62,7 +62,7 @@ static bool column_shift_rect(GLAYINLINE_Rect * rect, GFNT_F26Dot6 dx, GFNT_F26D
   return true;
 }
 
-bool glayinline_lay_layout_union_rect(GLAYINLINE_Rect * bounds, const GLAYINLINE_Rect * rect) {
+bool glayinline_lay_layout_union_rect(LI_Rect * bounds, const LI_Rect * rect) {
   int64_t left = bounds->x < rect->x ? bounds->x : rect->x;
   int64_t top = bounds->y < rect->y ? bounds->y : rect->y;
   int64_t right_a = (int64_t)bounds->x + bounds->width;
@@ -76,18 +76,18 @@ bool glayinline_lay_layout_union_rect(GLAYINLINE_Rect * bounds, const GLAYINLINE
       || right < INT32_MIN || right > INT32_MAX
       || bottom < INT32_MIN || bottom > INT32_MAX
       || width < 0 || width > INT32_MAX || height < 0 || height > INT32_MAX) return false;
-  *bounds = (GLAYINLINE_Rect){(GFNT_F26Dot6)left, (GFNT_F26Dot6)top,
+  *bounds = (LI_Rect){(GFNT_F26Dot6)left, (GFNT_F26Dot6)top,
       (GFNT_F26Dot6)width, (GFNT_F26Dot6)height};
   return true;
 }
 
-static bool column_shift_annotation(GLAYINLINE_LineAnnotation * annotation,
+static bool column_shift_annotation(LI_LineAnnotation * annotation,
     GFNT_F26Dot6 dx, GFNT_F26Dot6 dy, bool vertical) {
   if (!column_shift_rect(&annotation->box, dx, dy)) return false;
-  GLAYINLINE_LineRun * runs = (GLAYINLINE_LineRun *)annotation->runs;
+  LI_LineRun * runs = (LI_LineRun *)annotation->runs;
   for (size_t ri = 0; ri < annotation->run_count; ri++) {
-    GLAYINLINE_LineRun * run = &runs[ri];
-    GLAYINLINE_PlacedGlyph * glyphs = (GLAYINLINE_PlacedGlyph *)run->glyphs;
+    LI_LineRun * run = &runs[ri];
+    LI_PlacedGlyph * glyphs = (LI_PlacedGlyph *)run->glyphs;
     if (!column_shift_coord(&run->pos, vertical ? dy : dx)) return false;
     for (size_t gi = 0; gi < run->glyph_count; gi++) {
       if (!column_shift_coord(&glyphs[gi].pen_x, dx)
@@ -96,19 +96,19 @@ static bool column_shift_annotation(GLAYINLINE_LineAnnotation * annotation,
           || !column_shift_coord(&glyphs[gi].y, dy)) return false;
     }
   }
-  GLAYINLINE_LineAnnotation * children = (GLAYINLINE_LineAnnotation *)annotation->children;
+  LI_LineAnnotation * children = (LI_LineAnnotation *)annotation->children;
   for (size_t ci = 0; ci < annotation->child_count; ci++) {
     if (!column_shift_annotation(&children[ci], dx, dy, vertical)) return false;
   }
   return true;
 }
 
-static GFNT_F26Dot6 column_line_block_size(const GLAYINLINE_Line * line, bool vertical) {
+static GFNT_F26Dot6 column_line_block_size(const LI_Line * line, bool vertical) {
   return vertical ? line->box.width : line->box.height;
 }
 
 /** Partition whole line boxes into columns, preserving order and making progress. */
-static size_t column_partition(const GLAYINLINE_Layout * layout, bool vertical,
+static size_t column_partition(const LI_Layout * layout, bool vertical,
     size_t columns, GFNT_F26Dot6 extent, size_t orphans, size_t widows, size_t * starts) {
   size_t at = 0;
   starts[0] = 0;
@@ -146,18 +146,18 @@ static size_t column_partition(const GLAYINLINE_Layout * layout, bool vertical,
   return at;
 }
 
-void glayinline_column_layout_free(GLAYINLINE_ColumnLayout * layout) {
+void glayinline_engine_column_layout_free(LI_ColumnLayout * layout) {
   if (!layout) return;
   const GLAYINLINE_Allocator * allocator = layout->layout.allocator;
   if (allocator && layout->storage_) allocator->free_fn(allocator->ctx, layout->storage_);
-  glayinline_layout_free(&layout->layout);
+  glayinline_engine_layout_free(&layout->layout);
   memset(layout, 0, sizeof *layout);
 }
 
-GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_ColumnOptions * options, GLAYINLINE_ColumnLayout * out, GLAYINLINE_Error * error) {
-  GLAYINLINE_ColumnLayout result = {0};
-  GLAYINLINE_Layout full = {0};
+GLAYINLINE_Result glayinline_engine_paragraph_layout_columns(const LI_Paragraph * p,
+    const LI_ColumnOptions * options, LI_ColumnLayout * out, GLAYINLINE_Error * error) {
+  LI_ColumnLayout result = {0};
+  LI_Layout full = {0};
   const GLAYINLINE_Allocator * allocator;
   size_t * starts;
   size_t used, total_lines, orphans, widows;
@@ -184,17 +184,17 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
         "column layout exceeds the supported coordinate range");
   }
   allocator = p->allocator;
-  r = glayinline_paragraph_layout(p, options->inline_size, &full, error);
+  r = glayinline_engine_paragraph_layout(p, options->inline_size, &full, error);
   if (r != GLAYINLINE_OK) return r;
   total_lines = full.line_count;
   if (full.truncated) {
-    glayinline_layout_free(&full);
+    glayinline_engine_layout_free(&full);
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "column layout cannot continue from a truncated paragraph");
   }
   starts = allocator->calloc_fn(allocator->ctx, options->count + 1, sizeof *starts);
   if (!starts) {
-    glayinline_layout_free(&full);
+    glayinline_engine_layout_free(&full);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "could not allocate column line ranges");
   }
@@ -234,7 +234,7 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
       if (column_line_block_size(&full.lines[li], vertical) > options->block_extent) {
         size_t line_start = full.lines[li].start;
         allocator->free_fn(allocator->ctx, starts);
-        glayinline_layout_free(&full);
+        glayinline_engine_layout_free(&full);
         return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, line_start,
             GFNT_GLYPH_NONE, "a placed line is taller than the column block extent");
       }
@@ -246,7 +246,7 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
   for (size_t ci = 0; ci < options->count; ci++) {
     size_t begin = starts[ci], end = starts[ci + 1];
     if (begin == end) continue;
-    GLAYINLINE_Line * first = &full.lines[begin];
+    LI_Line * first = &full.lines[begin];
     GFNT_F26Dot6 dx = 0, dy = 0;
     int64_t shifted_x = 0, shifted_y = 0;
     GFNT_F26Dot6 glayinline_lay_inline_shift = (GFNT_F26Dot6)((int64_t)ci
@@ -270,30 +270,30 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
     if (shifted_x < INT32_MIN || shifted_x > INT32_MAX
         || shifted_y < INT32_MIN || shifted_y > INT32_MAX) {
       allocator->free_fn(allocator->ctx, starts);
-      glayinline_layout_free(&full);
+      glayinline_engine_layout_free(&full);
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, first->start,
           GFNT_GLYPH_NONE, "column placement exceeds the supported coordinate range");
     }
     dx = (GFNT_F26Dot6)shifted_x;
     dy = (GFNT_F26Dot6)shifted_y;
     for (size_t li = begin; li < end; li++) {
-      GLAYINLINE_Line * line = &full.lines[li];
+      LI_Line * line = &full.lines[li];
       if (!column_shift_rect(&line->box, dx, dy)
           || !column_shift_rect(&line->ink, dx, dy)
           || !column_shift_coord(&line->offset, vertical ? dy : dx)
           || !column_shift_coord(&line->baseline, vertical ? dx : dy)) {
         allocator->free_fn(allocator->ctx, starts);
-        glayinline_layout_free(&full);
+        glayinline_engine_layout_free(&full);
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, line->start,
             GFNT_GLYPH_NONE, "column placement exceeds the supported coordinate range");
       }
-      GLAYINLINE_LineRun * runs = (GLAYINLINE_LineRun *)line->runs;
+      LI_LineRun * runs = (LI_LineRun *)line->runs;
       for (size_t ri = 0; ri < line->run_count; ri++) {
-        GLAYINLINE_LineRun * run = &runs[ri];
-        GLAYINLINE_PlacedGlyph * glyphs = (GLAYINLINE_PlacedGlyph *)run->glyphs;
+        LI_LineRun * run = &runs[ri];
+        LI_PlacedGlyph * glyphs = (LI_PlacedGlyph *)run->glyphs;
         if (!column_shift_coord(&run->pos, vertical ? dy : dx)) {
           allocator->free_fn(allocator->ctx, starts);
-          glayinline_layout_free(&full);
+          glayinline_engine_layout_free(&full);
           return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, line->start,
               GFNT_GLYPH_NONE, "column placement exceeds the supported coordinate range");
         }
@@ -303,17 +303,17 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
               || !column_shift_coord(&glyphs[gi].x, dx)
               || !column_shift_coord(&glyphs[gi].y, dy)) {
             allocator->free_fn(allocator->ctx, starts);
-            glayinline_layout_free(&full);
+            glayinline_engine_layout_free(&full);
             return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, line->start,
                 glyphs[gi].glyph, "column placement exceeds the supported coordinate range");
           }
         }
       }
-      GLAYINLINE_LineAnnotation * annotations = (GLAYINLINE_LineAnnotation *)line->annotations;
+      LI_LineAnnotation * annotations = (LI_LineAnnotation *)line->annotations;
       for (size_t ai = 0; ai < line->annotation_count; ai++) {
         if (!column_shift_annotation(&annotations[ai], dx, dy, vertical)) {
           allocator->free_fn(allocator->ctx, starts);
-          glayinline_layout_free(&full);
+          glayinline_engine_layout_free(&full);
           return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, line->start,
               GFNT_GLYPH_NONE, "column annotation exceeds the supported coordinate range");
         }
@@ -321,9 +321,9 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
     }
   }
   for (size_t li = used; li < total_lines; li++) {
-    GLAYINLINE_Line * line = &full.lines[li];
+    LI_Line * line = &full.lines[li];
     glayinline_lay_free_line_annotation_tree(allocator,
-        (GLAYINLINE_LineAnnotation *)line->annotations, line->annotation_count);
+        (LI_LineAnnotation *)line->annotations, line->annotation_count);
     line->annotations = NULL;
     line->annotation_count = 0;
   }
@@ -332,10 +332,10 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
       + (int64_t)options->inline_gap * (options->count - 1));
   full.width = vertical ? options->block_extent : total_inline;
   full.height = vertical ? options->inline_size : options->block_extent;
-  full.ink = (GLAYINLINE_Rect){0};
+  full.ink = (LI_Rect){0};
   bool ink_set = false;
   for (size_t li = 0; li < used; li++) {
-    GLAYINLINE_Rect ink = full.lines[li].ink;
+    LI_Rect ink = full.lines[li].ink;
     if (ink.width <= 0 || ink.height <= 0) continue;
     if (!ink_set) {
       full.ink = ink;
@@ -344,7 +344,7 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
     else {
       if (!glayinline_lay_layout_union_rect(&full.ink, &ink)) {
         allocator->free_fn(allocator->ctx, starts);
-        glayinline_layout_free(&full);
+        glayinline_engine_layout_free(&full);
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "column ink bounds exceed the supported coordinate range");
       }

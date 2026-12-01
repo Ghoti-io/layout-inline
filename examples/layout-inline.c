@@ -42,16 +42,18 @@
  *                    [--vertical-align KIND[:VALUE]] [--split-at BYTE --second-size PX]
  *                    [--second-vertical-align KIND[:VALUE]]
  *                    [--object-at BYTE --object-advance PX --object-ascent PX --object-descent PX]
- *                    [--strut] [--fallback <font>]
+ *                    [--strut] [--fallback <font>] [--grid]
  *                    [--flow-left PX --flow-top PX --flow-depth PX]
  *                    [--hyphens manual|manual-pango|none] <font>
  *
  * Reads one request per line from standard input: `<width>\t<hex>`, where the
- * width is in 26.6 pixels or `u` for unbounded and the text is the hex of its
+ * width is in 1/64 pixel or `u` for unbounded and the text is the hex of its
  * UTF-8 bytes (so a newline can be asked for). Prints one line of JSON per
- * request:
+ * request, every length in whole 1/64 pixels, or with --grid in whole steps of
+ * the paragraph's grid (glayinline_paragraph_resolution(), in 1/64 pixel, as
+ * "step"), which the library's lengths lie on exactly, so that they add up:
  *
- *   {"min":N,"max":N,"w":N,"h":N,"ink":[x,y,w,h],
+ *   {"step":S,"min":N,"max":N,"w":N,"h":N,"ink":[x,y,w,h],
  *    "lines":[{"s":S,"e":E,"x":X,"w":W,"t":TOP,"hh":HEIGHT,"ink":[x,y,w,h],
  *              "runs":[{"l":LEVEL,"g":[[glyph,cluster,pen_x,advance,x,y],...]}]}],
  *    "carets":[[offset,x_down,line_down,x_up,line_up]...],
@@ -83,7 +85,7 @@ static int hexval(int c) {
   return -1;
 }
 
-static int decoration_length(const char * text, GFNT_F26Dot6 * out) {
+static int decoration_length(const char * text, double * out) {
   char * end;
   double value;
   double scaled;
@@ -95,24 +97,33 @@ static int decoration_length(const char * text, GFNT_F26Dot6 * out) {
   if (!isfinite(scaled) || scaled < INT32_MIN || scaled > INT32_MAX) return 0;
   scaled = round(scaled);
   if (scaled < INT32_MIN || scaled > INT32_MAX) return 0;
-  *out = (GFNT_F26Dot6)scaled;
+  *out = (double)scaled;
   return 1;
 }
 
+/*
+ * The unit lengths are printed in: 1 (whole caller units, here 1/64 px), or with --grid the paragraph's own
+ * grid step (glayinline_paragraph_resolution()), on which every length the library returns lies exactly, so a
+ * comparison that wants exact sums (tools/oracle/layout_diff.py) gets whole numbers that add up.
+ */
+static double out_step = 1.0;
+static int out_grid = 0;
+#define OUT(v) llround((v) / out_step)
+
 static void print_rect(GLAYINLINE_Rect r) {
-  printf("[%d,%d,%d,%d]", r.x, r.y, r.width, r.height);
+  printf("[%lld,%lld,%lld,%lld]", OUT(r.x), OUT(r.y), OUT(r.width), OUT(r.height));
 }
 
 typedef struct {
-  GFNT_F26Dot6 width, inset, start, depth;
+  double width, inset, start, depth;
   int shape, side;
 } FlowSpec;
 
-static GLAYINLINE_Result float_band(void * context, GFNT_F26Dot6 top, GFNT_F26Dot6 height,
+static GLAYINLINE_Result float_band(void * context, double top, double height,
     GLAYINLINE_Band * out) {
   const FlowSpec * flow = context;
-  const int64_t bottom = (int64_t)flow->start + flow->depth;
-  const int64_t line_bottom = (int64_t)top + height;
+  const double bottom = flow->start + flow->depth;
+  const double line_bottom = top + height;
   out->start = 0;
   out->width = flow->width;
   out->next_top = 0;
@@ -135,25 +146,25 @@ static GLAYINLINE_Result float_band(void * context, GFNT_F26Dot6 top, GFNT_F26Do
       intrusion = flow->inset * (1.0L - 0.4L * fraction);
     }
     if (flow->side == 0) {
-      out->start = (GFNT_F26Dot6)ceill(intrusion);
+      out->start = (double)ceill(intrusion);
       out->width = flow->width - out->start;
     }
     else {
       out->start = 0;
-      out->width = flow->width - (GFNT_F26Dot6)ceill(intrusion);
+      out->width = flow->width - (double)ceill(intrusion);
     }
-    out->next_top = bottom > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)bottom;
+    out->next_top = bottom > INT32_MAX ? INT32_MAX : (double)bottom;
   }
   return GLAYINLINE_OK;
 }
 
 static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char * text, size_t length,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 size, const GLAYINLINE_ParagraphOptions * options,
-    const GLAYINLINE_TextStyle * style_options, size_t split_at, GFNT_F26Dot6 second_size,
+    double width, double size, const GLAYINLINE_ParagraphOptions * options,
+    const GLAYINLINE_TextStyle * style_options, size_t split_at, double second_size,
     const GLAYINLINE_TextStyle * second_style_options, size_t object_at,
     GLAYINLINE_InlineObject * inline_object, const FlowSpec * flow, bool have_decoration,
-    GLAYINLINE_DecorationLine decoration_line, GFNT_F26Dot6 decoration_offset,
-    GFNT_F26Dot6 decoration_thickness, GLAYINLINE_DecorationSkipInk decoration_skip_ink,
+    GLAYINLINE_DecorationLine decoration_line, double decoration_offset,
+    double decoration_thickness, GLAYINLINE_DecorationSkipInk decoration_skip_ink,
     size_t decoration_start, size_t decoration_end) {
   const GFNT_Face * faces[2] = {face, fallback};
   GLAYINLINE_TextSpan spans[4];
@@ -162,7 +173,7 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
   GLAYINLINE_Paragraph * p = NULL;
   GLAYINLINE_Layout l;
   GLAYINLINE_Error error;
-  GFNT_F26Dot6 min = 0, max = 0;
+  double min = 0, max = 0;
   GLAYINLINE_DecorationLayout decoration = {0};
 
   memset(spans, 0, sizeof spans);
@@ -253,25 +264,26 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
     glayinline_paragraph_free(p);
     return 0;
   }
-  printf("{\"min\":%d,\"max\":%d,\"w\":%d,\"h\":%d,\"mode\":%d,"
-         "\"truncated\":%s,\"ink\":", min, max, l.width, l.height,
+  out_step = out_grid ? glayinline_paragraph_resolution(p) : 1.0;
+  printf("{\"step\":%.17g,\"min\":%lld,\"max\":%lld,\"w\":%lld,\"h\":%lld,\"mode\":%d,"
+         "\"truncated\":%s,\"ink\":", out_step, OUT(min), OUT(max), OUT(l.width), OUT(l.height),
       (int)l.writing_mode, l.truncated ? "true" : "false");
   print_rect(l.ink);
   printf(",\"decoration\":[");
   for (size_t i = 0; i < decoration.segment_count; i++) {
     const GLAYINLINE_DecorationSegment * segment = &decoration.segments[i];
-    printf("%s[%zu,%d,%d,%d,%d]", i ? "," : "", segment->line,
-        segment->box.x, segment->box.y, segment->box.width, segment->box.height);
+    printf("%s[%zu,%lld,%lld,%lld,%lld]", i ? "," : "", segment->line,
+        OUT(segment->box.x), OUT(segment->box.y), OUT(segment->box.width), OUT(segment->box.height));
   }
   printf("],\"lines\":[");
   for (size_t i = 0; i < l.line_count; i++) {
     const GLAYINLINE_Line * line = &l.lines[i];
 
-    printf("%s{\"s\":%zu,\"e\":%zu,\"x\":%d,\"w\":%d,\"t\":%d,\"hh\":%d,"
-           "\"baseline\":%d,\"ascent\":%d,\"descent\":%d,\"justified\":%s,"
+    printf("%s{\"s\":%zu,\"e\":%zu,\"x\":%lld,\"w\":%lld,\"t\":%lld,\"hh\":%lld,"
+           "\"baseline\":%lld,\"ascent\":%lld,\"descent\":%lld,\"justified\":%s,"
            "\"truncated\":%s,\"box\":",
-        i ? "," : "", line->start, line->end, line->offset, line->extent, line->box.y,
-        line->box.height, line->baseline, line->ascent, line->descent,
+        i ? "," : "", line->start, line->end, OUT(line->offset), OUT(line->extent), OUT(line->box.y),
+        OUT(line->box.height), OUT(line->baseline), OUT(line->ascent), OUT(line->descent),
         line->justified ? "true" : "false",
         line->truncated ? "true" : "false");
     print_rect(line->box);
@@ -283,22 +295,22 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
 
       printf("%s{\"span\":%zu,\"face_index\":%zu,\"fallback\":%s,\"object\":%s,\"ellipsis\":%s,"
              "\"hyphen\":%s,\"l\":%u,\"o\":%d,\"start\":%zu,\"end\":%zu,"
-             "\"pos\":%d,\"advance\":%d,\"g\":[",
+             "\"pos\":%lld,\"advance\":%lld,\"g\":[",
           k ? "," : "", run->span, run->face_index, run->fallback ? "true" : "false",
           !run->face && run->glyph_count ? "true" : "false",
           run->ellipsis ? "true" : "false", run->hyphen ? "true" : "false", run->level,
-          (int)run->orientation, run->start, run->end, run->pos, run->advance);
+          (int)run->orientation, run->start, run->end, OUT(run->pos), OUT(run->advance));
       for (size_t g = 0; g < run->glyph_count; g++) {
         const GLAYINLINE_PlacedGlyph * pg = &run->glyphs[g];
 
-        printf("%s[%u,%u,%d,%d,%d,%d]", g ? "," : "", pg->glyph, pg->cluster,
-            pg->pen_x, pg->advance, pg->x, pg->y);
+        printf("%s[%u,%u,%lld,%lld,%lld,%lld]", g ? "," : "", pg->glyph, pg->cluster,
+            OUT(pg->pen_x), OUT(pg->advance), OUT(pg->x), OUT(pg->y));
       }
       // The outline box of each glyph in font units, and the units per em, so that a reader
       // can place the ink: the box is "null" for a glyph with none.
       printf("],\"py\":[");
       for (size_t g = 0; g < run->glyph_count; g++) {
-        printf("%s%d", g ? "," : "", run->glyphs[g].pen_y);
+        printf("%s%lld", g ? "," : "", OUT(run->glyphs[g].pen_y));
       }
       printf("],\"b\":[");
       for (size_t g = 0; g < run->glyph_count; g++) {
@@ -335,8 +347,8 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
           || glayinline_layout_caret(p, &l, off, GLAYINLINE_AFFINITY_UPSTREAM, &up) != GLAYINLINE_OK) {
         continue;
       }
-      printf("%s[%zu,%d,%zu,%d,%zu]", emitted++ ? "," : "", off, down.x, down.line,
-          up.x, up.line);
+      printf("%s[%zu,%lld,%zu,%lld,%zu]", emitted++ ? "," : "", off, OUT(down.x), down.line,
+          OUT(up.x), up.line);
     }
   }
   printf("],\"hits\":[");
@@ -354,8 +366,8 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
           || glayinline_layout_caret(p, &l, hit.offset, hit.affinity, &back) != GLAYINLINE_OK) {
         continue;
       }
-      printf("%s[%zu,%zu,%d,%d]", emitted++ ? "," : "", off, hit.offset,
-          (int)hit.affinity, back.x);
+      printf("%s[%zu,%zu,%d,%lld]", emitted++ ? "," : "", off, hit.offset,
+          (int)hit.affinity, OUT(back.x));
     }
   }
   printf("],\"rects\":[");
@@ -399,12 +411,12 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
 int main(int argc, char ** argv) {
   const char * path = NULL;
   const char * fallback_path = NULL;
-  GFNT_F26Dot6 size = 16 * 64;
+  double size = 16 * 64;
   uint32_t index = 0;
   GLAYINLINE_ParagraphOptions options;
   GLAYINLINE_TextStyle style_options;
   GLAYINLINE_TextStyle second_style_options;
-  GFNT_F26Dot6 second_size = 0;
+  double second_size = 0;
   size_t split_at = 0;
   size_t object_at = 0;
   FlowSpec flow = {0};
@@ -413,8 +425,8 @@ int main(int argc, char ** argv) {
   int have_object = 0;
   bool have_decoration = false;
   GLAYINLINE_DecorationLine decoration_line = GLAYINLINE_DECORATION_UNDERLINE;
-  GFNT_F26Dot6 decoration_offset = 0;
-  GFNT_F26Dot6 decoration_thickness = 64;
+  double decoration_offset = 0;
+  double decoration_thickness = 64;
   GLAYINLINE_DecorationSkipInk decoration_skip_ink = GLAYINLINE_DECORATION_SKIP_INK_AUTO;
   size_t decoration_start = 0, decoration_end = 0;
   bool have_decoration_range = false;
@@ -429,42 +441,44 @@ int main(int argc, char ** argv) {
   long got;
 
   memset(&options, 0, sizeof options);
+  /* This driver measures in 64ths of a CSS pixel (its 26.6 output format), so it says so. */
+  options.css_px_per_unit = 1.0 / 64;
   memset(&style_options, 0, sizeof style_options);
   memset(&second_style_options, 0, sizeof second_style_options);
   memset(&inline_object, 0, sizeof inline_object);
   for (int a = 1; a < argc; a++) {
     if (strcmp(argv[a], "--size") == 0 && a + 1 < argc) {
-      size = (GFNT_F26Dot6)(atof(argv[++a]) * 64);
+      size = trunc(atof(argv[++a]) * 64);
     }
     else if (strcmp(argv[a], "--split-at") == 0 && a + 1 < argc) {
       split_at = (size_t)strtoul(argv[++a], NULL, 10);
     }
     else if (strcmp(argv[a], "--second-size") == 0 && a + 1 < argc) {
-      second_size = (GFNT_F26Dot6)(atof(argv[++a]) * 64);
+      second_size = trunc(atof(argv[++a]) * 64);
     }
     else if (strcmp(argv[a], "--object-at") == 0 && a + 1 < argc) {
       object_at = (size_t)strtoul(argv[++a], NULL, 10);
       have_object = 1;
     }
     else if (strcmp(argv[a], "--object-advance") == 0 && a + 1 < argc) {
-      inline_object.advance = (GFNT_F26Dot6)(atof(argv[++a]) * 64.0 + 0.5);
+      inline_object.advance = trunc(atof(argv[++a]) * 64.0 + 0.5);
     }
     else if (strcmp(argv[a], "--object-ascent") == 0 && a + 1 < argc) {
-      inline_object.ascent = (GFNT_F26Dot6)(atof(argv[++a]) * 64.0 + 0.5);
+      inline_object.ascent = trunc(atof(argv[++a]) * 64.0 + 0.5);
     }
     else if (strcmp(argv[a], "--object-descent") == 0 && a + 1 < argc) {
-      inline_object.descent = (GFNT_F26Dot6)(atof(argv[++a]) * 64.0 + 0.5);
+      inline_object.descent = trunc(atof(argv[++a]) * 64.0 + 0.5);
     }
     else if (strcmp(argv[a], "--flow-left") == 0 && a + 1 < argc) {
-      flow.inset = (GFNT_F26Dot6)(atof(argv[++a]) * 64.0 + 0.5);
+      flow.inset = trunc(atof(argv[++a]) * 64.0 + 0.5);
       have_flow = 1;
     }
     else if (strcmp(argv[a], "--flow-depth") == 0 && a + 1 < argc) {
-      flow.depth = (GFNT_F26Dot6)(atof(argv[++a]) * 64.0 + 0.5);
+      flow.depth = trunc(atof(argv[++a]) * 64.0 + 0.5);
       have_flow = 1;
     }
     else if (strcmp(argv[a], "--flow-top") == 0 && a + 1 < argc) {
-      flow.start = (GFNT_F26Dot6)(atof(argv[++a]) * 64.0 + 0.5);
+      flow.start = trunc(atof(argv[++a]) * 64.0 + 0.5);
       have_flow = 1;
     }
     else if (strcmp(argv[a], "--flow-shape") == 0 && a + 1 < argc) {
@@ -650,19 +664,18 @@ int main(int argc, char ** argv) {
           : GLAYINLINE_CASE_TAILORING_NONE;
     }
     else if (strcmp(argv[a], "--space-share") == 0 && a + 1 < argc) {
-      options.space_share = (GFNT_F16Dot16)(atof(argv[++a]) * 65536.0 + 0.5);
+      options.space_share = atof(argv[++a]);
     }
     else if (strcmp(argv[a], "--word-spacing") == 0 && a + 1 < argc) {
-      double spacing = atof(argv[++a]) * 64.0;
-      style_options.word_spacing = (GFNT_F26Dot6)(spacing + (spacing < 0 ? -0.5 : 0.5));
+      style_options.word_spacing = (double)llround(atof(argv[++a]) * 64.0);
     }
     else if (strcmp(argv[a], "--line-height-multiple") == 0 && a + 1 < argc) {
       style_options.line_height.kind = GLAYINLINE_LINE_HEIGHT_MULTIPLE;
-      style_options.line_height.value = (int32_t)(atof(argv[++a]) * 65536.0 + 0.5);
+      style_options.line_height.value = atof(argv[++a]);
     }
     else if (strcmp(argv[a], "--line-height-length") == 0 && a + 1 < argc) {
       style_options.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
-      style_options.line_height.value = (int32_t)(atof(argv[++a]) * 64.0 + 0.5);
+      style_options.line_height.value = trunc(atof(argv[++a]) * 64.0 + 0.5);
     }
     else if (strcmp(argv[a], "--vertical-align") == 0 && a + 1 < argc) {
       char * v = argv[++a];
@@ -683,8 +696,8 @@ int main(int argc, char ** argv) {
           : strcmp(v, "bottom") == 0 ? GLAYINLINE_VERTICAL_ALIGN_BOTTOM
           : GLAYINLINE_VERTICAL_ALIGN_BASELINE;
       style_options.vertical_align_value = style_options.vertical_align == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
-          ? (int32_t)(amount * 65536.0 + (amount < 0 ? -0.5 : 0.5))
-          : (int32_t)(amount * 64.0 + (amount < 0 ? -0.5 : 0.5));
+          ? amount
+          : (double)llround(amount * 64.0);
     }
     else if (strcmp(argv[a], "--second-vertical-align") == 0 && a + 1 < argc) {
       char * v = argv[++a];
@@ -706,8 +719,11 @@ int main(int argc, char ** argv) {
           : GLAYINLINE_VERTICAL_ALIGN_BASELINE;
       second_style_options.vertical_align_value = second_style_options.vertical_align
               == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
-          ? (int32_t)(amount * 65536.0 + (amount < 0 ? -0.5 : 0.5))
-          : (int32_t)(amount * 64.0 + (amount < 0 ? -0.5 : 0.5));
+          ? amount
+          : (double)llround(amount * 64.0);
+    }
+    else if (strcmp(argv[a], "--grid") == 0) {
+      out_grid = 1;
     }
     else if (strcmp(argv[a], "--strut") == 0) {
       options.strut = true;
@@ -759,7 +775,7 @@ int main(int argc, char ** argv) {
   }
   while ((got = getline(&line, &cap, stdin)) >= 0) {
     char * tab = strchr(line, '\t');
-    GFNT_F26Dot6 width;
+    double width;
     char * hex;
     size_t n = 0;
     char * text;
@@ -768,7 +784,7 @@ int main(int argc, char ** argv) {
       continue;
     }
     *tab = 0;
-    width = line[0] == 'u' ? GLAYINLINE_LAYOUT_UNBOUNDED : (GFNT_F26Dot6)atoi(line);
+    width = line[0] == 'u' ? GLAYINLINE_UNBOUNDED : strtod(line, NULL);
     hex = tab + 1;
     text = malloc(strlen(hex) / 2 + 1);
     if (!text) {

@@ -21,22 +21,22 @@
  * Copyright 2026 by Corey Pennycuff
  */
 
-#ifndef GHOTI_IO_GFNT_TEST_EXCLUSION_CASES_H
-#define GHOTI_IO_GFNT_TEST_EXCLUSION_CASES_H
+#ifndef GHOTI_IO_GLAYINLINE_TEST_EXCLUSION_CASES_H
+#define GHOTI_IO_GLAYINLINE_TEST_EXCLUSION_CASES_H
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 #include <ghoti.io/font/font.h>
-#include <ghoti.io/layout-inline/layout.h>
+#include "../src/layout/engine.h"
 
 namespace glayinlinetest {
 
-/** One query of ::glayinline_exclusions_band against one exclusion. */
+/** One query of ::glayinline_engine_exclusions_band against one exclusion. */
 struct ExclusionCase {
   const char * name;
-  GLAYINLINE_Exclusion item;
+  LI_Exclusion item;
   GFNT_F26Dot6 line_start;
   GFNT_F26Dot6 line_width;
   GFNT_F26Dot6 top;
@@ -54,9 +54,9 @@ struct ExclusionAnswer {
 constexpr int32_t I32_MIN = INT32_MIN;
 constexpr int32_t I32_MAX = INT32_MAX;
 
-inline GLAYINLINE_Exclusion circle(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 margin,
+inline LI_Exclusion circle(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 margin,
     GFNT_F26Dot6 cx, GFNT_F26Dot6 cy, GFNT_F26Dot6 radius) {
-  GLAYINLINE_Exclusion item{};
+  LI_Exclusion item{};
 
   item.shape = GLAYINLINE_EXCLUSION_CIRCLE;
   item.side = side;
@@ -65,9 +65,9 @@ inline GLAYINLINE_Exclusion circle(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 m
   return item;
 }
 
-inline GLAYINLINE_Exclusion rectangle(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 margin,
+inline LI_Exclusion rectangle(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 margin,
     GFNT_F26Dot6 x, GFNT_F26Dot6 y, GFNT_F26Dot6 width, GFNT_F26Dot6 height) {
-  GLAYINLINE_Exclusion item{};
+  LI_Exclusion item{};
 
   item.shape = GLAYINLINE_EXCLUSION_RECTANGLE;
   item.side = side;
@@ -76,9 +76,9 @@ inline GLAYINLINE_Exclusion rectangle(GLAYINLINE_ExclusionSide side, GFNT_F26Dot
   return item;
 }
 
-inline GLAYINLINE_Exclusion polygon(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 margin,
-    const GLAYINLINE_FlowPoint * points, size_t count) {
-  GLAYINLINE_Exclusion item{};
+inline LI_Exclusion polygon(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 margin,
+    const LI_FlowPoint * points, size_t count) {
+  LI_Exclusion item{};
 
   item.shape = GLAYINLINE_EXCLUSION_POLYGON;
   item.side = side;
@@ -89,17 +89,17 @@ inline GLAYINLINE_Exclusion polygon(GLAYINLINE_ExclusionSide side, GFNT_F26Dot6 
 
 /** The vertices the polygon cases share; static storage, so the pointers stay valid. */
 namespace exclusion_points {
-const GLAYINLINE_FlowPoint triangle[] = {{0, 0}, {1000, 3000}, {-500, 1500}};
-const GLAYINLINE_FlowPoint kite[] = {{100, 0}, {400, 130}, {100, 400}, {-200, 130}};
-const GLAYINLINE_FlowPoint fraction[] = {{0, 0}, {7, 3}, {-7, 5}, {0, 10}};
-const GLAYINLINE_FlowPoint square[] = {{0, 0}, {100, 0}, {100, 100}, {0, 100}};
-const GLAYINLINE_FlowPoint wide[] = {{I32_MIN, I32_MIN}, {I32_MAX, I32_MAX},
+const LI_FlowPoint triangle[] = {{0, 0}, {1000, 3000}, {-500, 1500}};
+const LI_FlowPoint kite[] = {{100, 0}, {400, 130}, {100, 400}, {-200, 130}};
+const LI_FlowPoint fraction[] = {{0, 0}, {7, 3}, {-7, 5}, {0, 10}};
+const LI_FlowPoint square[] = {{0, 0}, {100, 0}, {100, 100}, {0, 100}};
+const LI_FlowPoint wide[] = {{I32_MIN, I32_MIN}, {I32_MAX, I32_MAX},
     {I32_MIN, I32_MAX}};
-const GLAYINLINE_FlowPoint steep[] = {{I32_MIN, 0}, {I32_MAX, 1}, {0, I32_MAX}};
-const GLAYINLINE_FlowPoint shallow[] = {{I32_MIN, I32_MIN}, {I32_MAX, 5},
+const LI_FlowPoint steep[] = {{I32_MIN, 0}, {I32_MAX, 1}, {0, I32_MAX}};
+const LI_FlowPoint shallow[] = {{I32_MIN, I32_MIN}, {I32_MAX, 5},
     {I32_MAX, I32_MAX}};
-const GLAYINLINE_FlowPoint negative[] = {{-100, -100}, {-3, -7}, {-31, -90}};
-const GLAYINLINE_FlowPoint margin_edge[] = {{I32_MIN + 7, 0}, {I32_MAX - 7, 40},
+const LI_FlowPoint negative[] = {{-100, -100}, {-3, -7}, {-31, -90}};
+const LI_FlowPoint margin_edge[] = {{I32_MIN + 7, 0}, {I32_MAX - 7, 40},
     {0, I32_MAX - 7}};
 }  // namespace exclusion_points
 
@@ -108,7 +108,7 @@ inline std::vector<ExclusionCase> exclusion_cases() {
   const GLAYINLINE_ExclusionSide R = GLAYINLINE_EXCLUSION_TEXT_RIGHT;
   const GLAYINLINE_ExclusionSide L = GLAYINLINE_EXCLUSION_TEXT_LEFT;
   std::vector<ExclusionCase> c;
-  const auto add = [&c](const char * name, GLAYINLINE_Exclusion item,
+  const auto add = [&c](const char * name, LI_Exclusion item,
                        GFNT_F26Dot6 start, GFNT_F26Dot6 width,
                        GFNT_F26Dot6 top, GFNT_F26Dot6 height) {
     c.push_back({name, item, start, width, top, height});

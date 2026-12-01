@@ -27,7 +27,7 @@
 #ifndef GHOTI_IO_GLAYINLINE_LAYOUT_INTERNAL_H
 #define GHOTI_IO_GLAYINLINE_LAYOUT_INTERNAL_H
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/layout-inline/macros.h>
 #include <ghoti.io/unicode/break.h>
 
@@ -75,7 +75,7 @@ typedef struct {
   GFNT_F26Dot6 x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
   GFNT_F26Dot6 line_height;
   GLAYINLINE_VerticalAlign vertical_align;
-  const GLAYINLINE_InlineObject * object; // non-NULL for the synthetic U+FFFC run
+  const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
 } PRun;
 
 /** The glyphs of one cluster. */
@@ -97,10 +97,10 @@ typedef struct {
 
 /** A measured annotation; its text is shaped in a child paragraph at creation. */
 typedef struct {
-  GLAYINLINE_Annotation descriptor;
+  LI_Annotation descriptor;
   char * text;
-  GLAYINLINE_Paragraph * shaped;
-  GLAYINLINE_Paragraph * alternate_shaped;
+  LI_Paragraph * shaped;
+  LI_Paragraph * alternate_shaped;
   size_t cp_start, cp_end;
   size_t unit_start, unit_end;
   GFNT_F26Dot6 advance, ascent, descent, break_extra;
@@ -121,13 +121,13 @@ typedef struct {
 #define KASHIDA_REACH 8
 #define KASHIDA_PROBE 256
 
-struct GLAYINLINE_Paragraph {
+struct LI_Paragraph {
   const GLAYINLINE_Allocator * allocator;
-  GLAYINLINE_ParagraphOptions options;
+  LI_ParagraphOptions options;
   size_t length;               // code points
   size_t * cp_byte;            // length + 1 byte offsets
   uint32_t * cps;              // the code points
-  GLAYINLINE_TextStyle * styles;     // one per span, copied
+  LI_TextStyle * styles;     // one per span, copied
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
   size_t span_count;
@@ -224,12 +224,12 @@ typedef struct {
 } LayoutLineState;
 
 typedef struct {
-  const GLAYINLINE_Paragraph * paragraph;
+  const LI_Paragraph * paragraph;
   Slice * slices;
   size_t * order;
-  GLAYINLINE_LineRun * runs;
+  LI_LineRun * runs;
   size_t * run_used;
-  GLAYINLINE_PlacedGlyph * placed;
+  LI_PlacedGlyph * placed;
   size_t * glyph_used;
   uint8_t * gjf;
   uint32_t * gk;
@@ -249,7 +249,7 @@ typedef struct {
 } PlacementState;
 
 typedef struct {
-  const GLAYINLINE_Paragraph * paragraph;
+  const LI_Paragraph * paragraph;
   const GLAYINLINE_Allocator * allocator;
   uint8_t * gjf;
   uint32_t * gk;
@@ -272,137 +272,142 @@ typedef struct {
   PGlyph * spool;
   size_t spool_len, spool_cap;
   bool * hyphened;
-  GLAYINLINE_Line * lines;
+  LI_Line * lines;
   uint8_t * storage;
-  GLAYINLINE_LineRun * runs;
-  GLAYINLINE_PlacedGlyph * placed;
+  LI_LineRun * runs;
+  LI_PlacedGlyph * placed;
   size_t line_count, total_lines, runs_bytes, total_bytes, stroke_room;
   size_t run_used, glyph_used;
   bool more, any_truncated;
   GFNT_F26Dot6 y, widest;
-  GLAYINLINE_Rect ink;
+  LI_Rect ink;
 } LayoutState;
 
 /* textrules.c */
 bool glayinline_lay_is_newline(uint32_t cp);
 bool glayinline_lay_css_segment_break(uint32_t cp);
 bool glayinline_lay_css_collapsible_space(uint32_t cp);
-bool glayinline_lay_paragraph_hard_break(const GLAYINLINE_Paragraph * p, uint32_t cp);
+bool glayinline_lay_paragraph_hard_break(const LI_Paragraph * p, uint32_t cp);
 bool glayinline_lay_word_break_letter(uint32_t cp, GUNI_LineBreakTailoring tailoring);
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring);
 bool glayinline_lay_hangs(uint32_t cp);
 bool glayinline_lay_is_ideographic(uint32_t cp);
-uint32_t glayinline_lay_autospace_base_cp(const GLAYINLINE_Paragraph * p, const Unit * unit);
-GFNT_F26Dot6 glayinline_lay_autospace_boundary(const GLAYINLINE_Paragraph * p,
+uint32_t glayinline_lay_autospace_base_cp(const LI_Paragraph * p, const Unit * unit);
+GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right);
 bool glayinline_lay_text_spacing_ideograph(uint32_t cp);
-TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const GLAYINLINE_Paragraph * p,
+TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const LI_Paragraph * p,
     const Unit * unit);
-int64_t glayinline_lay_text_spacing_half_ic(const GLAYINLINE_Paragraph * p, size_t index);
-bool glayinline_lay_text_spacing_open_at_start(const GLAYINLINE_Paragraph * p, size_t start);
-bool glayinline_lay_text_spacing_trim_open_pair(const GLAYINLINE_Paragraph * p, size_t left, size_t right);
-bool glayinline_lay_text_spacing_trim_close_pair(const GLAYINLINE_Paragraph * p, size_t left, size_t right);
+int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index);
+bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start);
+bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t left, size_t right);
+bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right);
 
 /* break.c */
-int64_t glayinline_lay_eff_width_at(const GLAYINLINE_Paragraph * p, const Unit * u,
+int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin);
-int64_t glayinline_lay_eff_width(const GLAYINLINE_Paragraph * p, const Unit * u, int64_t pos);
-int32_t glayinline_lay_phrase_score_at(const GLAYINLINE_Paragraph * p, size_t line_start,
+int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos);
+int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start,
     size_t boundary, size_t fit_end, GFNT_F26Dot6 line_width);
-BreakResult glayinline_lay_break_one_line(const GLAYINLINE_Paragraph * p, size_t start,
+BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit);
-bool glayinline_lay_indent_band(const GLAYINLINE_Paragraph * p, size_t line, GLAYINLINE_Band * band);
-size_t glayinline_lay_break_lines_balanced(const GLAYINLINE_Paragraph * p, GFNT_F26Dot6 width,
+bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, LI_Band * band);
+size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
 
 /* paragraph.c */
 GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
-    const GLAYINLINE_TextStyle * style, GFNT_F16Dot16 scale,
+    const LI_TextStyle * style, GFNT_F16Dot16 scale,
     const GLAYINLINE_Allocator * allocator);
 bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp);
-void glayinline_lay_scale_metrics(const GFNT_Face * face, const GLAYINLINE_TextStyle * style,
+void glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
     PRun * run);
-bool glayinline_lay_set_inline_metrics(PRun * run, const GLAYINLINE_TextStyle * style);
+/*
+ * Fill a run's inline box from its style. @p p supplies the size of a CSS pixel in the engine's units
+ * (LI_ParagraphOptions.caller_scale): half-leading is rounded toward zero to whole CSS pixels, as
+ * Chromium does, and a CSS pixel is not 64 of the engine's units once the public API has scaled.
+ */
+bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
 
 /* annotation.c */
-bool glayinline_lay_annotation_tree_valid(const GLAYINLINE_Annotation * items, size_t count,
+bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
-bool glayinline_lay_annotation_byte_cp(const GLAYINLINE_Paragraph * p, size_t byte, size_t * cp);
-GLAYINLINE_Result glayinline_lay_create_annotations(GLAYINLINE_Paragraph * p, const GLAYINLINE_Annotation * items,
+bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
+GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
 GFNT_F26Dot6 glayinline_lay_ruby_unit_share(const PAnnotation * annotation, size_t unit,
     GFNT_F26Dot6 extra);
-GFNT_F26Dot6 glayinline_lay_ruby_right_refund(const GLAYINLINE_Paragraph * p, size_t line_start,
+GFNT_F26Dot6 glayinline_lay_ruby_right_refund(const LI_Paragraph * p, size_t line_start,
     size_t neighbor, const PAnnotation ** group_out, size_t * group_start);
 
 /* kashida_layout.c */
-GLAYINLINE_Result glayinline_lay_kashida_fit(const GLAYINLINE_Paragraph * p, const KPoint * pt, GFNT_F26Dot6 share,
+GLAYINLINE_Result glayinline_lay_kashida_fit(const LI_Paragraph * p, const KPoint * pt, GFNT_F26Dot6 share,
     PGlyph * out, KReshape * k, bool * fits, GLAYINLINE_Error * error);
-GLAYINLINE_Result glayinline_lay_find_kashida(GLAYINLINE_Paragraph * p, GLAYINLINE_Error * error);
+GLAYINLINE_Result glayinline_lay_find_kashida(LI_Paragraph * p, GLAYINLINE_Error * error);
 
 /* hyphenate.c */
-GLAYINLINE_Result glayinline_lay_mark_hyphens(GLAYINLINE_Paragraph * p, const char * text, const size_t * span_cp,
+GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * text, const size_t * span_cp,
     GLAYINLINE_Error * error);
 
 /* orientation.c */
 bool glayinline_lay_inherits_orientation(uint32_t cp);
-uint8_t glayinline_lay_char_orientation(const GLAYINLINE_Paragraph * p, const GLAYINLINE_TextStyle * style,
+uint8_t glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
     uint32_t cp);
-uint8_t glayinline_lay_string_orientation(const GLAYINLINE_Paragraph * p, size_t span, uint32_t cp);
-int glayinline_lay_hyphen_orientation(const GLAYINLINE_Paragraph * p);
+uint8_t glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp);
+int glayinline_lay_hyphen_orientation(const LI_Paragraph * p);
 
 /* transform.c */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
-    const size_t * source_bytes, const GLAYINLINE_TextSpan * spans, size_t span_count,
+    const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
     const size_t * source_span_cp, GLAYINLINE_WhiteSpace white_space, const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout);
 
 /* annotation_line.c */
 void glayinline_lay_free_line_annotation_tree(const GLAYINLINE_Allocator * allocator,
-    GLAYINLINE_LineAnnotation * annotations, size_t count);
-GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const GLAYINLINE_Paragraph * p, const PAnnotation * source,
+    LI_LineAnnotation * annotations, size_t count);
+GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, const PAnnotation * source,
     uint32_t cp, PAnnotation * shaped, GLAYINLINE_Error * error);
-GLAYINLINE_Result glayinline_lay_add_line_annotations(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * lines,
+GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI_Line * lines,
     size_t line_count, GLAYINLINE_Error * error);
 
 /* line_measure.c */
-GLAYINLINE_Result glayinline_lay_shape_string(const GLAYINLINE_Paragraph * p, size_t span,
+GLAYINLINE_Result glayinline_lay_shape_string(const LI_Paragraph * p, size_t span,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force,
     GLAYINLINE_Error * error);
-GLAYINLINE_Result glayinline_lay_shape_string_dir(const GLAYINLINE_Paragraph * p, size_t span,
+GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t span,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error);
-bool glayinline_lay_inline_shift(const GLAYINLINE_Paragraph * p, const PRun * run,
+bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out);
-LayoutLineState glayinline_lay_measure_line(const GLAYINLINE_Paragraph * p, size_t start, size_t end,
+LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim);
 
 /* justify.c */
-GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, GLAYINLINE_Line * line,
+GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Line * line,
     size_t ua, size_t ub, size_t hang_from, GFNT_F26Dot6 natural, GFNT_F26Dot6 width,
     size_t li, size_t total_lines, bool bounded, bool truncated,
     GFNT_F26Dot6 * extra, GFNT_F26Dot6 * extra_rem, GLAYINLINE_Error * error);
 
 /* line_place.c */
-void glayinline_lay_place_line(PlacementState * state, GLAYINLINE_Line * line, size_t slice_count);
-GLAYINLINE_Rect glayinline_lay_align_lines(const GLAYINLINE_Paragraph * p, GLAYINLINE_Line * lines, size_t line_count,
+void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t slice_count);
+LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size_t line_count,
     const GFNT_F26Dot6 * band_starts, const GFNT_F26Dot6 * band_widths,
     GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent,
     bool para_rtl, bool vertical);
 
 /* flow_wrap.c */
-void glayinline_lay_flow_wrap_optimize(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_LineConstraint * constraint, LayoutState * state);
-void glayinline_lay_flow_avoid_short_last_line(const GLAYINLINE_Paragraph * p,
-    const GLAYINLINE_LineConstraint * constraint, LayoutState * state);
+void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
+    const LI_LineConstraint * constraint, LayoutState * state);
+void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
+    const LI_LineConstraint * constraint, LayoutState * state);
 
 /* columns.c */
-bool glayinline_lay_layout_union_rect(GLAYINLINE_Rect * bounds, const GLAYINLINE_Rect * rect);
+bool glayinline_lay_layout_union_rect(LI_Rect * bounds, const LI_Rect * rect);
 
 #endif // GHOTI_IO_GLAYINLINE_LAYOUT_INTERNAL_H

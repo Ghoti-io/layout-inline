@@ -25,7 +25,7 @@ The numbers are those of `font`'s list, where these began, so that the citations
 | # | The mistake | What it cost | The answer here |
 | --- | --- | --- | --- |
 | M4 | Line height from whichever metrics table the first platform used | Windows using `usWinAscent`/`usWinDescent`, macOS `hhea`, browsers a compromise; the same font a different height on each | `GFNT_LineMetrics` policy (§2.3), with the documented default following `OS/2` `fsSelection` bit 7 (`USE_TYPO_METRICS`) as the font's own request |
-| M5 | Measuring with fractional advances and painting with rounded ones | Every text box whose last glyph is clipped | Measure and paint are one code path in 26.6 fixed point (§2.2). Rounding, if any, is a named policy applied in both |
+| M5 | Measuring with fractional advances and painting with rounded ones | Every text box whose last glyph is clipped | Measure and paint are one code path, on one grid per paragraph (§2.2, §3). Nothing is rounded between them |
 | M8 | Silent substitution: a glyph drawn from a font the caller did not name, with no way to find out | Every fallback chain that "just works" until the wrong glyph ships | Fallback is a provider the caller supplies, and every glyph records the face that answered it (§2.5) |
 
 ## 2. Layout
@@ -63,9 +63,9 @@ needs a widget tree, a window, markup or the CSS cascade is the caller's.
 - **Measurement without rasterisation.** Layout never touches the scan
   converter. Ink bounds come from outline bounds and strike metrics.
 - **Measure and paint are one code path** (M5): the positions layout hands
-  the painter are the positions it measured with, in 26.6, and any rounding
-  is a `GLAYINLINE_AdvanceRounding` policy applied in layout so the painter sees
-  rounded positions.
+  the painter are the positions it measured with, on the paragraph's grid
+  (§3), unrounded; a painter that snaps to device pixels snaps the positions it
+  was given, and measures nothing again.
 - **Shape once, break many.** A `GFNT_ShapedRun` outlives the line breaker; a
   paragraph re-broken at a new width re-uses its runs and re-shapes only
   where a break fell inside a cluster that the `unsafe_to_break` flag says
@@ -157,7 +157,7 @@ division when it does not.
 into items at span edges, script edges (`guni_script_items`) and level
 changes; each item is shaped with its span's face list by
 `gfnt_faces_shape()`. The result is kept as *units* - the glyphs of one cluster
-with the code points they stand for, in logical order, already scaled to 26.6 -
+with the code points they stand for, in logical order, already scaled to the paragraph's grid (§3) -
 so `glayinline_paragraph_layout(width)` is a pass over units and never calls the
 shaper again. It breaks greedily at the UAX #14 opportunities (`unicode`'s
 `guni_break_all_codepoints`) and at newline characters; a stretch with no
@@ -172,12 +172,12 @@ offset in the text, the pen position and the draw position. Each run records
 which face of the span's list shaped it, and flags a fallback face (M8).
 
 **Line-height and baseline alignment (L1).** `GLAYINLINE_TextStyle.line_height` is
-zero-default `normal` (the legacy metrics path), a nonnegative 16.16 multiple
-of the style's font size, or a nonnegative 26.6 pixel length. Explicit
+zero-default `normal` (the legacy metrics path), a nonnegative multiple
+of the style's font size, or a nonnegative length. Explicit
 values form a per-run inline box centered around its baseline; half-leading is
 split above and below, including negative half-leading when the requested
-height is below the face metrics. The half is rounded toward zero to whole
-pixels to match Chromium; any remaining leading stays below the box. `vertical_align` selects baseline, sub, super,
+height is below the face metrics. The half is rounded toward zero to whole CSS
+pixels (§3) to match Chromium; any remaining leading stays below the box. `vertical_align` selects baseline, sub, super,
 signed length, signed percentage of that style's computed line-height,
 text-top, text-bottom, middle, top or bottom. Positive lengths and percentages
 raise horizontal text. The line box is the union of shifted inline boxes;
@@ -227,7 +227,7 @@ alignment, justification, boxes and hit testing. A whole-width callback keeps
 the legacy geometry. `text_indent` and `hanging_indent` adjust the first line or
 the later lines, and `tabs_from_container` chooses the tab-stop origin. Negative
 band starts are allowed, widths are nonnegative, and the band end must fit the
-26.6 coordinate range. The callback owns its geometry and remains independent
+paragraph's range (§3). The callback owns its geometry and remains independent
 of any GUI or markup system.
 
 `GLAYINLINE_Exclusions` supplies a ready callback context for one-sided rectangular,
@@ -278,7 +278,7 @@ The latter requires a 1/3 partition (40px and 30px column extents), distinguishi
 minimax balancing from a 2/2 split by line count.
 
 Justification (`GLAYINLINE_ALIGN_JUSTIFY`) widens the spaces of a line, sharing the
-slack out in whole 1/64 pixels; a line that ends a paragraph or a newline, a
+slack out in whole steps of the paragraph's grid (§3); a line that ends a paragraph or a newline, a
 truncated one, one with no space but a hanging one, and every line of an
 unbounded layout are start-aligned instead. Truncation is `max_lines` plus an
 `ellipsis` string (at most 8 characters, copied): when text is left over past the
@@ -699,9 +699,49 @@ writing modes are built and described in §2.8; this is what is left.
 - **Allocation.** `GLAYINLINE_Allocator` is cutil's `GCU_Allocator`; NULL means the default. A paragraph and a
   layout are freed with the allocator they were made with (`glayinline_paragraph_free()`,
   `glayinline_layout_free()`).
-- **Units.** Lengths are 26.6 fixed-point pixels at the sizes the caller gives each span (`style.size`, pixels per
-  em in 26.6), and so are the results. A caller working in other units lays out at a size where its unit is a
-  whole number of 26.6 units and scales back.
+- **Units.** Every length is a `double` in the caller's own unit, whatever that is (CSS pixels, 1/64 pixel,
+  SVG user units, points), and so is every result: `style.size` is the em in that unit, and a width, an indent,
+  an object's advance or a decoration's offset is in the same one. Ratios are plain numbers: a line-height
+  multiple, a `vertical-align` percentage as a fraction (0.5 is 50%), `space_share` from 0 to 1.
+  `GLAYINLINE_UNBOUNDED` is `INFINITY`, a width that never wraps. The section below is how that is kept
+  exact; a caller needs none of it except `glayinline_paragraph_resolution()` and `css_px_per_unit`.
+- **The internal scale.** The layout code works in 26.6 fixed point, at one scale per paragraph,
+  *s* = upem × 2^*j* / *size* 26.6 units per caller unit, where *size* and upem are the first span's and its
+  first face's. Every advance of that face is then a whole number of 26.6 units, so the sums that decide where
+  a line breaks do not round: the result in the caller's unit is the same whatever the unit, and a line given
+  exactly the width of its advances fits. *j* = min(max(*j*₀, 0), *j*_cap): *j*₀ is the smallest power that puts
+  the paragraph's smallest em (spans and ruby annotations) at 16 px (1024 units) or more, and *j*_cap the
+  largest that keeps its largest em at 256 px (16384 units) or less. So a paragraph whose ems are within a
+  factor of 16 of each other has its smallest em at 1024 to 2048 units; one with a span far smaller than the
+  rest (0.001 beside 16) keeps the large ems' range and rounds the small span on its grid instead. *j* is
+  negative only for a face of more than 16,384 units per em at 256 px, which then is not exact.
+- **The grid.** A length goes in as *n* = round-half-away(*v* × *s*) and comes out as *n* / *s*: results lie on
+  a grid of step 1/*s*, which `glayinline_paragraph_resolution()` returns, at most 1/1024 of the smallest em
+  for ems within a factor of 16. A length that came out (a line's width, the max-content width), given back,
+  is the same *n*, so it breaks nowhere new. Ratios are held to 1/65536.
+- **Range.** A length given must be within 2^30 grid steps (about half a million to a million of the smallest
+  em, for ems within a factor of 16); beyond it is `GLAYINLINE_ERR_LIMIT`, and so is a result the layout cannot
+  hold in 31 bits, never a wrapped value. The range is the paragraph's, not the unit's: the same text at
+  1/64 px or at 1000 px to the unit has the same range in ems. A span whose em is under half a grid step,
+  which takes one 16,384 to 32,768 times smaller than the paragraph's largest (where in that span depends on
+  the face's units per em), cannot be told from nothing and is `GLAYINLINE_ERR_LIMIT` too.
+- **Refused.** NaN, an infinity other than `GLAYINLINE_UNBOUNDED` as a width, a negative value where none is
+  meaningful (a size, a width, a thickness, a line height, an object's advance), and a size of zero, are
+  `GLAYINLINE_ERR_INVALID`.
+- **CSS pixels.** Three things are defined in CSS pixels whatever the unit: half-leading is rounded toward
+  zero to whole pixels, as Chromium does (§2.4); a skip-ink decoration clears ink by at least one pixel; and
+  the Japanese phrase model was trained on line widths in pixels. `GLAYINLINE_ParagraphOptions.css_px_per_unit`
+  says how many CSS pixels one of the caller's units is (0 means 1). Everything else that depends on the font
+  size (a sub- or superscript shift, a tab width, a ruby or emphasis track) is linear in it, so the scale
+  carries it exactly; nothing is asked of `font` at a pixel size (no ppem, point size or hinting), so shaping at
+  the internal scale is shaping at the caller's size.
+- **Exclusions.** `glayinline_exclusions_band()` called on its own, outside a paragraph, takes its geometry in
+  the caller's unit too, at a power-of-two scale of its own chosen from the geometry's extent.
+- **The same answer everywhere.** The library calls no `libm` (`check-libm`): the conversions are exact
+  arithmetic (halving and doubling, a truncation and a comparison), not library rounding whose last bit
+  differs by platform. It is compiled with `-ffp-contract=off` (`check-fp-contract`), so no compiler fuses a
+  multiply and an add on one target and not another, and with no x87 instruction (`check-no-x87`), so no
+  intermediate is held at 80 bits.
 - **Ownership and threads.** A style and everything it points at (its faces, features and variation) are
   borrowed and outlive the paragraph and its layouts, as are an inline object's descriptor and its user pointer;
   an annotation's text and child descriptors are copied (`layout.h` says which for each). A paragraph is used from

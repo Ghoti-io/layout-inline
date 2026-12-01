@@ -24,7 +24,7 @@
  * Hyphenation points: soft hyphens and a caller-supplied dictionary.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -50,7 +50,7 @@ static bool is_word_cp(uint32_t cp) {
  * off, when a soft hyphen is no place at all), and where the hyphenator says inside a word.
  * Then set the width and the character of the hyphen for each span that has such a place.
  */
-GLAYINLINE_Result glayinline_lay_mark_hyphens(GLAYINLINE_Paragraph * p, const char * text, const size_t * span_cp,
+GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * text, const size_t * span_cp,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * a = p->allocator;
   const GLAYINLINE_Hyphenator * hy = &p->options.hyphenator;

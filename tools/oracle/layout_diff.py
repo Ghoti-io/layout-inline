@@ -44,6 +44,13 @@ min-content and max-content widths and at fractions of them, and compares:
   4. **Metrics and ink** - each line's height against the font's own request, and
      each line's ink box against fontTools' bounds of the placed glyphs.
 
+**Units.** The library takes and returns lengths in the caller's unit and lays a paragraph out in 26.6 at a
+scale of its own (`documentation/design.md` section 3: the em is the face's units per em times a power of
+two). The model works in those internal units, where every advance of the face is exact, and the driver is
+run with `--grid`, which prints every length as a whole number of them; a width is handed to the driver in
+its 1/64 px and comes back the same number of units. So the comparisons stay exact equalities, as they were
+when the library's unit was 26.6 pixels.
+
 **What it cannot see**, stated so the absence is a statement: one face and one
 size per paragraph (no span boundaries, no fallback), no justification,
 truncation, tabs or letter-spacing (the rule being checked would be written
@@ -143,8 +150,33 @@ def ink_px(units, scale):
     return (1 if t >= 0 else -1) * ((abs(t) + 32768) >> 16)
 
 
+def grid_power(upem):
+    """The power of two the library's API lays a SIZE paragraph of one face out at (choose_scale() in
+    src/layout/api.c): its em is upem * 2^j 26.6 units, j the smallest not below 0 that puts it at 16 px
+    (1024 units) or more, held so that it stays at 256 px (16384 units) or less."""
+    j0 = 0 if upem >= 1024 else next(j for j in range(1, 64) if upem * 2 ** j >= 1024)
+    j = j0
+    while upem * 2.0 ** j > 16384:
+        j -= 1
+    return j
+
+
+def internal_size(upem):
+    """The span's size in the library's 26.6 units: round_half_away(SIZE26 * s), s = upem * 2^j / SIZE26."""
+    v = upem * 2.0 ** grid_power(upem)
+    return int(v + 0.5)
+
+
+def caller_width(width, upem):
+    """A width in the paragraph's grid steps, as the driver's 1/64 px, which the library turns back into
+    exactly @p width (round_half_away((w / s) * s) == w)."""
+    s = upem * 2.0 ** grid_power(upem) / SIZE26
+    return repr(width / s)
+
+
 def scale_for(upem):
-    return (SIZE26 * 1024 + upem // 2) // upem
+    """scale in src/layout/paragraph.c, at the internal size: 1024 * 2^j, so every advance is exact."""
+    return (internal_size(upem) * 1024 + upem // 2) // upem
 
 
 def hangs(ch):
@@ -747,11 +779,13 @@ def main(argv):
                 widths = [None, mn] + sorted({int(mx * f) for f in FRACTIONS})
                 plans.append((case, cps, info, units, widths, upem))
                 for w in widths:
-                    requests.append("%s\t%s" % ("u" if w is None else w,
+                    requests.append("%s\t%s" % ("u" if w is None else caller_width(w, upem),
                                                 text.encode("utf-8").hex()))
             if not requests:
                 continue
-            argv_d = [DRIVER, "--size", str(SIZE), "--bidi", d, "--align", align, font]
+            # --grid: lengths in the paragraph's own grid steps, which are the internal 26.6 units the model
+            # below predicts, exactly, so sums and equalities hold as they do inside the library.
+            argv_d = [DRIVER, "--grid", "--size", str(SIZE), "--bidi", d, "--align", align, font]
             finished = subprocess.run(argv_d, input="\n".join(requests) + "\n",
                                       capture_output=True, text=True)
             lines = finished.stdout.splitlines()

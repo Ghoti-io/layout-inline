@@ -27,6 +27,7 @@
 
 #include "test_helpers.h"
 #include "font_tree.h"
+#include "sixty_fourths.h"
 
 #include <ghoti.io/font/blob.h>
 #include <ghoti.io/font/provider.h>
@@ -88,10 +89,10 @@ TEST(FallbackProvider, ParagraphLayoutDrawsACharacterTheSpansFacesLackWithTheSet
   span.style.face_count = 1;
   span.style.size = 16 * 64;
   GLAYINLINE_Paragraph * paragraph = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr,
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
                 &paragraph, nullptr), GLAYINLINE_OK);
   GLAYINLINE_Layout layout{};
-  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_LAYOUT_UNBOUNDED, &layout, nullptr),
+  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr),
       GLAYINLINE_OK);
   bool backup_run = false;
   for (size_t i = 0; i < layout.lines[0].run_count; ++i) {

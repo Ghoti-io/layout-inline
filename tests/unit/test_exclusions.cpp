@@ -3,7 +3,7 @@
  *
  * The built-in exclusion band, at the boundaries of its three shapes.
  *
- * ::glayinline_exclusions_band computed in `long double` with `sqrtl`, `floorl` and
+ * ::glayinline_engine_exclusions_band computed in `long double` with `sqrtl`, `floorl` and
  * `ceill` until the change that made it exact integer arithmetic (AD-22: nothing
  * in the rendering path comes from libm, and `long double` is 64 bits of
  * mantissa on x87, 113 on aarch64 Linux and 53 on MSVC, so a result could differ
@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "../../src/layout/engine.h"
 #include <ghoti.io/layout-inline/layout.h>
 
 #include "../exclusion_cases.h"
@@ -112,9 +113,9 @@ TEST(Exclusions, EveryBoundaryCaseGivesTheAnswerTheLongDoubleVersionGave) {
   ASSERT_EQ(cases.size(), sizeof kExpected / sizeof kExpected[0]);
   for (size_t i = 0; i < cases.size(); ++i) {
     const glayinlinetest::ExclusionCase & k = cases[i];
-    GLAYINLINE_Exclusions exclusions{&k.item, 1, k.line_start, k.line_width};
-    GLAYINLINE_Band band{};
-    const GLAYINLINE_Result result = glayinline_exclusions_band(&exclusions, k.top, k.height, &band);
+    LI_Exclusions exclusions{&k.item, 1, k.line_start, k.line_width};
+    LI_Band band{};
+    const GLAYINLINE_Result result = glayinline_engine_exclusions_band(&exclusions, k.top, k.height, &band);
 
     EXPECT_EQ(result, kExpected[i].result) << k.name;
     if (kExpected[i].result == GLAYINLINE_OK) {
@@ -141,11 +142,11 @@ TEST(Exclusions, ACirclesEdgeIsTheCeilingOfItsHalfWidth) {
       }
       // A circle at x = 1073741824 so its left edge is positive and the line
       // 0..INT32_MAX ends there: the width of the band is the left edge.
-      const GLAYINLINE_Exclusion item = glayinlinetest::circle(GLAYINLINE_EXCLUSION_TEXT_LEFT, 0, 1073741824, 0, radius);
-      GLAYINLINE_Exclusions exclusions{&item, 1, 0, INT32_MAX};
-      GLAYINLINE_Band band{};
+      const LI_Exclusion item = glayinlinetest::circle(GLAYINLINE_EXCLUSION_TEXT_LEFT, 0, 1073741824, 0, radius);
+      LI_Exclusions exclusions{&item, 1, 0, INT32_MAX};
+      LI_Band band{};
 
-      ASSERT_EQ(glayinline_exclusions_band(&exclusions, static_cast<GFNT_F26Dot6>(dy), 0, &band),
+      ASSERT_EQ(glayinline_engine_exclusions_band(&exclusions, static_cast<GFNT_F26Dot6>(dy), 0, &band),
           GLAYINLINE_OK);
       // All of these are under 2^61, so uint64_t holds them.
       const uint64_t half = static_cast<uint64_t>(1073741824 - band.width);
@@ -156,6 +157,35 @@ TEST(Exclusions, ACirclesEdgeIsTheCeilingOfItsHalfWidth) {
       EXPECT_GT(n, (half - 1) * (half - 1)) << "radius " << radius << " dy " << dy;
     }
   }
+}
+
+TEST(Exclusions, ThePublicBandAnswersInTheCallersUnits) {
+  // A circle of radius 2.5 at (25, 5) in a line 0 to 50 wide, asked about 4.5 to 5.5: the engine's answer
+  // in 26.6 at 64 units to the caller's unit, divided back, within one 26.6 unit of what the public band
+  // (at a scale of its own) says in the caller's unit.
+  GLAYINLINE_Exclusion item{};
+  item.shape = GLAYINLINE_EXCLUSION_CIRCLE;
+  item.side = GLAYINLINE_EXCLUSION_TEXT_RIGHT;
+  item.geometry.circle.center = {25.0, 5.0};
+  item.geometry.circle.radius = 2.5;
+  GLAYINLINE_Exclusions exclusions{&item, 1, 0.0, 50.0};
+  GLAYINLINE_Band band{};
+  ASSERT_EQ(glayinline_exclusions_band(&exclusions, 4.5, 1.0, &band), GLAYINLINE_OK);
+  LI_Exclusion fixed{};
+  fixed.shape = GLAYINLINE_EXCLUSION_CIRCLE;
+  fixed.side = GLAYINLINE_EXCLUSION_TEXT_RIGHT;
+  fixed.geometry.circle.center = {25 * 64, 5 * 64};
+  fixed.geometry.circle.radius = 160;
+  LI_Exclusions engine{&fixed, 1, 0, 50 * 64};
+  LI_Band answer{};
+  ASSERT_EQ(glayinline_engine_exclusions_band(&engine, 288, 64, &answer), GLAYINLINE_OK);
+  EXPECT_NEAR(band.start, answer.start / 64.0, 1.0 / 64);
+  EXPECT_NEAR(band.width, answer.width / 64.0, 1.0 / 64);
+  EXPECT_NEAR(band.start + band.width, 50.0, 1e-9);
+  // NaN, an infinity and a negative height are refused.
+  EXPECT_EQ(glayinline_exclusions_band(&exclusions, 0.0 / 0.0, 1.0, &band), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_exclusions_band(&exclusions, 1.0 / 0.0, 1.0, &band), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_exclusions_band(&exclusions, 0.0, -1.0, &band), GLAYINLINE_ERR_INVALID);
 }
 
 int main(int argc, char ** argv) {

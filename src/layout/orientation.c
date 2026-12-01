@@ -24,7 +24,7 @@
  * Vertical text: how each character sits.
  */
 
-#include <ghoti.io/layout-inline/layout.h>
+#include "engine.h"
 #include <ghoti.io/font/cmap.h>
 #include <ghoti.io/font/glyph.h>
 #include <ghoti.io/font/metrics.h>
@@ -45,7 +45,7 @@
  * Whether the face list gives @p cp another glyph when it is set top to bottom (a `vert` or `vrt2`
  * form) than when it is set along a row.
  */
-static bool has_vertical_form(const GLAYINLINE_Paragraph * p, const GLAYINLINE_TextStyle * style,
+static bool has_vertical_form(const LI_Paragraph * p, const LI_TextStyle * style,
     uint32_t cp) {
   uint32_t glyph[2] = {0, 0};
   uint32_t face[2] = {0, 0};
@@ -82,7 +82,7 @@ bool glayinline_lay_inherits_orientation(uint32_t cp) {
 }
 
 /** How a character sits in vertical text, by the paragraph's orientation option and UAX #50. */
-uint8_t glayinline_lay_char_orientation(const GLAYINLINE_Paragraph * p, const GLAYINLINE_TextStyle * style,
+uint8_t glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
     uint32_t cp) {
   if (p->mode == GLAYINLINE_WRITING_SIDEWAYS_RL || p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR
       || p->options.text_orientation == GLAYINLINE_ORIENT_SIDEWAYS) {
@@ -114,7 +114,7 @@ uint8_t glayinline_lay_char_orientation(const GLAYINLINE_Paragraph * p, const GL
   }
 }
 
-uint8_t glayinline_lay_string_orientation(const GLAYINLINE_Paragraph * p, size_t span, uint32_t cp) {
+uint8_t glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp) {
   if (!p->vertical) {
     return GLAYINLINE_ORIENT_RUN_HORIZONTAL;
   }
@@ -129,7 +129,7 @@ uint8_t glayinline_lay_string_orientation(const GLAYINLINE_Paragraph * p, size_t
  * character it is, which for a hyphen is sideways (and Pango's way, whatever the orientation).
  * -1 means that.
  */
-int glayinline_lay_hyphen_orientation(const GLAYINLINE_Paragraph * p) {
+int glayinline_lay_hyphen_orientation(const LI_Paragraph * p) {
   if ((p->mode == GLAYINLINE_WRITING_VERTICAL_RL || p->mode == GLAYINLINE_WRITING_VERTICAL_LR)
       && (p->options.text_orientation == GLAYINLINE_ORIENT_MIXED
           || p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT)) {
