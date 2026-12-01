@@ -75,6 +75,40 @@ GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face,
   return GLAYINLINE_OK;
 }
 
+void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * style, GFNT_ShapeOptions * so) {
+  /* caller_scale is the engine's 26.6 units per CSS pixel (64 when the API did not scale). */
+  const double per_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
+  const double px26 = (double)style->size * (double)GFNT_F26DOT6_ONE / per_px;
+
+  so->language = style->language;
+  so->variation = style->variation;
+  so->caps = style->caps;
+  so->position = style->position;
+  so->forbid_synthesis = style->forbid_synthesis;
+  so->font_size_px = px26 >= (double)INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)(px26 + 0.5);
+}
+
+GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
+    const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator) {
+  int64_t ink_scale = scale;
+
+  memset(pg, 0, sizeof *pg);
+  pg->glyph = sg->glyph;
+  pg->cluster = (uint32_t)sg->cluster;
+  pg->advance = gfnt_units_to_pixels(upright ? -sg->y_advance : sg->x_advance, scale);
+  pg->dx = gfnt_units_to_pixels(sg->x_offset, scale);
+  pg->dy = gfnt_units_to_pixels(sg->y_offset, scale);
+  pg->synthetic = sg->synthetic;
+  /* font has scaled a synthetic glyph's advance and offsets; its outline is drawn at the run's scale. */
+  if ((sg->synthetic & GFNT_SYNTHETIC_SMALL_CAP) && run->small_caps_scale > 0) {
+    ink_scale = (ink_scale * run->small_caps_scale + 8192) >> 14;
+  }
+  if ((sg->synthetic & GFNT_SYNTHETIC_POSITION) && run->position_scale > 0) {
+    ink_scale = (ink_scale * run->position_scale + 8192) >> 14;
+  }
+  return glayinline_lay_glyph_ink(pg, run->face, style, (GFNT_F16Dot16)ink_scale, allocator);
+}
+
 static bool provider_skips(uint32_t cp) {
   GUNI_GeneralCategory gc = guni_general_category(cp);
 
@@ -1028,10 +1062,9 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       rtl = !upright && (cs->levels[start] & 1) != 0;
       rev = upright && (cs->levels[start] & 1) != 0;
       memset(&so, 0, sizeof so);
-      so.language = style->language;
+      glayinline_lay_shape_options(p, style, &so);
       so.direction = upright ? GFNT_DIRECTION_TTB
                              : rtl ? GFNT_DIRECTION_RTL : GFNT_DIRECTION_LTR;
-      so.variation = style->variation;
       features = cut_features(allocator, style, cs->span_cp[span], start, end,
           &feature_count);
       if (style->feature_count && !features) {
@@ -1137,6 +1170,8 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         pr->level = cs->levels[start];
         pr->orient = p->vertical ? (upright ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW)
                                  : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
+        pr->small_caps_scale = f->run.small_caps_scale;
+        pr->position_scale = f->run.position_scale;
         upem = 0;
         if ((r = glayinline_lay_scale_metrics(pr->face, style, pr, &upem, p->cp_byte[start], error))
             != GLAYINLINE_OK) {
@@ -1154,20 +1189,18 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           PGlyph * pg = &p->glyphs[p->glyph_count + g];
           size_t cp = start + sg->cluster;
 
-          pg->glyph = sg->glyph;
-          pg->cluster = (uint32_t)p->cp_byte[cp < cs->n ? cp : cs->n];
-          pg->advance = gfnt_units_to_pixels(upright ? -sg->y_advance : sg->x_advance, scale);
-          pg->dx = gfnt_units_to_pixels(sg->x_offset, scale);
-          pg->dy = gfnt_units_to_pixels(sg->y_offset, scale);
-          pg->expand = false;
-          pg->tab = false;
           if (r == GLAYINLINE_OK) {
-            r = glayinline_lay_glyph_ink(pg, pr->face, style, scale, allocator);
+            r = glayinline_lay_take_glyph(pg, sg, pr, style, scale, upright, allocator);
             if (r != GLAYINLINE_OK) {
               r = glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
                   "no memory for a glyph's outline");
             }
           }
+          else {
+            memset(pg, 0, sizeof *pg);
+            pg->glyph = sg->glyph;
+          }
+          pg->cluster = (uint32_t)p->cp_byte[cp < cs->n ? cp : cs->n];
         }
         {
           // Not `r = `: an out-of-memory in a glyph's outline above would be lost,

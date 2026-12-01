@@ -60,6 +60,7 @@ typedef struct {
   bool expand;        // a justification opportunity: the space this stands for
   bool tab;           // a tab: its advance is the distance to the next stop
   bool has_ink;
+  uint8_t synthetic;  // GFNT_SYNTHETIC_*: a synthetic small capital or sub- or superscript
   GFNT_F26Dot6 ix0, iy0, ix1, iy1;   // the outline's box in pixels from the pen, y up
 } PGlyph;
 
@@ -76,6 +77,7 @@ typedef struct {
   GFNT_F26Dot6 line_height;
   GLAYINLINE_VerticalAlign vertical_align;
   const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
+  GFNT_F2Dot14 small_caps_scale, position_scale; // of its synthetic glyphs, or 0 (font's GFNT_ShapedRun)
 } PRun;
 
 /** The glyphs of one cluster. */
@@ -336,6 +338,21 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
  * Chromium does, and a CSS pixel is not 64 of the engine's units once the public API has scaled.
  */
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
+
+/*
+ * The shaping inputs a style gives font: language, variation, capitals, position and their synthesis, and
+ * the size in CSS pixels that a synthetic sub- or superscript's scale depends on (the style's size at the
+ * paragraph's caller_scale, not at its internal one). Direction and features are the caller's.
+ */
+void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * style, GFNT_ShapeOptions * so);
+
+/*
+ * A shaped glyph into @p pg: glyph, advance and offsets at @p scale (16.16 pixels per font unit), its synthetic
+ * flag, and its ink box, drawn at @p run's synthetic scale when it is synthetic. @p upright takes the vertical
+ * advance. Only an OOM is an error.
+ */
+GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
+    const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);
 
 /* annotation.c */
 bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,

@@ -105,6 +105,9 @@ typedef struct LI_TextStyle {
   GLAYINLINE_TextTransform text_transform;
   /** Language-specific casing for text_transform; zero uses default Unicode rules. */
   GLAYINLINE_CaseTailoring case_tailoring;
+  GFNT_ShapeCaps caps;         ///< CSS `font-variant-caps`; zero is `normal`.
+  GFNT_ShapePosition position; ///< CSS `font-variant-position`; zero is `normal`.
+  unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -297,7 +300,8 @@ typedef struct LI_PlacedGlyph {
   GFNT_F26Dot6 pen_y;    ///< The pen position's y: the baseline for a horizontal line, the place along a vertical one.
   GFNT_F26Dot6 x;        ///< The glyph origin's x.
   GFNT_F26Dot6 y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
-  GFNT_F26Dot6 advance;  ///< How far the pen moves along the line (right, or down); negative never, except a kern.
+  GFNT_F26Dot6 advance;  ///< How far the pen moves along the line (right, or down); negative for a kern, or spacing past it.
+  uint8_t synthetic;     ///< GFNT_SYNTHETIC_SMALL_CAP and GFNT_SYNTHETIC_POSITION, or 0.
 } LI_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
@@ -326,6 +330,8 @@ typedef struct LI_LineRun {
   GFNT_F26Dot6 pos;
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
+  GFNT_F2Dot14 small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0.
+  GFNT_F2Dot14 position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0.
 } LI_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

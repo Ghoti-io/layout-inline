@@ -61,6 +61,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->hyphen = slice->hyphen;
     run->level = slice->level;
     run->orientation = (GLAYINLINE_Orientation)pr->orient;
+    run->small_caps_scale = pr->small_caps_scale;
+    run->position_scale = pr->position_scale;
     run->glyphs = &state->placed[*state->glyph_used];
     run->pos = state->cursor;
     for (size_t g = slice->g_lo; g < slice->g_hi; g++) {
@@ -146,6 +148,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         origin = state->cursor + before + trim_before;
         placed->glyph = pg->glyph;
         placed->cluster = pg->cluster;
+        placed->synthetic = pg->synthetic;
         placed->advance = before + advance + after;
         if (!state->vertical) {
           placed->pen_x = state->cursor;

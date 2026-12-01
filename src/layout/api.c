@@ -259,6 +259,13 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->text_transform = s->text_transform;
   o->case_tailoring = s->case_tailoring;
   o->line_height.kind = s->line_height.kind;
+  if ((unsigned)s->caps > GFNT_CAPS_TITLING || (unsigned)s->position > GFNT_POSITION_SUPER
+      || (s->forbid_synthesis & ~(GFNT_SYNTHESIS_NO_SMALL_CAPS | GFNT_SYNTHESIS_NO_POSITION)) != 0) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->caps = s->caps;
+  o->position = s->position;
+  o->forbid_synthesis = s->forbid_synthesis;
   if (not_finite(s->size) || !(s->size > 0)) {
     return GLAYINLINE_ERR_INVALID;
   }
@@ -585,6 +592,8 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->pos = from26(in[i].pos, c->scale);
     r->advance = from26(in[i].advance, c->scale);
     r->object = in[i].object;
+    r->small_caps_scale = (double)in[i].small_caps_scale / 16384.0;   /* 2.14 to a ratio: exact */
+    r->position_scale = (double)in[i].position_scale / 16384.0;
     for (size_t k = 0; k < in[i].glyph_count; k++) {
       const LI_PlacedGlyph * s = &in[i].glyphs[k];
 
@@ -595,6 +604,7 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
       g[k].x = from26(s->x, c->scale);
       g[k].y = from26(s->y, c->scale);
       g[k].advance = from26(s->advance, c->scale);
+      g[k].synthetic = s->synthetic;
     }
     r->glyphs = in[i].glyph_count ? g : NULL;
     c->glyphs += in[i].glyph_count;

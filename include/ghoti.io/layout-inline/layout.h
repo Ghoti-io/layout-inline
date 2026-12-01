@@ -245,6 +245,19 @@ typedef struct GLAYINLINE_TextStyle {
   GLAYINLINE_TextTransform text_transform;
   /** Language-specific casing for text_transform; zero uses default Unicode rules. */
   GLAYINLINE_CaseTailoring case_tailoring;
+  /**
+   * CSS `font-variant-caps`; zero is `normal`. A face without small capitals gets synthetic ones
+   * (font's ::GFNT_ShapeOptions::caps), unless @p forbid_synthesis says otherwise; a synthetic glyph
+   * says so in ::GLAYINLINE_PlacedGlyph::synthetic and its run gives the scale to draw it at.
+   */
+  GFNT_ShapeCaps caps;
+  /** CSS `font-variant-position`; zero is `normal`. Synthesized as @p caps is, when the face lacks it. */
+  GFNT_ShapePosition position;
+  /**
+   * CSS `font-synthesis-small-caps: none` and `font-synthesis-position: none`:
+   * ::GFNT_SYNTHESIS_NO_SMALL_CAPS and ::GFNT_SYNTHESIS_NO_POSITION, or 0.
+   */
+  unsigned forbid_synthesis;
 } GLAYINLINE_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -663,6 +676,12 @@ typedef struct GLAYINLINE_PlacedGlyph {
   double x;        ///< The glyph origin's x.
   double y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
   double advance;  ///< How far the pen moves along the line (right, or down); negative for a kern, or spacing past it.
+  /**
+   * ::GFNT_SYNTHETIC_SMALL_CAP and ::GFNT_SYNTHETIC_POSITION, or 0: a synthetic form, drawn at its run's
+   * ::GLAYINLINE_LineRun::small_caps_scale or ::GLAYINLINE_LineRun::position_scale (both, when both are
+   * set) of the size. Its advance and offset are already scaled, and its ink box is.
+   */
+  uint8_t synthetic;
 } GLAYINLINE_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
@@ -691,6 +710,8 @@ typedef struct GLAYINLINE_LineRun {
   double pos;
   double advance;         ///< The run's length along the line: its width, or its height.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
+  double small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0 when it has none.
+  double position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0 when it has none.
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

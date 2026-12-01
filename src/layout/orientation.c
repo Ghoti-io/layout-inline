@@ -62,8 +62,7 @@ static GLAYINLINE_Result has_vertical_form(const LI_Paragraph * p, const LI_Text
     memset(&so, 0, sizeof so);
     memset(&fr, 0, sizeof fr);
     gfnt_error_clear(&font_error);
-    so.language = style->language;
-    so.variation = style->variation;
+    glayinline_lay_shape_options(p, style, &so);
     so.direction = k ? GFNT_DIRECTION_TTB : GFNT_DIRECTION_LTR;
     shaped = gfnt_faces_shape(style->faces, style->face_count, &cp, 1, &so, p->allocator, &fr,
         &font_error);

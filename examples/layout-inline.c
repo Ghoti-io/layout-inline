@@ -38,6 +38,8 @@
  *                    [--text-transform none|capitalize|uppercase|lowercase]
  *                    [--case-tailoring none|turkic|lithuanian]
  *                    [--space-share 0..1] [--word-spacing PX] [--letter-spacing PX]
+ *                    [--caps small-caps|all-small-caps|petite-caps|all-petite-caps|unicase|titling-caps]
+ *                    [--position sub|super] [--no-synthesis small-caps,position]
  *                    [--line-height-normal|--line-height-multiple N|--line-height-length PX]
  *                    [--vertical-align KIND[:VALUE]] [--split-at BYTE --second-size PX]
  *                    [--second-vertical-align KIND[:VALUE]]
@@ -190,6 +192,9 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
   spans[0].style.vertical_align_value = style_options->vertical_align_value;
   spans[0].style.word_spacing = style_options->word_spacing;
   spans[0].style.letter_spacing = style_options->letter_spacing;
+  spans[0].style.caps = style_options->caps;
+  spans[0].style.position = style_options->position;
+  spans[0].style.forbid_synthesis = style_options->forbid_synthesis;
   spans[0].style.text_transform = style_options->text_transform;
   spans[0].style.case_tailoring = style_options->case_tailoring;
   base_span = spans[0];
@@ -723,6 +728,26 @@ int main(int argc, char ** argv) {
               == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
           ? amount
           : (double)llround(amount * 64.0);
+    }
+    else if (strcmp(argv[a], "--caps") == 0 && a + 1 < argc) {
+      const char * v = argv[++a];
+      style_options.caps = strcmp(v, "small-caps") == 0 ? GFNT_CAPS_SMALL
+          : strcmp(v, "all-small-caps") == 0 ? GFNT_CAPS_ALL_SMALL
+          : strcmp(v, "petite-caps") == 0 ? GFNT_CAPS_PETITE
+          : strcmp(v, "all-petite-caps") == 0 ? GFNT_CAPS_ALL_PETITE
+          : strcmp(v, "unicase") == 0 ? GFNT_CAPS_UNICASE
+          : strcmp(v, "titling-caps") == 0 ? GFNT_CAPS_TITLING
+          : GFNT_CAPS_NORMAL;
+    }
+    else if (strcmp(argv[a], "--position") == 0 && a + 1 < argc) {
+      const char * v = argv[++a];
+      style_options.position = strcmp(v, "sub") == 0 ? GFNT_POSITION_SUB
+          : strcmp(v, "super") == 0 ? GFNT_POSITION_SUPER : GFNT_POSITION_NORMAL;
+    }
+    else if (strcmp(argv[a], "--no-synthesis") == 0 && a + 1 < argc) {
+      const char * v = argv[++a];
+      style_options.forbid_synthesis = (strstr(v, "small-caps") ? GFNT_SYNTHESIS_NO_SMALL_CAPS : 0u)
+          | (strstr(v, "position") ? GFNT_SYNTHESIS_NO_POSITION : 0u);
     }
     else if (strcmp(argv[a], "--letter-spacing") == 0 && a + 1 < argc) {
       style_options.letter_spacing = (double)llround(atof(argv[++a]) * 64.0);

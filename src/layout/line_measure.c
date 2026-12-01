@@ -66,8 +66,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
 
   memset(&so, 0, sizeof so);
   memset(&fr, 0, sizeof fr);
-  so.language = style->language;
-  so.variation = style->variation;
+  glayinline_lay_shape_options(p, style, &so);
   if (text_count) {
     if (force >= 0) {
       orient = (uint8_t)force;
@@ -115,22 +114,25 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
         "span size exceeds the supported metric range");
   }
   scale = (GFNT_F16Dot16)scale_wide;
+  /* One face is shaped, so one run comes back; its synthetic scales are the string's. */
+  if (fr.count) {
+    run->small_caps_scale = fr.runs[0].run.small_caps_scale;
+    run->position_scale = fr.runs[0].run.position_scale;
+  }
   for (size_t k = 0; k < fr.count; k++) {
     for (size_t g = 0; g < fr.runs[k].run.count && *count < cap; g++) {
       const GFNT_ShapedGlyph * sg = &fr.runs[k].run.glyphs[g];
       PGlyph * pg = &glyphs[(*count)++];
 
-      memset(pg, 0, sizeof *pg);
-      pg->glyph = sg->glyph;
-      pg->cluster = (uint32_t)sg->cluster;
-      pg->has_ink = false;
-      pg->advance = gfnt_units_to_pixels(upright ? -sg->y_advance : sg->x_advance, scale);
-      pg->dx = gfnt_units_to_pixels(sg->x_offset, scale);
-      pg->dy = gfnt_units_to_pixels(sg->y_offset, scale);
-      *total += pg->advance;
       if (r == GLAYINLINE_OK) {
-        r = glayinline_lay_glyph_ink(pg, run->face, style, scale, p->allocator);
+        r = glayinline_lay_take_glyph(pg, sg, run, style, scale, upright, p->allocator);
       }
+      else {
+        memset(pg, 0, sizeof *pg);
+        pg->glyph = sg->glyph;
+        pg->cluster = (uint32_t)sg->cluster;
+      }
+      *total += pg->advance;
     }
   }
   gfnt_face_runs_free(&fr);

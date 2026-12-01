@@ -129,6 +129,7 @@ field by field with their recorded baseline).
 | Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
 | Ruby and emphasis marks | `GLAYINLINE_ParagraphOptions.annotations`, `GLAYINLINE_Annotation` | Chromium, Firefox (`check-layout-l4`) |
 | Decoration geometry | `glayinline_paragraph_decoration_layout()` | Chromium (`check-oracle-css`) |
+| Capitals and positions, and their synthesis | `GLAYINLINE_TextStyle.caps`, `position`, `forbid_synthesis` | `font`'s shaping of the same text (unit tests; the synthesis is `font`'s, §2.8) |
 | Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
 | Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
 | Japanese phrase breaking | `GLAYINLINE_WORD_BREAK_AUTO_PHRASE`, `content_language` | Chromium, with a first-party model (`check-phrase-model`) |
@@ -665,9 +666,26 @@ line-edge behavior. Those remain explicit oracle coverage gaps.
 
 Chromium and Firefox 153.4 reject the tested `hanging-punctuation` values, so
 those behaviors currently lack a pinned browser oracle. Shaping-facing CSS such as
-`font-optical-sizing`, `font-variant-caps`, `font-size-adjust` and
+`font-optical-sizing`, `font-size-adjust` and
 `text-combine-upright`, plus `initial-letter`, also remains outside the current
-oracle matrix. Each should be added only with named CSS cases and an explicit
+oracle matrix.
+
+**Capitals and positions.** `GLAYINLINE_TextStyle.caps`, `position` and
+`forbid_synthesis` are CSS Fonts 4's `font-variant-caps`, `font-variant-position`
+and `font-synthesis-small-caps`/`-position`, handed to `font`'s shaper, which
+decides what stands in for a feature the face lacks (`font`'s design 9.5.1): a
+synthetic small capital or sub- or superscript, its advance and offset already
+scaled. The layout carries each glyph's `synthetic` flag and each run's
+`small_caps_scale` and `position_scale` out (`GLAYINLINE_PlacedGlyph`,
+`GLAYINLINE_LineRun`) for the painter, draws a synthetic glyph's ink box at that
+scale, and tells the shaper the span's size in CSS pixels (through
+`css_px_per_unit`, §3), which a synthetic position's scale depends on: 0.82 up
+to 20 px, two thirds from 45. Hyphens and ellipses are shaped with the same
+style. No browser comparison holds these: the numbers are `font`'s (Chromium
+draws synthetic small capitals at 0.7 and synthesizes no positions, Firefox
+draws capitals at 0.8; `font` draws them at the face's x-height over its cap
+height), so the unit tests hold the layout to `font`'s own shaping of the same
+text. Each should be added only with named CSS cases and an explicit
 comparison boundary. Optimal (Knuth–Plass) line breaking has no CSS browser
 behavior to match, so it is documented separately from this list.
 
@@ -695,7 +713,7 @@ writing modes are built and described in §2.8; this is what is left.
   `text-autospace` `punctuation`, `insert`, `replace` and `math-auto`; `text-spacing-trim` `trim-both` and `trim-all`;
   `hanging-punctuation` (neither pinned browser accepts it).
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
-  `font-variant-caps` synthesis, `font-size-adjust`, `text-combine-upright`,
+  `font-size-adjust`, `text-combine-upright`,
   `unicode-bidi` at span level (the Unicode bidi control characters in the text go to UAX #9 with it, but no test pins their effect on layout),
   `initial-letter`, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.

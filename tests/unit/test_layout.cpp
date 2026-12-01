@@ -3765,6 +3765,118 @@ GLAYINLINE_TextSpan plain_span(const Font & font, size_t length, double size = k
   return span;
 }
 
+/** What font itself gives for @p text in @p font at @p px CSS pixels with these capitals and position. */
+GFNT_ShapedRun font_shapes(const Font & font, const std::u32string & text, GFNT_ShapeCaps caps,
+    GFNT_ShapePosition position, double px, GFNT_FaceRuns * keep) {
+  const GFNT_Face * faces[1] = {font.face};
+  GFNT_ShapeOptions so{};
+  so.caps = caps;
+  so.position = position;
+  so.font_size_px = static_cast<GFNT_F26Dot6>(px * 64);
+  std::vector<uint32_t> cps(text.begin(), text.end());
+  EXPECT_EQ(gfnt_faces_shape(faces, 1, cps.data(), cps.size(), &so, nullptr, keep, nullptr), GFNT_OK);
+  EXPECT_EQ(keep->count, 1u);
+  return keep->runs[0].run;
+}
+
+TEST(LayoutCaps, SyntheticSmallCapitalsComeOutAsFontShapesThem) {
+  // The face has no smcp, so small-caps makes the lowercase letter a synthetic capital: font scales its
+  // advance (0.7 here, the face having no x-height), and the layout carries the flag and the run's scale,
+  // and draws its ink at that scale.
+  Font font({'a', 'A', ' '}, true);
+  GFNT_FaceRuns direct{};
+  const GFNT_ShapedRun run = font_shapes(font, U"aA", GFNT_CAPS_SMALL, GFNT_POSITION_NORMAL, kSize / 64, &direct);
+  ASSERT_GT(run.small_caps_scale, 0);
+  ASSERT_EQ(run.count, 2u);
+  GLAYINLINE_TextSpan span = plain_span(font, 2);
+  span.style.caps = GFNT_CAPS_SMALL;
+  Para para("aA", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun & got = para.layout.lines[0].runs[0];
+  ASSERT_EQ(got.glyph_count, 2u);
+  EXPECT_EQ(got.small_caps_scale, run.small_caps_scale / 16384.0);
+  EXPECT_EQ(got.position_scale, 0);
+  for (size_t g = 0; g < 2; g++) {
+    EXPECT_EQ(got.glyphs[g].glyph, run.glyphs[g].glyph) << g;
+    EXPECT_EQ(got.glyphs[g].synthetic, run.glyphs[g].synthetic) << g;
+    EXPECT_ON_GRID(got.glyphs[g].advance, run.glyphs[g].x_advance * kSize / 1000, para.p) << g;
+  }
+  EXPECT_EQ(got.glyphs[0].synthetic, GFNT_SYNTHETIC_SMALL_CAP);
+  EXPECT_EQ(got.glyphs[1].synthetic, 0);
+  gfnt_face_runs_free(&direct);
+  // The ink: the capital's square is 700 units tall, the synthetic one 0.7 of that.
+  GLAYINLINE_TextSpan one = plain_span(font, 1);
+  one.style.caps = GFNT_CAPS_SMALL;
+  Para synthetic("a", {one});
+  ASSERT_EQ(synthetic.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_NEAR(synthetic.layout.lines[0].ink.height, 700 * kSize / 1000 * run.small_caps_scale / 16384.0, 1.0);
+
+  // font-synthesis-small-caps: none leaves the letter as it is.
+  span.style.forbid_synthesis = GFNT_SYNTHESIS_NO_SMALL_CAPS;
+  Para plain("aA", {span});
+  ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(plain.layout.lines[0].runs[0].glyphs[0].synthetic, 0);
+  EXPECT_EQ(plain.layout.lines[0].runs[0].small_caps_scale, 0);
+  EXPECT_EQ(plain.layout.lines[0].runs[0].glyphs[0].advance, kLetter);
+}
+
+TEST(LayoutCaps, ASyntheticPositionIsScaledByTheSizeInCssPixels) {
+  // font reduces a synthetic superscript to 0.82 at 20 CSS pixels and less, and to two thirds at 45 and more:
+  // the size it is told is the span's in CSS pixels, whatever unit the caller works in and whatever internal
+  // scale the paragraph is laid out at.
+  Font font(latin(), true);
+  for (double px : {16.0, 50.0}) {
+    GFNT_FaceRuns direct{};
+    const GFNT_ShapedRun run = font_shapes(font, U"AB", GFNT_CAPS_NORMAL, GFNT_POSITION_SUPER, px, &direct);
+    ASSERT_GT(run.position_scale, 0);
+    for (double unit : {1.0 / 64, 1.0}) {
+      GLAYINLINE_TextSpan span = plain_span(font, 2, px / unit);
+      span.style.position = GFNT_POSITION_SUPER;
+      GLAYINLINE_ParagraphOptions options{};
+      options.css_px_per_unit = unit;
+      Para para("AB", {span}, options);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_LineRun & got = para.layout.lines[0].runs[0];
+      EXPECT_EQ(got.position_scale, run.position_scale / 16384.0) << px << " px, unit " << unit;
+      EXPECT_EQ(got.glyphs[0].synthetic, GFNT_SYNTHETIC_POSITION);
+      // An ellipsis is shaped apart, with the span's style: it is a superscript too.
+      options.max_lines = 1;
+      options.ellipsis = "A";
+      Para cut("AB AB AB", {plain_span(font, 8, px / unit)}, options);
+      cut.spans[0].style.position = GFNT_POSITION_SUPER;
+      glayinline_paragraph_free(cut.p);
+      cut.p = nullptr;
+      ASSERT_EQ(glayinlinetest::create_in_64ths("AB AB AB", 8, cut.spans.data(), 1, &options, nullptr, &cut.p,
+                    nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(cut.lay(1.5 * px / unit), GLAYINLINE_OK);
+      ASSERT_TRUE(cut.layout.truncated);
+      const GLAYINLINE_Line & line = cut.layout.lines[0];
+      const GLAYINLINE_LineRun * mark = nullptr;
+      for (size_t k = 0; k < line.run_count; k++) {
+        if (line.runs[k].ellipsis) mark = &line.runs[k];
+      }
+      ASSERT_NE(mark, nullptr);
+      EXPECT_EQ(mark->position_scale, run.position_scale / 16384.0) << "the ellipsis's run";
+      EXPECT_EQ(mark->glyphs[0].synthetic, GFNT_SYNTHETIC_POSITION);
+    }
+    gfnt_face_runs_free(&direct);
+  }
+}
+
+TEST(LayoutCaps, AnUnknownCapsPositionOrSynthesisValueIsRefused) {
+  Font font(latin());
+  for (int k = 0; k < 3; k++) {
+    GLAYINLINE_TextSpan span = plain_span(font, 2);
+    if (k == 0) span.style.caps = static_cast<GFNT_ShapeCaps>(GFNT_CAPS_TITLING + 1);
+    if (k == 1) span.style.position = static_cast<GFNT_ShapePosition>(GFNT_POSITION_SUPER + 1);
+    if (k == 2) span.style.forbid_synthesis = 4;
+    Para para("AB", {span});
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID) << k;
+  }
+}
+
 TEST(LayoutSpacing, EachCharacterIsFollowedByTheExtraSpace) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 3);
