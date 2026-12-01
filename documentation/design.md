@@ -66,11 +66,15 @@ needs a widget tree, a window, markup or the CSS cascade is the caller's.
   the painter are the positions it measured with, on the paragraph's grid
   (§3), unrounded; a painter that snaps to device pixels snaps the positions it
   was given, and measures nothing again.
-- **Shape once, break many.** A `GFNT_ShapedRun` outlives the line breaker; a
-  paragraph re-broken at a new width re-uses its runs and re-shapes only
-  where a break fell inside a cluster that the `unsafe_to_break` flag says
-  cannot be split - the HarfBuzz protocol, which is what makes window resizing
-  smooth.
+- **Shape once, break many.** Each item is shaped once, whole, when the
+  paragraph is made; a layout at any width cuts lines out of those glyphs and
+  never calls the shaper again (hyphens and ellipses aside), which is what makes
+  re-breaking at a new width cheap. The cost: a glyph at a line's edge keeps
+  the form and the spacing it had in the unbroken text. A kerning pair split by
+  a break keeps its kerned advance (DejaVu Sans' "A" before "V" measures 2540
+  units, not 2802, at the end of a line), and an Arabic letter at a soft-hyphen
+  or emergency break keeps its joining form. Reshaping a line's edges where the
+  break is unsafe, the HarfBuzz protocol, is not built (§2.7).
 
 ### 2.3 Line metrics
 
@@ -682,6 +686,13 @@ writing modes are built and described in §2.8; this is what is left.
   `unicode-bidi` at span level (the Unicode bidi control characters in the text go to UAX #9 with it, but no test pins their effect on layout),
   `initial-letter`, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
+- **Reshaping at a line break** (§2.2). It needs `font`'s shaper to report which
+  glyph boundaries are unsafe to break at (a contextual substitution or
+  positioning, a kerning pair, cursive attachment or joining across them), which
+  it does not yet, and then the edges of each line reshaped in their own context
+  and measured again, a line that no longer fits backing off to the previous
+  opportunity. `check-oracle-layout` cannot see the difference: its HarfBuzz
+  model shapes whole items too.
 
 ---
 

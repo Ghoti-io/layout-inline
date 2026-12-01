@@ -54,7 +54,9 @@ when the library's unit was 26.6 pixels.
 **What it cannot see**, stated so the absence is a statement: one face and one
 size per paragraph (no span boundaries, no fallback), no justification,
 truncation, tabs or letter-spacing (the rule being checked would be written
-twice, from the same reading), and a font this library or HarfBuzz refuses is
+twice, from the same reading), no reshaping at a line break (the model shapes
+whole items, as the library does, so a kerning pair or a joining form split by a
+break agrees on both sides and is wrong on both), and a font this library or HarfBuzz refuses is
 counted and listed and never skipped.
 
 Usage:
