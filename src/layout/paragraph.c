@@ -78,6 +78,129 @@ const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style,
   return style->face_variations && face < style->face_count ? style->face_variations[face] : style->variation;
 }
 
+/** The advance of one character, along the line or (@p vertical) down it, in font units; false without a glyph. */
+static GLAYINLINE_Result character_advance(const LI_Paragraph * p, const GFNT_Face * face,
+    const GFNT_Variation * variation, uint32_t cp, bool vertical, size_t offset, int32_t * out, bool * found,
+    GLAYINLINE_Error * error) {
+  GFNT_ShapeOptions so;
+  GFNT_ShapedRun run;
+  GFNT_Error font_error;
+  GFNT_Result got;
+
+  memset(&so, 0, sizeof so);
+  memset(&run, 0, sizeof run);
+  gfnt_error_clear(&font_error);
+  so.variation = variation;
+  so.direction = vertical ? GFNT_DIRECTION_TTB : GFNT_DIRECTION_LTR;
+  got = gfnt_face_shape(face, &cp, 1, &so, p->allocator, &run, &font_error);
+  if (got != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, offset,
+        "could not shape a character to measure a face for font-size-adjust");
+  }
+  *found = run.count == 1 && run.glyphs[0].glyph != 0;
+  *out = *found ? (vertical ? -run.glyphs[0].y_advance : run.glyphs[0].x_advance) : 0;
+  gfnt_shaped_run_free(&run);
+  return GLAYINLINE_OK;
+}
+
+/*
+ * A face's aspect for font-size-adjust: its metric over its em, at its location. Where the face does not have
+ * the metric, CSS Values 4's fallback for the matching unit: 0.5 for ex and ch, the ascent for cap, 1 for ic.
+ */
+static GLAYINLINE_Result face_aspect(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
+    const GFNT_Face * face, size_t offset, double * out, GLAYINLINE_Error * error) {
+  const GFNT_Variation * variation = glayinline_lay_face_variation(style, face_index);
+  const GLAYINLINE_SizeAdjustMetric metric = style->size_adjust.metric;
+  GFNT_Error font_error;
+  GFNT_Result got;
+  GLAYINLINE_Result r;
+  uint16_t upem = 0;
+  int32_t value = 0;
+  bool found = false;
+
+  gfnt_error_clear(&font_error);
+  if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's units per em");
+  }
+  if (!upem) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE, "a face has no units per em");
+  }
+  if (metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT || metric == GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT) {
+    const bool ex = metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT;
+    const GFNT_Os2 * os2 = NULL;
+
+    got = gfnt_face_os2(face, &os2, &font_error);
+    if (got != GFNT_OK && got != GFNT_ERR_UNSUPPORTED) {
+      return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
+    }
+    value = got == GFNT_OK ? (ex ? os2->x_height : os2->cap_height) : 0;
+    if (value > 0) {
+      got = gfnt_face_mvar_value(face, ex ? GFNT_TAG('x', 'h', 'g', 't') : GFNT_TAG('c', 'p', 'h', 't'), value,
+          variation, &value, &font_error);
+      if (got != GFNT_OK) {
+        return glayinline_lay_error_font(error, got, &font_error, offset, "could not vary a face's OS/2 metric");
+      }
+      *out = (double)value / upem;
+    }
+    else if (ex) {
+      *out = 0.5;
+    }
+    else {
+      GFNT_LineMetrics m;
+
+      got = gfnt_face_line_metrics(face, GFNT_LINE_METRICS_FONT, variation, &m, &font_error);
+      if (got != GFNT_OK) {
+        return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's line metrics");
+      }
+      *out = (double)m.ascent / upem;
+    }
+  }
+  else {
+    const bool ch = metric == GLAYINLINE_SIZE_ADJUST_CH_WIDTH;
+
+    r = character_advance(p, face, variation, ch ? 0x30 : 0x6C34, metric == GLAYINLINE_SIZE_ADJUST_IC_HEIGHT,
+        offset, &value, &found, error);
+    if (r != GLAYINLINE_OK) {
+      return r;
+    }
+    *out = found ? (double)value / upem : ch ? 0.5 : 1.0;
+  }
+  if (!(*out > 0)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE,
+        "a face's metric for font-size-adjust is not more than zero");
+  }
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
+    const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error) {
+  double wanted, own, used;
+  GLAYINLINE_Result r;
+
+  if (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE) {
+    *out = style->size;
+    return GLAYINLINE_OK;
+  }
+  if (style->size_adjust.from_font) {
+    if ((r = face_aspect(p, style, 0, style->faces[0], offset, &wanted, error)) != GLAYINLINE_OK) {
+      return r;
+    }
+  }
+  else {
+    wanted = (double)style->size_adjust.value / 65536.0;
+  }
+  if ((r = face_aspect(p, style, face_index, face, offset, &own, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  used = (double)style->size * wanted / own;
+  if (!(used >= 1.0 && used <= (double)(INT32_MAX / 4))) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, offset, GFNT_GLYPH_NONE,
+        "font-size-adjust gives a face a size the layout cannot hold");
+  }
+  *out = (GFNT_F26Dot6)(used + 0.5);
+  return GLAYINLINE_OK;
+}
+
 void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * style, GFNT_ShapeOptions * so) {
   /* caller_scale is the engine's 26.6 units per CSS pixel (64 when the API did not scale). */
   const double per_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
@@ -150,7 +273,7 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
   if (upem_out) {
     *upem_out = upem;
   }
-  scale = (GFNT_F16Dot16)(((int64_t)style->size * 1024 + upem / 2) / upem);
+  scale = (GFNT_F16Dot16)(((int64_t)run->size * 1024 + upem / 2) / upem);
   run->ascent = gfnt_units_to_pixels(m.ascent, scale);
   run->descent = gfnt_units_to_pixels(-m.descent, scale);
   run->gap = gfnt_units_to_pixels(m.line_gap, scale);
@@ -971,6 +1094,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   run->inline_descent = object->descent;
   run->line_height = object->ascent + object->descent;
   run->object = object;
+  run->size = style->size;   /* an object has no face; the span's size, for anything relative to it */
   object_style.vertical_align = object->align;
   object_style.vertical_align_value = object->align_value;
   if (!glayinline_lay_set_inline_metrics(p, run, &object_style)) {
@@ -1198,7 +1322,9 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         pr->small_caps_scale = f->run.small_caps_scale;
         pr->position_scale = f->run.position_scale;
         upem = 0;
-        if ((r = glayinline_lay_scale_metrics(pr->face, style, pr, &upem, p->cp_byte[start], error))
+        if ((r = glayinline_lay_face_size(p, style, f->face, pr->face, p->cp_byte[start], &pr->size, error))
+                != GLAYINLINE_OK
+            || (r = glayinline_lay_scale_metrics(pr->face, style, pr, &upem, p->cp_byte[start], error))
             != GLAYINLINE_OK) {
           break;
         }
@@ -1207,7 +1333,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
               "a span has an invalid line-height or vertical alignment");
           break;
         }
-        scale = (GFNT_F16Dot16)(((int64_t)style->size * 1024 + upem / 2) / upem);
+        scale = (GFNT_F16Dot16)(((int64_t)pr->size * 1024 + upem / 2) / upem);
         for (size_t g = 0; g < f->run.count; g++) {
           // Upright text at an odd level is stored the way a right-to-left run is: visually.
           const GFNT_ShapedGlyph * sg = &f->run.glyphs[rev ? f->run.count - 1 - g : g];
@@ -1371,6 +1497,10 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
     }
   }
   p->fallback_metrics.face = spans[0].style.faces[0];
+  if ((r = glayinline_lay_face_size(p, &spans[0].style, 0, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
+           error)) != GLAYINLINE_OK) {
+    return r;
+  }
   if ((r = glayinline_lay_scale_metrics(p->fallback_metrics.face, &spans[0].style, &p->fallback_metrics,
            NULL, 0, error)) != GLAYINLINE_OK) {
     return r;

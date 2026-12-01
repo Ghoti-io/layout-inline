@@ -98,7 +98,8 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
   run->span = span;
   run->level = p->para_level;
   run->orient = orient;
-  if ((r = glayinline_lay_scale_metrics(run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_lay_face_size(p, style, 0, run->face, 0, &run->size, error)) != GLAYINLINE_OK
+      || (r = glayinline_lay_scale_metrics(run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
     gfnt_face_runs_free(&fr);
     return r;
   }
@@ -107,7 +108,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a span has invalid computed line metrics");
   }
-  int64_t scale_wide = ((int64_t)style->size * 1024 + upem / 2) / upem;
+  int64_t scale_wide = ((int64_t)run->size * 1024 + upem / 2) / upem;
   if (scale_wide > INT32_MAX) {
     gfnt_face_runs_free(&fr);
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,

@@ -158,7 +158,7 @@ static size_t add_group(const LI_Paragraph * p, const LI_Layout * layout,
           glayinline_lay_face_variation(style, run->face_index), 0, carets, 64);
       if (have == graphemes - 1 && gfnt_face_units_per_em(run->face, &upem, NULL)
               == GFNT_OK && upem) {
-        GFNT_F16Dot16 scale = (GFNT_F16Dot16)(((int64_t)style->size * 1024
+        GFNT_F16Dot16 scale = (GFNT_F16Dot16)(((int64_t)run->size * 1024
             + upem / 2) / upem);
 
         for (size_t i = 0; i < have; i++) {

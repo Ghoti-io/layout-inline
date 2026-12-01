@@ -24,7 +24,7 @@ tests, gates and differentials; the names changed (`gfnt_paragraph_*` is
 
   Held to Chromium, Firefox, Pango, ICU and HarfBuzz by `make check-oracle-layout`, `check-oracle-css`, `check-oracle-pango`, `check-oracle-flow` and the `check-layout-l*` gates. The library parses no markup or CSS and paints nothing: it takes resolved values and returns geometry. See [documentation/design.md](documentation/design.md) §2 for the details and what is not built (§2.7), and §4 for the oracle coverage.
 
-**Not built**, stated rather than approximated: lines split into several segments by a box in the middle, `hanging-punctuation`, `initial-letter`, `text-combine-upright`, `font-optical-sizing`, `font-size-adjust`, synthesised bold and oblique, optimal (Knuth–Plass) breaking, reshaping the glyphs at a line break (a kerning pair or Arabic joining form split by a break keeps its unbroken form), ruby beyond the subset `GLAYINLINE_Annotation` documents, decoration offsets derived from a face, and kashida in vertical text (design §2.7).
+**Not built**, stated rather than approximated: lines split into several segments by a box in the middle, `hanging-punctuation`, `initial-letter`, `text-combine-upright`, `font-optical-sizing`, synthesised bold and oblique, optimal (Knuth–Plass) breaking, reshaping the glyphs at a line break (a kerning pair or Arabic joining form split by a break keeps its unbroken form), ruby beyond the subset `GLAYINLINE_Annotation` documents, decoration offsets derived from a face, and kashida in vertical text (design §2.7).
 
 - Results in the suite's vocabulary, and a diagnostic (`GLAYINLINE_Error`) that keeps
   font's own when a failure began there. A length that is NaN, infinite (other than an unbounded width) or

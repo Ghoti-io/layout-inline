@@ -64,6 +64,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->small_caps_scale = pr->small_caps_scale;
     run->position_scale = pr->position_scale;
     run->variation = pr->object ? NULL : glayinline_lay_face_variation(&p->styles[pr->span], pr->face_index);
+    run->size = pr->size;
     run->glyphs = &state->placed[*state->glyph_used];
     run->pos = state->cursor;
     for (size_t g = slice->g_lo; g < slice->g_hi; g++) {

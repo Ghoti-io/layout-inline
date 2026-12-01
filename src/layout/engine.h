@@ -76,6 +76,13 @@ typedef struct LI_InlineObject {
  *
  * A zeroed style is not valid: @p faces and @p size must be given.
  */
+/** @brief font-size-adjust, with the aspect in 16.16. */
+typedef struct LI_SizeAdjust {
+  GLAYINLINE_SizeAdjustMetric metric; ///< Zero is `none`.
+  int32_t value;                      ///< The aspect wanted, 16.16; ignored with from_font.
+  bool from_font;                     ///< The first face's own aspect.
+} LI_SizeAdjust;
+
 /* A field added here is added to annotation_style_equal() in annotation.c too. */
 typedef struct LI_TextStyle {
   const GFNT_Face * const * faces; ///< The fallback list, most preferred first.
@@ -110,6 +117,7 @@ typedef struct LI_TextStyle {
   GFNT_ShapeCaps caps;         ///< CSS `font-variant-caps`; zero is `normal`.
   GFNT_ShapePosition position; ///< CSS `font-variant-position`; zero is `normal`.
   unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
+  LI_SizeAdjust size_adjust;   ///< CSS `font-size-adjust`; zero is `none`.
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -335,6 +343,7 @@ typedef struct LI_LineRun {
   GFNT_F2Dot14 small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0.
   GFNT_F2Dot14 position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0.
   const GFNT_Variation * variation; ///< The location its face was shaped at, or NULL.
+  GFNT_F26Dot6 size;             ///< The size its face is set at (font-size-adjust's, or the span's).
 } LI_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

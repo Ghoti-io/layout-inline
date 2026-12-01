@@ -78,6 +78,7 @@ typedef struct {
   GLAYINLINE_VerticalAlign vertical_align;
   const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
   GFNT_F2Dot14 small_caps_scale, position_scale; // of its synthetic glyphs, or 0 (font's GFNT_ShapedRun)
+  GFNT_F26Dot6 size;   // the size its face is set at: the span's, or font-size-adjust's for this face
 } PRun;
 
 /** The glyphs of one cluster. */
@@ -348,6 +349,15 @@ void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * s
 
 /* The location face @p face of @p style's list (or a provider's face after it) is used at. */
 const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style, size_t face);
+
+/*
+ * The size face @p face_index of @p style's list (@p face; a provider's face after the list counts too) is
+ * set at: the span's, or with font-size-adjust the span's times the aspect wanted over the face's own, read
+ * at the face's location (documentation/design.md section 2.8). A failure to read the face is reported at
+ * @p offset; a size the layout cannot hold is GLAYINLINE_ERR_LIMIT.
+ */
+GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
+    const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error);
 
 /*
  * A shaped glyph into @p pg: glyph, advance and offsets at @p scale (16.16 pixels per font unit), its synthetic

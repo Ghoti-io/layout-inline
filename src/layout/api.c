@@ -265,6 +265,23 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     return GLAYINLINE_ERR_INVALID;
   }
   o->caps = s->caps;
+  if ((unsigned)s->size_adjust.metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->size_adjust.metric = s->size_adjust.metric;
+  o->size_adjust.from_font = s->size_adjust.from_font;
+  if (s->size_adjust.metric != GLAYINLINE_SIZE_ADJUST_NONE && !s->size_adjust.from_font) {
+    /* An aspect of 0 would set the text at size 0, which is refused as a size of 0 is. */
+    if (not_finite(s->size_adjust.value) || !(s->size_adjust.value > 0)) {
+      return GLAYINLINE_ERR_INVALID;
+    }
+    if ((r = to16(s->size_adjust.value, false, &o->size_adjust.value)) != GLAYINLINE_OK) {
+      return r;
+    }
+    if (o->size_adjust.value <= 0) {
+      return GLAYINLINE_ERR_LIMIT;   /* under 1/65536 */
+    }
+  }
   o->position = s->position;
   o->forbid_synthesis = s->forbid_synthesis;
   if (not_finite(s->size) || !(s->size > 0)) {
@@ -596,6 +613,7 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->small_caps_scale = (double)in[i].small_caps_scale / 16384.0;   /* 2.14 to a ratio: exact */
     r->position_scale = (double)in[i].position_scale / 16384.0;
     r->variation = in[i].variation;
+    r->size = from26(in[i].size, c->scale);
     for (size_t k = 0; k < in[i].glyph_count; k++) {
       const LI_PlacedGlyph * s = &in[i].glyphs[k];
 

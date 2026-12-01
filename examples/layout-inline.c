@@ -40,6 +40,7 @@
  *                    [--space-share 0..1] [--word-spacing PX] [--letter-spacing PX]
  *                    [--caps small-caps|all-small-caps|petite-caps|all-petite-caps|unicase|titling-caps]
  *                    [--position sub|super] [--no-synthesis small-caps,position]
+ *                    [--size-adjust '[ex-height|cap-height|ch-width|ic-width|ic-height] (N|from-font)']
  *                    [--line-height-normal|--line-height-multiple N|--line-height-length PX]
  *                    [--vertical-align KIND[:VALUE]] [--split-at BYTE --second-size PX]
  *                    [--second-vertical-align KIND[:VALUE]]
@@ -195,6 +196,7 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
   spans[0].style.caps = style_options->caps;
   spans[0].style.position = style_options->position;
   spans[0].style.forbid_synthesis = style_options->forbid_synthesis;
+  spans[0].style.size_adjust = style_options->size_adjust;
   spans[0].style.text_transform = style_options->text_transform;
   spans[0].style.case_tailoring = style_options->case_tailoring;
   base_span = spans[0];
@@ -748,6 +750,22 @@ int main(int argc, char ** argv) {
       const char * v = argv[++a];
       style_options.forbid_synthesis = (strstr(v, "small-caps") ? GFNT_SYNTHESIS_NO_SMALL_CAPS : 0u)
           | (strstr(v, "position") ? GFNT_SYNTHESIS_NO_POSITION : 0u);
+    }
+    else if (strcmp(argv[a], "--size-adjust") == 0 && a + 1 < argc) {
+      /* CSS syntax: [metric] (number | from-font), the metric ex-height when it is left out. */
+      const char * v = argv[++a];
+      const char * rest = strchr(v, ' ');
+      const char * amount = rest ? rest + 1 : v;
+      style_options.size_adjust.metric = GLAYINLINE_SIZE_ADJUST_EX_HEIGHT;
+      if (rest) {
+        style_options.size_adjust.metric = strncmp(v, "cap-height", 10) == 0 ? GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT
+            : strncmp(v, "ch-width", 8) == 0 ? GLAYINLINE_SIZE_ADJUST_CH_WIDTH
+            : strncmp(v, "ic-width", 8) == 0 ? GLAYINLINE_SIZE_ADJUST_IC_WIDTH
+            : strncmp(v, "ic-height", 9) == 0 ? GLAYINLINE_SIZE_ADJUST_IC_HEIGHT
+            : GLAYINLINE_SIZE_ADJUST_EX_HEIGHT;
+      }
+      style_options.size_adjust.from_font = strcmp(amount, "from-font") == 0;
+      style_options.size_adjust.value = style_options.size_adjust.from_font ? 0 : atof(amount);
     }
     else if (strcmp(argv[a], "--letter-spacing") == 0 && a + 1 < argc) {
       style_options.letter_spacing = (double)llround(atof(argv[++a]) * 64.0);

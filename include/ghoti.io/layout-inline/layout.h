@@ -210,6 +210,29 @@ typedef enum GLAYINLINE_ContentLanguage {
   GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
 } GLAYINLINE_ContentLanguage;
 
+/** @brief The metric CSS `font-size-adjust` holds constant across a span's faces. */
+typedef enum GLAYINLINE_SizeAdjustMetric {
+  GLAYINLINE_SIZE_ADJUST_NONE = 0,   ///< `none`: every face at the span's size.
+  GLAYINLINE_SIZE_ADJUST_EX_HEIGHT,  ///< `ex-height`: OS/2's x-height, at the face's location (0.5 em without one).
+  GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT, ///< `cap-height`: OS/2's cap height (the ascent without one).
+  GLAYINLINE_SIZE_ADJUST_CH_WIDTH,   ///< `ch-width`: the advance of "0" (0.5 em when the face has no "0").
+  GLAYINLINE_SIZE_ADJUST_IC_WIDTH,   ///< `ic-width`: the advance of U+6C34 (1 em when the face has none).
+  GLAYINLINE_SIZE_ADJUST_IC_HEIGHT   ///< `ic-height`: its vertical advance (1 em when the face has none).
+} GLAYINLINE_SizeAdjustMetric;
+
+/**
+ * @brief CSS Fonts 5 `font-size-adjust`: each face's size chosen so its metric is @p value of the span's size.
+ *
+ * A face's used size is the span's size times @p value over the face's own aspect (its metric over its em),
+ * each face on its own, at its own location (documentation/design.md section 2.8). Line heights given as a
+ * multiple, and the span's other lengths, stay with the span's size, as CSS has it.
+ */
+typedef struct GLAYINLINE_SizeAdjust {
+  GLAYINLINE_SizeAdjustMetric metric; ///< Zero is `none`.
+  double value;    ///< The aspect wanted, more than zero and finite; ignored with @p from_font.
+  bool from_font;  ///< `from-font`: the first face's own aspect (at its location), which every face then takes.
+} GLAYINLINE_SizeAdjust;
+
 /**
  * @brief How a stretch of text is set. Nothing here is owned: it all outlives the paragraph.
  *
@@ -270,6 +293,7 @@ typedef struct GLAYINLINE_TextStyle {
    * ::GFNT_SYNTHESIS_NO_SMALL_CAPS and ::GFNT_SYNTHESIS_NO_POSITION, or 0.
    */
   unsigned forbid_synthesis;
+  GLAYINLINE_SizeAdjust size_adjust; ///< CSS `font-size-adjust`; zero is `none`.
 } GLAYINLINE_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -726,6 +750,7 @@ typedef struct GLAYINLINE_LineRun {
   double position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0 when it has none.
   /** The location its face was shaped at (the style's, borrowed), or NULL for the face's default. */
   const GFNT_Variation * variation;
+  double size; ///< The size its face is set at: the span's, or the one `size_adjust` gives this face.
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

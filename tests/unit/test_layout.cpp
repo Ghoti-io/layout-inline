@@ -15,6 +15,7 @@
 #include "sixty_fourths.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iterator>
 #include <cstdint>
@@ -632,6 +633,7 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"caps", [](GLAYINLINE_TextStyle & s) { s.caps = GFNT_CAPS_SMALL; }},
       {"position", [](GLAYINLINE_TextStyle & s) { s.position = GFNT_POSITION_SUPER; }},
       {"forbid_synthesis", [](GLAYINLINE_TextStyle & s) { s.forbid_synthesis = GFNT_SYNTHESIS_NO_SMALL_CAPS; }},
+      {"size_adjust", [](GLAYINLINE_TextStyle & s) { s.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.5, false}; }},
   };
   for (const auto & change : changes) {
     GLAYINLINE_Annotation ruby[2]{};
@@ -3943,6 +3945,111 @@ TEST(LayoutVariation, EachFaceOfAListIsUsedAtItsOwnLocation) {
   EXPECT_EQ(glayinlinetest::create_in_64ths("AB", 2, &span, 1, nullptr, nullptr, &p, &error), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(error.font.result, GFNT_ERR_INVALID);
   glayinline_paragraph_free(p);
+}
+
+TEST(LayoutSizeAdjust, EachFaceIsSizedByItsOwnMetric) {
+  // font-size-adjust: ex-height 0.25. A's face has an x-height of 0.5 em and B's 0.4, so A is set at half the
+  // span's size and B at 0.625 of it, each by its own metric (CSS Fonts 5 and Firefox; Chromium sizes every
+  // face by the first's). from-font takes the first face's 0.5: A keeps the span's size and B is 1.25 of it.
+  // The run's line metrics are its face's at that size.
+  Font a_face({'A'}, true, 500);
+  Font b_face({'B'}, true, 400);
+  const GFNT_Face * faces[2] = {a_face.face, b_face.face};
+  struct Case {
+    const char * name;
+    GLAYINLINE_SizeAdjust adjust;
+    double a, b;
+  };
+  for (const Case & c : {Case{"ex-height 0.25", {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25, false}, 0.5, 0.625},
+           Case{"from-font", {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, true}, 1.0, 1.25},
+           Case{"none", {GLAYINLINE_SIZE_ADJUST_NONE, 0, false}, 1.0, 1.0}}) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 2;
+    span.style.faces = faces;
+    span.style.face_count = 2;
+    span.style.size = kSize;
+    span.style.size_adjust = c.adjust;
+    Para para("AB", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.name;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.run_count, 2u) << c.name;
+    EXPECT_ON_GRID(line.runs[0].size, c.a * kSize, para.p) << c.name;
+    EXPECT_ON_GRID(line.runs[1].size, c.b * kSize, para.p) << c.name;
+    EXPECT_ON_GRID(line.runs[0].glyphs[0].advance, 0.5 * c.a * kSize, para.p) << c.name;
+    EXPECT_ON_GRID(line.runs[1].glyphs[0].advance, 0.5 * c.b * kSize, para.p) << c.name;
+    // Both faces ascend 0.8 em: the line's ascent is the larger run's.
+    EXPECT_ON_GRID(line.ascent, 0.8 * std::max(c.a, c.b) * kSize, para.p) << c.name;
+  }
+}
+
+TEST(LayoutSizeAdjust, AMissingMetricTakesCssValuesFallback) {
+  // A face with no OS/2 has neither an x-height nor a cap height, and this one has no "0" and no U+6C34:
+  // CSS Values 4's fallbacks are 0.5 em for ex and ch, the ascent (0.8 em) for cap, and 1 em for ic. Each
+  // value below is half of that, so the face is set at half the span's size.
+  Font face({'A'}, true);
+  const std::vector<std::pair<GLAYINLINE_SizeAdjustMetric, double>> metrics = {
+      {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25}, {GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT, 0.4},
+      {GLAYINLINE_SIZE_ADJUST_CH_WIDTH, 0.25}, {GLAYINLINE_SIZE_ADJUST_IC_WIDTH, 0.5},
+      {GLAYINLINE_SIZE_ADJUST_IC_HEIGHT, 0.5}};
+  for (const auto & m : metrics) {
+    GLAYINLINE_TextSpan span = plain_span(face, 1);
+    span.style.size_adjust = {m.first, m.second, false};
+    Para para("A", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << m.first;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << m.first;
+    EXPECT_ON_GRID(para.layout.lines[0].runs[0].size, kSize / 2, para.p) << m.first;
+  }
+}
+
+TEST(LayoutSizeAdjust, AVariableFacesXHeightIsReadAtItsLocation) {
+  // variable-hvar.ttf's x-height is 520 at its default and moves with the weight (MVAR xhgt): at wght=900
+  // the face is sized by the x-height there, which font reports for the location.
+  FileFont variable("variable-hvar.ttf");
+  GFNT_F16Dot16 user[2] = {900 << 16, 100 << 16};
+  GFNT_F2Dot14 normal[2] = {0, 0};
+  ASSERT_EQ(gfnt_face_normalize(variable.face, user, 2, normal, 2, nullptr), GFNT_OK);
+  const GFNT_Variation heavy{normal, 2, GFNT_DELTA_ROUND_HALF_UP};
+  int32_t x_height = 0;
+  ASSERT_EQ(gfnt_face_mvar_value(variable.face, GFNT_TAG('x', 'h', 'g', 't'), 520, &heavy, &x_height, nullptr),
+      GFNT_OK);
+  ASSERT_NE(x_height, 520) << "the weight must move the x-height for this to say anything";
+  for (const GFNT_Variation * at : {static_cast<const GFNT_Variation *>(nullptr), &heavy}) {
+    const GFNT_Face * faces[1] = {variable.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.variation = at;
+    span.style.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.26, false};
+    Para para("B", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const double own = (at ? x_height : 520) / 1000.0;
+    EXPECT_ON_GRID(para.layout.lines[0].runs[0].size, kSize * 0.26 / own, para.p) << (at ? "heavy" : "default");
+  }
+}
+
+TEST(LayoutSizeAdjust, AnAspectThatIsNotAPositiveNumberIsRefused) {
+  // An aspect of 0 would set the text at size 0, which is refused as a size of 0 is; from-font ignores the
+  // value; an unknown metric is refused.
+  Font face({'A'}, true);
+  const std::vector<std::pair<GLAYINLINE_SizeAdjust, GLAYINLINE_Result>> cases = {
+      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false}, GLAYINLINE_ERR_INVALID},
+      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, -0.5, false}, GLAYINLINE_ERR_INVALID},
+      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, std::nan(""), false}, GLAYINLINE_ERR_INVALID},
+      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, INFINITY, false}, GLAYINLINE_ERR_INVALID},
+      {{static_cast<GLAYINLINE_SizeAdjustMetric>(GLAYINLINE_SIZE_ADJUST_IC_HEIGHT + 1), 0.5, false},
+       GLAYINLINE_ERR_INVALID},
+      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, -1, true}, GLAYINLINE_OK},
+  };
+  for (const auto & c : cases) {
+    GLAYINLINE_TextSpan span = plain_span(face, 1);
+    span.style.size_adjust = c.first;
+    Para para("A", {span});
+    EXPECT_EQ(para.created, c.second) << c.first.metric << " " << c.first.value << " " << c.first.from_font;
+  }
 }
 
 TEST(LayoutCaps, SyntheticSmallCapitalsComeOutAsFontShapesThem) {

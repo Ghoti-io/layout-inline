@@ -59,7 +59,9 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->text_transform == b->text_transform
       && a->case_tailoring == b->case_tailoring
       && a->caps == b->caps && a->position == b->position
-      && a->forbid_synthesis == b->forbid_synthesis;
+      && a->forbid_synthesis == b->forbid_synthesis
+      && a->size_adjust.metric == b->size_adjust.metric && a->size_adjust.value == b->size_adjust.value
+      && a->size_adjust.from_font == b->size_adjust.from_font;
 }
 
 static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {

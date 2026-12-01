@@ -147,6 +147,16 @@ for _name, _text, _prop, _value, _room, _align, _dir in (
                   {_prop: _value,
                    "driver": ("--letter-spacing" if _prop == "letterSpacing" else "--word-spacing",
                               _value[:-2])}))
+# font-size-adjust with each metric of the oracle font (x-height 0.52, cap height 0.72, "0" 0.56 wide, no
+# U+6C34 so 1 em for ic): each value is half the font's own, so the text is set at half the size. Chromium
+# and Firefox agree on these. Firefox and the specification adjust each fallback face by its own metric and
+# Chromium by the first face's (documentation/design.md 2.8); one face here, so the difference does not show.
+for _name, _value in (
+    ("ex-height", "0.26"), ("cap-height", "cap-height 0.36"), ("ch-width", "ch-width 0.28"),
+    ("ic-width", "ic-width 0.5"), ("ic-height", "ic-height 0.5"), ("from-font", "from-font"),
+):
+    CASES.append(("font-size-adjust-" + _name, "AB ab ca", "horizontal", "mixed", 400, "start", "ltr", "auto",
+                  {"fontSizeAdjust": _value, "driver": ("--size-adjust", _value)}))
 # text-indent is from the start edge: the right one in a right-to-left paragraph; `each-line hanging`
 # indents every line but the first.
 for _name, _text, _indent, _room, _dir, _hanging in (
@@ -522,6 +532,7 @@ function measure(c) {
   if (c.wordSpacing) d.style.wordSpacing = c.wordSpacing;
   if (c.textIndent) d.style.textIndent = c.textIndent;
   if (c.letterSpacing) d.style.letterSpacing = c.letterSpacing;
+  if (c.fontSizeAdjust) d.style.fontSizeAdjust = c.fontSizeAdjust;
   document.body.appendChild(d);
   const tn = c.secondSpan ? null : (c.flow ? d.childNodes[1]
       : c.verticalAlign ? d.firstChild.firstChild : d.firstChild);
@@ -587,6 +598,7 @@ def chrome_rects(cases):
                  wordSpacing=(c[8].get("wordSpacing") if len(c) > 8 else None),
                  textIndent=(c[8].get("textIndent") if len(c) > 8 else None),
                  letterSpacing=(c[8].get("letterSpacing") if len(c) > 8 else None),
+                 fontSizeAdjust=(c[8].get("fontSizeAdjust") if len(c) > 8 else None),
                  alignLast=(c[8].get("alignLast") if len(c) > 8 else None),
                  overflowWrap=(c[8].get("overflowWrap") if len(c) > 8 else None),
                  wordBreak=(c[8].get("wordBreak") if len(c) > 8 else None),

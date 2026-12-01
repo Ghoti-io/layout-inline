@@ -129,6 +129,7 @@ field by field with their recorded baseline).
 | Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
 | Ruby and emphasis marks | `GLAYINLINE_ParagraphOptions.annotations`, `GLAYINLINE_Annotation` | Chromium, Firefox (`check-layout-l4`) |
 | Decoration geometry | `glayinline_paragraph_decoration_layout()` | Chromium (`check-oracle-css`) |
+| `font-size-adjust`, per face | `GLAYINLINE_TextStyle.size_adjust`; `GLAYINLINE_LineRun.size` | Chromium and Firefox, one face (`check-oracle-css`); per face, the specification and Firefox (unit tests, §2.8) |
 | Locations of variable faces, per face | `GLAYINLINE_TextStyle.variation`, `face_variations`; `GLAYINLINE_LineRun.variation` | `font`'s shaping and metrics at the same locations (unit tests, §2.8) |
 | Capitals and positions, and their synthesis | `GLAYINLINE_TextStyle.caps`, `position`, `forbid_synthesis` | `font`'s shaping of the same text (unit tests; the synthesis is `font`'s, §2.8) |
 | Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
@@ -667,7 +668,7 @@ line-edge behavior. Those remain explicit oracle coverage gaps.
 
 Chromium and Firefox 153.4 reject the tested `hanging-punctuation` values, so
 those behaviors currently lack a pinned browser oracle. Shaping-facing CSS such as
-`font-optical-sizing`, `font-size-adjust` and
+`font-optical-sizing` and
 `text-combine-upright`, plus `initial-letter`, also remains outside the current
 oracle matrix.
 
@@ -684,6 +685,33 @@ Each `GLAYINLINE_LineRun.variation` says where its face was used. The unit tests
 hold it with `variable-hvar.ttf`, whose weight moves advances, outlines and the
 ascent; the ligature carets have no fixture with a caret list and are read
 through the same lookup.
+
+**`font-size-adjust`.** `GLAYINLINE_TextStyle.size_adjust` is CSS Fonts 5's
+property: each face of the span's list is set at the span's size times the aspect
+wanted over the face's own (its x-height, cap height, "0" advance, or U+6C34
+advance across or down, over its em), read at the face's location (an `MVAR`
+x-height or cap height moves with it), and `from-font` wants the first face's
+own. Each run says the size its face is set at (`GLAYINLINE_LineRun.size`), and
+its glyphs, line metrics and carets are at that size; a line height given as a
+multiple and the span's other lengths stay with the span's size, as the
+specification has it. Two things were decided by measurement, in the pinned
+oracle images (Chromium 154 and Firefox 153.4):
+
+- *Each face by its own metric.* The specification normalizes each font's used
+  size by its own metric, and Firefox does: a fallback face (DejaVu Sans, x-height
+  0.547) under `font-size-adjust: 0.26` is reduced to 0.52 of its size, and
+  `from-font` changes it. Chromium applies the first face's ratio to every face
+  (the fallback is halved, as the first face is, and `from-font` leaves it
+  alone). This library follows the specification and Firefox; with one face the
+  three agree, and the CSS differential holds the six one-face cases to Chromium.
+- *A metric the face does not have.* The specification leaves it open (its issue
+  6384). This library takes CSS Values 4's fallbacks for the matching units: 0.5 em
+  for ex and ch, the ascent for cap, 1 em for ic. Both browsers take 1 em for a
+  missing U+6C34. For a face with no x-height or cap height, Chromium takes the
+  ascent for ex and 0.5 em for cap, the reverse; Firefox would not load the test
+  face, so it says nothing there.
+
+An aspect of 0 would set the text at size 0 and is refused, as a size of 0 is.
 
 **Capitals and positions.** `GLAYINLINE_TextStyle.caps`, `position` and
 `forbid_synthesis` are CSS Fonts 4's `font-variant-caps`, `font-variant-position`
@@ -728,7 +756,7 @@ writing modes are built and described in §2.8; this is what is left.
   `text-autospace` `punctuation`, `insert`, `replace` and `math-auto`; `text-spacing-trim` `trim-both` and `trim-all`;
   `hanging-punctuation` (neither pinned browser accepts it).
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
-  `font-size-adjust`, `text-combine-upright`,
+  `text-combine-upright`,
   `unicode-bidi` at span level (the Unicode bidi control characters in the text go to UAX #9 with it, but no test pins their effect on layout),
   `initial-letter`, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
