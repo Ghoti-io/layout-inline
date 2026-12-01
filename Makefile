@@ -10,7 +10,7 @@ PROJECT := layout-inline
 # The libraries this one depends on.  Each is found by pkg-config and is a hard
 # error when it is not.  `font` is the base of the line layout; no source file
 # uses it yet.
-DEPS := cutil font
+DEPS := cutil unicode font
 
 BUILD ?= release
 MAJOR_VERSION := 0
@@ -191,7 +191,7 @@ endif
 INCLUDE := -I include/ -I $(GEN_DIR)/
 
 # libver-gen writes the generated header, which needs no dependency.
-DEPLESS_GOALS := docs docs-pdf clean cloc help libver-gen
+DEPLESS_GOALS := docs docs-pdf clean fuzz-clean cloc help libver-gen
 ifeq ($(filter-out $(DEPLESS_GOALS),$(or $(MAKECMDGOALS),all)),)
 SKIP_DEP_CHECK := 1
 endif
@@ -213,10 +213,12 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 #
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
-TEST_GATES ?= check-symbols check-aliasing check-stamps examples
+TEST_GATES ?= check-symbols check-aliasing check-stamps examples check-layout-unit-snapshot check-phrase-model check-seeds fuzz-replay
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1
 
+# Where the tests' fixture files are; a test reads GLAYINLINE_TEST_DATA from its environment first.
+TEST_DATA := $(CURDIR)/tests/data
 TEST_HELPER_SRC := $(wildcard tests/test_helpers.cpp)
 TEST_HELPER_OBJ := $(patsubst tests/%.cpp,$(OBJ_DIR)/tests/%.o,$(TEST_HELPER_SRC))
 
@@ -306,11 +308,11 @@ endif
 
 $(OBJ_DIR)/tests/%.o: tests/%.cpp $(FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(INCLUDE) -Itests -c $< -MMD -MP -MF $(@:.o=.d) -o $@
+	$(CXX) $(CXXFLAGS) $(INCLUDE) -Itests -DGLAYINLINE_TEST_DATA=\"$(TEST_DATA)\" -c $< -MMD -MP -MF $(@:.o=.d) -o $@
 
 $(OBJ_DIR)/tests/%.o: tests/unit/%.cpp $(FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) $(INCLUDE) -Itests -c $< -MMD -MP -MF $(@:.o=.d) -o $@
+	$(CXX) $(CXXFLAGS) $(INCLUDE) -Itests -DGLAYINLINE_TEST_DATA=\"$(TEST_DATA)\" -c $< -MMD -MP -MF $(@:.o=.d) -o $@
 
 define test-executable-rule
 TEST_OBJ_$1 := $(OBJ_DIR)/tests/$(basename $(notdir $1)).o
@@ -329,8 +331,10 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SELF_LIBRARY) $(DEP_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing
+.PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing check-layout-unit-snapshot
 .PHONY: libver-gen
+.PHONY: oracle-build oracle-version oracle-corpus oracle-corpus-clean check-oracle check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-pango check-oracle-orientation check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-kashida check-layout check-layout-l1 check-layout-l1-mutations check-layout-l2 check-layout-l2-mutations check-layout-l3 check-layout-l3-mutations check-layout-l3b check-layout-l3b-mutations check-layout-l4 check-layout-l4-mutations
+.PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -354,6 +358,16 @@ EMPTY :=
 SPACE := $(EMPTY) $(EMPTY)
 DEP_LIB_DIRS := $(subst $(SPACE),:,$(strip $(patsubst -L%,%,$(filter -L%,$(DEP_LIBS)))))
 TEST_LD_PATH := $(APP_DIR):$(LIB_INSTALL_PATH)/$(SUITE)$(if $(DEP_LIB_DIRS),:$(DEP_LIB_DIRS))
+
+check-phrase-model: ## Check that the first-party Japanese phrase model is reproducible
+	@python3 tools/layout/train_phrase_model.py --check
+
+check-layout-unit-snapshot: $(APP_DIR)/testLayout$(EXE_EXTENSION) ## Compare unit layout cases field by field with their baseline snapshot
+	@mkdir -p build/oracle/layout
+	@: > build/oracle/layout/unit-layout-snapshot.jsonl
+	@GHOTI_UNIT_LAYOUT_SNAPSHOT=build/oracle/layout/unit-layout-snapshot.jsonl \
+		LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(APP_DIR)/testLayout$(EXE_EXTENSION) --gtest_brief=1
+	@cmp tests/data/golden/unit-layout-snapshot.jsonl build/oracle/layout/unit-layout-snapshot.jsonl
 
 check-aliasing: ## Fail if -Wstrict-aliasing is not armed at level 1
 	@mkdir -p $(BUILD_DIR)
@@ -557,11 +571,11 @@ $(ASAN_ARCHIVE): $(ASAN_LIBOBJECTS)
 
 $(ASAN_OBJ_DIR)/tests/%.o: tests/%.cpp $(ASAN_FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) $(INCLUDE) -Itests -c $< -MMD -MP -MF $(@:.o=.d) -o $@
+	$(CXX) $(ASAN_CXXFLAGS) $(INCLUDE) -Itests -DGLAYINLINE_TEST_DATA=\"$(TEST_DATA)\" -c $< -MMD -MP -MF $(@:.o=.d) -o $@
 
 $(ASAN_OBJ_DIR)/tests/%.o: tests/unit/%.cpp $(ASAN_FLAGS_STAMP) | $(LIBVER_GEN)
 	@mkdir -p $(@D)
-	$(CXX) $(ASAN_CXXFLAGS) $(INCLUDE) -Itests -c $< -MMD -MP -MF $(@:.o=.d) -o $@
+	$(CXX) $(ASAN_CXXFLAGS) $(INCLUDE) -Itests -DGLAYINLINE_TEST_DATA=\"$(TEST_DATA)\" -c $< -MMD -MP -MF $(@:.o=.d) -o $@
 
 define asan-test-executable-rule
 ASAN_TEST_OBJ_$1 := $(ASAN_OBJ_DIR)/tests/$(basename $(notdir $1)).o
@@ -696,14 +710,266 @@ help: ## Display this help
 # directories they name have already been assigned.
 ####################################################################
 
+####################################################################
+# Oracles
+####################################################################
+#
+# The references run in pinned containers (tools/oracle/containers/IMAGES),
+# never on the host by default, and `make test` needs none of them: these
+# targets are separate because a contributor without a container engine must
+# still be able to run the suite and see that they did not run the
+# differentials. GHOTI_ORACLE_REQUIRED=1 turns an unreachable reference from a
+# loud SKIPPED into a failure, which is what a CI with the images wants.
+#
+# Chromium and Firefox are built here (`make oracle-build`); fontTools,
+# HarfBuzz and Pango are the font library's images and ICU the unicode
+# library's, built in those libraries.
+
+ORACLE := tools/oracle
+ORACLE_RUN := python3 $(ORACLE)/oracle_run.py
+
+oracle-build: ## Build this library's oracle images (Chromium and Firefox) from their pinned Containerfiles
+	@printf "\n### Building the Chromium oracle image ###\n"
+	podman build -t ghoti-layout-inline-oracle-chrome:154.0.8037.92 \
+		-f $(ORACLE)/containers/chrome/Containerfile \
+		$(ORACLE)/containers/chrome
+	@printf "\n### Building the Firefox ESR oracle image ###\n"
+	podman build -t ghoti-layout-inline-oracle-firefox:153.4.0 \
+		-f $(ORACLE)/containers/firefox/Containerfile \
+		$(ORACLE)/containers/firefox
+
+oracle-version: ## Print which references would answer, and fail if one would not
+	@GHOTI_ORACLE_REQUIRED=1 $(ORACLE_RUN) fonttools,harfbuzz,icu,pango,chrome,firefox -- true \
+		&& printf "every reference is reachable and matches its pin\n"
+
+oracle-corpus: ## Copy the fontTools image's fonts to build/oracle/corpus for both sides
+	@python3 $(ORACLE)/corpus.py sfnt
+
+oracle-corpus-clean: ## Remove the materialised corpus (it is cache, not content)
+	@rm -rf build/oracle/corpus
+	@printf "removed build/oracle/corpus\n"
+
+check-oracle-layout: ## Lay out paragraphs in every corpus font and hold them to ICU, HarfBuzz and fontTools
+check-oracle-layout: $(EXAMPLES)
+	@$(ORACLE_RUN) icu,harfbuzz,fonttools -- python3 $(ORACLE)/layout_diff.py --all --quiet \
+		--snapshot-check tests/data/golden/layout-snapshot.jsonl.gz
+
+check-oracle-css: ## Compare CSS text and transform geometry with Chromium and Firefox
+check-oracle-css: $(EXAMPLES)
+	@GHOTI_LAYOUT_SNAPSHOT_MODE=$${GHOTI_LAYOUT_SNAPSHOT_MODE:-check} $(ORACLE_RUN) chrome,firefox -- python3 $(ORACLE)/css_layout_diff.py
+
+check-oracle-css-l1: $(EXAMPLES) ## Compare mixed-size, mixed-alignment character rectangles with Chromium
+	@$(ORACLE_RUN) chrome -- python3 $(ORACLE)/css_layout_diff.py mixed-size-length
+
+check-oracle-pango: ## Lay out paragraphs, vertical ones included, and hold the Pango options to Pango
+check-oracle-pango: $(EXAMPLES)
+	@GHOTI_LAYOUT_SNAPSHOT_MODE=check $(ORACLE_RUN) pango -- python3 $(ORACLE)/pango_layout_diff.py
+
+check-oracle-orientation: ## Set every BMP character as Pango does in vertical text (GLAYINLINE_ORIENT_MIXED_PANGO)
+check-oracle-orientation: $(EXAMPLES)
+	@GHOTI_LAYOUT_SNAPSHOT_MODE=check $(ORACLE_RUN) fonttools,pango -- python3 $(ORACLE)/orientation_survey.py --pango
+
+check-layout-l1-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
+	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l1_mutation_check.py
+
+check-layout-l1: check-layout-unit-snapshot check-layout-l1-mutations check-oracle-css-l1 check-oracle-css check-oracle-pango check-oracle-orientation
+
+check-layout-l2-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
+	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l2_mutation_check.py
+
+check-oracle-layout-l2: $(EXAMPLES)
+	@GHOTI_LAYOUT_L2_ORACLES="$${GHOTI_LAYOUT_L2_ORACLES:-chrome,pango,firefox}" \
+	  $(ORACLE_RUN) "$${GHOTI_LAYOUT_L2_ORACLES:-chrome,pango,firefox}" -- \
+	  python3 $(ORACLE)/layout_l2_oracle.py
+
+check-oracle-layout-l4: $(APP_DIR)/examples/layout-inline-annotation$(EXE_EXTENSION)
+	@$(ORACLE_RUN) chrome,firefox -- python3 $(ORACLE)/layout_l4_oracle.py
+
+# The unit cases cover all five writing modes; the focused live object geometry is compared
+# with Chromium and Pango, then the established paragraph regressions and mutations run.
+check-layout-l2: check-layout-unit-snapshot check-layout-l2-mutations check-oracle-layout-l2 check-oracle-css check-oracle-pango check-oracle-orientation
+
+check-layout-l3-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
+	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l3_mutation_check.py
+
+check-oracle-flow: $(EXAMPLES) ## Compare float-constrained line rectangles with Chromium
+	@$(ORACLE_RUN) chrome -- python3 $(ORACLE)/css_layout_diff.py flow
+
+check-layout-l3: check-layout-unit-snapshot check-layout-l3-mutations check-oracle-flow check-oracle-css check-oracle-pango check-oracle-orientation
+
+check-oracle-layout-l3b: $(APP_DIR)/examples/layout-inline-columns$(EXE_EXTENSION)
+	@$(ORACLE_RUN) chrome -- python3 $(ORACLE)/layout_l3b_oracle.py
+
+check-layout-l3b-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
+	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l3b_mutation_check.py
+
+check-layout-l3b: check-layout-unit-snapshot check-layout-l3b-mutations check-oracle-layout-l3b $(APP_DIR)/testLayout$(EXE_EXTENSION)
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(APP_DIR)/testLayout$(EXE_EXTENSION) --gtest_filter='LayoutColumns.*' --gtest_brief=1
+
+check-layout-l4-mutations: $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION)
+	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l4_mutation_check.py
+
+check-layout-l4: check-layout-unit-snapshot check-layout-l4-mutations check-oracle-layout-l4 $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION)
+
+check-layout: ## Every layout feature gate: unit snapshot, mutation checks and the browser and Pango comparisons
+check-layout: check-layout-l1 check-layout-l2 check-layout-l3 check-layout-l3b check-layout-l4
+
+# Not in check-oracle: its oracle is a set of screenshots of an unmerged Chromium patch, fetched
+# over the network by `tools/oracle/kashida_compare.py --fetch` (pinned by the hash of the font
+# they were made with), and read with the host's numpy and Pillow, not from a pinned image.
+check-oracle-kashida: ## Hold kashida justification to the screenshots of the Chromium patch (after --fetch)
+check-oracle-kashida: $(EXAMPLES)
+	@GHOTI_LAYOUT_SNAPSHOT_MODE=check \
+		GHOTI_LAYOUT_DRIVER=$(APP_DIR)/examples/layout-inline$(EXE_EXTENSION) \
+		python3 $(ORACLE)/kashida_compare.py
+
+check-oracle: ## Run every oracle differential there is
+check-oracle: check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-pango check-oracle-orientation
+
+####################################################################
+# Fuzzing (libFuzzer)
+####################################################################
+#
+# The library is rebuilt with -fsanitize=fuzzer-no-link rather than linking the
+# ordinary shared library: libFuzzer steers its mutations by the coverage it
+# observes, and a harness linked against an uninstrumented library sees none of
+# the layout's branches. -fstrict-aliasing is named because this line does not
+# read CFLAGS, so the fuzz tree's aliasing assumption would otherwise be the
+# fuzzing compiler's default; -w because the fuzz tree is not a warning gate.
+FUZZ_CC ?= clang
+FUZZ_CXX ?= clang++
+FUZZ_CC_OK := $(shell which $(FUZZ_CC) 2>/dev/null)
+FUZZ_SAN := -fsanitize=address,$(UBSAN_CHECKS) -fno-omit-frame-pointer -g -O1 -fstrict-aliasing
+FUZZ_LIB_FLAGS := $(FUZZ_SAN) -fsanitize=fuzzer-no-link
+FUZZ_BIN_FLAGS := $(FUZZ_SAN) -fsanitize=fuzzer
+FUZZ_DIR := $(BUILD_DIR)/fuzz
+FUZZ_OBJ_DIR := $(FUZZ_DIR)/objects
+FUZZ_FLAGS_STAMP := $(FUZZ_OBJ_DIR)/.flags
+FUZZ_APP_DIR := $(FUZZ_DIR)/apps
+FUZZ_OBJECTS := $(patsubst src/%.c,$(FUZZ_OBJ_DIR)/%.o,$(SOURCES))
+FUZZ_CORPUS := tests/fuzz/corpus
+
+# A smoke-test length by default; for a real campaign: make fuzz FUZZ_TIME=3600
+FUZZ_TIME ?= 60
+
+$(FUZZ_OBJ_DIR)/%.o: src/%.c $(FUZZ_FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	@$(FUZZ_CC) $(FUZZ_LIB_FLAGS) -std=c17 -w $(INCLUDE) -c $< -o $@ \
+		-MMD -MP -MF $(@:.o=.d)
+
+# Without these a header change rebuilt only the objects whose own .c changed,
+# and a harness linked two layouts of one struct.
+FUZZ_DEPFILES := $(FUZZ_OBJECTS:.o=.d)
+-include $(FUZZ_DEPFILES)
+
+# $1 = harness basename (fuzz_obj), $2 = target suffix (obj)
+define fuzz-rule
+fuzz-$2: ## Build the $2 fuzz harness (requires clang)
+fuzz-$2: $$(FUZZ_APP_DIR)/$1
+
+$$(FUZZ_APP_DIR)/$1: tests/fuzz/$1.cpp $$(FUZZ_OBJECTS) $$(FUZZ_FLAGS_STAMP)
+	@if [ -z "$$(FUZZ_CC_OK)" ]; then \
+		echo "fuzzing requires $$(FUZZ_CXX); install clang or set FUZZ_CC/FUZZ_CXX"; \
+		exit 1; \
+	fi
+	@mkdir -p $$(@D) $$(FUZZ_CORPUS)/$2
+	@printf "\n### Building fuzz harness: $1 ###\n"
+	$$(FUZZ_CXX) $$(FUZZ_BIN_FLAGS) -std=c++20 -w $$(INCLUDE) \
+		-o $$@ $$< $$(FUZZ_OBJECTS) $(DEP_LIBS)
+
+fuzz-run-$2: ## Run the $2 fuzzer for $$(FUZZ_TIME) seconds
+fuzz-run-$2: $$(FUZZ_APP_DIR)/$1
+	@mkdir -p $$(FUZZ_CORPUS)/$2
+	@printf "\n### Fuzzing $2 for $$(FUZZ_TIME)s ###\n"
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $$(FUZZ_APP_DIR)/$1 $$(FUZZ_CORPUS)/$2 \
+		-max_total_time=$$(FUZZ_TIME) -print_final_stats=1
+endef
+
+# fuzz_layout takes two option bytes, a room and a text, and asks the layout every question it answers.
+$(eval $(call fuzz-rule,fuzz_layout,layout))
+
+FUZZERS := layout
+
+fuzz: ## Build and run every fuzzer for $(FUZZ_TIME) seconds each
+fuzz: $(addprefix fuzz-run-,$(FUZZERS))
+
+fuzz-clean: ## Remove the fuzz build (keeps the corpus)
+	-@rm -rf $(FUZZ_DIR)
+
+# Every harness's committed seeds, replayed in an ordinary build with the build's own compiler: a seed a
+# campaign kept is a test, not a campaign to repeat, and needs no clang. tests/fuzz/replay_main.cpp feeds each
+# file once. A harness whose corpus directory holds no committed seed fails the gate unless it is named in
+# FUZZ_REPLAY_UNSEEDED, so a lost corpus cannot pass as an empty one. The gate is seen to fail first: the
+# replay built with GLAYINLINE_REPLAY_PLANT aborts after its first input.
+FUZZ_REPLAY_DIR := $(APP_DIR)/fuzz-replay
+FUZZ_REPLAY_HARNESSES := $(sort $(patsubst tests/fuzz/%.cpp,%,$(wildcard tests/fuzz/fuzz_*.cpp)))
+FUZZ_REPLAY_UNSEEDED :=
+
+$(FUZZ_REPLAY_DIR)/%$(EXE_EXTENSION): tests/fuzz/%.cpp tests/fuzz/replay_main.cpp $(APP_DIR)/$(STATIC_TARGET) \
+		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET)
+	@mkdir -p $(@D)
+	@$(CXX) -std=c++20 -O1 -g -w -DGLAYINLINE_STATIC $(INCLUDE) -o $@ $< tests/fuzz/replay_main.cpp $(LDFLAGS) $(SELF_LIBRARY) -lm
+
+$(FUZZ_REPLAY_DIR)/planted$(EXE_EXTENSION): tests/fuzz/fuzz_layout.cpp tests/fuzz/replay_main.cpp \
+		$(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET)
+	@mkdir -p $(@D)
+	@$(CXX) -std=c++20 -O1 -g -w -DGLAYINLINE_STATIC -DGLAYINLINE_REPLAY_PLANT $(INCLUDE) -o $@ $< tests/fuzz/replay_main.cpp $(LDFLAGS) $(SELF_LIBRARY) -lm
+
+fuzz-replay: $(addprefix $(FUZZ_REPLAY_DIR)/,$(addsuffix $(EXE_EXTENSION),$(FUZZ_REPLAY_HARNESSES) planted)) ## Replay every harness's committed seeds
+	@seeds=$$(ls tests/fuzz/corpus/layout/*.seed); \
+	if LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FUZZ_REPLAY_DIR)/planted$(EXE_EXTENSION) $$seeds > $(BUILD_DIR)/fuzz-replay.log 2>&1; then \
+		printf 'fuzz-replay: FAIL: the planted replay exited 0; this gate cannot see a crash\n' >&2; exit 1; fi
+	@status=0; total=0; for h in $(FUZZ_REPLAY_HARNESSES); do \
+		name=$${h#fuzz_}; seeds=$$(ls tests/fuzz/corpus/$$name/*.seed 2>/dev/null); \
+		if [ -z "$$seeds" ]; then \
+			case " $(FUZZ_REPLAY_UNSEEDED) " in *" $$name "*) printf 'fuzz-replay: %s has no committed seeds (FUZZ_REPLAY_UNSEEDED)\n' "$$name"; continue;; esac; \
+			printf 'fuzz-replay: FAIL: %s has no committed seeds\n' "$$name" >&2; status=1; continue; fi; \
+		n=$$(echo "$$seeds" | wc -l); total=$$((total + n)); \
+		if ! LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FUZZ_REPLAY_DIR)/$$h$(EXE_EXTENSION) $$seeds > $(BUILD_DIR)/fuzz-replay.log 2>&1; then \
+			printf 'fuzz-replay: FAIL: %s crashed on %s\n' "$$name" "$$(grep '^replay: ' $(BUILD_DIR)/fuzz-replay.log | tail -1 | cut -c9-)" >&2; \
+			tail -20 $(BUILD_DIR)/fuzz-replay.log >&2; status=1; fi; \
+	done; \
+	[ $$status -eq 0 ] && printf 'fuzz-replay: %d committed seeds replayed without a crash; the planted replay was seen to fail\n' $$total; \
+	exit $$status
+
+check-seeds: ## Fail if a fuzz seed is named so that .gitignore swallows it
+# tests/fuzz/corpus/.gitignore excludes everything and re-admits `*.seed`, so that
+# libFuzzer's own findings, which it writes into the same directories, are not
+# committed while the seeds are. A seed named any other way is ignored silently:
+# it works for whoever wrote it and does not exist for anybody else. The floor is
+# the 17 seeds the layout corpus came with from font.
+	@bad=$$(find tests/fuzz/corpus -type f -name 'seed*' 2>/dev/null); \
+	if [ -n "$$bad" ]; then \
+		printf "check-seeds: these are seeds named so that .gitignore hides them;\n"; \
+		printf "  the committed spelling is <name>.seed:\n"; \
+		printf "    %s\n" $$bad; \
+		exit 1; \
+	fi; \
+	if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+		printf "check-seeds: skipped tracked-count check (no Git work tree)\n"; \
+		exit 0; \
+	fi; \
+	tracked=$$(git ls-files 'tests/fuzz/corpus/*.seed' | wc -l); \
+	if [ "$$tracked" -lt 17 ]; then \
+		printf "check-seeds: only %s seed(s) are tracked, fewer than the 17 the corpus\n" "$$tracked"; \
+		printf "  has had - the corpus has lost its seeds.\n"; \
+		exit 1; \
+	fi; \
+	printf "check-seeds: %s committed seed(s), none named out of reach\n" "$$tracked"
+
 .PHONY: force-flags
 
 $(FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(CC) $(CXX) $(LIB_CFLAGS) $(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE) $(SELF_LIBRARY) $(DEP_LIBS) $(AS_NEEDED) $(TESTFLAGS) $(TEST_LDFLAGS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG)' > $@.new
+	@printf '%s\n' '$(CC) $(CXX) $(LIB_CFLAGS) $(CFLAGS) $(CXXFLAGS) $(LDFLAGS) $(INCLUDE) $(SELF_LIBRARY) $(DEP_LIBS) $(AS_NEEDED) $(TESTFLAGS) $(TEST_LDFLAGS) $(OS_SPECIFIC_LIBRARY_NAME_FLAG) $(TEST_DATA)' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
 
 $(ASAN_FLAGS_STAMP): force-flags
 	@mkdir -p $(@D)
-	@printf '%s\n' '$(CC) $(CXX) $(ASAN_CFLAGS) $(ASAN_CXXFLAGS) $(ASAN_LDFLAGS) $(INCLUDE) $(ASAN_SELF_LIBRARY) $(DEP_LIBS) $(TESTFLAGS)' > $@.new
+	@printf '%s\n' '$(CC) $(CXX) $(ASAN_CFLAGS) $(ASAN_CXXFLAGS) $(ASAN_LDFLAGS) $(INCLUDE) $(ASAN_SELF_LIBRARY) $(DEP_LIBS) $(TESTFLAGS) $(TEST_DATA)' > $@.new
+	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
+
+$(FUZZ_FLAGS_STAMP): force-flags
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(FUZZ_CC) $(FUZZ_CXX) $(FUZZ_SAN) $(FUZZ_LIB_FLAGS) $(FUZZ_BIN_FLAGS) $(INCLUDE) $(DEP_LIBS)' > $@.new
 	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@

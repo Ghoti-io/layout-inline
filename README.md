@@ -1,51 +1,71 @@
 # Ghoti.io Layout Inline
 
-Line and paragraph layout: breaking text that has already been shaped into
-lines, and placing what is on each line. It is meant to be shared by a box
-layout engine, by a vector graphics library that sets text, and by programs
-that set text with no document tree at all. It is part of the
-[Ghoti.io suite](https://github.com/Ghoti-io/suite).
+Line and paragraph layout: breaking shaped text into lines and placing what is
+on each line. It is shared by a box layout engine, by a vector graphics library
+that sets text, and by programs that set text with no document tree at all. It
+is part of the [Ghoti.io suite](https://github.com/Ghoti-io/suite).
 
-**This library is a stub. No layout is implemented.** It builds, installs and
-reports its version. Do not depend on it for anything else yet.
-
-## What it is to hold
-
-None of the following exists here yet.
-
-- The paragraph layout that is in
-  [font](https://github.com/Ghoti-io/font) today, which is to move here:
-  CSS Text line breaking and spacing over shaped runs, with the Unicode
-  bidirectional (UAX #9) and line breaking (UAX #14) algorithms.
-- Lines made of several separate stretches, for text set around or inside
-  shapes.
-- Layout that proceeds line by line and resumes from a byte offset, so that a
-  caller can place a float between lines or continue a paragraph in another
-  width.
-- Inline box edges (margin, border and padding along the line), span-level
-  `unicode-bidi`, `::first-line`, `::first-letter` and `initial-letter`.
-
-Which unit lengths are measured in has not been decided.
+The paragraph layout here was built in
+[font](https://github.com/Ghoti-io/font) and moved to this library with its
+tests, gates and differentials; the names changed (`gfnt_paragraph_*` is
+`glayinline_paragraph_*`) and the behaviour did not. Nothing is released yet.
 
 ## What is implemented
 
-- `glayinline_version_string()` and `glayinline_version_number()`.
-- `GLAYINLINE_Result` and `glayinline_result_string()`. No function returns a
-  result yet.
-- `GLAYINLINE_Allocator` (cutil's `GCU_Allocator`) and
-  `glayinline_allocator_default()`.
+`glayinline_paragraph_create()` itemises UTF-8 text by span, script and bidirectional level, shapes it with each span's fallback list of faces, and keeps it; `glayinline_paragraph_layout(width)` breaks it into lines at UAX #14 opportunities, orders each line visually, aligns it and returns positioned glyphs in 26.6 pixels with line metrics, so a resize does not shape again. `glayinline_paragraph_min_content()`/`_max_content()` give the constraint widths, and `glayinline_layout_hit_test()`, `_caret()` and `_range_rects()` map between points and byte offsets. Beyond that, all built, each with an option whose zero is the older behaviour:
+  - **Line box:** `line-height`, `vertical-align`, an optional strut, `text-indent` (first line or hanging), tab stops from the line or the container, `max_lines` with an ellipsis, and the ink box.
+  - **Inline objects:** an atomic U+FFFC with a caller-given advance, ascent, descent and alignment; the library places it and returns the caller's pointer, and never paints it.
+  - **Flow and columns:** `glayinline_paragraph_layout_flow()` asks a caller's callback for the room on each line, and `GLAYINLINE_Exclusions` supplies it for rectangles, circles and polygons; `glayinline_paragraph_layout_columns()` fills equal columns with orphans, widows and a resume offset.
+  - **Ruby and emphasis marks:** nested and double-sided ruby, group breaking, overhang, and dot, circle, double-circle, triangle, sesame or string marks, over, under or (vertical) inter-character.
+  - **Decorations:** underline, overline and line-through rectangles for a byte range, with skip-ink; the caller gives the offset and thickness and paints.
+  - **Line breaking and spacing:** `white-space` (`pre`, `pre-wrap`, `pre-line`, `normal`, `nowrap`, `break-spaces`), `word-break`, `overflow-wrap`, `line-break`, soft and automatic hyphenation through a caller's dictionary, `text-wrap-style` (`balance`, `stable`, `pretty`, `avoid-short-last-line`), Japanese `auto-phrase` from a first-party model, `text-autospace`, `text-spacing-trim`, `word-spacing`, `letter-spacing`, `text-transform` and `text-align-last`.
+  - **Justification:** spaces, ideograph gaps, every character, or Arabic **kashida** by reshaping the word with tatweels.
+  - **Vertical writing:** `vertical-rl`, `vertical-lr`, `sideways-rl` and `sideways-lr`, with `text-orientation` mixed, upright or sideways.
 
-There is no parser, no limits structure and no fuzzer, because nothing here
-reads input.
+  Held to Chromium, Firefox, Pango, ICU and HarfBuzz by `make check-oracle-layout`, `check-oracle-css`, `check-oracle-pango`, `check-oracle-flow` and the `check-layout-l*` gates. The library parses no markup or CSS and paints nothing: it takes resolved values and returns geometry. See [documentation/design.md](documentation/design.md) §2 for the details and what is not built (§2.7), and §4 for the oracle coverage.
+
+**Not built**, stated rather than approximated: lines split into several segments by a box in the middle, `hanging-punctuation`, `initial-letter`, `text-combine-upright`, `font-optical-sizing`, `font-size-adjust`, synthesised small caps, bold and oblique, optimal (Knuth–Plass) breaking, ruby beyond the subset `GLAYINLINE_Annotation` documents, decoration offsets derived from a face, and kashida in vertical text (design §2.7).
+
+- Results in the suite's vocabulary, and a diagnostic (`GLAYINLINE_Error`) that keeps
+  font's own when a failure began there.
+
+[documentation/design.md](documentation/design.md) is the design, and
+`layout.h` the reference.
 
 ## Example
 
 ```c
+#include <ghoti.io/font/font.h>
 #include <ghoti.io/layout-inline/layout-inline.h>
 #include <stdio.h>
+#include <string.h>
 
-int main(void) {
-  printf("%s\n", glayinline_version_string());
+int main(int argc, char ** argv) {
+  GFNT_Blob * blob = NULL;
+  GFNT_Face * face = NULL;
+  GLAYINLINE_Paragraph * paragraph = NULL;
+  GLAYINLINE_Layout layout = {0};
+  GLAYINLINE_TextSpan span = {0};
+  const char * text = "Line layout over shaped text.";
+
+  if (argc < 2 || gfnt_blob_create_file(argv[1], NULL, NULL, &blob, NULL) != GFNT_OK
+      || gfnt_face_load(blob, 0, NULL, NULL, &face, NULL) != GFNT_OK) {
+    return 1;
+  }
+  const GFNT_Face * faces[1] = {face};
+  span.length = strlen(text);
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16 * 64; /* 16 px, in 26.6 */
+  if (glayinline_paragraph_create(text, span.length, &span, 1, NULL, NULL, &paragraph, NULL)
+          == GLAYINLINE_OK
+      && glayinline_paragraph_layout(paragraph, 120 * 64, &layout, NULL) == GLAYINLINE_OK) {
+    printf("%zu lines\n", layout.line_count);
+    glayinline_layout_free(&layout);
+  }
+  glayinline_paragraph_free(paragraph);
+  gfnt_face_free(face);
+  gfnt_blob_destroy(blob);
   return 0;
 }
 ```
@@ -54,14 +74,15 @@ Once the library is installed, pkg-config carries the include path, the
 library and its dependencies:
 
 ```bash
-cc -o show show.c $(pkg-config --cflags --libs ghoti.io-layout-inline-0)
+cc -o lines lines.c $(pkg-config --cflags --libs ghoti.io-layout-inline-0)
 ```
 
 The module name ends in the major version.
 
 ## Building
 
-[cutil](https://github.com/Ghoti-io/cutil) and
+[cutil](https://github.com/Ghoti-io/cutil),
+[unicode](https://github.com/Ghoti-io/unicode) and
 [font](https://github.com/Ghoti-io/font), with what font depends on, must
 already be installed where pkg-config can see them. A dependency it cannot
 find is a hard error naming the fix.
@@ -77,11 +98,14 @@ prefix of your own.
 
 | Target | What it does |
 | --- | --- |
-| `make test` | The unit tests, the symbol and build checks, and the example |
+| `make test` | The unit tests, the unit-layout snapshot, the phrase model's reproducibility, the committed fuzz seeds, and the symbol and build checks |
 | `make test-asan` | The unit tests under AddressSanitizer and UBSan |
 | `make test-valgrind` | The unit tests under Valgrind |
 | `make coverage` | Line coverage, per file |
-| `make examples` | `examples/version.c` |
+| `make examples` | The four drivers in `examples/` (`layout-inline`, `-paragraph`, `-annotation`, `-columns`) |
+| `make check-oracle` | Every differential against the pinned references (needs a container engine) |
+| `make check-layout` | Each feature stage's mutation check and differentials |
+| `make fuzz-run-layout` | The libFuzzer harness (needs clang) |
 | `make docs` | The Doxygen manual, into `./docs` |
 
 `make help` lists the rest.
@@ -91,9 +115,10 @@ prefix of your own.
 Found through pkg-config and named in the installed `.pc` file.
 
 - [ghoti.io-cutil](https://github.com/Ghoti-io/cutil): the allocator.
-- [ghoti.io-font](https://github.com/Ghoti-io/font): the fonts and shaping the
-  layout will work on. No source file uses it yet, so the shared library does
-  not link it.
+- [ghoti.io-unicode](https://github.com/Ghoti-io/unicode): bidirectional
+  levels, line and grapheme breaks, scripts, case mapping and normalisation.
+- [ghoti.io-font](https://github.com/Ghoti-io/font): faces, shaping, line
+  metrics, outlines for ink, and the fallback provider.
 
 ## License
 

@@ -1,5 +1,5 @@
 Name: Ghoti.io Layout Inline(BRANCH)
-Description: Line and paragraph layout (a stub: no layout is implemented yet)
+Description: Line and paragraph layout over shaped text
 Version: (VERSION)
 URL: https://github.com/Ghoti-io/layout-inline
 Libs: -L(PC_LIB_DIR) -l(SUITE)-(PROJECT)(BRANCH)

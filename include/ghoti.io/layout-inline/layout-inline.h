@@ -29,6 +29,7 @@
 
 #include <ghoti.io/layout-inline/allocator.h>
 #include <ghoti.io/layout-inline/core.h>
+#include <ghoti.io/layout-inline/layout.h>
 #include <ghoti.io/layout-inline/libver.h>
 #include <ghoti.io/layout-inline/macros.h>
 

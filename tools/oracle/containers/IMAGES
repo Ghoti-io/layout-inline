@@ -1,0 +1,28 @@
+# The oracle images, pinned.
+#
+# One line per oracle, tab-separated: <name> <image-ref> <version> <what it
+# answers>.
+#
+# An image built here is pinned by what its build reads (the base by digest,
+# packages by exact version), and the run-time version check is the real
+# guarantee: oracle_env.check_pin() runs in both modes, and a reference that
+# answers another version than this table says is refused.
+#
+# Chromium and Firefox are this library's own: their Containerfiles are under
+# containers/, and `make oracle-build` builds them. fontTools (with the corpus of
+# real fonts), HarfBuzz and Pango are the font library's images, and ICU is the
+# unicode library's: named here, with the version this library's gates were
+# measured against, so that this library does not build a second copy. Build them
+# in those libraries (`make oracle-build` in each).
+#
+# A build container with no container engine inside it cannot start these images.
+# Where that is the case, copy prebuilt oracle images into the engine of the machine
+# that runs the gates (`podman save | docker load`) rather than building them in the
+# build container, and run the oracle scripts directly on that machine afterwards.
+
+fonttools	localhost/ghoti-font-oracle-fonttools:4.66.0	fontTools 4.66.0 Pillow 12.3.0	The corpus of real fonts every paragraph differential reads, and the cmap of a font: the font library's image
+harfbuzz	localhost/ghoti-font-oracle-harfbuzz:10.2.0	HarfBuzz 10.2.0	What a string shapes to: GSUB and GPOS applied in the order every browser applies them, held to the glyph, the cluster, the advance and the offset - and, drawn by hb-view, the second rendering of a line of text
+icu	localhost/ghoti-unicode-oracle-icu:78.3	ICU 78.3	The second opinion on text for paragraph layout: the bidirectional levels and visual order of a line (UAX #9), where a line may and must break (UAX #14) and each character's script - the unicode library's image
+pango	localhost/ghoti-font-oracle-pango:1.56.3	Pango 1.56.3	Paragraph layout as GTK sets it: line breaking, alignment, and vertical gravity with its hints - the second reference for vertical text - the font library's image
+chrome	localhost/ghoti-layout-inline-oracle-chrome:154.0.8037.92	Chrome 154.0.8037.92	CSS Writing Modes, CSS Text: where lines break, how they stack, how a character sits in vertical text, and how a line is justified - the primary reference for vertical paragraph layout
+firefox	localhost/ghoti-layout-inline-oracle-firefox:153.4.0	Firefox 153.4.0	Firefox ESR CSS inline object, text-transform geometry; pinned Debian trixie package

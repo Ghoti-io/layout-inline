@@ -27,7 +27,11 @@
 #ifndef GHOTI_IO_GLAYINLINE_CORE_H
 #define GHOTI_IO_GLAYINLINE_CORE_H
 
+#include <ghoti.io/font/core.h>
 #include <ghoti.io/layout-inline/macros.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +65,54 @@ typedef enum {
  * @return A static description, never NULL; it must not be freed.
  */
 GLAYINLINE_API const char * glayinline_result_string(GLAYINLINE_Result result);
+
+/**
+ * @brief A diagnostic: what failed, where in the text, and font's own when the failure came from it.
+ *
+ * Every function that takes one writes it on failure and leaves it alone on success, as font's do.
+ */
+typedef struct GLAYINLINE_Error {
+  GLAYINLINE_Result result; ///< The failure. ::GLAYINLINE_OK when nothing is recorded.
+  size_t offset;            ///< Byte offset in the paragraph's text it concerns, or 0.
+  uint32_t glyph;           ///< Glyph involved, or ::GFNT_GLYPH_NONE.
+  const char * message;     ///< Static description, or NULL when nothing is recorded.
+  /**
+   * When the failure came from a call into font (shaping, an outline, a face's metrics), font's
+   * diagnostic, with its table, offset and glyph; otherwise cleared (result ::GFNT_OK).
+   */
+  GFNT_Error font;
+} GLAYINLINE_Error;
+
+/**
+ * @brief Clear a diagnostic to "nothing recorded".
+ *
+ * @param error The diagnostic, or NULL.
+ */
+GLAYINLINE_API void glayinline_error_clear(GLAYINLINE_Error * error);
+
+/**
+ * @brief Record a diagnostic and hand back its result code.
+ *
+ * font's part is cleared.
+ *
+ * @param error The diagnostic, or NULL to record nothing.
+ * @param result The failure.
+ * @param offset Byte offset in the text, or 0.
+ * @param glyph The glyph involved, or ::GFNT_GLYPH_NONE.
+ * @param message A static description.
+ * @return @p result.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_error_set(GLAYINLINE_Error * error,
+    GLAYINLINE_Result result, size_t offset, uint32_t glyph, const char * message);
+
+/**
+ * @brief Write a diagnostic to a stream, one line, human-readable; font's part follows when set.
+ *
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID for a NULL argument, or
+ *   ::GLAYINLINE_ERR_IO when the stream fails.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_error_dump(const GLAYINLINE_Error * error, FILE * out);
+
 
 /**
  * @brief The version of the library that is linked.

@@ -1,0 +1,750 @@
+# Design
+
+Line and paragraph layout over shaped text: breaking a paragraph into lines, placing what is on each line, and
+the geometry a caller needs to draw it, hit-test it and fit it into something that is not text. This document is
+normative for the library; the header `layout.h` is its reference.
+
+## 1. What the library is
+
+The paragraph layout of this library was built inside `font` (its design's section 10) and moved here unchanged in
+behaviour when line layout became a library of its own, so that a box layout engine, a vector graphics library that
+sets text and a program with no document tree at all share one implementation. Every name was changed with it:
+`gfnt_paragraph_*` is `glayinline_paragraph_*`, `GFNT_Paragraph` is `GLAYINLINE_Paragraph`, and so on, with nothing
+forwarding from the old names.
+
+It depends on `cutil` (the allocator), `unicode` (bidirectional levels, line and grapheme breaks, scripts, case and
+normalisation) and `font`, from which it takes faces and nothing internal: shaping (`gfnt_faces_shape`), a face's
+line metrics, units per em, cmap, outlines (for ink) and ligature carets. A fallback face for a character a span's
+faces lack comes from a `GFNT_FontProvider`, a type `font` defines (`shape.h`) and answers from a scanned set
+(`provider.h`); a caller with its own policy supplies its own.
+
+### 1.1 Mistakes this library exists not to repeat
+
+The numbers are those of `font`'s list, where these began, so that the citations below read the same in both.
+
+| # | The mistake | What it cost | The answer here |
+| --- | --- | --- | --- |
+| M4 | Line height from whichever metrics table the first platform used | Windows using `usWinAscent`/`usWinDescent`, macOS `hhea`, browsers a compromise; the same font a different height on each | `GFNT_LineMetrics` policy (§2.3), with the documented default following `OS/2` `fsSelection` bit 7 (`USE_TYPO_METRICS`) as the font's own request |
+| M5 | Measuring with fractional advances and painting with rounded ones | Every text box whose last glyph is clipped | Measure and paint are one code path in 26.6 fixed point (§2.2). Rounding, if any, is a named policy applied in both |
+| M8 | Silent substitution: a glyph drawn from a font the caller did not name, with no way to find out | Every fallback chain that "just works" until the wrong glyph ships | Fallback is a provider the caller supplies, and every glyph records the face that answered it (§2.5) |
+
+## 2. Layout
+
+Text layout is in this library: the paragraph, and the mechanisms that let a
+line be shared with something that is not text. A constraint-based layout
+system needs **min-content and max-content** widths from every piece of text,
+both of which require break analysis over shaped runs, so either this library
+exposes them or the GUI toolkit grows a second shaper. And the cluster map does
+not survive a line boundary someone else drew; that is why inline objects,
+per-line constraints and ruby are here as well (decided 2026-10-13, when this was still part of `font`). The
+rule is that this library owns what can be computed from text, styles, faces and
+geometry the caller passes in, so that a program with no GUI can use it; what
+needs a widget tree, a window, markup or the CSS cascade is the caller's.
+
+### 2.1 What is here and what is `cjelly`'s
+
+| # | Thing | Where |
+| --- | --- | --- |
+| 1 | Shaping | `font`'s shaping, including its script shapers (its design, §9.6) |
+| 2 | Run measurement: advance sum, ink extents | `font`'s shaping and this library |
+| 3 | Itemisation: by script, direction, style span, and by which face has the glyph | this library, with a caller-supplied fallback provider (§2.8) |
+| 4 | Break opportunities: UAX #14 lines, UAX #29 graphemes and words | `unicode`, applied here |
+| 5 | Paragraph layout: wrap, stack, justify, align, truncate, tabs | this library; see §2.8 |
+| 6 | Inline layout: inline objects, per-line constraints (flow around boxes), ruby and emphasis tracks | this library returns text and geometry; application-specific painting remains with the caller. Resolved text-decoration geometry is available through the paragraph decoration API. |
+| 6a | List markers, and what an inline object contains and how it is painted | `cjelly` |
+| 7 | Box model: margins, padding, where a float sits, flex, grid, constraints | `cjelly` (its Task 3.1); a float's band reaches this library as a per-line constraint |
+
+### 2.2 The promises
+
+- **Two boxes, always.** The *typographic* box (line count × line height,
+  width from advances) answers "how much room do I reserve"; the *ink* box
+  (the union of positioned glyph bounds) answers "which pixels get touched".
+  They differ for nearly every string. Both are returned, both are named.
+- **Measurement without rasterisation.** Layout never touches the scan
+  converter. Ink bounds come from outline bounds and strike metrics.
+- **Measure and paint are one code path** (M5): the positions layout hands
+  the painter are the positions it measured with, in 26.6, and any rounding
+  is a `GLAYINLINE_AdvanceRounding` policy applied in layout so the painter sees
+  rounded positions.
+- **Shape once, break many.** A `GFNT_ShapedRun` outlives the line breaker; a
+  paragraph re-broken at a new width re-uses its runs and re-shapes only
+  where a break fell inside a cluster that the `unsafe_to_break` flag says
+  cannot be split - the HarfBuzz protocol, which is what makes window resizing
+  smooth.
+
+### 2.3 Line metrics
+
+`GFNT_LineMetrics`:
+
+```c
+typedef enum {
+  GLAYINLINE_LINE_METRICS_DEFAULT = 0, /* OS/2 typo metrics if fsSelection bit 7,
+                                    else hhea; the font's own request      */
+  GFNT_LINE_METRICS_HHEA,
+  GFNT_LINE_METRICS_TYPO,        /* OS/2 sTypoAscender/Descender/LineGap    */
+  GFNT_LINE_METRICS_WIN          /* OS/2 usWinAscent/usWinDescent, gap 0    */
+} GFNT_LineMetrics;
+```
+
+M4. The zero value is the one the font asked for, which is the only default
+that is not "whichever platform was written first". A paragraph with runs from
+several faces takes the maximum ascent and descent across them per line,
+which is CSS's rule and the one users expect.
+
+### 2.4 The paragraph
+
+`GLAYINLINE_Paragraph` is built from UTF-8 text plus a list of style spans (face,
+size, variation, features, language, letter-spacing) and paragraph properties
+(base direction or `AUTO`, alignment, justification, tab stops, line-break
+tailoring per `unicode`'s `GUNI_LineBreakTailoring`, the `GUNI_BreakProvider`
+for `SA` scripts, a hyphenation provider). It is itemised and shaped once.
+`glayinline_paragraph_layout(width)` produces `GLAYINLINE_Line`s - each a list of
+positioned run slices with its own metrics, both boxes, and its logical range.
+`glayinline_paragraph_min_content()` and `_max_content()` answer the constraint
+system without producing lines.
+
+Justification widens spaces and ideograph gaps, or lengthens Arabic words by
+kashida (§2.8), with `JSTF` as a later option; alignment is
+start/end/left/right/center with bidi-aware start/end; truncation is an
+ellipsis string shaped in the paragraph's own style; tabs are stops or a default
+interval.
+
+**The surface at a glance.** Where each capability is described, and what holds it.
+Every option is zero-valid, and a zeroed value is the behaviour the library had before
+the option was added (`make check-layout-unit-snapshot` compares the unit layouts
+field by field with their recorded baseline).
+
+| Capability | API (`layout.h`) | Held to |
+| --- | --- | --- |
+| Lines, bidi, fallback, ink box, hit testing | `glayinline_paragraph_create()`, `_layout()`, `_min_content()`, `_max_content()`, `glayinline_layout_hit_test()`, `_caret()`, `_range_rects()` | ICU, HarfBuzz, fontTools (`check-oracle-layout`) |
+| Vertical writing modes | `writing_mode`, `text_orientation` | Chromium, Pango (`check-oracle-css`, `-pango`, `-orientation`) |
+| Line height, baseline shift, strut | `GLAYINLINE_TextStyle.line_height`, `vertical_align`, `GLAYINLINE_ParagraphOptions.strut` | Chromium (`check-layout-l1`) |
+| Inline objects | a one-character U+FFFC span with `GLAYINLINE_InlineObject` | Chromium, Pango, Firefox (`check-layout-l2`) |
+| Flow around boxes | `glayinline_paragraph_layout_flow()`, `GLAYINLINE_LineConstraint`, `GLAYINLINE_Exclusions` | Chromium (`check-layout-l3`, `check-oracle-flow`) |
+| Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
+| Ruby and emphasis marks | `GLAYINLINE_ParagraphOptions.annotations`, `GLAYINLINE_Annotation` | Chromium, Firefox (`check-layout-l4`) |
+| Decoration geometry | `glayinline_paragraph_decoration_layout()` | Chromium (`check-oracle-css`) |
+| Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `text_transform` | Chromium and Firefox (`check-oracle-css`) |
+| Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
+| Japanese phrase breaking | `GLAYINLINE_WORD_BREAK_AUTO_PHRASE`, `content_language` | Chromium, with a first-party model (`check-phrase-model`) |
+
+### 2.5 Itemisation and fallback
+
+A paragraph is split by style span, then by script (`unicode`'s script runs,
+with `Common` and `Inherited` merged into their neighbours), then by bidi level
+(`unicode`'s UAX #9), then by **face**: for each glyph the span's face cannot
+map, the `GFNT_FontProvider` (`font`'s `shape.h`) is asked for one that can, given the
+codepoint, script, language and the span's first face (whose style a fallback
+matches), and the run is split at face boundaries. The
+provider is a vtable the caller supplies; discovery, when it exists, ships one over a `GFNT_FontSet`
+(`font`'s design, §11), and a caller with its own policy supplies its own. **Every glyph records
+its face**, and a run whose face is not the span's is flagged - M8 - so that
+"why did that glyph look wrong" has an answer.
+
+### 2.6 Hit testing
+
+Both directions, which is what the cluster map is for: a logical byte range to
+a **list** of rectangles (several, once bidi puts one logical range in two
+visual places); and a point to a byte offset plus a caret affinity (which side
+of a direction boundary the caret belongs on). Caret positions inside a
+ligature use `GDEF`'s ligature caret list when the font has one and even
+division when it does not.
+
+### 2.8 What is built
+
+`layout.h`, tier 3 over the shaper. `glayinline_paragraph_create()` decodes the UTF-8
+(an ill-formed sequence is one U+FFFD), runs UAX #9 over it once, and cuts it
+into items at span edges, script edges (`guni_script_items`) and level
+changes; each item is shaped with its span's face list by
+`gfnt_faces_shape()`. The result is kept as *units* - the glyphs of one cluster
+with the code points they stand for, in logical order, already scaled to 26.6 -
+so `glayinline_paragraph_layout(width)` is a pass over units and never calls the
+shaper again. It breaks greedily at the UAX #14 opportunities (`unicode`'s
+`guni_break_all_codepoints`) and at newline characters; a stretch with no
+opportunity overflows. Trailing spaces hang: they are placed, and not counted in
+the line's width. Each line's units are cut into slices of one face and one
+level, ordered by rule L2, and placed; the trailing spaces take the paragraph's
+level (rule L1). Alignment is start/end/left/right/centre; a line wider than its
+box overflows toward the end side. A line's ascent and descent are the greatest
+of its faces' (per-span metrics policy), its height adds the greatest line gap,
+split half above and half below the glyphs. Every placed glyph carries its byte
+offset in the text, the pen position and the draw position. Each run records
+which face of the span's list shaped it, and flags a fallback face (M8).
+
+**Line-height and baseline alignment (L1).** `GLAYINLINE_TextStyle.line_height` is
+zero-default `normal` (the legacy metrics path), a nonnegative 16.16 multiple
+of the style's font size, or a nonnegative 26.6 pixel length. Explicit
+values form a per-run inline box centered around its baseline; half-leading is
+split above and below, including negative half-leading when the requested
+height is below the face metrics. The half is rounded toward zero to whole
+pixels to match Chromium; any remaining leading stays below the box. `vertical_align` selects baseline, sub, super,
+signed length, signed percentage of that style's computed line-height,
+text-top, text-bottom, middle, top or bottom. Positive lengths and percentages
+raise horizontal text. The line box is the union of shifted inline boxes;
+top/bottom runs align to the final line-box edges. `GLAYINLINE_ParagraphOptions.strut`
+is off by default. When enabled, the first span's style (the root style)
+contributes its inline box to every line, including empty lines. In vertical
+writing the same shifts affect the cross axis and line thickness. This API takes
+resolved values and does not parse CSS or perform cascade. Sub/super and
+font-relative alignment follow Chromium measurements for the bundled oracle
+font; other fonts may differ because those offsets are not fully specified by
+CSS 2.1.
+
+`glayinline_paragraph_min_content()` is the widest unbreakable stretch and
+`_max_content()` the widest line when only newlines break; no line of any layout
+is wider than the larger of the width and the min-content, or than the max. Hit
+testing is built from the *boxes* of a line, one per grapheme in visual order:
+`glayinline_layout_hit_test()` gives the nearer edge of the character under a point as
+a byte offset with an affinity, `glayinline_layout_caret()` returns the point for an
+offset and affinity (a soft break and a direction boundary each have two places
+for one offset), and `glayinline_layout_range_rects()` gives the selection rectangles,
+merging those that touch, so right-to-left text inside left-to-right gives
+several. A cluster of several graphemes (a ligature) is divided at the font's
+`GDEF` carets when it lists one fewer than the graphemes, and evenly otherwise.
+A newline is not a box, so nothing lands after one.
+
+**Inline objects (L2).** A span may carry `GLAYINLINE_TextStyle.inline_object` only
+when it covers exactly one U+FFFC. The descriptor is caller-owned for the life
+of the paragraph and supplies an along-line advance, ascent, descent, alignment,
+optional break opportunities, and a caller identity. Layout treats the marker
+as one unbreakable unit and emits one `GFNT_GLYPH_NONE` placed glyph in a run
+with a NULL face; `GLAYINLINE_LineRun.object` returns the identity. The object's
+pixels are caller-painted and do not contribute to `GLAYINLINE_Layout.ink`. Its
+advance participates in wrapping, content sizing and selection geometry. A
+marker without a descriptor keeps the ordinary character path. Negative
+dimensions, an invalid alignment, or a descriptor on any other span range is
+rejected when the paragraph is created. Descriptor storage and identity remain
+owned by the caller and must outlive the paragraph and layouts.
+
+**Per-line flow constraints (L3).** `glayinline_paragraph_layout_flow()` asks a caller
+for one along-line band at each line's block position. It first asks with a
+zero height, breaks and measures the line, then asks again with that height;
+when the band changes it rebreaks until the band is stable or the bounded
+callback budget returns `GLAYINLINE_ERR_LIMIT`. A later `next_top` lets a caller move
+an unbreakable stretch below an exclusion; with no later band the stretch
+overflows to guarantee progress. Each line retains its own start and width for
+alignment, justification, boxes and hit testing. A whole-width callback keeps
+the legacy geometry. `text_indent` and `hanging_indent` adjust the first line or
+the later lines, and `tabs_from_container` chooses the tab-stop origin. Negative
+band starts are allowed, widths are nonnegative, and the band end must fit the
+26.6 coordinate range. The callback owns its geometry and remains independent
+of any GUI or markup system.
+
+`GLAYINLINE_Exclusions` supplies a ready callback context for one-sided rectangular,
+circular and polygonal exclusions. Its caller-owned array describes paragraph
+coordinates, nonnegative margins and whether text stays to the left or right;
+polygon points and the array must remain alive during layout. The band is the
+intersection across the complete line height, and `next_top` moves an
+unbreakable line past the active exclusions. Polygon margins conservatively
+expand the clipped horizontal extent. The arithmetic is exact integer arithmetic,
+the same on every target and with nothing from libm (the shape family's AD-22): a
+circle's edge at a line is the ceiling of an integer square root (computed with
+no division and no float), and a polygon edge's crossing of a scan line is the
+floor and the ceiling of a rational whose numerator is under 2^64, taken by an
+unsigned division. Until the change that made it so, the code used `long double`
+(a 64-bit mantissa on x87, 113 bits on aarch64 Linux, 53 on MSVC) and `sqrtl`,
+`floorl` and `ceill`; every answer on x86-64 was unchanged by the move (the 59
+boundary cases of `tests/exclusion_cases.h` and 400,000 random ones were
+compared), and a boundary that a `long double` of 53 bits could round the other
+way is now exact.
+
+When several active exclusions narrow a band, `next_top` is the nearest block
+edge at which the returned band can change; layout asks again there and can
+continue clearing until the line fits.
+
+`glayinline_paragraph_layout_columns()` lays out one multicol row. It uses complete
+line boxes as break points, applies the CSS initial `orphans` and `widows`
+values of two, and defaults to balanced filling (`column-fill: balance`);
+`GLAYINLINE_COLUMN_FILL_AUTO` fills the supplied columns in order. A line taller
+than an empty column overflows by default to guarantee progress, as CSS
+Fragmentation requires when no lower break point can make progress. Callers
+may select `GLAYINLINE_COLUMN_OVERFLOW_ERROR` to reject an over-tall line only when
+that line would be placed. If a break cannot satisfy both configured orphan
+and widow counts, the layout preserves the orphan count and lets the widow
+count yield, matching Chromium's 3/1 split for four lines with `orphans: 3` and
+`widows: 2`. The result identifies each column's line range and
+the byte offset where any remaining text can resume. A `max_lines` paragraph
+is accepted unless layout actually truncates it; a truncated paragraph cannot
+provide an unambiguous continuation offset.
+In vertical writing, fragment columns progress down the inline axis. Each
+fragment restarts its block-axis line positions at the right edge for
+`vertical-rl` or at the left edge for `vertical-lr`. Horizontal RTL changes
+the direction in which columns advance across x; vertical writing keeps column
+advancement down y and uses the writing mode to place each fragment's lines.
+The L3b Chromium oracle checks forced line positions in both vertical modes,
+including the block-axis reset at each fragment boundary. Its balance cases
+include unequal 10px and 30px lines and a discriminating 40/10/10/10px case.
+The latter requires a 1/3 partition (40px and 30px column extents), distinguishing
+minimax balancing from a 2/2 split by line count.
+
+Justification (`GLAYINLINE_ALIGN_JUSTIFY`) widens the spaces of a line, sharing the
+slack out in whole 1/64 pixels; a line that ends a paragraph or a newline, a
+truncated one, one with no space but a hanging one, and every line of an
+unbounded layout are start-aligned instead. Truncation is `max_lines` plus an
+`ellipsis` string (at most 8 characters, copied): when text is left over past the
+last line, or that line overflows a bounded width, units are dropped from its
+end until the mark, shaped in the style of the text it follows with that span's
+first face, fits; with no string the lines are only counted. The mark is a
+`GLAYINLINE_LineRun` with `ellipsis` set, stands for no bytes and is not a box for hit
+testing.
+
+**Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
+UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
+its own style, can keep its base range indivisible with `group_break`, and is
+placed against the rendered line. Over/under tracks contribute to line metrics and
+emit `GLAYINLINE_LineAnnotation` runs and boxes in the paragraph coordinate frame.
+Nested descriptors are copied and emitted recursively, including on breakable
+ruby. When a breakable ruby range crosses lines, annotation text is split at
+UTF-8 codepoint boundaries in proportion to each line fragment's base codepoint
+count; a fragment assigned zero reading codepoints has no ruby track. Nested
+ranges are clipped to the fragment and a nested ruby whose reading text maps to
+no codepoints on that fragment is also omitted. A point hit on a
+top-level track maps to an edge of its base range; range rectangles cover selected
+base text and exclude annotation text, matching DOM Range selection geometry.
+Preset emphasis marks
+are emitted per eligible cluster, with defaults selected from each cluster's
+script and writing mode. A cluster is eligible as CSS Text Decoration 4's
+`text-emphasis-style` says (`glayinline_emphasis_marks_unit`, public so that a caller
+that draws its own marks decides the same way): not a separator on its own,
+not punctuation that does not NFKD-normalize to one of the symbols the section
+lists, not a control, format or unassigned character.
+`merge=true` concatenates consecutive adjacent ruby siblings when both records
+request merging, have no children, and have identical style, position, alignment,
+overhang, and group-breaking descriptors. Inter-character positioning is supported only for
+vertical writing, on the right side of the base. AUTO overhang placement uses
+only adjacent plain units that remain on the rendered line. It is clamped to
+the line box when the track fits; an over-wide track stays attached to its
+visual neighbor and may overflow the line box, matching Chromium. When a plain
+following unit fits on that same line, its presence allows the corresponding
+reserved ruby advance to be reclaimed during breaking; otherwise the full
+annotation advance remains reserved. Tabs include ruby reservation in their
+position-dependent stop advance.
+In vertical writing, `over` ruby is on the right and `under` ruby is on the left
+in both `vertical-rl` and `vertical-lr`, following CSS Ruby. A base can carry
+several tracks on either side; tracks on each side stack outward in descriptor
+order.
+
+Letter-spacing (`GLAYINLINE_TextStyle.letter_spacing`) is added to the advance of the
+last glyph of every cluster, in reading order, before any line is broken, so it
+counts in the widths; ligatures are not switched off, as CSS does.
+Word-spacing (`GLAYINLINE_TextStyle.word_spacing`) adds a signed amount after each
+U+0020 space before line breaking; it affects wrapping and content-size
+measurements. Chromium's oracle shows U+3000 ideographic spaces are not affected.
+The CSS oracle covers positive and negative values, wrapping and vertical writing.
+A tab advances to the next multiple of `tab_width`
+from the start of its line (0 means
+eight spaces of the first span's first face); stops restart on each line, a tab
+is a break opportunity, and `min_content` measures from the start of the
+unbreakable stretch, which is an approximation. A `GFNT_FontProvider` is asked
+once per character of an item that none of the span's faces maps (spaces and
+controls excepted) and a face it returns is appended to that item's list, so the
+run is flagged as a fallback and the item is split at face boundaries by the
+fallback shaping already there. The **ink box** (`GLAYINLINE_Line.ink`,
+`GLAYINLINE_Layout.ink`) is the union of the main-text and annotation glyphs' exact outline bounds
+(`gfnt_outline_bounds`) at their placed positions, read once per glyph when the
+paragraph is made and never by rasterising; a glyph with no outline (a space, a
+bitmap strike) has none.
+
+**Hyphenation.** `GLAYINLINE_ParagraphOptions::hyphens` is CSS's `hyphens`: by default (`MANUAL`) a soft
+hyphen (U+00AD) is a place a line may break and a line that does break there ends in a hyphen; `NONE`
+makes it no place at all; `AUTO` adds the points a caller's `GLAYINLINE_Hyphenator` names in each word of
+two or more letters (a stretch of letters and marks inside one span, with that span's language),
+asked once when the paragraph is made. The hyphen is U+2010 if the span's first face maps it and
+U+002D if not, set in that face and level; it is a run of its own (`GLAYINLINE_LineRun::hyphen`) that
+stands for no text, as the ellipsis does, and it counts in the line's width: of the places a line
+could end, the last whose text and hyphen fit is taken, and when none does the first (the
+overflow is the least). `min_content` ends a stretch at a point with its hyphen on it. A last line
+cut by `max_lines` shows the ellipsis and no hyphen. The library carries no hyphenation data
+(§2.7); the tests use a callback that names offsets.
+
+**Vertical text** (`GLAYINLINE_ParagraphOptions::writing_mode` and `text_orientation`, CSS Writing
+Modes). The coordinates stay
+physical: lines are columns that stack from the right (`VERTICAL_RL`, `SIDEWAYS_RL`) or the left
+(`VERTICAL_LR`), the room given to `glayinline_paragraph_layout()` is a height, and a line reports its
+`box`, where its text begins (`offset`) and how long it is (`extent`). Each run says how its
+glyphs sit (`GLAYINLINE_Orientation`): upright runs are shaped top to bottom, on the font's vertical
+advances and vertical forms (`vert`), and a glyph is centred on the column's axis by the shaper's
+own vertical origin; turned runs are shaped as a row, take horizontal advances, and have their
+glyphs drawn turned a quarter clockwise about the placed origin, the alphabetic baseline lying
+half of (ascent - descent) before the axis so the em box is centred on it. `MIXED` orients each
+character by UAX #50 (`Tr` upright only when the face has a vertical form for it; `MIXED_PANGO` instead
+turns every `Tr` character and the few others Pango sets differently, 0 disagreements with Pango 1.56 over the
+54,174 non-mark BMP characters alone and between ideographs, `make check-oracle-orientation`) and lets marks,
+joiners and variation selectors follow their base; a run is a stretch of one script, one bidi level
+and one orientation. A column is as thick as its thickest box, every box being centred on the same
+axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
+is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
+Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
+the other axis. Soft hyphens follow Chromium (measured, `make check-oracle-css`): the hyphen a line
+ends in is upright on its vertical advance in a `vertical-rl` or `vertical-lr` column with orientation
+mixed or upright, and turned otherwise; and after an ideograph a soft hyphen is invisible and no place
+to break (`GLAYINLINE_HYPHENS_MANUAL_PANGO`: a place to break, as Pango has it, and the hyphen turned with
+the text). A caret is a horizontal bar, and a range's rectangles are
+as thick as the text they cover (its ascent and descent, as a DOM Range's are), not the column. `make check-oracle-css` holds the layout to Chromium (the `chrome` image,
+CSS Writing Modes): the rectangle of every character in 218 cases (5,957 characters), and the ink
+of 124 glyphs in 14 cases read from screenshots, agree to 0.05 and 1.6 pixels; a wrong orientation
+or direction fails both.
+
+**Held to Pango too** (`make check-oracle-pango`, the pinned `pango` image): with
+`GLAYINLINE_ORIENT_MIXED_PANGO` and `GLAYINLINE_HYPHENS_MANUAL_PANGO` the line each character lies on and where
+along it, in rows and in columns, for wrapping, mixed orientation, digits, punctuation, soft hyphens
+(Latin and ideographic) and newlines: 127 characters in 13 cases, 0 differences; Chromium's rules
+against Pango's differ in 2 of them.
+
+**Justification** (`GLAYINLINE_ParagraphOptions::justify`, CSS `text-justify`): `AUTO` (the default) widens
+the spaces of a line and the gaps next to ideographs, `INTER_WORD` the spaces only, `INTER_CHARACTER`
+every gap, `NONE` nothing. `AUTO` is Chromium's rule, measured on a font made for the purpose: a space
+is one opportunity, whatever stands beside it; the gap after an ideograph, kana, bopomofo, CJK
+symbol or punctuation, or full- or half-width form is one, and so is the gap before one that follows
+something other than a space; there is none after the last character of the line; the slack is shared
+equally. Hangul, the em dash and the ellipsis are not ideographs here (as in Chromium), and the
+katakana phonetic extensions and Yi are not either. The space a gap adds goes *before* the glyph
+of the character it is attributed to when that is the character after the gap, so the placed glyph
+and the character's rectangle both include it (`PlacedGlyph::advance` is then the gap, the advance
+and the gap after). The same rule holds along a column. In a right-to-left paragraph holding
+left-to-right runs of mixed Latin, spaces and ideographs Chromium fills some lines short and counts
+one more opportunity on others, so it is no reference there; this library fills the line.
+
+**Kashida** (`GLAYINLINE_JUSTIFY_KASHIDA`) lengthens the stroke inside Arabic-script words instead of
+widening the gaps between them. No released engine does it (Chromium 154 has no
+`text-justify: kashida`; Pango 1.56 widens only the spaces), so the model is the unmerged Chromium
+patch (CL 7957320) as its published page describes it, and the IE6 connection-priority scheme that
+patch follows. One place per word, chosen from Unicode's joining data (`kashida.c`): an author's
+own tatweel; after a seen or sad; before a final letter, by class (heh and dal, then alef, tah,
+lam, kaf and gaf, then waw, ain, qaf and feh, then any other); before a medial beh followed by a
+reh or yeh; and last, before any medial letter. "Final" is last in a joined group, not in the
+word. Ties go to the place nearest the word's end; a lam-alef and the lam-lam-heh of Allah are
+never cut.
+
+The word is reshaped, locally, as the patch does. A place is a candidate if shaping the units
+of the word around it (the whole word, or eight units either side) with a tatweel in it and
+without gives, without, the paragraph's own glyphs and, with, a tatweel the face has and some
+growth. When a line is justified each place on it is shaped with as many tatweels as fit
+(Amiri draws a run of up to seven as one longer glyph and longer ones as a flat glyph of its
+own, so one probed glyph repeated would be wrong, and the letters beside the stroke take the
+forms the font gives them there: a jeem before an alef is not the jeem before a tatweel), and
+those glyphs replace the paragraph's for the units they cover. A face with no tatweel, a place
+inside a ligature the font makes of two letters, and a place whose units the probe cannot
+reproduce fall to the next best place; a word with none is left to its spaces. A line's slack is
+divided by `space_share`: that part to the spaces, the rest equally to the words that have a
+place, each stroke as many whole tatweels as fit (at most 128, never shortened: a flat stroke
+would hide the overlap, Amiri's does not) with what a word cannot use carried to the next, and
+whatever the strokes cannot take left to the spaces; if the line has none it falls short by less
+than a tatweel, as the patch's own screenshots do. A stroke's glyphs carry the cluster of the
+letter before them, so hit testing and carets land on it. Not done: vertical text (set as
+inter-word), a face the shaper proves cannot take a tatweel (Nastaliq; the probe skips what it
+can see), line breaks chosen with the stretch in mind, and the font's own `JSTF` preferences,
+which the patch does not read either. `make check-oracle-kashida` holds all this to the
+screenshots of the patch's published page (23 words and phrases in Amiri, and the three
+`text-kashida-space` settings), which agree to within one tatweel at every stroke.
+
+Nested ruby survives fragmentation with its containing ruby text. Ruby text is
+currently divided among line fragments by code-point proportions; CSS Ruby
+recommends proportional balancing but permits user-agent choice. The Chromium
+oracle compares nested track cross-axis placement and size; for the outer nested
+track it also compares inline center. The nested child inline geometry is not
+compared: Chromium lays it out inside an outer `rt` box expanded to the base width,
+while this API reports paragraph-frame coordinates for the shaped child track.
+For wrapped ruby it compares base-fragment inline start and advance, and reading
+fragment inline center plus cross-axis placement and size. Reading-fragment width
+is not compared because Chromium distributes the reading over the allocated base
+track while this API reports its shaped glyph advance. These comparisons use a
+1.5px tolerance. For AUTO overhang, the oracle compares the annotation box to
+1.5px and checks that both the library and Chromium pull the following text
+toward the ruby; CSS leaves the amount of overhang to the user agent, so the
+amount is not compared. A constrained-width case also compares the line-break
+decision: AUTO reclaims reserved ruby advance so the first following ideograph
+stays on the base line, while `none` wraps it. Chromium checks count and inline
+placement for fixtures using filled circle, shape-omitted default, dot, open
+circle, double circle, triangle, open sesame and literal-string emphasis marks
+in horizontal, vertical-rl and vertical-lr writing; that geometry comparison
+does not infer the emitted mark shape from ink. The unit test checks the API's
+default glyph choice for Latin and vertical CJK text. The filled-circle control compares both
+axes within 8px horizontally and 12px vertically; the style matrix compares
+inline placement because browser ink bounds and font-glyph boxes have different
+cross-axis metrics. Firefox checks the same emphasis-style matrix and reports a
+style as unsupported when its CSS support probe fails. Double-sided ruby and
+vertical annotation sides are checked in Chromium and Firefox; Chromium supplies
+comparable track geometry, while the Firefox screenshot oracle checks that the
+tracks remain separate on the correct sides. Both pinned browser oracles report `ruby-merge` and
+`ruby-position:inter-character` unsupported, so those behaviors are covered by
+library unit tests rather than browser comparison.
+
+**CSS oracle gaps are explicit.** The pinned oracle set is Chromium 154 and
+Firefox 153.4; it does not include Safari/WebKit. The browser oracles cannot
+currently verify `ruby-merge` or `ruby-position: inter-character`, because both
+pinned engines report those values unsupported. Safari supports the latter, but
+we have no pinned Safari runner, so this implementation's inter-character
+geometry is unit-tested only. No browser comparison currently covers CSS ruby
+annotation selection geometry inside nested `rt` boxes, the browser-dependent
+width of wrapped ruby readings, or the exact amount of `ruby-overhang: auto`;
+those are either compared only through the narrower measurements above or
+explicitly excluded. These limits identify missing oracle evidence.
+
+`text-align-last` now has an explicit paragraph option and six Chromium 154
+cases for start, end, left, right, center and justify; all six agree in the
+218-case CSS matrix. Chromium also checks `line-break: anywhere` breaking
+before closing punctuation and its precedence over `word-break: keep-all`, and compares
+`line-break: strict` and `loose` for small-kana wrapping. `overflow-wrap:
+anywhere` and `break-word` now have
+emergency grapheme-boundary wrapping at shaped-unit boundaries. Chromium
+checks their line geometry and intrinsic min-content width; only `anywhere`
+reduces that width. The cases cover Latin text whose emergency boundaries
+coincide with shaped-unit boundaries. Breaks inside an indivisible shaping
+cluster or ligature are not currently compared and remain a known gap.
+`word-break: break-all`, `break-word`, and `keep-all` are also covered: Chromium checks
+break-all geometry and min-content width, Korean and CJK keep-all line boundaries,
+and CJK `break-word` geometry and intrinsic width. The legacy `word-break: break-word` value is implemented as
+`normal` plus `overflow-wrap: anywhere`, including min-content sizing; Chromium
+checks its geometry and intrinsic width even with `overflow-wrap: break-word`
+specified. Japanese `auto-phrase` uses a first-party, oracle-trained boundary
+model. Its authored corpus and the observed Chromium break choices are in
+`tools/layout/phrase_corpus_ja.json` and
+`tools/layout/phrase_observations_ja.json`; the generated weights are in
+`src/layout/phrase_model_ja.h`. The feature extractor uses local character
+context, line-start context, available line width, and broad Unicode character
+classes. The training corpus contains no copied phrase lists, source, or model
+weights. Regenerate observations with
+`python3 tools/oracle/oracle_run.py chrome -- python3 tools/layout/collect_phrase_oracle.py`,
+then regenerate the checked-in weights with
+`python3 tools/layout/train_phrase_model.py`. `make check-phrase-model` checks
+that the generated header is reproducible.
+
+The model matches all 22 existing Japanese CSS geometry cases in pinned
+Chromium 154. On a separate authored set of 20 sentences at 10 widths, exact
+line-break layouts match in 107 of 200 comparisons. The model therefore has
+measured coverage; across all held-out break endpoints its precision is 0.892,
+recall is 0.908, and F1 is 0.900. It is not claimed to match arbitrary
+Japanese text.
+These held-out results remain a known quality gap; expand the corpus and
+improve generalization before treating Japanese `auto-phrase` as complete.
+The content language is an explicit
+`GLAYINLINE_ContentLanguage` on each text style; when it is unspecified, normal
+breaking is used. Chromium 154 compares 23 Japanese cases across narrow and
+wide widths, including punctuation, halfwidth kana, voiced kana, fullwidth
+Latin and mixed Latin/digit text. The mixed-script cases compare line membership
+only: in this fixture Chromium reports a 31.8px advance for the digit `3`, while
+the library's character range reports 30px, so comparing inline geometry would
+conflate line breaking with the separate range-advance discrepancy. The
+Japanese patterns are maintained as first-party source and introduce no
+third-party phrase model data. Other languages do not yet have phrase rules and
+therefore use normal line breaking; the pinned Firefox rejects `auto-phrase`.
+`white-space: pre` prohibits soft wraps while preserving explicit breaks and spaces.
+The added `break-spaces` value preserves each space, includes line-end spaces in line and intrinsic
+widths, and allows a break after each preserved space; Chromium compares line geometry and
+min-content width for both. `normal` and `nowrap` collapse whitespace sequences and segment breaks;
+`normal` also removes a segment break between ideographs. `pre-line` collapses spaces while
+preserving segment breaks. Chromium compares repeated spaces across a span boundary, tabs, LF/CRLF
+segment breaks, Latin and ideographic segment breaks, `nowrap` overflow, `pre-line` empty lines,
+min-content widths and vertical layout. The CRLF `pre-line` case compares which line each visible
+character occupies; it does not compare the carriage return's zero-width range rectangle. A CSS
+Text spec case for `text-align-last: justify` on a
+forced-break `pre` line is unit-tested, because Chromium 154 leaves those
+preserved-space lines start-aligned instead of justifying them. `pre-wrap`
+remains the default. Source-preserving `text-transform` implements
+`capitalize`, `uppercase`, and `lowercase` with full Unicode mappings and an
+explicit case-tailoring option. The browser differential covers those three
+values; expansion and contextual mappings are covered by unit cases because
+the oracle font lacks the required glyphs. `full-width` and `full-size-kana`
+now use Unicode compatibility mappings and the CSS Text full-size Kana mapping
+table, and can combine with the case modes. Unit cases verify representative
+Latin and Kana mappings. Firefox compares full-width, combined case/full-width,
+and full-size-kana inline positions and range sizes using the shared fixture
+font, which has the needed glyphs. Firefox's Range boxes have a 5px line-box
+offset for this fixture, so the comparison excludes that vertical coordinate;
+inline positions, advances and range-box sizes agree. Chromium does not support
+these values, so its unchanged text is not used as an oracle for them.
+`GLAYINLINE_TEXT_WRAP_BALANCE` implements CSS `text-wrap-style: balance` for
+static-width paragraphs. It preserves the greedy line count for groups of up to
+ten resulting lines, balances each forced-break group independently, and uses
+the ordinary greedy breaker for longer groups.
+The Ghoti `pretty` policy uses the same bounded optimizer;
+`avoid-short-last-line` is a separate final-line adjustment: if the last line
+uses less than one third of its available measure, the breaker moves the
+smallest trailing word sequence from the previous line that reaches the
+threshold while both lines still fit. Moves are considered only after
+whitespace break opportunities; if there is no whitespace boundary or no move
+that fits, the greedy breaks remain. That one-third threshold is Ghoti's
+deterministic user-agent policy. These two
+styles therefore have documented Ghoti behavior even though CSS leaves their
+optimization details to the user agent. The adjustment preserves the greedy
+line count and never moves text across a forced break. Static-width balancing
+and last-line adjustment include position-dependent tab stops, ruby-reserved
+advance and AUTO ruby overhang, autospace, and text-spacing trims when scoring
+candidate lines. Callback-constrained flow supports the same balance and
+pretty policies. Its callback contract requires repeat-safe output for identical
+arguments and allows hypothetical ranges and heights to be queried in any
+order. The flow planner retains the greedy line count within each forced-break
+group and commits a candidate only when it preserves the next group's block
+position. It searches groups of at most ten lines under a bounded candidate
+budget; longer groups, exhausted searches, and groups without a better valid
+candidate retain their greedy breaks. `avoid-short-last-line` also considers
+whitespace moves in callback-constrained flow and commits only when the moved
+lines fit and the following group keeps its original block position. Candidate
+callback errors or invalid bands make that candidate unavailable; errors from
+the initial committed greedy layout still fail the layout. Unit cases cover
+short text, unbounded width, each added value, line counts, forced-break groups,
+tabs, annotations, callback-provided bands, clear-position retries, and bounded
+speculative callback work for `avoid-short-last-line`.
+The Chromium oracle compares balance geometry at multiple measures and for
+different paragraph lengths, and checks CSS parse support for all values. It
+does not claim a geometry match for `pretty`, whose optimization
+is user-agent-defined. Chromium 154 accepts `pretty`; its geometry is reported
+as non-comparable. Chromium 154 rejects `avoid-short-last-line`; the oracle
+reports that fact and checks local validity without presenting it as a browser
+match. The forced-break group case is also unit-tested because Chromium 154
+does not balance a later group after a forced break in the corresponding
+probe.
+`GLAYINLINE_TEXT_WRAP_STABLE` uses the ordinary greedy breaker, which already makes
+each break without considering later lines; Chromium compares that equivalence
+in the CSS matrix.
+`text-autospace` implements the spec-default `normal` (ideograph-alpha plus
+ideograph-numeric) and `no-autospace`, with spacing at direct same-line
+boundaries and in intrinsic sizing. Chromium 154 compares normal, disabled,
+both boundary directions, numeric boundaries, and suppression by a space or
+fullwidth Latin. `ideograph-alpha` and `ideograph-numeric` are available as
+options too, but Chromium 154 rejects those keywords, so those individual
+modes currently have no browser differential. The CSS `punctuation`, `insert`,
+and `replace` keywords are not implemented; the pinned browser does not expose
+them as accepted values. `math-auto` remains unimplemented because its CSS
+behavior depends on MathML operator context not represented in this text layout
+API. `text-spacing-trim` exposes Chromium's accepted values `normal`, `space-all`,
+`space-first`, and `trim-start`. The implementation applies the CSS Text 4
+adjacent-punctuation rules, half-ideographic trimming, line-start policies,
+line-end fit behavior, and intrinsic sizing. Unit cases cover adjacent opening
+and closing marks, `space-all`, paragraph and forced-break starts, soft-wrap
+starts under `space-first`, a closing mark that is reduced only when it
+otherwise cannot fit, and Japanese fullwidth colon classification. Japanese
+fullwidth colons and semicolons use the spec's middle-dot convention; its
+fullwidth comma and full stop use the closing-punctuation convention. The
+Chromium CSS probe confirms the accepted and computed property values. Its
+`vertical-text.ttf` fixture includes same-shape `halt` and
+`vhal` alternates, but Chromium currently produces the same geometry for
+`normal`/`trim-start` as for `space-all` in the trim-sensitive cases. The probe
+checks that no-op against explicit baselines and labels those measurements
+inconclusive; it does not count them as browser matches. Firefox 153.4 rejects
+all tested `text-spacing-trim` values.
+`trim-both` and `trim-all` are not exposed by either pinned browser and are not
+implemented. Full CSS comparison remains an explicit gap until a pinned browser
+and a fixture font can expose the spacing behavior.
+
+Adding `text_spacing_trim` changes the public `GLAYINLINE_ParagraphOptions` layout.
+The package, SONAME and symbol namespace therefore move to ABI major 7; callers
+must rebuild against the matching `ghoti.io-font-0` headers and library.
+
+Resolved decoration geometry is implemented for underline, overline and
+line-through, including byte-range selection and glyph-ink gaps. The caller
+supplies the resolved offset and thickness and paints the returned rectangles;
+CSS cascade, decoration style/color, font-derived offset/thickness and text
+decoration propagation are outside this API. A pinned Chromium comparison
+covers horizontal underlines with `text-decoration-skip-ink: none`, `auto` and
+`all` for the bundled fixture font. The `auto` result is browser-specific and
+the library currently follows this pinned Chromium behavior. Unit tests cover
+overline, line-through and selected ranges, but browser comparisons do not yet
+cover those lines, vertical writing, multiple decorated inline boxes, or
+line-edge behavior. Those remain explicit oracle coverage gaps.
+
+Chromium and Firefox 153.4 reject the tested `hanging-punctuation` values, so
+those behaviors currently lack a pinned browser oracle. Shaping-facing CSS such as
+`font-optical-sizing`, `font-variant-caps`, `font-size-adjust` and
+`text-combine-upright`, plus `initial-letter`, also remains outside the current
+oracle matrix. Each should be added only with named CSS cases and an explicit
+comparison boundary. Optimal (Knuth–Plass) line breaking has no CSS browser
+behavior to match, so it is documented separately from this list.
+
+### 2.7 Deliberately not here
+
+Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking
+for the `SA` scripts (a caller-supplied `unicode` break provider is supported),
+Knuth-Plass optimal breaking, and the behaviours below are not built. Inline
+objects, flow, columns, ruby, emphasis marks, decoration geometry and vertical
+writing modes are built and described in §2.8; this is what is left.
+
+- **Flow.** Lines split into several segments by a box in the middle (there is
+  no browser that does it, so no oracle); the built-in `GLAYINLINE_Exclusions` helper
+  in vertical writing modes (a vertical paragraph takes a custom
+  `GLAYINLINE_LineBandFn`); exclusions that leave text on both sides.
+- **Ruby.** The subset `GLAYINLINE_Annotation` documents. Not built: `ruby-position:
+  alternate`; `ruby-merge: auto` beyond the boolean `merge`; and no browser
+  oracle for `ruby-merge`, for `inter-character`, or for the exact amount of
+  `ruby-overhang: auto` (§2.8). The library takes ruby as data and parses no
+  `<ruby>` markup.
+- **Decorations.** The caller supplies the offset and thickness; deriving them from
+  the face (`post` underline position, `OS/2` strikeout) is not done, nor are
+  decoration style, colour or propagation across inline boxes.
+- **Line breaking and spacing.** An optimal (Knuth–Plass) `text-wrap-style`;
+  `text-autospace` `punctuation`, `insert`, `replace` and `math-auto`; `text-spacing-trim` `trim-both` and `trim-all`;
+  `hanging-punctuation` (neither pinned browser accepts it).
+- **Properties that touch shaping or the style:** `font-optical-sizing`,
+  `font-variant-caps` synthesis, `font-size-adjust`, `text-combine-upright`,
+  `unicode-bidi` at span level (the Unicode bidi control characters in the text go to UAX #9 with it, but no test pins their effect on layout),
+  `initial-letter`, and synthetic bold and oblique.
+- **Kashida** in vertical text, and the `JSTF` table.
+
+---
+
+
+## 3. The API contract
+
+- **Results.** Every function that can fail returns `GLAYINLINE_Result`, the suite's fixed vocabulary
+  (`GLAYINLINE_OK`, `GLAYINLINE_ERR_INVALID`, `GLAYINLINE_ERR_LIMIT`, `GLAYINLINE_ERR_OOM`, ...), and
+  `glayinline_result_string()` names each. A failure that began in `font` is reported in this vocabulary, member
+  for member.
+- **Diagnostics.** A function that takes a `GLAYINLINE_Error *` writes it on failure and leaves it alone on
+  success; NULL records nothing. It carries the result, the byte offset in the paragraph's text the failure
+  concerns, the glyph involved (or `GFNT_GLYPH_NONE`), a static message, and, when the failure came from a call into
+  `font` (shaping, an outline, a face's metrics), `font`'s own `GFNT_Error` with its table, offset and glyph. A
+  ruby annotation's text is a paragraph of its own; its failure is reported at the annotation's place in the
+  base text, with the nested glyph and `font` diagnostic kept. `glayinline_error_dump()` writes one line.
+- **Allocation.** `GLAYINLINE_Allocator` is cutil's `GCU_Allocator`; NULL means the default. A paragraph and a
+  layout are freed with the allocator they were made with (`glayinline_paragraph_free()`,
+  `glayinline_layout_free()`).
+- **Units.** Lengths are 26.6 fixed-point pixels at the sizes the caller gives each span (`style.size`, pixels per
+  em in 26.6), and so are the results. A caller working in other units lays out at a size where its unit is a
+  whole number of 26.6 units and scales back.
+- **Ownership and threads.** A style and everything it points at (its faces, features and variation) are
+  borrowed and outlive the paragraph and its layouts, as are an inline object's descriptor and its user pointer;
+  an annotation's text and child descriptors are copied (`layout.h` says which for each). A paragraph is used from
+  one thread at a time; the layout code keeps no mutable state of its own outside the objects it makes, so
+  separate paragraphs need no lock.
+- **Names.** Every exported symbol carries the version namespace (`namespace.h`, checked by `check-symbols`).
+
+## 4. Correctness: oracles and tests
+
+`make test` runs the unit suites (`testLayout`, `testLayout_vertical`, `testKashida`, `testExclusions`,
+`testProvider`), the unit snapshot (`check-layout-unit-snapshot`: every unit case's layout, field by field, against
+`tests/data/golden/unit-layout-snapshot.jsonl`), the phrase model's reproducibility (`check-phrase-model`), the
+committed fuzz seeds (`fuzz-replay`, seen to fail first on a planted crash, and `check-seeds`), and the symbol,
+aliasing and flag-stamp checks. It needs no container.
+
+The differentials run in pinned containers (`tools/oracle/containers/IMAGES`; Chromium and Firefox are built here,
+fontTools, HarfBuzz and Pango by `font`, ICU by `unicode`) and are separate targets, so that a contributor without a
+container engine can still run the suite:
+
+| Target | Holds the layout to |
+| --- | --- |
+| `check-oracle-layout` | ICU (levels, breaks, scripts), HarfBuzz (every item's shaping) and fontTools (metrics, ink, cmap) over every font of the corpus, and a committed snapshot |
+| `check-oracle-css`, `-css-l1`, `-flow` | Chromium and Firefox: CSS Text and Writing Modes geometry, mixed sizes and alignment, float-constrained lines |
+| `check-oracle-pango`, `-orientation` | Pango: paragraphs and vertical gravity, and every BMP character's orientation in vertical text |
+| `check-oracle-layout-l2`, `-l3b`, `-l4` | Chromium, Pango and Firefox: inline objects, columns, annotations |
+| `check-oracle-kashida` | Screenshots of the Chromium kashida patch (fetched; not in `check-oracle`) |
+| `check-layout-l1` to `-l4`, `-l3b` | Each feature stage: its mutation check (defects planted in `src/layout`, each of which a test or a differential must refuse) and its differentials |
+
+`fuzz_layout` (`make fuzz-run-layout`, clang) takes two option bytes, a room and a text, and asks the layout every
+question it answers.
+
+## 5. Code layout
+
+| Path | What |
+| --- | --- |
+| `include/ghoti.io/layout-inline/layout.h` | The whole layout API |
+| `include/ghoti.io/layout-inline/core.h` | Results, `GLAYINLINE_Error`, version |
+| `src/layout/paragraph.c` | Itemisation, fallback, shaping, the paragraph object |
+| `src/layout/break.c`, `layout.c`, `line_measure.c`, `line_place.c` | Line breaking, stacking, measuring and placing |
+| `src/layout/justify.c`, `kashida*.c`, `textrules.c`, `transform.c` | Justification, kashida, CSS Text spacing rules, text-transform |
+| `src/layout/annotation*.c`, `emphasis.c`, `decoration.c` | Ruby and emphasis tracks, decoration geometry |
+| `src/layout/columns.c`, `exclusions.c`, `flow_wrap.c`, `content.c` | Columns, exclusions and per-line constraints, min- and max-content |
+| `src/layout/orientation.c`, `hit.c`, `hyphenate.c`, `phrase.c` | Vertical orientation, hit testing, hyphenation, Japanese phrases (`phrase_model_ja.h`, generated by `tools/layout/train_phrase_model.py`) |
+| `src/core/` | Results, diagnostics, the allocator |
+| `tools/oracle/` | The differentials and their containers |
+| `tests/` | Unit suites, fixtures, the fuzz harness and its seeds |
