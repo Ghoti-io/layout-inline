@@ -1375,6 +1375,39 @@ TEST(LayoutFlow, FirstAndHangingIndentsChangeTheBandsAndBreaks) {
   EXPECT_EQ(hung.layout.lines[1].box.width, 600);
 }
 
+TEST(LayoutFlow, TheIndentOfARightToLeftParagraphIsFromItsRightEdge) {
+  // text-indent is from the start edge, which in a right-to-left paragraph is the right one: the first
+  // line's band keeps its left edge and loses the indent at its right, and a start-aligned line ends
+  // there. A negative indent pushes that edge out instead; a hanging one moves the later lines.
+  Font font(latin());
+  for (double indent : {200.0, -100.0}) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.direction = GFNT_BIDI_RTL;
+    options.text_indent = indent;
+    Para para("A B C D E", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(800), GLAYINLINE_OK);
+    ASSERT_GE(para.layout.line_count, 2u);
+    const GLAYINLINE_Line & first = para.layout.lines[0];
+    EXPECT_EQ(first.box.x, 0) << indent;
+    EXPECT_ON_GRID(first.box.width, 800 - indent, para.p) << indent;
+    EXPECT_ON_GRID(first.offset + first.extent, 800 - indent, para.p) << indent;
+    const GLAYINLINE_Line & second = para.layout.lines[1];
+    EXPECT_EQ(second.box.x, 0) << indent;
+    EXPECT_ON_GRID(second.offset + second.extent, 800, para.p) << indent;
+  }
+  GLAYINLINE_ParagraphOptions hanging{};
+  hanging.direction = GFNT_BIDI_RTL;
+  hanging.text_indent = 200;
+  hanging.hanging_indent = true;
+  Para hung("A B C D E", {font.face}, hanging);
+  ASSERT_EQ(hung.lay(800), GLAYINLINE_OK);
+  ASSERT_GE(hung.layout.line_count, 2u);
+  EXPECT_EQ(hung.layout.lines[0].offset + hung.layout.lines[0].extent, 800);
+  EXPECT_EQ(hung.layout.lines[1].box.x, 0);
+  EXPECT_EQ(hung.layout.lines[1].offset + hung.layout.lines[1].extent, 600);
+}
+
 TEST(LayoutFlow, ZeroWidthWithoutALaterBandOverflowsOneStretch) {
   Font font(latin());
   Para para("AB CD", {font.face});

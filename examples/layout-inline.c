@@ -43,6 +43,7 @@
  *                    [--second-vertical-align KIND[:VALUE]]
  *                    [--object-at BYTE --object-advance PX --object-ascent PX --object-descent PX]
  *                    [--strut] [--fallback <font>] [--grid]
+ *                    [--text-indent PX [--hanging-indent]]
  *                    [--flow-left PX --flow-top PX --flow-depth PX]
  *                    [--hyphens manual|manual-pango|none] <font>
  *
@@ -721,6 +722,12 @@ int main(int argc, char ** argv) {
               == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
           ? amount
           : (double)llround(amount * 64.0);
+    }
+    else if (strcmp(argv[a], "--text-indent") == 0 && a + 1 < argc) {
+      options.text_indent = (double)llround(atof(argv[++a]) * 64.0);
+    }
+    else if (strcmp(argv[a], "--hanging-indent") == 0) {
+      options.hanging_indent = true;
     }
     else if (strcmp(argv[a], "--grid") == 0) {
       out_grid = 1;

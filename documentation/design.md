@@ -119,6 +119,7 @@ field by field with their recorded baseline).
 | Lines, bidi, fallback, ink box, hit testing | `glayinline_paragraph_create()`, `_layout()`, `_min_content()`, `_max_content()`, `glayinline_layout_hit_test()`, `_caret()`, `_range_rects()` | ICU, HarfBuzz, fontTools (`check-oracle-layout`) |
 | Vertical writing modes | `writing_mode`, `text_orientation` | Chromium, Pango (`check-oracle-css`, `-pango`, `-orientation`) |
 | Line height, baseline shift, strut | `GLAYINLINE_TextStyle.line_height`, `vertical_align`, `GLAYINLINE_ParagraphOptions.strut` | Chromium (`check-layout-l1`) |
+| Indent | `text_indent`, `hanging_indent` | Chromium, either direction (`check-oracle-css`) |
 | Inline objects | a one-character U+FFFC span with `GLAYINLINE_InlineObject` | Chromium, Pango, Firefox (`check-layout-l2`) |
 | Flow around boxes | `glayinline_paragraph_layout_flow()`, `GLAYINLINE_LineConstraint`, `GLAYINLINE_Exclusions` | Chromium (`check-layout-l3`, `check-oracle-flow`) |
 | Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
@@ -224,7 +225,8 @@ callback budget returns `GLAYINLINE_ERR_LIMIT`. A later `next_top` lets a caller
 an unbreakable stretch below an exclusion; with no later band the stretch
 overflows to guarantee progress. Each line retains its own start and width for
 alignment, justification, boxes and hit testing. A whole-width callback keeps
-the legacy geometry. `text_indent` and `hanging_indent` adjust the first line or
+the legacy geometry. `text_indent` and `hanging_indent` adjust, from the start edge (the right one
+in a right-to-left paragraph), the first line or
 the later lines, and `tabs_from_container` chooses the tab-stop origin. Negative
 band starts are allowed, widths are nonnegative, and the band end must fit the
 paragraph's range (§3). The callback owns its geometry and remains independent

@@ -132,6 +132,17 @@ for _name, _text, _spacing, _room, _mode in (
     CASES.append((_name, _text, _mode, "mixed", _room, "start", "ltr", "auto",
                   {"wordSpacing": _spacing,
                    "driver": ("--word-spacing", _spacing[:-2])}))
+# text-indent is from the start edge: the right one in a right-to-left paragraph; `each-line hanging`
+# indents every line but the first.
+for _name, _text, _indent, _room, _dir, _hanging in (
+    ("text-indent-ltr", "AB ab ca AB ab", "40px", 200, "ltr", False),
+    ("text-indent-rtl", "AB ab ca AB ab", "40px", 200, "rtl", False),
+    ("text-indent-rtl-negative", "AB ab ca AB ab", "-25px", 200, "rtl", False),
+    ("text-indent-rtl-hanging", "AB ab ca AB ab ca AB", "40px", 200, "rtl", True),
+):
+    CASES.append((_name, _text, "horizontal", "mixed", _room, "start", _dir, "auto",
+                  {"textIndent": _indent + (" hanging" if _hanging else ""),
+                   "driver": ("--text-indent", _indent[:-2]) + (("--hanging-indent",) if _hanging else ())}))
 for _align_last in ("start", "end", "left", "right", "center", "justify"):
     CASES.append(("align-last-" + _align_last, "AB ab ca AB", "horizontal", "mixed", 200,
                   "start", "ltr", "auto",
@@ -494,6 +505,7 @@ function measure(c) {
     d.textContent = c.text;
   }
   if (c.wordSpacing) d.style.wordSpacing = c.wordSpacing;
+  if (c.textIndent) d.style.textIndent = c.textIndent;
   document.body.appendChild(d);
   const tn = c.secondSpan ? null : (c.flow ? d.childNodes[1]
       : c.verticalAlign ? d.firstChild.firstChild : d.firstChild);
@@ -557,6 +569,7 @@ def chrome_rects(cases):
                  secondSpan=(c[8].get("secondSpan") if len(c) > 8 else None),
                  flow=(c[8].get("flow") if len(c) > 8 else None),
                  wordSpacing=(c[8].get("wordSpacing") if len(c) > 8 else None),
+                 textIndent=(c[8].get("textIndent") if len(c) > 8 else None),
                  alignLast=(c[8].get("alignLast") if len(c) > 8 else None),
                  overflowWrap=(c[8].get("overflowWrap") if len(c) > 8 else None),
                  wordBreak=(c[8].get("wordBreak") if len(c) > 8 else None),

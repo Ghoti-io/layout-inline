@@ -545,7 +545,10 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_TextOrientation text_orientation;
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
-  /** Indent the first line; with hanging_indent, indent every later line instead. */
+  /**
+   * Indent the first line from its start edge (CSS `text-indent`: the right edge in a right-to-left
+   * paragraph); negative outdents. With hanging_indent, indent every later line instead.
+   */
   double text_indent;
   bool hanging_indent;
   /** Measure tab stops from the paragraph origin instead of each line's start. */
