@@ -210,6 +210,23 @@ typedef enum GLAYINLINE_ContentLanguage {
   GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
 } GLAYINLINE_ContentLanguage;
 
+/**
+ * @brief A span's own `text-orientation`, over the paragraph's ::GLAYINLINE_ParagraphOptions::text_orientation.
+ *
+ * SVG's legacy `glyph-orientation-vertical` is an alias (CSS Writing Modes 3, 9.2): `auto` is mixed, `0deg`
+ * upright and `90deg` sideways.
+ */
+typedef enum GLAYINLINE_SpanOrientation {
+  GLAYINLINE_SPAN_ORIENT_PARAGRAPH = 0, ///< The paragraph's.
+  GLAYINLINE_SPAN_ORIENT_MIXED,         ///< As ::GLAYINLINE_ORIENT_MIXED, for this span.
+  /**
+   * As ::GLAYINLINE_ORIENT_UPRIGHT, for this span: its characters stand upright and count as strong left to
+   * right in the bidirectional algorithm, so they read top to bottom whatever their script.
+   */
+  GLAYINLINE_SPAN_ORIENT_UPRIGHT,
+  GLAYINLINE_SPAN_ORIENT_SIDEWAYS       ///< As ::GLAYINLINE_ORIENT_SIDEWAYS, for this span.
+} GLAYINLINE_SpanOrientation;
+
 /** @brief The metric CSS `font-size-adjust` holds constant across a span's faces. */
 typedef enum GLAYINLINE_SizeAdjustMetric {
   GLAYINLINE_SIZE_ADJUST_NONE = 0,   ///< `none`: every face at the span's size.
@@ -294,6 +311,11 @@ typedef struct GLAYINLINE_TextStyle {
    */
   unsigned forbid_synthesis;
   GLAYINLINE_SizeAdjust size_adjust; ///< CSS `font-size-adjust`; zero is `none`.
+  /**
+   * CSS `text-orientation` for this span, in vertical text; zero is the paragraph's. In `sideways-rl` and
+   * `sideways-lr` every character is sideways, whatever this says.
+   */
+  GLAYINLINE_SpanOrientation text_orientation;
 } GLAYINLINE_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */

@@ -147,6 +147,18 @@ for _name, _text, _prop, _value, _room, _align, _dir in (
                   {_prop: _value,
                    "driver": ("--letter-spacing" if _prop == "letterSpacing" else "--word-spacing",
                               _value[:-2])}))
+# text-orientation on a span of vertical text, over the paragraph's (both at the font's 50 px size). A
+# sideways span in a mixed or upright paragraph is not here: Chromium gives it its own alphabetic dominant
+# baseline and moves it off the line's central one (documentation/design.md 2.7), which is the baseline
+# model's question, not the orientation's.
+for _name, _text, _mode, _para, _start, _orient in (
+    ("span-orient-upright-in-mixed", "日本AB語ab", "vertical-rl", "mixed", 2, "upright"),
+    ("span-orient-mixed-in-upright", "日本AB語ab", "vertical-rl", "upright", 2, "mixed"),
+):
+    CASES.append((_name, _text, _mode, _para, 600, "start", "ltr", "auto",
+                  {"secondSpan": {"start": _start, "size": SIZE, "textOrientation": _orient},
+                   "driver": ("--split-at", str(len(_text[:_start].encode("utf-8"))),
+                              "--second-size", str(SIZE), "--second-orient", _orient)}))
 # font-size-adjust with each metric of the oracle font (x-height 0.52, cap height 0.72, "0" 0.56 wide, no
 # U+6C34 so 1 em for ic): each value is half the font's own, so the text is set at half the size. Chromium
 # and Firefox agree on these. Firefox and the specification adjust each fallback face by its own metric and
@@ -518,6 +530,7 @@ function measure(c) {
     span.style.fontSize = c.secondSpan.size + 'px';
     span.style.lineHeight = 'normal';
     span.style.verticalAlign = c.secondSpan.verticalAlign;
+    if (c.secondSpan.textOrientation) span.style.textOrientation = c.secondSpan.textOrientation;
     span.textContent = c.text.slice(c.secondSpan.start);
     d.append(first, span);
   } else if (c.verticalAlign) {
@@ -782,7 +795,9 @@ def compare(case, theirs, mine, verbose):
         if verbose and not problems:
             print("  %s: agrees" % name)
         return problems
-    mixed_span_case = len(case) > 8 and "secondSpan" in case[8]
+    # A second span that only turns its text is compared character by character below, as any vertical case.
+    mixed_span_case = (len(case) > 8 and "secondSpan" in case[8]
+                       and "textOrientation" not in case[8]["secondSpan"])
     if mixed_span_case:
         # Range rectangles for inline text use each run's own font box, not the paragraph's
         # union line box. Reconstruct that box from the placed baseline, advance and the oracle

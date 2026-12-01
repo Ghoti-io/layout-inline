@@ -118,6 +118,7 @@ typedef struct LI_TextStyle {
   GFNT_ShapePosition position; ///< CSS `font-variant-position`; zero is `normal`.
   unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
   LI_SizeAdjust size_adjust;   ///< CSS `font-size-adjust`; zero is `none`.
+  GLAYINLINE_SpanOrientation text_orientation; ///< The span's own; zero is the paragraph's.
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */

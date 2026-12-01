@@ -521,7 +521,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       const PRun * last = &p->runs[p->units[ub - 1].run];
 
       r = glayinline_lay_shape_string(p, last->span, &p->hyphen_cp[last->span], 1, hy_g, &hy_n, &hy_w,
-          &hy_run, glayinline_lay_hyphen_orientation(p), error);
+          &hy_run, glayinline_lay_hyphen_orientation(p, last->span), error);
       if (r != GLAYINLINE_OK) {
         state->spool = spool;
         state->spool_len = spool_len;

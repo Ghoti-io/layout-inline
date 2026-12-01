@@ -43,7 +43,7 @@
  *                    [--size-adjust '[ex-height|cap-height|ch-width|ic-width|ic-height] (N|from-font)']
  *                    [--line-height-normal|--line-height-multiple N|--line-height-length PX]
  *                    [--vertical-align KIND[:VALUE]] [--split-at BYTE --second-size PX]
- *                    [--second-vertical-align KIND[:VALUE]]
+ *                    [--second-vertical-align KIND[:VALUE]] [--second-orient mixed|upright|sideways]
  *                    [--object-at BYTE --object-advance PX --object-ascent PX --object-descent PX]
  *                    [--strut] [--fallback <font>] [--grid]
  *                    [--text-indent PX [--hanging-indent]]
@@ -208,6 +208,7 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
     spans[1].style.size = second_size ? second_size : size;
     spans[1].style.content_language = second_style_options->content_language;
     spans[1].style.vertical_align = second_style_options->vertical_align;
+    spans[1].style.text_orientation = second_style_options->text_orientation;
     spans[1].style.vertical_align_value = second_style_options->vertical_align_value;
     spans[1].style.word_spacing = second_style_options->word_spacing;
     spans[1].style.text_transform = second_style_options->text_transform;
@@ -461,6 +462,12 @@ int main(int argc, char ** argv) {
     }
     else if (strcmp(argv[a], "--split-at") == 0 && a + 1 < argc) {
       split_at = (size_t)strtoul(argv[++a], NULL, 10);
+    }
+    else if (strcmp(argv[a], "--second-orient") == 0 && a + 1 < argc) {
+      const char * v = argv[++a];
+      second_style_options.text_orientation = strcmp(v, "mixed") == 0 ? GLAYINLINE_SPAN_ORIENT_MIXED
+          : strcmp(v, "upright") == 0 ? GLAYINLINE_SPAN_ORIENT_UPRIGHT
+          : strcmp(v, "sideways") == 0 ? GLAYINLINE_SPAN_ORIENT_SIDEWAYS : GLAYINLINE_SPAN_ORIENT_PARAGRAPH;
     }
     else if (strcmp(argv[a], "--second-size") == 0 && a + 1 < argc) {
       second_size = trunc(atof(argv[++a]) * 64);

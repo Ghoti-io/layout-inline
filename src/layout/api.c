@@ -265,6 +265,10 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     return GLAYINLINE_ERR_INVALID;
   }
   o->caps = s->caps;
+  if ((unsigned)s->text_orientation > GLAYINLINE_SPAN_ORIENT_SIDEWAYS) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->text_orientation = s->text_orientation;
   if ((unsigned)s->size_adjust.metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT) {
     return GLAYINLINE_ERR_INVALID;
   }

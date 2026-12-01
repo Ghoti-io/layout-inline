@@ -38,6 +38,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <ghoti.io/font/font.h>
@@ -275,6 +276,146 @@ TEST(LayoutVertical, ATransformedRotatedCharacterWithoutAVerticalFormIsTurned) {
   EXPECT_EQ(line.runs[0].orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT) << "the ideograph";
   EXPECT_EQ(line.runs[1].orientation, GLAYINLINE_ORIENT_RUN_CW) << "the parenthesis, which has no form";
   EXPECT_EQ(line.runs[2].orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT) << "the bracket, which has one";
+}
+
+/** A vertical paragraph of pieces, each a span with its own text-orientation. */
+struct SpanPara {
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  const GFNT_Face * faces[1];
+  GLAYINLINE_Result created = GLAYINLINE_ERR_INTERNAL;
+  std::string text;
+
+  SpanPara(const Font & font, const std::vector<std::pair<std::string, GLAYINLINE_SpanOrientation>> & pieces,
+      GLAYINLINE_WritingMode mode, GLAYINLINE_TextOrientation paragraph = GLAYINLINE_ORIENT_MIXED) {
+    faces[0] = font.face;
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (const auto & piece : pieces) {
+      GLAYINLINE_TextSpan span{};
+      span.length = piece.first.size();
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+      span.style.text_orientation = piece.second;
+      spans.push_back(span);
+      text += piece.first;
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = mode;
+    o.text_orientation = paragraph;
+    o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(), spans.size(), &o, nullptr,
+        &p, nullptr);
+  }
+  ~SpanPara() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  SpanPara(const SpanPara &) = delete;
+  SpanPara & operator=(const SpanPara &) = delete;
+  /** Each glyph's byte offset with its run's orientation and level, in the order laid out. */
+  std::vector<std::tuple<uint32_t, GLAYINLINE_Orientation, uint8_t>> glyphs() {
+    std::vector<std::tuple<uint32_t, GLAYINLINE_Orientation, uint8_t>> out;
+    EXPECT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    for (size_t i = 0; i < layout.line_count; i++) {
+      for (size_t k = 0; k < layout.lines[i].run_count; k++) {
+        const GLAYINLINE_LineRun & run = layout.lines[i].runs[k];
+        for (size_t g = 0; g < run.glyph_count; g++) {
+          out.emplace_back(run.glyphs[g].cluster, run.orientation, run.level);
+        }
+      }
+    }
+    return out;
+  }
+};
+
+TEST(LayoutVertical, ASpanSetsItsOwnTextOrientation) {
+  // 日 AB 本: the Latin letters turn in mixed text and stand in an upright span; in an upright paragraph a mixed
+  // span turns them again; a sideways span turns the ideographs; in sideways-rl every character is turned,
+  // whatever the span asks.
+  Font font;
+  const auto UP = GLAYINLINE_ORIENT_RUN_UPRIGHT;
+  const auto CW = GLAYINLINE_ORIENT_RUN_CW;
+  auto orientations = [](SpanPara & para) {
+    std::vector<GLAYINLINE_Orientation> out;
+    for (const auto & g : para.glyphs()) {
+      out.push_back(std::get<1>(g));
+    }
+    return out;
+  };
+  {
+    SpanPara para(font, {{kJi, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}, {"AB", GLAYINLINE_SPAN_ORIENT_UPRIGHT},
+        {kHon, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}}, GLAYINLINE_WRITING_VERTICAL_RL);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(orientations(para), std::vector<GLAYINLINE_Orientation>({UP, UP, UP, UP}));
+  }
+  {
+    SpanPara para(font, {{kJi, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}, {"AB", GLAYINLINE_SPAN_ORIENT_PARAGRAPH},
+        {kHon, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}}, GLAYINLINE_WRITING_VERTICAL_RL);
+    EXPECT_EQ(orientations(para), std::vector<GLAYINLINE_Orientation>({UP, CW, CW, UP})) << "the control";
+  }
+  {
+    SpanPara para(font, {{kJi, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}, {"AB", GLAYINLINE_SPAN_ORIENT_MIXED},
+        {kHon, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}}, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_UPRIGHT);
+    EXPECT_EQ(orientations(para), std::vector<GLAYINLINE_Orientation>({UP, CW, CW, UP}));
+  }
+  {
+    SpanPara para(font, {{kJi, GLAYINLINE_SPAN_ORIENT_SIDEWAYS}, {"AB", GLAYINLINE_SPAN_ORIENT_PARAGRAPH}},
+        GLAYINLINE_WRITING_VERTICAL_LR);
+    EXPECT_EQ(orientations(para), std::vector<GLAYINLINE_Orientation>({CW, CW, CW}));
+  }
+  {
+    SpanPara para(font, {{kJi, GLAYINLINE_SPAN_ORIENT_UPRIGHT}, {"AB", GLAYINLINE_SPAN_ORIENT_UPRIGHT}},
+        GLAYINLINE_WRITING_SIDEWAYS_RL);
+    EXPECT_EQ(orientations(para), std::vector<GLAYINLINE_Orientation>({CW, CW, CW}));
+  }
+}
+
+TEST(LayoutVertical, AnUprightSpanReadsLeftToRightInTheBidirectionalAlgorithm) {
+  // Hebrew in a mixed vertical paragraph is a right-to-left run (an odd level), its letters reversed; in an
+  // upright span its letters count as strong left to right (CSS Writing Modes 4, 5.1), so it reads top to
+  // bottom in the order it is written.
+  Font font;
+  const std::string hebrew = "\xD7\x90\xD7\x91";   // alef bet
+  for (const auto orientation : {GLAYINLINE_SPAN_ORIENT_PARAGRAPH, GLAYINLINE_SPAN_ORIENT_UPRIGHT}) {
+    SpanPara para(font, {{kJi, GLAYINLINE_SPAN_ORIENT_PARAGRAPH}, {hebrew, orientation}},
+        GLAYINLINE_WRITING_VERTICAL_RL);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    const auto glyphs = para.glyphs();
+    ASSERT_EQ(glyphs.size(), 3u);
+    const bool upright = orientation == GLAYINLINE_SPAN_ORIENT_UPRIGHT;
+    EXPECT_EQ(std::get<2>(glyphs[1]) & 1, upright ? 0 : 1) << "the level of alef";
+    EXPECT_EQ(std::get<0>(glyphs[1]), upright ? 3u : 5u) << "the first glyph after 日 is alef when upright";
+    EXPECT_EQ(std::get<1>(glyphs[1]), upright ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW);
+  }
+}
+
+TEST(LayoutVertical, AHyphenIsSetAsItsSpanOrientsIt) {
+  // In vertical-rl with mixed orientation a line's hyphen stands upright (Chromium); in a sideways span it is
+  // turned with the letters it follows.
+  Font font;
+  for (const auto orientation : {GLAYINLINE_SPAN_ORIENT_PARAGRAPH, GLAYINLINE_SPAN_ORIENT_SIDEWAYS}) {
+    SpanPara para(font, {{"AB\xC2\xAD" "AB", orientation}}, GLAYINLINE_WRITING_VERTICAL_RL);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(para.p, 1, &para.layout, nullptr), GLAYINLINE_OK);
+    const GLAYINLINE_LineRun * hyphen = nullptr;
+    for (size_t i = 0; i < para.layout.line_count; i++) {
+      for (size_t k = 0; k < para.layout.lines[i].run_count; k++) {
+        if (para.layout.lines[i].runs[k].hyphen) hyphen = &para.layout.lines[i].runs[k];
+      }
+    }
+    ASSERT_NE(hyphen, nullptr) << orientation;
+    EXPECT_EQ(hyphen->orientation, orientation == GLAYINLINE_SPAN_ORIENT_SIDEWAYS ? GLAYINLINE_ORIENT_RUN_CW
+                                                                                  : GLAYINLINE_ORIENT_RUN_UPRIGHT)
+        << orientation;
+  }
+}
+
+TEST(LayoutVertical, AnUnknownSpanOrientationIsRefused) {
+  Font font;
+  SpanPara para(font, {{kJi, static_cast<GLAYINLINE_SpanOrientation>(GLAYINLINE_SPAN_ORIENT_SIDEWAYS + 1)}},
+      GLAYINLINE_WRITING_VERTICAL_RL);
+  EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
 }
 
 TEST(LayoutVertical, AnAllocationFailureWhileLookingForAVerticalFormIsReported) {

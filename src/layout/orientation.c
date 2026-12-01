@@ -90,11 +90,11 @@ bool glayinline_lay_inherits_orientation(uint32_t cp) {
 }
 
 /** How a character sits in vertical text, by the paragraph's orientation option and UAX #50. */
-static uint8_t char_orientation_of_class(const LI_Paragraph * p, uint32_t cp);
+static uint8_t char_orientation_of_class(const LI_Paragraph * p, const LI_TextStyle * style, uint32_t cp);
 
 GLAYINLINE_Result glayinline_lay_char_orientation(const LI_Paragraph * p, const LI_TextStyle * style,
     uint32_t cp, size_t offset, uint8_t * out, GLAYINLINE_Error * error) {
-  const uint8_t by_class = char_orientation_of_class(p, cp);
+  const uint8_t by_class = char_orientation_of_class(p, style, cp);
   bool form = false;
   GLAYINLINE_Result r;
 
@@ -109,19 +109,34 @@ GLAYINLINE_Result glayinline_lay_char_orientation(const LI_Paragraph * p, const 
   return GLAYINLINE_OK;
 }
 
+GLAYINLINE_TextOrientation glayinline_lay_orientation_of(const LI_Paragraph * p, const LI_TextStyle * style) {
+  switch (style->text_orientation) {
+    case GLAYINLINE_SPAN_ORIENT_MIXED:
+      return GLAYINLINE_ORIENT_MIXED;
+    case GLAYINLINE_SPAN_ORIENT_UPRIGHT:
+      return GLAYINLINE_ORIENT_UPRIGHT;
+    case GLAYINLINE_SPAN_ORIENT_SIDEWAYS:
+      return GLAYINLINE_ORIENT_SIDEWAYS;
+    default:
+      return p->options.text_orientation;
+  }
+}
+
 /**
- * How @p cp sits by the paragraph's orientation option and UAX #50 alone: ORI_UPRIGHT, ORI_SIDEWAYS, or
- * ORI_TRANSFORMED_ROTATED when that depends on whether the face has a vertical form.
+ * How @p cp sits by its span's orientation (or the paragraph's) and UAX #50 alone: ORI_UPRIGHT,
+ * ORI_SIDEWAYS, or ORI_TRANSFORMED_ROTATED when that depends on whether the face has a vertical form.
  */
-static uint8_t char_orientation_of_class(const LI_Paragraph * p, uint32_t cp) {
+static uint8_t char_orientation_of_class(const LI_Paragraph * p, const LI_TextStyle * style, uint32_t cp) {
+  const GLAYINLINE_TextOrientation orientation = glayinline_lay_orientation_of(p, style);
+
   if (p->mode == GLAYINLINE_WRITING_SIDEWAYS_RL || p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR
-      || p->options.text_orientation == GLAYINLINE_ORIENT_SIDEWAYS) {
+      || orientation == GLAYINLINE_ORIENT_SIDEWAYS) {
     return ORI_SIDEWAYS;
   }
-  if (p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT) {
+  if (orientation == GLAYINLINE_ORIENT_UPRIGHT) {
     return ORI_UPRIGHT;
   }
-  if (p->options.text_orientation == GLAYINLINE_ORIENT_MIXED_PANGO) {
+  if (orientation == GLAYINLINE_ORIENT_MIXED_PANGO) {
     // Pango's natural gravity: UAX #50 with every transformed-rotated character turned whether
     // or not the face has a vertical form for it, three symbols turned that UAX #50 sets
     // upright, and one letter set upright that it turns.
@@ -167,10 +182,11 @@ GLAYINLINE_Result glayinline_lay_string_orientation(const LI_Paragraph * p, size
  * character it is, which for a hyphen is sideways (and Pango's way, whatever the orientation).
  * -1 means that.
  */
-int glayinline_lay_hyphen_orientation(const LI_Paragraph * p) {
+int glayinline_lay_hyphen_orientation(const LI_Paragraph * p, size_t span) {
+  const GLAYINLINE_TextOrientation orientation = glayinline_lay_orientation_of(p, &p->styles[span]);
+
   if ((p->mode == GLAYINLINE_WRITING_VERTICAL_RL || p->mode == GLAYINLINE_WRITING_VERTICAL_LR)
-      && (p->options.text_orientation == GLAYINLINE_ORIENT_MIXED
-          || p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT)) {
+      && (orientation == GLAYINLINE_ORIENT_MIXED || orientation == GLAYINLINE_ORIENT_UPRIGHT)) {
     return GLAYINLINE_ORIENT_RUN_UPRIGHT;
   }
   return -1;

@@ -939,9 +939,36 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     size_t script_count = 0;
     GUNI_BreakOptions bo;
     size_t break_count = 0;
+    uint32_t * strong = NULL;
+    GUNI_Result levelled;
 
-    if (guni_bidi_levels_with_allocator(cs->cps, cs->n, dir, NULL, cs->levels, cs->n,
-            &p->para_level, NULL) != GUNI_OK) {
+    /* An upright span's characters count as strong left to right in the bidirectional algorithm (CSS
+     * Writing Modes 4, 5.1): the algorithm is given "A", a strong left-to-right character, in their place. */
+    if (p->vertical && p->mode != GLAYINLINE_WRITING_SIDEWAYS_RL && p->mode != GLAYINLINE_WRITING_SIDEWAYS_LR) {
+      size_t sp = 0;
+
+      for (size_t i = 0; i < cs->n; i++) {
+        while (sp + 1 < span_count && cs->span_cp[sp + 1] <= i) {
+          sp++;
+        }
+        if (glayinline_lay_orientation_of(p, &spans[sp].style) != GLAYINLINE_ORIENT_UPRIGHT) {
+          continue;
+        }
+        if (!strong) {
+          strong = allocator->calloc_fn(allocator->ctx, cs->n, sizeof *strong);
+          if (!strong) {
+            return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+                "no memory for the bidirectional text");
+          }
+          memcpy(strong, cs->cps, cs->n * sizeof *strong);
+        }
+        strong[i] = 0x41;
+      }
+    }
+    levelled = guni_bidi_levels_with_allocator(strong ? strong : cs->cps, cs->n, dir, NULL, cs->levels, cs->n,
+        &p->para_level, NULL);
+    allocator->free_fn(allocator->ctx, strong);
+    if (levelled != GUNI_OK) {
       r = glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
           "the text is too long for the bidirectional algorithm");
       return r;
@@ -962,7 +989,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         if (i > 0 && glayinline_lay_inherits_orientation(cs->cps[i])) {
           cs->ori[i] = cs->ori[i - 1];
         }
-        else if (options->text_orientation == GLAYINLINE_ORIENT_MIXED_PANGO
+        else if (glayinline_lay_orientation_of(p, &spans[sp].style) == GLAYINLINE_ORIENT_MIXED_PANGO
             && (cs->cps[i] == 0x261D || (cs->cps[i] >= 0x2795 && cs->cps[i] <= 0x2797) || cs->cps[i] == 0x27B0
                 || cs->cps[i] == 0x27BF)) {
           // Pango sets these emoji-like symbols with the text they follow.

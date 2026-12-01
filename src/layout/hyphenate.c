@@ -179,7 +179,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       continue;
     }
     p->hyphen_cp[i] = glayinline_lay_face_maps(p->styles[i].faces[0], 0x2010) ? 0x2010 : 0x2D;
-    r = glayinline_lay_shape_string(p, i, &p->hyphen_cp[i], 1, g, &count, &width, &run, glayinline_lay_hyphen_orientation(p), error);
+    r = glayinline_lay_shape_string(p, i, &p->hyphen_cp[i], 1, g, &count, &width, &run, glayinline_lay_hyphen_orientation(p, i), error);
     p->hyphen_width[i] = width;
     if (count > p->hyphen_glyphs) {
       p->hyphen_glyphs = count;

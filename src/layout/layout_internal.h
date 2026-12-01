@@ -400,7 +400,10 @@ GLAYINLINE_Result glayinline_lay_char_orientation(const LI_Paragraph * p, const 
  * where a failure is reported. */
 GLAYINLINE_Result glayinline_lay_string_orientation(const LI_Paragraph * p, size_t span, uint32_t cp,
     size_t offset, uint8_t * out, GLAYINLINE_Error * error);
-int glayinline_lay_hyphen_orientation(const LI_Paragraph * p);
+/* The orientation span @p span's hyphen is set in (GLAYINLINE_ORIENT_RUN_*), or -1 for the hyphen's own. */
+int glayinline_lay_hyphen_orientation(const LI_Paragraph * p, size_t span);
+/* A span's text-orientation: its own, or the paragraph's. */
+GLAYINLINE_TextOrientation glayinline_lay_orientation_of(const LI_Paragraph * p, const LI_TextStyle * style);
 
 /* transform.c */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,

@@ -121,7 +121,7 @@ field by field with their recorded baseline).
 | Capability | API (`layout.h`) | Held to |
 | --- | --- | --- |
 | Lines, bidi, fallback, ink box, hit testing | `glayinline_paragraph_create()`, `_layout()`, `_min_content()`, `_max_content()`, `glayinline_layout_hit_test()`, `_caret()`, `_range_rects()` | ICU, HarfBuzz, fontTools (`check-oracle-layout`) |
-| Vertical writing modes | `writing_mode`, `text_orientation` | Chromium, Pango (`check-oracle-css`, `-pango`, `-orientation`) |
+| Vertical writing modes | `writing_mode`, `text_orientation`, a span's own `GLAYINLINE_TextStyle.text_orientation` | Chromium, Pango (`check-oracle-css`, `-pango`, `-orientation`) |
 | Line height, baseline shift, strut | `GLAYINLINE_TextStyle.line_height`, `vertical_align`, `GLAYINLINE_ParagraphOptions.strut` | Chromium (`check-layout-l1`) |
 | Indent | `text_indent`, `hanging_indent` | Chromium, either direction (`check-oracle-css`) |
 | Inline objects | a one-character U+FFFC span with `GLAYINLINE_InlineObject` | Chromium, Pango, Firefox (`check-layout-l2`) |
@@ -393,7 +393,11 @@ character by UAX #50 (`Tr` upright only when the face has a vertical form for it
 turns every `Tr` character and the few others Pango sets differently, 0 disagreements with Pango 1.56 over the
 54,174 non-mark BMP characters alone and between ideographs, `make check-oracle-orientation`) and lets marks,
 joiners and variation selectors follow their base; a run is a stretch of one script, one bidi level
-and one orientation. A column is as thick as its thickest box, every box being centred on the same
+and one orientation. A span can set its own (`GLAYINLINE_TextStyle::text_orientation`, zero for the
+paragraph's; SVG's `glyph-orientation-vertical` maps onto it): an upright span's characters count as
+strong left to right in the bidirectional algorithm, as CSS Writing Modes 4 5.1 says of upright text,
+so Hebrew in it reads top to bottom as written, and a hyphen at a line's end is set as its span orients
+it. A column is as thick as its thickest box, every box being centred on the same
 axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
 Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
@@ -760,6 +764,12 @@ writing modes are built and described in §2.8; this is what is left.
   `unicode-bidi` at span level (the Unicode bidi control characters in the text go to UAX #9 with it, but no test pins their effect on layout),
   `initial-letter`, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
+- **A span's own dominant baseline.** A sideways span in a mixed or upright
+  vertical paragraph is set on the line's central baseline, as the paragraph's
+  own sideways characters are. CSS gives such a span the alphabetic dominant
+  baseline and aligns that to its parent's, and Chromium moves it by half its
+  ascent less its descent (19 px of a 50 px font), thickening the line; the
+  baseline model (`dominant-baseline`, `alignment-baseline`) is not built.
 - **Reshaping at a line break** (§2.2). It needs `font`'s shaper to report which
   glyph boundaries are unsafe to break at (a contextual substitution or
   positioning, a kerning pair, cursive attachment or joining across them), which

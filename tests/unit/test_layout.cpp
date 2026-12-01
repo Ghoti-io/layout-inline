@@ -634,6 +634,7 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"position", [](GLAYINLINE_TextStyle & s) { s.position = GFNT_POSITION_SUPER; }},
       {"forbid_synthesis", [](GLAYINLINE_TextStyle & s) { s.forbid_synthesis = GFNT_SYNTHESIS_NO_SMALL_CAPS; }},
       {"size_adjust", [](GLAYINLINE_TextStyle & s) { s.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.5, false}; }},
+      {"text_orientation", [](GLAYINLINE_TextStyle & s) { s.text_orientation = GLAYINLINE_SPAN_ORIENT_UPRIGHT; }},
   };
   for (const auto & change : changes) {
     GLAYINLINE_Annotation ruby[2]{};
