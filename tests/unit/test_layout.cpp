@@ -3926,6 +3926,7 @@ TEST(LayoutVariation, EachFaceOfAListIsUsedAtItsOwnLocation) {
     EXPECT_EQ(line.runs[0].variation, c.each[0]) << c.name;
     EXPECT_ON_GRID(b.glyphs[0].advance, advance_at(c.want), para.p) << c.name;
     EXPECT_GE(line.ascent, ascent_at(c.want) - glayinline_paragraph_resolution(para.p)) << c.name;
+    EXPECT_ON_GRID(b.ascent, ascent_at(c.want), para.p) << c.name << ": the run's own ascent, at its location";
     // The ink: B's outline at the location, placed at its pen.
     GFNT_Outline * outline = nullptr;
     GFNT_Box box{};
@@ -3979,7 +3980,10 @@ TEST(LayoutSizeAdjust, EachFaceIsSizedByItsOwnMetric) {
     EXPECT_ON_GRID(line.runs[1].size, c.b * kSize, para.p) << c.name;
     EXPECT_ON_GRID(line.runs[0].glyphs[0].advance, 0.5 * c.a * kSize, para.p) << c.name;
     EXPECT_ON_GRID(line.runs[1].glyphs[0].advance, 0.5 * c.b * kSize, para.p) << c.name;
-    // Both faces ascend 0.8 em: the line's ascent is the larger run's.
+    // Both faces ascend 0.8 em and descend 0.2: each run's at its own size, the line's the larger run's.
+    EXPECT_ON_GRID(line.runs[0].ascent, 0.8 * c.a * kSize, para.p) << c.name;
+    EXPECT_ON_GRID(line.runs[1].ascent, 0.8 * c.b * kSize, para.p) << c.name;
+    EXPECT_ON_GRID(line.runs[1].descent, 0.2 * c.b * kSize, para.p) << c.name;
     EXPECT_ON_GRID(line.ascent, 0.8 * std::max(c.a, c.b) * kSize, para.p) << c.name;
   }
 }
@@ -4337,6 +4341,39 @@ TEST(LayoutSpacing, AGlyphsOwnAdvanceIsKeptApartFromWhatTheLayoutAdds) {
   EXPECT_EQ(space.advance, 0);
   EXPECT_EQ(space.natural_advance, 0) << "a collapsed space is not there";
   check_sum(collapsed.layout, glayinline_paragraph_resolution(collapsed.p));
+}
+
+TEST(LayoutLineBox, EachRunHasItsOwnAscentAndDescent) {
+  // A run at twice the size has twice the ascent (0.8 em) and descent (0.2 em) of the other, whatever the
+  // line's; an inline object's run has the object's.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = 300;
+  object.ascent = 250;
+  object.descent = 70;
+  std::vector<GLAYINLINE_TextSpan> spans(3);
+  for (size_t i = 0; i < 3; i++) {
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = i == 1 ? 2 * kSize : kSize;
+  }
+  spans[0].length = 1;
+  spans[1].length = 1;
+  spans[2].length = 3;
+  spans[2].style.inline_object = &object;
+  Para para("AB\xEF\xBF\xBC", spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 3u);
+  EXPECT_EQ(line.runs[0].ascent, 0.8 * kSize);
+  EXPECT_EQ(line.runs[0].descent, 0.2 * kSize);
+  EXPECT_EQ(line.runs[1].ascent, 1.6 * kSize);
+  EXPECT_EQ(line.runs[1].descent, 0.4 * kSize);
+  EXPECT_EQ(line.runs[2].object, nullptr) << "no user pointer was given";
+  EXPECT_ON_GRID(line.runs[2].ascent, 250, para.p);
+  EXPECT_ON_GRID(line.runs[2].descent, 70, para.p);
 }
 
 TEST(LayoutSpacing, ItCountsInTheLineBreakingToo) {

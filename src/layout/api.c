@@ -618,6 +618,8 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->position_scale = (double)in[i].position_scale / 16384.0;
     r->variation = in[i].variation;
     r->size = from26(in[i].size, c->scale);
+    r->ascent = from26(in[i].ascent, c->scale);
+    r->descent = from26(in[i].descent, c->scale);
     for (size_t k = 0; k < in[i].glyph_count; k++) {
       const LI_PlacedGlyph * s = &in[i].glyphs[k];
 

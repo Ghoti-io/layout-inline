@@ -181,7 +181,11 @@ offset in the text, the pen position and the draw position, and its advance in t
 end), and what the layout added before it (`space_before`, justification's room) and after it
 (`space_after`: letter- and word-spacing, `text-autospace`, a `text-spacing-trim` or ruby reduction,
 justification's room), so a caller that places glyphs itself, along a path or by its own spacing, has
-each glyph's own width apart from the line's. Each run records
+each glyph's own width apart from the line's. Each run likewise says what it was set with: its face and
+that face's place in the list, its location (`variation`), its size (`size`, the span's or
+`font-size-adjust`'s), its face's `ascent` and `descent` at that size (an inline object's own), and
+its synthetic scales, so the box a decoration or a cell of the run stands in is the run's, not the
+line's. Each run records
 which face of the span's list shaped it, and flags a fallback face (M8).
 
 **Line-height and baseline alignment (L1).** `GLAYINLINE_TextStyle.line_height` is

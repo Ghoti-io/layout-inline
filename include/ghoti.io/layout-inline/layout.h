@@ -785,6 +785,13 @@ typedef struct GLAYINLINE_LineRun {
   /** The location its face was shaped at (the style's, borrowed), or NULL for the face's default. */
   const GFNT_Variation * variation;
   double size; ///< The size its face is set at: the span's, or the one `size_adjust` gives this face.
+  /**
+   * Its face's ascent and descent at @p size and @p variation, by its span's `line_metrics` policy, both
+   * positive (an inline object's own, for an object's run): the box a decoration or a cell of this run
+   * stands in, apart from the line's.
+   */
+  double ascent;
+  double descent; ///< See @p ascent.
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

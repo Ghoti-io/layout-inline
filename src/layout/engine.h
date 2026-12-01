@@ -348,6 +348,7 @@ typedef struct LI_LineRun {
   GFNT_F2Dot14 position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0.
   const GFNT_Variation * variation; ///< The location its face was shaped at, or NULL.
   GFNT_F26Dot6 size;             ///< The size its face is set at (font-size-adjust's, or the span's).
+  GFNT_F26Dot6 ascent, descent;  ///< Its face's at that size, positive (an object's own).
 } LI_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */
