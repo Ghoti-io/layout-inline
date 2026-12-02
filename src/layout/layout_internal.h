@@ -63,6 +63,7 @@ typedef struct {
   uint8_t synthetic;  // GFNT_SYNTHETIC_*: a synthetic small capital or sub- or superscript
   GFNT_F26Dot6 spacing; // the letter- and word-spacing folded into advance (advance less this is the shaper's)
   GFNT_F26Dot6 ix0, iy0, ix1, iy1;   // the outline's box in pixels from the pen, y up
+  bool unsafe;        // font's GFNT_GLYPH_UNSAFE_TO_BREAK: a cut just before its cluster changes the shaping
 } PGlyph;
 
 /** What a unit's glyphs were shaped with. */
@@ -82,6 +83,8 @@ typedef struct {
   GFNT_F26Dot6 size;   // the size its face is set at: the span's, or font-size-adjust's for this face
   bool combined;       // a text-combine-upright composition (one unit, one em along the line)
   GFNT_F2Dot14 combine_scale; // font's GFNT_ShapedRun::combine_scale for it, or 0
+  GFNT_Tag script;     // the script its item was shaped as, for shaping a piece of it again
+  size_t shape_id;     // one per shaped face run: units of runs with the same id were shaped together
 } PRun;
 
 /** The glyphs of one cluster. */
@@ -100,6 +103,8 @@ typedef struct {
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool object;                 // one synthetic glyph stands for a caller-owned object
   bool combined;               // a text-combine-upright composition: one unit of several glyphs
+  /** A line break just before it would change the shaping (the unit before it was shaped with it). */
+  bool unsafe_before;
 } Unit;
 
 /** A measured annotation; its text is shaped in a child paragraph at creation. */
@@ -137,6 +142,7 @@ struct LI_Paragraph {
   LI_TextStyle * styles;     // one per span, copied
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
+  size_t * span_cp;            // span_count + 1: the code point each span starts at
   size_t span_count;
   uint8_t para_level;
   GLAYINLINE_WritingMode mode;
@@ -195,6 +201,23 @@ typedef struct {
 #define ORI_NONE 0
 #define ORI_UPRIGHT 1
 #define ORI_SIDEWAYS 2
+
+/**
+ * A stretch of a line's units shaped again as text of its own, because a line break beside it changes what the
+ * font makes of it (a joining form, a kern pair, a contextual alternate).
+ */
+typedef struct {
+  size_t first, last;          // the units [first, last] it replaces
+  PGlyph * glyphs;             // what they are now
+  size_t count;
+} ReshapeWindow;
+
+/** What reshaping the edges of one line made: at most a window at its start and one at its end. */
+typedef struct {
+  ReshapeWindow w[2];
+  size_t count;
+  GFNT_F26Dot6 delta;          // the line's width now, less what it was
+} LineReshape;
 
 /** A slice of a line: units of one run, at one level. */
 typedef struct {
@@ -376,6 +399,14 @@ GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_Text
  * flag, and its ink box, drawn at @p run's synthetic scale when it is synthetic. @p upright takes the vertical
  * advance. Only an OOM is an error.
  */
+/* reshape.c */
+GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub,
+    const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim, LineReshape * out,
+    GLAYINLINE_Error * error);
+void glayinline_lay_reshape_free(const LI_Paragraph * p, LineReshape * reshape);
+GFNT_ShapeFeature * glayinline_lay_cut_features(const GLAYINLINE_Allocator * allocator, const LI_TextStyle * style,
+    size_t span_start, size_t from, size_t to, size_t * count);
+
 GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
     const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);
 

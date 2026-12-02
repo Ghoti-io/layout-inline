@@ -69,12 +69,15 @@ needs a widget tree, a window, markup or the CSS cascade is the caller's.
 - **Shape once, break many.** Each item is shaped once, whole, when the
   paragraph is made; a layout at any width cuts lines out of those glyphs and
   never calls the shaper again (hyphens and ellipses aside), which is what makes
-  re-breaking at a new width cheap. The cost: a glyph at a line's edge keeps
-  the form and the spacing it had in the unbroken text. A kerning pair split by
-  a break keeps its kerned advance (DejaVu Sans' "A" before "V" measures 2540
-  units, not 2802, at the end of a line), and an Arabic letter at a soft-hyphen
-  or emergency break keeps its joining form. Reshaping a line's edges where the
-  break is unsafe, the HarfBuzz protocol, is not built (§2.7).
+  re-breaking at a new width cheap. Where a line break would change the shaping
+  (the font's `GFNT_GLYPH_UNSAFE_TO_BREAK` flag on the glyph that begins the next
+  line's first unit, `Unit::unsafe_before`), the stretch of units on either side
+  of the cut that were shaped together, up to a cut the font calls safe or the
+  line's edge, is shaped again as text of its own, in its item's script,
+  direction, face, location and features, and the line takes those glyphs and
+  their width: an Arabic letter at an emergency break is isolated or final, not
+  medial, and a contextual alternate or kerning pair that the break separates is
+  not applied (§2.9).
 
 ### 2.3 Line metrics
 
@@ -802,6 +805,35 @@ text. Each should be added only with named CSS cases and an explicit
 comparison boundary. Optimal (Knuth–Plass) line breaking has no CSS browser
 behavior to match, so it is documented separately from this list.
 
+### 2.9 Reshaping at a line break
+
+`font` flags, per glyph, a cut of the text just before its cluster that would change the shaping (its design, 9.3.1).
+At creation each unit that begins at such a cut, in a run shaped together with the unit before it, is marked
+`Unit::unsafe_before`, and each run keeps the script its item was shaped as (a stretch of Common characters would be
+itemised as another script on its own) and an id for the shaped face run it came from.
+
+A line [a, b) is reshaped at its first unit if that is marked, and at its end if unit b is. The stretch is the chain of
+units that follow the first (or precede b) that are marked in turn, to the line's other edge, and the two meet in one
+stretch when they touch. Each is shaped again with the item's script, its direction, the one face of its run at its
+own location, and the span's features cut to the stretch; the glyphs replace those units in a slice of their own
+(`ReshapeWindow`), letter-spacing is added once to each cluster, and the line's natural width changes by the
+difference, so that alignment, justification and truncation see it. Hit testing, ink and the output's clusters come
+from the new glyphs.
+
+A stretch is left as the paragraph shaped it when it holds anything the line adds to a unit afterwards that the new
+glyphs would lose: a space (it hangs, collapses or takes justification), a tab, an inline object, a composition, ruby
+or `text-spacing-trim` room, a unit of an upright vertical run, text of more than one run (a span edge inside the word)
+or more than 512 code points; and in a justified paragraph, when the justification is between every character, there
+are kashida points, or the stretch holds an ideograph. That is today's behaviour for those lines, never worse.
+
+Held to by `LayoutReshape` in the unit tests, against the font shaping the line's own text directly: a context
+that the cut breaks (`ss03` of the ligature fixture), the joining forms of an Arabic word broken between its letters
+(one letter to a line, three to a line, a stretch at the start with units after it), a stretch of Common characters,
+a truncated line, letter-spacing, and a justified line whose reshaped edge changes the width. Not exercised by any
+fixture, so the code is there without a test that fails without it: the span's features reaching the stretch (every
+feature of the fixtures that alters a glyph also stops the context that flags the cut), a stretch with a hanging
+space, a tab, or an upright run, a stretch of two kinds of run, and right-to-left letter-spacing (Arabic takes none).
+
 ### 2.7 Deliberately not here
 
 Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking
@@ -841,13 +873,10 @@ writing modes are built and described in §2.8; this is what is left.
   no common behaviour to hold a model to. A caller that wants one shifts each run by the
   baseline of the run's own face, which `GLAYINLINE_LineRun::face`, `size` and
   `variation` give it, and the line box then ignores the shift.
-- **Reshaping at a line break** (§2.2). It needs `font`'s shaper to report which
-  glyph boundaries are unsafe to break at (a contextual substitution or
-  positioning, a kerning pair, cursive attachment or joining across them), which
-  it does not yet, and then the edges of each line reshaped in their own context
-  and measured again, a line that no longer fits backing off to the previous
-  opportunity. `check-oracle-layout` cannot see the difference: its HarfBuzz
-  model shapes whole items too.
+- **Reshaping at a line break, in full** (§2.9 says what is done). The break is chosen from the unit widths as the
+  paragraph shaped them, and the edge stretches are reshaped after; a line whose reshaped edges are wider than
+  the room is not backed off to the previous opportunity, and the break algorithms (balanced, avoid-short-last,
+  the flow and column breakers, hyphenation) do not see the widths the edges will have.
 
 ---
 

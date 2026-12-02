@@ -230,6 +230,7 @@ GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph 
   pg->dx = gfnt_units_to_pixels(sg->x_offset, scale);
   pg->dy = gfnt_units_to_pixels(sg->y_offset, scale);
   pg->synthetic = sg->synthetic;
+  pg->unsafe = (sg->flags & GFNT_GLYPH_UNSAFE_TO_BREAK) != 0;
   /* font has scaled a synthetic glyph's advance and offsets; its outline is drawn at the run's scale. */
   if ((sg->synthetic & GFNT_SYNTHETIC_SMALL_CAP) && run->small_caps_scale > 0) {
     ink_scale = (ink_scale * run->small_caps_scale + 8192) >> 14;
@@ -367,7 +368,7 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
 }
 
 /** The features of a span, cut to [from, to) of the whole text and rebased. */
-static GFNT_ShapeFeature * cut_features(const GLAYINLINE_Allocator * allocator,
+GFNT_ShapeFeature * glayinline_lay_cut_features(const GLAYINLINE_Allocator * allocator,
     const LI_TextStyle * style, size_t span_start, size_t from, size_t to,
     size_t * count) {
   GFNT_ShapeFeature * out;
@@ -474,6 +475,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   }
   allocator->free_fn(allocator->ctx, p->owned_features);
   allocator->free_fn(allocator->ctx, p->styles);
+  allocator->free_fn(allocator->ctx, p->span_cp);
   allocator->free_fn(allocator->ctx, p->ideographic_advance);
   allocator->free_fn(allocator->ctx, p->runs);
   allocator->free_fn(allocator->ctx, p->glyphs);
@@ -967,6 +969,11 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
   p->cps = cs->cps;
   cs->cps_owned = true;
   p->span_count = span_count;
+  p->span_cp = ALLOC(p->span_cp, span_count + 1);
+  if (!p->span_cp) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  memcpy(p->span_cp, cs->span_cp, (span_count + 1) * sizeof *p->span_cp);
   for (size_t s = 0; s < span_count; s++) {
     if (spans[s].style.inline_object) {
       if (spans[s].length != 3 || cs->span_cp[s + 1] != cs->span_cp[s] + 1
@@ -1619,6 +1626,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
     // The glyph array grows as items are shaped.
     size_t glyph_cap = 0;
     size_t span = 0;
+    size_t shape_ids = 0;
 
     for (size_t start = 0; start < cs->n;) {
       size_t end = start + 1;
@@ -1631,6 +1639,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       bool upright;
       bool rev;
       bool combined;
+      GFNT_Tag item_script;
       uint16_t upem;
       const GFNT_Face * const * flist;
       size_t fcount;
@@ -1663,7 +1672,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
                              : rtl ? GFNT_DIRECTION_RTL : GFNT_DIRECTION_LTR;
       // A composition is one horizontal run that font fits into an em.
       so.combine_upright = combined;
-      features = cut_features(allocator, style, cs->span_cp[span], start, end,
+      features = glayinline_lay_cut_features(allocator, style, cs->span_cp[span], start, end,
           &feature_count);
       if (style->feature_count && !features) {
         r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
@@ -1673,9 +1682,8 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       so.features = features;
       so.feature_count = feature_count;
       memset(&fr, 0, sizeof fr);
+      item_script = gfnt_shape_script_of(cs->cps + start, end - start);
       if (p->provider.font_for) {
-        GFNT_Tag item_script = gfnt_shape_script_of(cs->cps + start, end - start);
-
         owned = allocator->calloc_fn(allocator->ctx,
             style->face_count + PROVIDER_MAX, sizeof *owned);
         if (!owned) {
@@ -1796,6 +1804,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           part_count = split_by_span(cs, f, start, span, run_cp, run_cp + f->length, grown_parts);
           parts = grown_parts;
         }
+        shape_ids++;
         for (size_t q = 0; q < part_count && r == GLAYINLINE_OK; q++) {
           const SpanPart * part = &parts[q];
           const LI_TextStyle * pstyle = &spans[part->span].style;
@@ -1827,6 +1836,8 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           pr->small_caps_scale = f->run.small_caps_scale;
           pr->position_scale = f->run.position_scale;
           pr->combined = combined;
+          pr->script = item_script;
+          pr->shape_id = shape_ids;
           pr->combine_scale = combined ? f->run.combine_scale : 0;
           upem = 0;
           if ((r = glayinline_lay_face_size(p, pstyle, f->face, pr->face, p->cp_byte[start], &pr->size, error))
@@ -1894,6 +1905,18 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
   const LI_ParagraphOptions * options = cs->options;
   LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
+
+  for (size_t i = 1; i < p->unit_count; i++) {
+    // Where the font says a cut would change the shaping, between two units it shaped together.
+    Unit * u = &p->units[i];
+    const PRun * here = &p->runs[u->run], * before = &p->runs[p->units[i - 1].run];
+
+    if (here->shape_id && here->shape_id == before->shape_id && !u->object && !u->tab) {
+      for (size_t g = u->g_lo; g < u->g_hi && !u->unsafe_before; g++) {
+        u->unsafe_before = p->glyphs[g].unsafe;
+      }
+    }
+  }
 
   {
     // Where a line may and must break, onto the units.

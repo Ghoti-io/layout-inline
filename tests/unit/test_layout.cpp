@@ -6023,6 +6023,334 @@ TEST(LayoutBidiSpan, AnUnknownUnicodeBidiOrDirectionIsRefused) {
   EXPECT_EQ(bad_dir.created, GLAYINLINE_ERR_INVALID);
 }
 
+// ---- reshaping at a line break (the font's unsafe-to-break flag) ----
+
+static std::vector<uint32_t> direct_glyphs(Fixture & font, const std::string & text,
+    const std::vector<GFNT_ShapeFeature> & features) {
+  std::vector<uint32_t> cps;
+  for (unsigned char c : text) cps.push_back(c);
+  GFNT_ShapeOptions o{};
+  GFNT_ShapedRun run{};
+  std::vector<uint32_t> out;
+
+  o.features = features.empty() ? nullptr : features.data();
+  o.feature_count = features.size();
+  EXPECT_EQ(gfnt_face_shape(font.face, cps.data(), cps.size(), &o, nullptr, &run, nullptr), GFNT_OK);
+  for (size_t i = 0; i < run.count; i++) out.push_back(run.glyphs[i].glyph);
+  gfnt_shaped_run_free(&run);
+  return out;
+}
+
+static std::vector<std::vector<uint32_t>> glyphs_by_line(const GLAYINLINE_Layout & layout) {
+  std::vector<std::vector<uint32_t>> out;
+
+  for (size_t l = 0; l < layout.line_count; l++) {
+    out.emplace_back();
+    for (size_t k = 0; k < layout.lines[l].run_count; k++) {
+      for (size_t g = 0; g < layout.lines[l].runs[k].glyph_count; g++) {
+        out.back().push_back(layout.lines[l].runs[k].glyphs[g].glyph);
+      }
+    }
+  }
+  return out;
+}
+
+// layout-gsub.ttf: a, b, c are glyphs 2, 3, 4.
+constexpr uint32_t kGlyphA = 2, kGlyphB = 3, kGlyphC = 4;
+constexpr double px(int n) { return n * 64.0; }
+
+static GFNT_ShapeFeature feature_on(const char * t) {
+  GFNT_ShapeFeature f{};
+  f.tag = GFNT_TAG(t[0], t[1], t[2], t[3]);
+  f.value = 1;
+  f.end = GFNT_SHAPE_END;
+  return f;
+}
+
+/** "abc" under the `ss03` context of the ligature fixture, broken after every letter (emergency breaks). */
+struct ContextParagraph {
+  Fixture font;
+  const GFNT_Face * faces[1];
+  std::vector<GFNT_ShapeFeature> features{feature_on("ss03")};
+  GLAYINLINE_TextSpan span{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  GLAYINLINE_Result created = GLAYINLINE_ERR_INTERNAL;
+
+  explicit ContextParagraph(const std::string & text, GLAYINLINE_ParagraphOptions o = {}, double spacing = 0) {
+    faces[0] = font.face;
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.features = features.data();
+    span.style.feature_count = features.size();
+    span.style.letter_spacing = spacing;
+    o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr);
+  }
+  GLAYINLINE_Result lay(double width) {
+    glayinline_layout_free(&layout);
+    return glayinline_paragraph_layout(p, width, &layout, nullptr);
+  }
+  ~ContextParagraph() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+};
+
+TEST(LayoutReshape, ALineBrokenInsideAContextTakesTheGlyphsItsTextShapesToAlone) {
+  ContextParagraph para("abc");
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const auto whole = glyphs_by_line(para.layout);
+  ASSERT_EQ(whole.size(), 1u);
+  // Whole, the context rewrites the run (ss03: a, b, c become six glyphs).
+  EXPECT_EQ(whole[0], direct_glyphs(para.font, "abc", para.features));
+  EXPECT_NE(whole[0], (std::vector<uint32_t>{kGlyphA, kGlyphB, kGlyphC}));
+
+  ASSERT_EQ(para.lay(px(6)), GLAYINLINE_OK) << "one letter to a line";
+  const auto lines = glyphs_by_line(para.layout);
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_EQ(lines[0], direct_glyphs(para.font, "a", para.features));
+  EXPECT_EQ(lines[1], direct_glyphs(para.font, "b", para.features)) << "no context left on this line";
+  EXPECT_EQ(lines[2], direct_glyphs(para.font, "c", para.features));
+}
+
+
+/** arabic-join.ttf, whose letters have isolated, initial, medial and final forms. */
+struct ArabicFixture {
+  std::vector<uint8_t> bytes;
+  GFNT_Blob * blob = nullptr;
+  GFNT_Face * face = nullptr;
+  ArabicFixture() {
+    std::ifstream in(glayinlinetest::data("fonts/arabic-join.ttf"), std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    EXPECT_EQ(gfnt_blob_create_memory(bytes.data(), bytes.size(), GFNT_BLOB_BORROWED, nullptr, nullptr, &blob,
+                  nullptr), GFNT_OK);
+    EXPECT_EQ(gfnt_face_load(blob, 0, nullptr, nullptr, &face, nullptr), GFNT_OK);
+  }
+  ~ArabicFixture() {
+    gfnt_face_free(face);
+    gfnt_blob_destroy(blob);
+  }
+};
+
+static std::vector<uint32_t> arabic_direct(const ArabicFixture & font, const std::vector<uint32_t> & text) {
+  GFNT_ShapeOptions o{};
+  GFNT_ShapedRun run{};
+  std::vector<uint32_t> out;
+
+  o.direction = GFNT_DIRECTION_RTL;
+  o.script = GFNT_TAG('a', 'r', 'a', 'b');
+  EXPECT_EQ(gfnt_face_shape(font.face, text.data(), text.size(), &o, nullptr, &run, nullptr), GFNT_OK);
+  for (size_t i = 0; i < run.count; i++) out.push_back(run.glyphs[i].glyph);
+  gfnt_shaped_run_free(&run);
+  return out;
+}
+
+/** Arabic letters (two bytes each in UTF-8) laid out in RTL with emergency breaks; each line against its own text shaped alone. */
+static void expect_lines_shape_alone(const std::vector<uint32_t> & letters, double width, size_t min_lines) {
+  ArabicFixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  std::string text;
+  GLAYINLINE_TextSpan span{};
+  GLAYINLINE_ParagraphOptions o{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+
+  for (uint32_t cp : letters) {
+    text += static_cast<char>(0xC0 | (cp >> 6));
+    text += static_cast<char>(0x80 | (cp & 0x3F));
+  }
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  o.direction = GFNT_BIDI_RTL;
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, width, &layout, nullptr), GLAYINLINE_OK);
+  const auto lines = glyphs_by_line(layout);
+  size_t at = 0;
+
+  ASSERT_GE(lines.size(), min_lines);
+  for (size_t l = 0; l < lines.size(); l++) {
+    const size_t count = (layout.lines[l].end - layout.lines[l].start) / 2;
+    const std::vector<uint32_t> own(letters.begin() + at, letters.begin() + at + count);
+
+    EXPECT_EQ(lines[l], arabic_direct(font, own)) << "line " << l << " of " << lines.size();
+    for (size_t k = 0; k < layout.lines[l].run_count; k++) {
+      for (size_t g = 0; g < layout.lines[l].runs[k].glyph_count; g++) {
+        const size_t cluster = layout.lines[l].runs[k].glyphs[g].cluster;
+
+        EXPECT_GE(cluster, layout.lines[l].start);
+        EXPECT_LT(cluster, layout.lines[l].end);
+      }
+    }
+    at += count;
+  }
+  EXPECT_EQ(at, letters.size());
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+constexpr uint32_t kBeh = 0x628, kSeen = 0x633, kMeem = 0x645, kAlef = 0x627;
+
+TEST(LayoutReshape, AnArabicWordBrokenBetweenItsLettersTakesTheFormsTheLinesHave) {
+  // Beh seen meem is joined, initial, medial, final; one to a line, each is isolated.
+  expect_lines_shape_alone({kBeh, kSeen, kMeem}, px(6), 3);
+}
+
+TEST(LayoutReshape, EveryLineOfALongWordIsShapedAsTheTextItHolds) {
+  // Three letters to a line at most: the middle lines are cut at both ends.
+  expect_lines_shape_alone({kBeh, kSeen, kMeem, kBeh, kSeen, kMeem, kBeh, kSeen}, px(11), 3);
+}
+
+TEST(LayoutReshape, AStretchAtTheStartOfALineLeavesTheUnitsAfterItAsTheyWere) {
+  // Seen joins to the alef after it, so the cut between them is unsafe, and the alef does not join on, so the cut
+  // after it is safe: the second line is [alef] reshaped, then [beh alef] as the paragraph had them.
+  expect_lines_shape_alone({kBeh, kAlef, kSeen, kAlef, kBeh, kAlef}, px(11), 2);
+}
+
+TEST(LayoutReshape, AStretchOfCommonCharactersIsShapedAsTheScriptOfItsRun) {
+  // A tatweel and a fatha are Common: alone they would be itemised as no script, and shaped by another shaper.
+  expect_lines_shape_alone({kSeen, 0x640, 0x64E}, px(4), 2);
+}
+
+TEST(LayoutReshape, TheFeaturesOfTheSpanAreAppliedToTheStretchesShapedAgain) {
+  // ss01 maps a to b, c to d: on a line of its own each letter must still take it.
+  ContextParagraph para("abc");
+  para.features.push_back(feature_on("ss01"));
+  glayinline_paragraph_free(para.p);
+  para.p = nullptr;
+  para.span.style.features = para.features.data();
+  para.span.style.feature_count = para.features.size();
+  GLAYINLINE_ParagraphOptions o{};
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  ASSERT_EQ(glayinlinetest::create_in_64ths("abc", 3, &para.span, 1, &o, nullptr, &para.p, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(6)), GLAYINLINE_OK);
+  const auto lines = glyphs_by_line(para.layout);
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_EQ(lines[0], direct_glyphs(para.font, "a", para.features));
+  EXPECT_EQ(lines[1], direct_glyphs(para.font, "b", para.features));
+  EXPECT_EQ(lines[2], direct_glyphs(para.font, "c", para.features));
+  EXPECT_NE(lines[0], direct_glyphs(para.font, "a", {feature_on("ss03")})) << "the feature did something";
+}
+
+TEST(LayoutReshape, ATruncatedLineIsShapedAsTheTextThatIsLeftOfIt) {
+  // The text after the cut is dropped, so nothing reads across it any more.
+  GLAYINLINE_ParagraphOptions o{};
+  o.max_lines = 1;
+  o.ellipsis = "x";
+  ContextParagraph para("abc", o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(20)), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  ASSERT_TRUE(para.layout.lines[0].truncated);
+  std::vector<uint32_t> text_glyphs;
+  for (size_t k = 0; k < para.layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[k];
+    for (size_t g = 0; g < run.glyph_count && !run.ellipsis; g++) text_glyphs.push_back(run.glyphs[g].glyph);
+  }
+  EXPECT_EQ(text_glyphs, direct_glyphs(para.font, "a", para.features));
+}
+
+TEST(LayoutReshape, AJustifiedLineWithAReshapedEdgeFillsItsWidth) {
+  ArabicFixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  // seen beh, a space, seen beh meem seen: the line ends inside the second word, at a cut that reshapes it.
+  const std::string text = "\xD8\xB3\xD8\xA8 \xD8\xB3\xD8\xA8\xD9\x85\xD8\xB3";
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(14), &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_GE(layout.line_count, 2u);
+  EXPECT_TRUE(layout.lines[0].justified);
+  EXPECT_NEAR(layout.lines[0].extent, px(14), 1.0) << "the slack counts the reshaped glyphs, not the old ones";
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutReshape, AJustifiedLineWhoseEdgeChangesWidthStillFillsItsRoom) {
+  // The `ss03` context makes a, b, c six glyphs; cut after the second word's first letter, that letter is one
+  // glyph again and the line is narrower than the paragraph measured it, so the slack must be taken from that.
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  ContextParagraph para("abc abc", o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const double whole = para.layout.lines[0].extent;
+  const double room = whole * 0.8;
+  ASSERT_EQ(para.lay(room), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  EXPECT_TRUE(para.layout.lines[0].justified);
+  EXPECT_NEAR(para.layout.lines[0].extent, room, 1.0);
+}
+
+TEST(LayoutReshape, AnEdgeWhereJustificationWouldSpaceEveryCharacterIsLeftAsTheParagraphShapedIt) {
+  // Spacing between every character puts room on glyphs that a reshaped stretch does not carry the flags of, so
+  // such a line is not reshaped: its first line keeps the form the letter had in the word.
+  ArabicFixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text = "\xD8\xA8\xD8\xB3\xD9\x85";
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(6), &layout, nullptr), GLAYINLINE_OK);
+  const auto lines = glyphs_by_line(layout);
+  ASSERT_EQ(lines.size(), 3u);
+  EXPECT_NE(lines[0], arabic_direct(font, {kBeh})) << "not reshaped, so not the isolated form";
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutReshape, AReshapedLineKeepsTheSpansLetterSpacingAndTakesItsNewWidth) {
+  ContextParagraph para("abc", {}, px(2));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(8)), GLAYINLINE_OK) << "one letter and its spacing to a line";
+  ASSERT_EQ(para.layout.line_count, 3u);
+  // The middle line is "b" alone: the font's advances for it, at the size, and the spacing once.
+  GFNT_ShapeOptions o{};
+  GFNT_ShapedRun run{};
+  const std::vector<uint32_t> text = {'b'};
+  double units = 0;
+
+  o.features = para.features.data();
+  o.feature_count = para.features.size();
+  ASSERT_EQ(gfnt_face_shape(para.font.face, text.data(), 1, &o, nullptr, &run, nullptr), GFNT_OK);
+  for (size_t i = 0; i < run.count; i++) units += run.glyphs[i].x_advance;
+  gfnt_shaped_run_free(&run);
+  EXPECT_NEAR(para.layout.lines[1].extent, units * kSize / 1000.0 + px(2), 1.0);
+  size_t glyphs = 0;
+  for (size_t k = 0; k < para.layout.lines[1].run_count; k++) glyphs += para.layout.lines[1].runs[k].glyph_count;
+  EXPECT_GT(glyphs, 0u);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

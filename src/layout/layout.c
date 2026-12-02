@@ -71,6 +71,7 @@ typedef struct {
   PRun * hyphen_run, * ellipsis_run;
   LayoutLineState * measured;
   GFNT_F26Dot6 top_y;
+  const LineReshape * reshape;   // stretches at the line's edges that take glyphs of their own
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
@@ -352,6 +353,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   LI_Line * line = state->line;
   size_t ns = 0;
 
+  size_t next_window = 0;
+
   for (size_t j = ua; j < ub; j++) {
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
@@ -359,7 +362,26 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     uint8_t level = hang ? p->para_level : run->level;
     Slice * slice = ns ? &state->slices[ns - 1] : NULL;
 
-    if (!slice || slice->pr != run || slice->level != level || slice->hang != hang) {
+    if (state->reshape && next_window < state->reshape->count && state->reshape->w[next_window].first == j) {
+      // Units shaped again as text of their own: a slice that draws those glyphs, and that nothing joins.
+      const ReshapeWindow * w = &state->reshape->w[next_window++];
+
+      slice = &state->slices[ns++];
+      slice->pr = run;
+      slice->src = w->glyphs;
+      slice->ellipsis = false;
+      slice->hyphen = false;
+      slice->level = level;
+      slice->hang = false;
+      slice->g_lo = 0;
+      slice->g_hi = w->count;
+      slice->b_lo = p->cp_byte[p->units[w->first].cp_start];
+      slice->b_hi = p->cp_byte[p->units[w->last].cp_end];
+      slice->advance = 0;
+      j = w->last;
+      continue;
+    }
+    if (!slice || slice->src != p->glyphs || slice->pr != run || slice->level != level || slice->hang != hang) {
       slice = &state->slices[ns++];
       slice->pr = run;
       slice->src = p->glyphs;
@@ -498,6 +520,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     size_t ell_n = 0;
     GFNT_F26Dot6 ell_w = 0, natural = 0, extra = 0, extra_rem = 0;
     PRun ell_run;
+    LineReshape reshape;
     PGlyph hy_g[ELL_GLYPHS];
     size_t hy_n = 0;
     GFNT_F26Dot6 hy_w = 0;
@@ -567,6 +590,15 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     if (more && li + 1 == line_count) {
       any_truncated = true;
     }
+    r = glayinline_lay_reshape_line(p, ua, ub, state->spacing_trim, state->ruby_reclaim,
+        &reshape, error);
+    if (r != GLAYINLINE_OK) {
+      state->spool = spool;
+      state->spool_len = spool_len;
+      state->spool_cap = spool_cap;
+      return r;
+    }
+    natural += reshape.delta;
     {
       JustificationState justification = {
           p, allocator, gjf, gk, kres, &spool, &spool_len, &spool_cap
@@ -576,6 +608,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
           line_width, li, total_lines, bounded, trunc_line,
           &extra, &extra_rem, error);
       if (r != GLAYINLINE_OK) {
+        glayinline_lay_reshape_free(p, &reshape);
         state->spool = spool;
         state->spool_len = spool_len;
         state->spool_cap = spool_cap;
@@ -586,11 +619,12 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       LineBuildState build = {
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
-        &hy_run, &ell_run, &line_state, line_top
+        &hy_run, &ell_run, &line_state, line_top, &reshape
       };
 
       r = build_line_slices(&build, error);
       if (r != GLAYINLINE_OK) {
+        glayinline_lay_reshape_free(p, &reshape);
         state->spool = spool;
         state->spool_len = spool_len;
         state->spool_cap = spool_cap;
@@ -621,6 +655,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     placement.line_ascent = line_state.ascent;
     placement.line_descent = line_state.descent;
     glayinline_lay_place_line(&placement, line, ns);
+    glayinline_lay_reshape_free(p, &reshape);
     if (placement.failed) {
       r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "line alignment exceeds the supported layout range");
