@@ -493,6 +493,7 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
       o.strut_style = &li_strut;
     }
     o.hanging_indent = options->hanging_indent;
+    o.indent_each_line = options->indent_each_line;
     o.tabs_from_container = options->tabs_from_container;
     o.annotation_count = options->annotation_count;
     o.align_last = options->align_last;

@@ -94,7 +94,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
     LI_Band actual = {0};
 
     band = raw;
-    if (!glayinline_lay_indent_band(p, line, &band)) return false;
+    if (!glayinline_lay_indent_band(p, line, start, &band)) return false;
     if (!band.width && band.next_top > top) {
       top = band.next_top;
       raw = (LI_Band){0};
@@ -121,7 +121,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
     if (result != GLAYINLINE_OK || !flow_band_valid(&actual)) return false;
     if (actual.start == raw.start && actual.width == raw.width) {
       band = actual;
-      if (!glayinline_lay_indent_band(p, line, &band)) return false;
+      if (!glayinline_lay_indent_band(p, line, start, &band)) return false;
       /* The tab origin can differ when the callback changes the band. */
       tab_origin = p->options.tabs_from_container ? band.start : 0;
       measured = glayinline_lay_measure_line(p, start, end, band.width, top, tab_origin,

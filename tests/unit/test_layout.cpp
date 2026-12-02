@@ -1441,6 +1441,40 @@ TEST(LayoutFlow, FirstAndHangingIndentsChangeTheBandsAndBreaks) {
   EXPECT_EQ(hung.layout.lines[1].box.width, 600);
 }
 
+TEST(LayoutFlow, EachLineIndentsTheLinesAfterForcedBreaksUnderAConstraintToo) {
+  // The same paragraph laid out under a constraint of the same width gives the lines, and their indents, that
+  // plain layout does, with each of the wrap styles (balance re-measures the lines it considers).
+  Font font(latin());
+  const std::string text = "AB AB AB AB AB\nAB AB AB AB AB AB";
+
+  for (const double width : {5 * kLetter, 6 * kLetter + 2 * kSpace, 8 * kLetter, 10 * kLetter})
+  for (const auto style : {GLAYINLINE_TEXT_WRAP_AUTO, GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    GLAYINLINE_ParagraphOptions each{};
+    each.text_indent = 2 * kLetter;
+    each.indent_each_line = true;
+    each.text_wrap_style = style;
+    Para para(text, {font.face}, each);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
+    FlowBands context;
+    context.offset = false;
+    context.width = width;
+    GLAYINLINE_LineConstraint constraint{&context, flow_band};
+    GLAYINLINE_Layout flow{};
+    ASSERT_EQ(glayinline_paragraph_layout_flow(para.p, &constraint, &flow, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(flow.line_count, para.layout.line_count) << "wrap style " << style;
+    ASSERT_GE(flow.line_count, 3u);
+    for (size_t i = 0; i < flow.line_count; ++i) {
+      const bool after_break = flow.lines[i].start == 0 || text[flow.lines[i].start - 1] == '\n';
+
+      EXPECT_EQ(flow.lines[i].start, para.layout.lines[i].start) << "wrap style " << style << ", line " << i;
+      EXPECT_EQ(flow.lines[i].box.x, after_break ? 2 * kLetter : 0) << "wrap style " << style << ", line " << i;
+      EXPECT_EQ(para.layout.lines[i].box.x, flow.lines[i].box.x) << "wrap style " << style << ", line " << i;
+    }
+    glayinline_layout_free(&flow);
+  }
+}
+
 TEST(LayoutFlow, TheIndentOfARightToLeftParagraphIsFromItsRightEdge) {
   // text-indent is from the start edge, which in a right-to-left paragraph is the right one: the first
   // line's band keeps its left edge and loses the indent at its right, and a start-aligned line ends
@@ -5275,6 +5309,34 @@ TEST(LayoutSizeZero, TextAtSizeZeroTakesNoRoomButKeepsItsSpacingAndItsLineHeight
   ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) { s.size = 0; }, &l, 0), GLAYINLINE_OK);
   EXPECT_EQ(l.lines[0].extent, 2 * kLetter);
   glayinline_layout_free(&l);
+}
+
+TEST(LayoutIndent, EachLineIndentsTheLinesAfterForcedBreaksAndHangingInvertsIt) {
+  // Chromium 154 and Firefox 153.4 agree: `each-line` indents the first line and each line after a forced break
+  // (not the lines a long one wraps to), and `hanging` indents all the others instead.
+  Font font(latin());
+  const std::string text = "AAAA BBBB CCCC\nDDDD EEEE FFFF GGGG\nHHHH";
+  const double indent = 2 * kLetter;
+
+  for (int mode = 0; mode < 4; ++mode) {
+    const bool each = (mode & 1) != 0, hanging = (mode & 2) != 0;
+    GLAYINLINE_ParagraphOptions options{};
+    options.text_indent = indent;
+    options.indent_each_line = each;
+    options.hanging_indent = hanging;
+    GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    Para para(text, {span}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(8 * kLetter), GLAYINLINE_OK);
+    ASSERT_GE(para.layout.line_count, 5u) << "the text wraps, so some lines are soft-wrapped";
+    for (size_t i = 0; i < para.layout.line_count; ++i) {
+      const GLAYINLINE_Line & line = para.layout.lines[i];
+      const bool first = each ? (line.start == 0 || text[line.start - 1] == '\n') : i == 0;
+      const bool indented = hanging ? !first : first;
+
+      EXPECT_EQ(line.offset, indented ? indent : 0) << "each-line " << each << ", hanging " << hanging << ", line " << i;
+    }
+  }
 }
 
 TEST(LayoutHang, OnlyTheSpaceAndTheIdeographicSpaceHangAtTheEndOfALine) {

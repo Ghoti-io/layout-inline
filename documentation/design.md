@@ -251,7 +251,9 @@ overflows to guarantee progress. Each line retains its own start and width for
 alignment, justification, boxes and hit testing. A whole-width callback keeps
 the legacy geometry. `text_indent` and `hanging_indent` adjust, from the start edge (the right one
 in a right-to-left paragraph), the first line or
-the later lines, and `tabs_from_container` chooses the tab-stop origin. Negative
+the later lines (with `indent_each_line`, CSS's `each-line`: the first line and each line after a forced
+break, or the others with `hanging_indent`; Chromium 154 and Firefox 153.4 agree on all four
+combinations), and `tabs_from_container` chooses the tab-stop origin. Negative
 band starts are allowed, widths are nonnegative, and the band end must fit the
 paragraph's range (§3). The callback owns its geometry and remains independent
 of any GUI or markup system.

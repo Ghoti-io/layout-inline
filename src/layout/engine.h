@@ -219,6 +219,8 @@ typedef struct LI_ParagraphOptions {
   /** Indent the first line in 26.6 pixels; with hanging_indent, indent every later line instead. */
   GFNT_F26Dot6 text_indent;
   bool hanging_indent;
+  /** The indent applies to the first line and to each line after a forced break, not only the first. */
+  bool indent_each_line;
   /** Measure tab stops from the paragraph origin instead of each line's start. */
   bool tabs_from_container;
   const LI_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.

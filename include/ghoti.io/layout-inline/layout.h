@@ -634,6 +634,11 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   double text_indent;
   bool hanging_indent;
+  /**
+   * CSS `text-indent: each-line`: the indent applies to the first line and to every line that follows a forced
+   * break (a newline), not only the first. With @p hanging_indent, it is the other lines that are indented.
+   */
+  bool indent_each_line;
   /** Measure tab stops from the paragraph origin instead of each line's start. */
   bool tabs_from_container;
   const GLAYINLINE_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.

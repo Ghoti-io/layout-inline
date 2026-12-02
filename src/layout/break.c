@@ -212,9 +212,16 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
   return result;
 }
 
-/** Apply the paragraph's first-line or hanging indent to a callback band. */
-bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, LI_Band * band) {
-  const bool apply = p->options.hanging_indent ? line > 0 : line == 0;
+/**
+ * Apply the paragraph's first-line or hanging indent to a callback band: @p line is the line's number and
+ * @p start_unit the unit it starts at. With `indent_each_line` the lines that count as first are the paragraph's
+ * first and each that follows a forced break (CSS Text 3, `text-indent: each-line`).
+ */
+bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band) {
+  const bool first = p->options.indent_each_line
+      ? (start_unit == 0 || (start_unit <= p->unit_count && p->units[start_unit - 1].hard))
+      : line == 0;
+  const bool apply = p->options.hanging_indent ? !first : first;
   if (!apply || !p->options.text_indent) return true;
   /* The indent is from the start edge (CSS Text 3, 8.1): the band's far end in a right-to-left
    * paragraph, where narrowing the band moves that edge and the near one stays. Bands are in the
@@ -247,7 +254,7 @@ static size_t count_group_lines(const LI_Paragraph * p, size_t start, size_t end
     GFNT_F26Dot6 tab_origin;
     BreakResult result;
 
-    if (!glayinline_lay_indent_band(p, first_line + lines, &band)) band.width = width;
+    if (!glayinline_lay_indent_band(p, first_line + lines, start, &band)) band.width = width;
     tab_origin = p->options.tabs_from_container ? band.start : 0;
     result = glayinline_lay_break_one_line(p, start, band.width, tab_origin, cand_at, cand_fit);
     if (result.end <= start || result.end > end) return SIZE_MAX;
@@ -467,7 +474,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
           int64_t best_difference = INT64_MAX;
           size_t best_point = SIZE_MAX, best_end = 0;
 
-          if (!glayinline_lay_indent_band(p, lines + line, &band)) band.width = width;
+          if (!glayinline_lay_indent_band(p, lines + line, current, &band)) band.width = width;
           remaining = balanced_line_width(p, current, group_end, false,
               p->options.tabs_from_container ? band.start : 0, INT64_MAX);
           target = remaining / (int64_t)lines_left;
@@ -513,7 +520,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
         }
         if (feasible) {
           LI_Band band = {0, width, 0};
-          if (!glayinline_lay_indent_band(p, lines, &band)) band.width = width;
+          if (!glayinline_lay_indent_band(p, lines, current, &band)) band.width = width;
           int64_t last_width = balanced_line_width(p, current, group_end, false,
               p->options.tabs_from_container ? band.start : 0, band.width);
           if (last_width <= band.width) {
@@ -537,7 +544,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
         LI_Band band = {0, width, 0};
         BreakResult result;
 
-        if (!glayinline_lay_indent_band(p, lines, &band)) band.width = width;
+        if (!glayinline_lay_indent_band(p, lines, group_start, &band)) band.width = width;
         starts[lines] = group_start;
         band_starts[lines] = band.start;
         band_widths[lines] = band.width;
@@ -554,7 +561,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
   }
   if (p->units[p->unit_count - 1].hard) {
     LI_Band band = {0, width, 0};
-    (void)glayinline_lay_indent_band(p, lines, &band);
+    (void)glayinline_lay_indent_band(p, lines, p->unit_count, &band);
     band_starts[lines] = band.start;
     band_widths[lines] = band.width;
     hyphened[lines] = false;
@@ -573,7 +580,7 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     starts[0] = 0;
     hyphened[0] = false;
     LI_Band band = {0, width, 0};
-    if (!glayinline_lay_indent_band(p, 0, &band)) return 1;
+    if (!glayinline_lay_indent_band(p, 0, 0, &band)) return 1;
     band_starts[0] = band.start;
     band_widths[0] = band.width;
     return 1;
@@ -583,7 +590,7 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
 
     starts[lines] = i;
     LI_Band band = {0, width, 0};
-    if (!glayinline_lay_indent_band(p, lines, &band)) {
+    if (!glayinline_lay_indent_band(p, lines, i, &band)) {
       // Creation has no error channel here; an unrepresentable indent is rejected by layout.
       band.width = width;
     }
@@ -597,7 +604,7 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
   // A text ending in a newline has an empty last line.
   if (p->units[p->unit_count - 1].hard) {
     LI_Band band = {0, width, 0};
-    (void)glayinline_lay_indent_band(p, lines, &band);
+    (void)glayinline_lay_indent_band(p, lines, p->unit_count, &band);
     band_starts[lines] = band.start;
     band_widths[lines] = band.width;
     hyphened[lines] = false;

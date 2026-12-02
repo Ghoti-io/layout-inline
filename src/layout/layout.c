@@ -172,7 +172,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
                 "line constraint returned an invalid band");
           }
           band = raw_band;
-          if (!glayinline_lay_indent_band(p, state->line_count, &band)) {
+          if (!glayinline_lay_indent_band(p, state->line_count, unit, &band)) {
             return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
                 "line indentation exceeds the supported coordinate range");
           }
@@ -208,7 +208,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
           if (actual.start == raw_band.start && actual.width == raw_band.width) {
             raw_band = actual;
             band = actual;
-            if (!glayinline_lay_indent_band(p, state->line_count, &band)) {
+            if (!glayinline_lay_indent_band(p, state->line_count, unit, &band)) {
               return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
                   "line indentation exceeds the supported coordinate range");
             }
@@ -217,7 +217,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
           else {
             raw_band = actual;
             band = actual;
-            if (!glayinline_lay_indent_band(p, state->line_count, &band)) {
+            if (!glayinline_lay_indent_band(p, state->line_count, unit, &band)) {
               return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
                   "line indentation exceeds the supported coordinate range");
             }
