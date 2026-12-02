@@ -195,13 +195,14 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
           }
         }
         if (pick != SIZE_MAX) {
-          const int64_t advance = (int64_t)out[pick].advance + spacing;
+          const GFNT_F26Dot6 each = glayinline_lay_letter_spacing_for(p->cps[x->cp_start], spacing);
+          const int64_t advance = (int64_t)out[pick].advance + each;
           if (advance < INT32_MIN || advance > INT32_MAX) {
             return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, out[pick].glyph,
                 "letter spacing overflows a reshaped glyph advance");
           }
           out[pick].advance = (GFNT_F26Dot6)advance;
-          out[pick].spacing = (GFNT_F26Dot6)((int64_t)out[pick].spacing + spacing);
+          out[pick].spacing = (GFNT_F26Dot6)((int64_t)out[pick].spacing + each);
         }
       }
     }

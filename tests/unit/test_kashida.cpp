@@ -315,17 +315,18 @@ TEST(KashidaLayout, TheSpacesTakeTheSlackWhenTheStrokesTakeNone) {
   }
 }
 
-TEST(KashidaLayout, LetterSpacingBelongsToTheLettersAndNotToTheStrokes) {
+TEST(KashidaLayout, LetterSpacingGoesToTheSpacesAndNotToTheJoiningLettersOrTheStrokes) {
   Font font;
   Para para(font, kText, GLAYINLINE_JUSTIFY_KASHIDA, 0, GFNT_BIDI_RTL, false, px(2));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  // Line one is 9 letters of 36, a space of 32 and the hanging one: 356 of 420, 64 to give. Each
-  // word's share is 32: one tatweel of 24 (a stroke is not a character of the text, so it takes
-  // no spacing) and 8 over, which the space takes.
+  // Letters that join take no letter-spacing (CSS Text 3; both browsers), and a stroke is not a character of the
+  // text. Line one is 9 letters of 34, a space of 32 that does take the 2, and the hanging one: 340 of 420, 80 to
+  // give. The first word's stroke share is 40: one tatweel of 24, and 16 carried to the second word, whose 56 is
+  // two tatweels and 8 over, which the space takes.
   ASSERT_EQ(glayinline_paragraph_layout(para.p, px(420), &para.layout, nullptr), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   EXPECT_EQ(line.extent, px(420));
-  EXPECT_EQ(count_glyph(line, kTatweel), 2u);
+  EXPECT_EQ(count_glyph(line, kTatweel), 3u);
   for (size_t r = 0; r < line.run_count; ++r) {
     for (size_t g = 0; g < line.runs[r].glyph_count; ++g) {
       const GLAYINLINE_PlacedGlyph & glyph = line.runs[r].glyphs[g];
@@ -334,13 +335,27 @@ TEST(KashidaLayout, LetterSpacingBelongsToTheLettersAndNotToTheStrokes) {
         EXPECT_EQ(glyph.natural_advance, px(24));
       }
       else if (glyph.glyph != kSpace) {
-        // A letter of a reshaped word too: its own advance, and the spacing after it.
-        EXPECT_EQ(glyph.natural_advance, glyph.advance - px(2)) << "glyph " << glyph.glyph;
-        EXPECT_EQ(glyph.space_after, px(2)) << "glyph " << glyph.glyph;
+        // A letter of a reshaped word too: its own advance, and no spacing after it.
+        EXPECT_EQ(glyph.advance, glyph.natural_advance) << "glyph " << glyph.glyph;
+        EXPECT_EQ(glyph.space_after, 0) << "glyph " << glyph.glyph;
       }
     }
   }
-  EXPECT_EQ(space_advance(line), px(32 + 16));
+  EXPECT_EQ(space_advance(line), px(32 + 2 + 8));
+}
+
+TEST(KashidaLayout, JoiningLettersTakeNoLetterSpacingWithoutJustification) {
+  // The common case: unjustified Arabic. The letters are as wide as they are without the spacing; the space is
+  // wider by it.
+  Font font;
+  Para plain(font, kText, GLAYINLINE_JUSTIFY_NONE, 0, GFNT_BIDI_RTL, false, 0);
+  Para spaced(font, kText, GLAYINLINE_JUSTIFY_NONE, 0, GFNT_BIDI_RTL, false, px(2));
+  ASSERT_EQ(plain.created, GLAYINLINE_OK);
+  ASSERT_EQ(spaced.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(plain.p, GLAYINLINE_UNBOUNDED, &plain.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(spaced.p, GLAYINLINE_UNBOUNDED, &spaced.layout, nullptr), GLAYINLINE_OK);
+  // "بسم سلسبيل بسم" has two spaces; nothing else in it is spaced.
+  EXPECT_EQ(spaced.layout.lines[0].extent, plain.layout.lines[0].extent + 2 * px(2));
 }
 
 TEST(KashidaLayout, TheSlackIsSharedByTheRatio) {
@@ -585,4 +600,31 @@ TEST(KashidaLayout, EveryAllocationFailsCleanly) {
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+TEST(KashidaLayout, OnlyWhatConnectsOrBelongsToACursiveScriptGoesWithoutLetterSpacing) {
+  // Spacing is added to a character that neither joins nor is of a joining script: Latin letters, the space, and
+  // common punctuation. Letters, the tatweel and the joiner connect; Arabic-Indic digits are of the script (both
+  // browsers add none to them).
+  Font font;
+  auto extent = [&](const std::string & text, double spacing) {
+    Para para(font, text, GLAYINLINE_JUSTIFY_NONE, 0, GFNT_BIDI_RTL, false, spacing);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+    return para.layout.lines[0].extent;
+  };
+  const std::vector<std::tuple<const char *, std::string, int>> cases = {
+      {"letters", "\u0628\u0633\u0645", 0},
+      {"a right-joining letter", "\u0628\u0627\u062f", 0},
+      {"tatweel", "\u0628\u0640\u0633", 0},
+      {"joiner", "\u0628\u200d\u0633", 0},
+      {"Arabic-Indic digits", "\u0628\u0661\u0662\u0633", 0},
+      {"Latin letters", "\u0628AB\u0633", 2},
+      {"common punctuation", "\u0628\u060c\u0633", 1},
+      {"a space", "\u0628 \u0633", 1},
+  };
+
+  for (const auto & [name, text, spaced] : cases) {
+    EXPECT_EQ(extent(text, px(2)), extent(text, 0) + spaced * px(2)) << name;
+  }
 }

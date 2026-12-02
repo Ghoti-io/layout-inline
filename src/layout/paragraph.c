@@ -485,6 +485,40 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p);
 }
 
+GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing) {
+  /* Letters that join are not spaced apart: a gap between them breaks the join, and CSS Text 3, 7.2.1, says a user
+   * agent that cannot lengthen the joins must not space any pair of a cursive script's letters. A character that
+   * connects (a letter, the tatweel, the joiner) or is of a script that joins is left alone; the space, the
+   * punctuation and the digits of Latin text in it are not. Chromium and Firefox both add none in Arabic letters or
+   * digits; they differ on the tatweel and on punctuation of the common script, which this follows the
+   * specification on (the tatweel connects, the punctuation does not). */
+  const GUNI_JoiningType joining = guni_joining_type(cp);
+
+  if (joining == GUNI_JT_DUAL_JOINING || joining == GUNI_JT_RIGHT_JOINING || joining == GUNI_JT_LEFT_JOINING
+      || joining == GUNI_JT_JOIN_CAUSING) {
+    return 0;
+  }
+  switch (guni_script(cp)) {
+    case GUNI_SCRIPT_ARABIC:
+    case GUNI_SCRIPT_SYRIAC:
+    case GUNI_SCRIPT_NKO:
+    case GUNI_SCRIPT_MANDAIC:
+    case GUNI_SCRIPT_MONGOLIAN:
+    case GUNI_SCRIPT_PHAGS_PA:
+    case GUNI_SCRIPT_MANICHAEAN:
+    case GUNI_SCRIPT_PSALTER_PAHLAVI:
+    case GUNI_SCRIPT_HANIFI_ROHINGYA:
+    case GUNI_SCRIPT_ADLAM:
+    case GUNI_SCRIPT_SOGDIAN:
+    case GUNI_SCRIPT_OLD_SOGDIAN:
+    case GUNI_SCRIPT_CHORASMIAN:
+    case GUNI_SCRIPT_OLD_UYGHUR:
+      return 0;
+    default:
+      return spacing;
+  }
+}
+
 /** Append the units of one face run, in logical order. */
 static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     size_t item_start, bool rtl, bool stored_reversed, size_t run, size_t glyph_base,
@@ -545,7 +579,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
 
     if (u->g_hi > u->g_lo) {
       for (size_t g = u->g_lo; g < u->g_hi; g++) p->glyphs[g].unit = i;
-      const int64_t extra = (int64_t)style->letter_spacing
+      const int64_t extra = (int64_t)glayinline_lay_letter_spacing_for(cps[u->cp_start], style->letter_spacing)
           + (u->cp_end == u->cp_start + 1 && cps[u->cp_start] == 0x20
               ? style->word_spacing : 0);
       PGlyph * last = &p->glyphs[rtl ? u->g_lo : u->g_hi - 1];

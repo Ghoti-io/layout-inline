@@ -296,6 +296,9 @@ bool glayinline_lay_word_break_letter(uint32_t cp, GUNI_LineBreakTailoring tailo
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring);
 bool glayinline_lay_hangs(uint32_t cp);
 bool glayinline_lay_is_ideographic(uint32_t cp);
+
+/** The letter-spacing a character takes: @p spacing, or 0 for a letter that joins its neighbours (cursive scripts). */
+GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing);
 uint32_t glayinline_lay_autospace_base_cp(const LI_Paragraph * p, const Unit * unit);
 GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right);

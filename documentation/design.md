@@ -351,7 +351,16 @@ order.
 
 Letter-spacing (`GLAYINLINE_TextStyle.letter_spacing`) is added to the advance of the
 last glyph of every cluster, in reading order, before any line is broken, so it
-counts in the widths; ligatures are not switched off, as CSS does.
+counts in the widths; ligatures are not switched off, as CSS does. A cluster that begins
+with a character that joins its neighbours (Joining_Type D, R, L or C: the letters, the
+tatweel, the joiner) or that is of a script with such letters (Arabic, Syriac, N'Ko and
+the like, so Arabic-Indic digits too) takes none: CSS Text 3, 7.2.1, says a user agent that
+cannot lengthen the joins must not space a cursive script's letters, and a gap breaks
+them. Chromium 154 and Firefox 153.4 add none between Arabic letters or to Arabic-Indic
+digits; they differ on the tatweel (Chromium none, Firefox spaced) and on common
+punctuation inside the text (Chromium none, Firefox spaced), where this library follows
+the specification (the tatweel connects, punctuation does not). The space between words
+does take it, in both.
 Word-spacing (`GLAYINLINE_TextStyle.word_spacing`) adds a signed amount after each
 U+0020 space before line breaking; it affects wrapping and content-size
 measurements. Chromium's oracle shows U+3000 ideographic spaces are not affected.
