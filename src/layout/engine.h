@@ -236,8 +236,12 @@ typedef struct LI_ParagraphOptions {
                                ///< `normal`, `nowrap`, and `pre-line` behavior.
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
-  GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.
+  GLAYINLINE_TrimStart trim_start;       ///< `text-spacing-trim`, the line-start position.
+  GLAYINLINE_TrimAdjacent trim_adjacent; ///< ... the between-pairs position.
+  GLAYINLINE_TrimEnd trim_end;           ///< ... the line-end position.
+  bool trim_all;                         ///< ... `trim-all`, which takes no position.
   bool text_autospace_replace; ///< CSS `text-autospace: replace`.
+  int32_t text_autospace_size; ///< CSS `text-autospace-size` in 16.16 of an ic.
   /**
    * 26.6 units per CSS pixel of the caller's (the public API's scale over the caller's
    * css_px_per_unit; documentation/design.md section 3). What the engine defines in CSS pixels reads it:

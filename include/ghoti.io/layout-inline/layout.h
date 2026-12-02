@@ -207,7 +207,10 @@ typedef enum GLAYINLINE_CaseTailoring {
 /** @brief Content language used by language-sensitive CSS text behavior. */
 typedef enum GLAYINLINE_ContentLanguage {
   GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED = 0,
-  GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+  GLAYINLINE_CONTENT_LANGUAGE_JAPANESE,
+  GLAYINLINE_CONTENT_LANGUAGE_KOREAN,
+  GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED,
+  GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
 } GLAYINLINE_ContentLanguage;
 
 /**
@@ -587,8 +590,34 @@ typedef enum GLAYINLINE_TextSpacingTrim {
   GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST, ///< Keep opening punctuation full-width on the first and forced-break lines.
   GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START, ///< Trim full-width opening punctuation at every line start.
   GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH, ///< As `trim-start`, and trim a closing mark at the end of every line.
-  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL ///< Trim every opening, closing and middle-dot mark, wherever it is.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL, ///< Trim every opening, closing and middle-dot mark, wherever it is.
+  /**
+   * The three controlled positions are given by `text_spacing_trim_start`, `_adjacent` and `_end`: the CSS
+   * `<spacing-trim>` form with a keyword for each position. The other values are the single-keyword forms
+   * (`normal` is space-start, trim-adjacent, allow-end), and ignore those three fields.
+   */
+  GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS
 } GLAYINLINE_TextSpacingTrim;
+
+/** @brief The line-start position of `text-spacing-trim`. */
+typedef enum GLAYINLINE_TrimStart {
+  GLAYINLINE_TRIM_START_SPACE = 0, ///< `space-start`: opening punctuation full-width at every line start.
+  GLAYINLINE_TRIM_START_TRIM,      ///< `trim-start`: half-width at every line start.
+  GLAYINLINE_TRIM_START_SPACE_FIRST ///< `space-first`: full-width on the first line and after a forced break.
+} GLAYINLINE_TrimStart;
+
+/** @brief The between-pairs position of `text-spacing-trim`. */
+typedef enum GLAYINLINE_TrimAdjacent {
+  GLAYINLINE_TRIM_ADJACENT_TRIM = 0, ///< `trim-adjacent`: adjacent punctuation collapses.
+  GLAYINLINE_TRIM_ADJACENT_SPACE     ///< `space-adjacent`: it does not.
+} GLAYINLINE_TrimAdjacent;
+
+/** @brief The line-end position of `text-spacing-trim`. */
+typedef enum GLAYINLINE_TrimEnd {
+  GLAYINLINE_TRIM_END_ALLOW = 0, ///< `allow-end`: a closing mark is trimmed only if the line needs it to fit.
+  GLAYINLINE_TRIM_END_TRIM,      ///< `trim-end`: trimmed at the end of every line.
+  GLAYINLINE_TRIM_END_SPACE      ///< `space-end`: never trimmed there.
+} GLAYINLINE_TrimEnd;
 
 /** @brief What hyphenation a paragraph does, after CSS `hyphens`. */
 typedef enum GLAYINLINE_Hyphens {
@@ -712,6 +741,16 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * default, which adds the gap only where there is no space of any kind.
    */
   bool text_autospace_replace;
+  /** The three positions, read only when `text_spacing_trim` is ::GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS. */
+  GLAYINLINE_TrimStart text_spacing_trim_start;
+  GLAYINLINE_TrimAdjacent text_spacing_trim_adjacent;
+  GLAYINLINE_TrimEnd text_spacing_trim_end;
+  /**
+   * CSS `text-autospace-size`: the gap `text-autospace` inserts, as a multiple of 1ic. Read only when
+   * `text_autospace_size_set`; otherwise the initial value 0.125.
+   */
+  double text_autospace_size;
+  bool text_autospace_size_set;
   /**
    * How many CSS pixels one of the caller's units is; 0 means 1, the caller's unit being the CSS pixel.
    * Three things read it, each defined in CSS pixels whatever the unit: half-leading, rounded toward zero to

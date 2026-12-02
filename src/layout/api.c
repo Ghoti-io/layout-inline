@@ -515,8 +515,42 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     o.white_space = options->white_space;
     o.text_wrap_style = options->text_wrap_style;
     o.text_autospace = options->text_autospace;
-    o.text_spacing_trim = options->text_spacing_trim;
     o.text_autospace_replace = options->text_autospace_replace;
+    switch (options->text_spacing_trim) {
+      case GLAYINLINE_TEXT_SPACING_TRIM_NORMAL:
+        break;
+      case GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL:
+        o.trim_start = GLAYINLINE_TRIM_START_SPACE;
+        o.trim_adjacent = GLAYINLINE_TRIM_ADJACENT_SPACE;
+        o.trim_end = GLAYINLINE_TRIM_END_SPACE;
+        break;
+      case GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST:
+        o.trim_start = GLAYINLINE_TRIM_START_SPACE_FIRST;
+        break;
+      case GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START:
+        o.trim_start = GLAYINLINE_TRIM_START_TRIM;
+        break;
+      case GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH:
+        o.trim_start = GLAYINLINE_TRIM_START_TRIM;
+        o.trim_end = GLAYINLINE_TRIM_END_TRIM;
+        break;
+      case GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL:
+        o.trim_all = true;
+        break;
+      case GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS:
+        o.trim_start = options->text_spacing_trim_start;
+        o.trim_adjacent = options->text_spacing_trim_adjacent;
+        o.trim_end = options->text_spacing_trim_end;
+        break;
+      default:
+        r = GLAYINLINE_ERR_INVALID;
+        break;
+    }
+    o.text_autospace_size = 0x2000;   /* the initial value, 0.125 */
+    if (r == GLAYINLINE_OK && options->text_autospace_size_set
+        && (r = to16(options->text_autospace_size, false, &o.text_autospace_size)) != GLAYINLINE_OK) {
+      r = GLAYINLINE_ERR_INVALID;
+    }
     o.caller_scale = c.scale;
     if (options->css_px_per_unit != 0) {
       if (not_finite(options->css_px_per_unit) || !(options->css_px_per_unit > 0)) {

@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <memory>
 #include <map>
+#include <tuple>
 #include <string>
 #include <utility>
 #include <vector>
@@ -4518,7 +4519,7 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   EXPECT_EQ(disabled.layout.lines[0].extent, 2 * kLetter);
 }
 
-// CSS Text 4 8.4.1: the gap is 1/8 ic, and ic (CSS Values 4 6.1.1) is the advance of U+6C34, not of the ideograph
+// Pinned CSS Text 4, text-autospace-size: the gap is 0.125 ic, and ic is the advance of U+6C34, not of the ideograph
 // beside it; a face without it gives 1em.
 TEST(LayoutSpacing, TextAutospaceGapIsAnEighthOfTheWaterAdvance) {
   Font wide({0x65E5, 'A', 0x6C34}, false, 0, 0, {{0x6C34, 800}});
@@ -4620,7 +4621,7 @@ double line_extent(const std::string & text, const GFNT_Face * face, GLAYINLINE_
 }
 }  // namespace
 
-// CSS Text 4 8.5: trim-both trims a closing mark at the end of every line, fit or not, and an opening mark at
+// Pinned CSS Text 4, text-spacing-trim: trim-both trims a closing mark at the end of every line, fit or not, and an opening mark at
 // the start of every one; marks inside a line are left to the adjacent-pair rules.
 TEST(LayoutSpacing, TextSpacingTrimBothTrimsEveryLineEndAndStart) {
   Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
@@ -4660,6 +4661,109 @@ TEST(LayoutSpacing, TextSpacingTrimAllTrimsEveryMarkWhereverItIs) {
   EXPECT_EQ(max_width("「「日", f, all), 3 * kLetter - kLetter);
   // The same figure from the laid-out line, and no second trim at the line end.
   EXPECT_EQ(line_extent("日」", f, all, GLAYINLINE_UNBOUNDED, 0), 2 * kLetter - kLetter / 2);
+}
+
+namespace {
+double positions_width(const std::string & text, const GFNT_Face * face, GLAYINLINE_TrimStart start,
+    GLAYINLINE_TrimAdjacent adjacent, GLAYINLINE_TrimEnd end, double available, bool laid) {
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS;
+  options.text_spacing_trim_start = start;
+  options.text_spacing_trim_adjacent = adjacent;
+  options.text_spacing_trim_end = end;
+  Para para(text, {face}, options);
+  double width = -1;
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  if (!laid) {
+    EXPECT_EQ(glayinline_paragraph_max_content(para.p, &width), GLAYINLINE_OK);
+    return width;
+  }
+  EXPECT_EQ(para.lay(available), GLAYINLINE_OK);
+  return para.layout.line_count ? para.layout.lines[0].extent : -1;
+}
+}  // namespace
+
+// CSS Text 4 (pinned ED), text-spacing-trim: the value is a keyword for each of three positions.
+TEST(LayoutSpacing, TextSpacingTrimPositionsAreIndependent) {
+  Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
+  const GFNT_Face * f = font.face;
+  const auto S = GLAYINLINE_TRIM_START_SPACE, T = GLAYINLINE_TRIM_START_TRIM;
+  const auto AT = GLAYINLINE_TRIM_ADJACENT_TRIM, AS = GLAYINLINE_TRIM_ADJACENT_SPACE;
+  const auto EA = GLAYINLINE_TRIM_END_ALLOW, ET = GLAYINLINE_TRIM_END_TRIM, ES = GLAYINLINE_TRIM_END_SPACE;
+
+  // adjacent: trim or space, with the start and end positions held where they are
+  EXPECT_EQ(positions_width("「「日", f, S, AT, EA, 0, false), 3 * kLetter - kLetter / 2);
+  EXPECT_EQ(positions_width("「「日", f, S, AS, EA, 0, false), 3 * kLetter);
+  EXPECT_EQ(positions_width("日」」", f, S, AT, EA, 0, false), 3 * kLetter - kLetter / 2);
+  EXPECT_EQ(positions_width("日」」", f, S, AS, EA, 0, false), 3 * kLetter);
+  // start: only the start position moves the opening mark of the first line
+  EXPECT_EQ(positions_width("「日", f, S, AT, EA, 0, false), 2 * kLetter);
+  EXPECT_EQ(positions_width("「日", f, T, AT, EA, 0, false), 2 * kLetter - kLetter / 2);
+  // end: a closing mark that ends the line, with room to spare, is trimmed only by trim-end
+  EXPECT_EQ(positions_width("日」", f, S, AT, EA, GLAYINLINE_UNBOUNDED, true), 2 * kLetter);
+  EXPECT_EQ(positions_width("日」", f, S, AT, ET, GLAYINLINE_UNBOUNDED, true), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(positions_width("日」", f, S, AT, ES, GLAYINLINE_UNBOUNDED, true), 2 * kLetter);
+  // and when it does not fit: allow-end trims it to fit, space-end never does
+  EXPECT_EQ(positions_width("日」", f, S, AT, EA, 2 * kLetter - kLetter / 2, true), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(positions_width("日」", f, S, AT, ES, 2 * kLetter - kLetter / 2, true), 2 * kLetter);
+  // The single keywords are the same positions: space-all is space-start space-adjacent space-end.
+  EXPECT_EQ(positions_width("「「日」", f, S, AS, ES, 0, false), 4 * kLetter);
+  EXPECT_EQ(max_width("「「日」", f, GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL), 4 * kLetter);
+}
+
+// CSS Text 4 (pinned ED), text-autospace-size: the gap is that multiple of 1ic, initially 0.125.
+TEST(LayoutSpacing, TextAutospaceSizeIsAMultipleOfIc) {
+  Font font({0x6C34, 0x65E5, 'A'});
+  double width = 0;
+  GLAYINLINE_ParagraphOptions options{};
+
+  options.text_autospace_size_set = true;
+  options.text_autospace_size = 0.25;
+  Para quarter("日A", {font.face}, options);
+  ASSERT_EQ(quarter.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(quarter.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kLetter / 4);
+  options.text_autospace_size = 0;   // set, and zero: no gap
+  Para none("日A", {font.face}, options);
+  ASSERT_EQ(none.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(none.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter);
+  options.text_autospace_size_set = false;   // not set: the initial 0.125, whatever the field holds
+  options.text_autospace_size = 0.5;
+  Para initial("日A", {font.face}, options);
+  ASSERT_EQ(initial.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(initial.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kLetter / 8);
+  options.text_autospace_size_set = true;
+  options.text_autospace_size = -1;
+  Para bad("日A", {font.face}, options);
+  EXPECT_NE(bad.created, GLAYINLINE_OK);
+}
+
+// CSS Text 4 (pinned ED), fullwidth-ambiguous: the colon and dot marks are closing or middle-dot by language.
+TEST(LayoutSpacing, FullwidthColonAndDotClassFollowTheLanguage) {
+  Font font({0x6C34, 0x300D, 0xFF1A, 0x3001});
+  const auto cases = {
+      std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED, true, true),
+      std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED, true, true),
+      std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL, false, false),
+      std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_KOREAN, false, true),
+      std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_JAPANESE, false, true),
+  };
+  for (const auto & c : cases) {
+    for (int dot = 0; dot < 2; ++dot) {
+      GLAYINLINE_TextSpan span = plain_span(font, std::string(dot ? "、」" : "：」").size());
+      span.style.content_language = std::get<0>(c);
+      Para para(dot ? "、」" : "：」", {span});
+      double width = 0;
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_max_content(para.p, &width), GLAYINLINE_OK);
+      // A closing mark before a closing mark is trimmed; a middle dot before one is not.
+      const bool closing = dot ? std::get<2>(c) : std::get<1>(c);
+      EXPECT_EQ(width, closing ? 2 * kLetter - kLetter / 2 : 2 * kLetter)
+          << "language " << std::get<0>(c) << (dot ? " dot" : " colon");
+    }
+  }
 }
 
 TEST(LayoutSpacing, TextAutospaceReplaceMakesTheSpaceTheGap) {
@@ -5699,7 +5803,7 @@ TEST(LayoutHyphen, ALineThatBreaksAtASoftHyphenEndsInAHyphenThatTakesRoom) {
 }
 
 TEST(LayoutHyphen, TheHyphenIsU2010FromTheFirstFaceOfTheListThatHasItElseU002D) {
-  // CSS Text 4 6.3.2 leaves the font open ("an appropriate string based on the content language's typographic
+  // The pinned CSS Text 4 (hyphenate-character) leaves the font open ("an appropriate string based on the content language's typographic
   // conventions"; a soft hyphen's is "styled according to the properties applied to it"), so the whole family list
   // is looked through, as vector does: the first face has U+002D only, the second has U+2010 too.
   Font plain(latin_hyphen_ascii_only());

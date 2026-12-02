@@ -179,8 +179,8 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     if (!wanted[i]) {
       continue;
     }
-    // U+2010 from the first face of the list that has it, else U+002D from the first that has that (CSS Text 4 6.3.2
-    // does not say which font, so the whole list is looked through), else U+002D in the first face.
+    // U+2010 from the first face of the list that has it, else U+002D from the first that has that ("Hyphens: the hyphenate-character property" in the
+    // pinned CSS Text 4 does not say which font, so the whole list is looked through), else U+002D in the first face.
     p->hyphen_cp[i] = 0x2D;
     p->hyphen_face[i] = 0;
     for (size_t k = 0; k < p->styles[i].face_count; k++) {

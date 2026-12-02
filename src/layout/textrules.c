@@ -196,7 +196,8 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
   style = &p->styles[p->runs[ideograph->run].span];
   ic = p->ideographic_advance[p->runs[ideograph->run].span];
   if (ic <= 0) ic = style->size;
-  gap = (ic + 4) / 8;
+  /* text-autospace-size times ic, rounded half up; 0.125 is the initial value. */
+  gap = (ic * p->options.text_autospace_size + 0x8000) >> 16;
   return gap > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)gap;
 }
 
@@ -207,7 +208,7 @@ GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
 }
 
 /**
- * `text-autospace: replace` (CSS Text 4 8.4): the gap that takes the place of the one U+0020 @p space between
+ * `text-autospace: replace` (pinned CSS Text 4, text-autospace: replace): the gap that takes the place of the one U+0020 @p space between
  * @p left and @p right, or 0 where it does not apply. Only U+0020 is replaced; a space of any other kind, or
  * more than one, stops the autospacing as it does under `insert`.
  */
@@ -255,17 +256,19 @@ TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const LI_Paragrap
       || (fullwidth && (category & TEXT_SPACING_GC_CLOSE))) {
     return TEXT_SPACING_CLOSE;
   }
-  /* CSS Text permits language conventions and writing mode to classify these.
-   * Japanese convention treats fullwidth colon/semicolon as middle dots and
-   * ideographic/fullwidth comma and full stop as closing punctuation. */
-  if (cp == 0xFF1A || cp == 0xFF1B) {
-    const LI_TextStyle * style = &p->styles[p->runs[unit->run].span];
-    if (style->content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE) {
+  /* CSS Text 4 (fullwidth-ambiguous): the colon and dot marks are closing or middle-dot "as appropriate", by
+   * language convention, which its table gives: Simplified Chinese closing/closing, Traditional Chinese middle
+   * dot/middle dot, Korean and Japanese middle dot for the colon and closing for the dot. With no language
+   * the Simplified Chinese reading is used. */
+  if (cp == 0xFF1A || cp == 0xFF1B || cp == 0x3001 || cp == 0x3002 || cp == 0xFF0C || cp == 0xFF0E) {
+    const GLAYINLINE_ContentLanguage language = p->styles[p->runs[unit->run].span].content_language;
+    const bool colon = cp == 0xFF1A || cp == 0xFF1B;
+
+    if (language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
+        || (colon && (language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+            || language == GLAYINLINE_CONTENT_LANGUAGE_KOREAN))) {
       return TEXT_SPACING_MIDDLE;
     }
-    return TEXT_SPACING_CLOSE;
-  }
-  if (cp == 0x3001 || cp == 0x3002 || cp == 0xFF0C || cp == 0xFF0E) {
     return TEXT_SPACING_CLOSE;
   }
   return TEXT_SPACING_NONE;
@@ -298,9 +301,8 @@ static bool text_spacing_is_space(const Unit * unit, const LI_Paragraph * p) {
 bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start) {
   if (start >= p->unit_count
       || glayinline_lay_text_spacing_punctuation(p, &p->units[start]) != TEXT_SPACING_OPEN) return false;
-  if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START
-      || p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH) return true;
-  if (p->options.text_spacing_trim != GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST) return false;
+  if (p->options.trim_start == GLAYINLINE_TRIM_START_TRIM) return true;
+  if (p->options.trim_start != GLAYINLINE_TRIM_START_SPACE_FIRST) return false;
   return start > 0 && !p->units[start - 1].hard;
 }
 
@@ -312,7 +314,7 @@ bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t l
   const LI_TextStyle * before_style = &p->styles[p->runs[before->run].span];
   const LI_TextStyle * open_style = &p->styles[p->runs[open->run].span];
 
-  if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL || before->hard) {
+  if (p->options.trim_adjacent == GLAYINLINE_TRIM_ADJACENT_SPACE || before->hard) {
     return false;
   }
   return current == TEXT_SPACING_OPEN
@@ -331,7 +333,7 @@ bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t 
   const LI_TextStyle * close_style = &p->styles[p->runs[close->run].span];
   const LI_TextStyle * after_style = &p->styles[p->runs[after->run].span];
 
-  if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL || close->hard) {
+  if (p->options.trim_adjacent == GLAYINLINE_TRIM_ADJACENT_SPACE || close->hard) {
     return false;
   }
   return previous == TEXT_SPACING_CLOSE
@@ -347,13 +349,12 @@ bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t 
  * `space-all`, which never trims, and `trim-all`, which has trimmed every mark already.
  */
 bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p) {
-  return p->options.text_spacing_trim != GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL
-      && p->options.text_spacing_trim != GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL;
+  return !p->options.trim_all && p->options.trim_end != GLAYINLINE_TRIM_END_SPACE;
 }
 
 /** Whether a closing mark at the end of every line is trimmed, fit or not (`trim-both`). */
 bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p) {
-  return p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH;
+  return !p->options.trim_all && p->options.trim_end == GLAYINLINE_TRIM_END_TRIM;
 }
 
 /**
@@ -366,7 +367,7 @@ void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool li
     int64_t * current, int64_t * previous) {
   *current = 0;
   *previous = 0;
-  if (p->options.text_spacing_trim == GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL) {
+  if (p->options.trim_all) {
     *current = glayinline_lay_text_spacing_half_ic(p, j);
   }
   else if (line_start && glayinline_lay_text_spacing_open_at_start(p, j)) {

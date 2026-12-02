@@ -717,7 +717,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
       || (unsigned)s->vertical_align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM
-      || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+      || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
       || ((unsigned)s->text_transform & ~0x0fu) != 0
       || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK) == GLAYINLINE_TEXT_TRANSFORM_NONE
@@ -757,7 +757,10 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
       || (unsigned)options->text_wrap_style > GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE
       || (unsigned)options->text_autospace > GLAYINLINE_TEXT_AUTOSPACE_NUMERIC
-      || (unsigned)options->text_spacing_trim > GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL
+      || (unsigned)options->trim_start > GLAYINLINE_TRIM_START_SPACE_FIRST
+      || (unsigned)options->trim_adjacent > GLAYINLINE_TRIM_ADJACENT_SPACE
+      || (unsigned)options->trim_end > GLAYINLINE_TRIM_END_SPACE
+      || options->text_autospace_size < 0
       || (unsigned)options->justify > GLAYINLINE_JUSTIFY_NONE
       || options->space_share < 0 || options->space_share > 0x10000
       || (unsigned)options->writing_mode > GLAYINLINE_WRITING_SIDEWAYS_LR

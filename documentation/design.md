@@ -685,55 +685,64 @@ probe.
 `GLAYINLINE_TEXT_WRAP_STABLE` uses the ordinary greedy breaker, which already makes
 each break without considering later lines; Chromium compares that equivalence
 in the CSS matrix.
-The autospace gap is 1/8 ic (CSS Text 4 8.4.1), and `ic` is the CSS Values 4 6.1.1 unit: the advance of U+6C34
+**The CSS Text 4 text.** What this library takes from CSS Text Module Level 4 is the Editor's Draft in the
+w3c/csswg-drafts repository at commit 0dd8e5bd9128c2779631822ed8645c07ad9b2ee4, `css-text-4/Overview.bs`
+(`tools/css-text/fetch.sh` fetches it and checks its SHA-256; sections below are cited by their headings in it).
+An earlier draft of this section was written against the 14 August 2026 Working Draft, which differs: it has
+neither `text-autospace-size` nor the per-position `text-spacing-trim` keywords.
+The autospace gap is the number of "Inter-script Spacing Amount: the `text-autospace-size` property" times 1ic,
+0.125 until `text_autospace_size_set` says otherwise (a size of 0 is a legal value, so it has its own flag; a
+negative one is refused). `ic` is the CJK advance measure: the advance of U+6C34
 (水) in the first face of the span's list that maps it, set upright in a vertical paragraph, and the span's
-size (1em) when no face does. It is measured once per span, from the face and not from the ideograph beside
-the gap, so a face whose 水 is not as wide as its neighbouring ideograph gives the gap the spec gives; the
-spec is silent on which side of the boundary the space goes, and this puts it after the left character, as
-Chromium does. The half-ideographic trim of `text-spacing-trim` uses the same `ic`.
+size (1em) when no face does (the pinned text's own note says to use 水's advance; it also says a font whose
+水, 卜 and 一 differ in advance has proportional ideographs and no reliable fullwidth width, which this does
+not check). It is measured once per span, from the face and not from the ideograph beside
+the gap. The text says nothing about which side of the boundary the space goes, and this puts it after the
+left character, as Chromium does. The half-ideographic trim of `text-spacing-trim` uses the same `ic`.
 `text-autospace` implements the spec-default `normal` (ideograph-alpha plus
 ideograph-numeric) and `no-autospace`, with spacing at direct same-line
 boundaries and in intrinsic sizing. Chromium 154 compares normal, disabled,
 both boundary directions, numeric boundaries, and suppression by a space or
 fullwidth Latin. `ideograph-alpha` and `ideograph-numeric` are available as
 options too, but Chromium 154 rejects those keywords, so those individual
-modes currently have no browser differential. The CSS `punctuation` keyword is not implemented (below);
-`replace` is, with no browser differential, as the pinned browser does not accept it. `math-auto` remains unimplemented because its CSS
-behavior depends on MathML operator context not represented in this text layout
-API. `text-spacing-trim` exposes Chromium's accepted values `normal`, `space-all`,
-`space-first`, and `trim-start`. The implementation applies the CSS Text 4
-adjacent-punctuation rules, half-ideographic trimming, line-start policies,
-line-end fit behavior, and intrinsic sizing. Unit cases cover adjacent opening
-and closing marks, `space-all`, paragraph and forced-break starts, soft-wrap
-starts under `space-first`, a closing mark that is reduced only when it
-otherwise cannot fit, and Japanese fullwidth colon classification. Japanese
-fullwidth colons and semicolons use the spec's middle-dot convention; its
-fullwidth comma and full stop use the closing-punctuation convention. The
-Chromium CSS probe confirms the accepted and computed property values. Its
-`vertical-text.ttf` fixture includes same-shape `halt` and
-`vhal` alternates, but Chromium currently produces the same geometry for
-`normal`/`trim-start` as for `space-all` in the trim-sensitive cases. The probe
-checks that no-op against explicit baselines and labels those measurements
-inconclusive; it does not count them as browser matches. Firefox 153.4 rejects
-all tested `text-spacing-trim` values.
-`trim-both` and `trim-all` (CSS Text 4 8.5, 14 August 2026 draft) are built from the spec alone: neither pinned
-browser accepts them, so they have unit tests and no browser differential, and the draft has no `trim-end`
-value. `trim-both` is `trim-start` plus a closing mark trimmed at the end of every line (the last line and
-a line a forced break ends too), fit or not, where `normal` trims it only so that the line fits; opening marks
-are trimmed at every line start and adjacent pairs collapse as under `normal`. `trim-all` trims every opening,
-closing and middle-dot mark by half an ic wherever it is and whatever is beside it, and so takes no
-end-of-line trim on top. What the draft leaves open, and what is chosen: it gives no side or amount for a
-middle dot (the glyph is centred), so the half is taken from the advance as it is for the other marks; and
-it is silent on whether `trim-all` applies to a face whose punctuation is proportional, so a mark whose advance
-is not within an eighth of the ic is left alone under every value, as before. The trim is a reduction of
-the mark's advance; where the ink sits in the mark's cell is the face's (`halt`/`vhal`), not moved here.
-`text-autospace: replace` is `text_autospace_replace`: one U+0020 between an ideograph and a letter or
-number that the mode spaces becomes the gap, with no word spacing and no justification of its own; a space
-of any other kind, or two, leaves the pair as under `insert`. `punctuation` is not built: CSS Text 4 gives it
-no class or character list, only that in this level it acts for French (U+202F and U+00A0), so there is
-nothing to implement it from without inventing it. `insert` is the default.
-Full CSS comparison remains an explicit gap until a pinned browser
-and a fixture font can expose the spacing behavior.
+modes currently have no browser differential. `replace` (`text_autospace_replace`) is built, with no
+browser differential either: one U+0020 between an ideograph and a letter or number that the mode spaces
+becomes the gap, with no word spacing and no justification of its own; a space of any other kind, or two,
+leaves the pair as under `insert`, the default. `math-auto` is not in the pinned text and is not built.
+**`punctuation` is not built.** The pinned text gives it only "in this level, if the element's content language
+is French, narrow no-break space (U+202F) and no-break space (U+00A0) is inserted where required by French
+typographic guidelines", and the guidelines are a link to an archived page that is not part of the pin and could not
+be read; building it would mean writing those rules from memory.
+`text-spacing-trim` takes the pinned text's grammar: a keyword for each of three positions, line start
+(`space-start`, `trim-start`, `space-first`), between pairs (`trim-adjacent`, `space-adjacent`) and line end
+(`trim-end`, `space-end`, `allow-end`), and the single keywords `normal` (`space-start trim-adjacent
+allow-end`), `space-all`, `trim-both` and `trim-all`. `text_spacing_trim` is one of the single keywords, or
+`GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS`, which reads `text_spacing_trim_start`, `_adjacent` and `_end` (their zero
+values are the initial value's; the caller supplies the keywords the CSS omitted-value rule fills in).
+The positions behave as "CJK Punctuation Spacing: the `text-spacing-trim` property" and its subsections say:
+adjacent opening and closing marks collapse by the pair rules in "Fullwidth Punctuation Collapsing" under
+`trim-adjacent` and not under `space-adjacent`; an opening mark at a line start is half-width under `trim-start`,
+and under `space-first` on every line but the first and those after a forced break (the keyword's own text says
+"otherwise as space-start" while the summary table says "trim others", and the table is followed, as Chromium
+does); a closing mark at a line end is half-width always under `trim-end`, only if the line does not otherwise fit
+under `allow-end`, and never under `space-end`; `trim-all` trims every opening, closing and middle-dot mark by half
+an ic wherever it is, and takes no end trim on top.
+The classes are "Text Spacing Trim Character Classes". Colon and dot marks (U+FF1A, U+FF1B, U+3001, U+3002, U+FF0C,
+U+FF0E) are closing or middle-dot by the table there: Simplified Chinese closing and closing, Traditional Chinese
+middle dot and middle dot, Korean and Japanese middle dot for the colon and closing for the dot; no content language
+reads as Simplified Chinese. `content_language` has values for these (the text lets the UA also use the font, which
+this does not). What the text leaves open, and what is chosen: it gives no amount for a middle dot under
+`trim-all`, so it is half the advance as for the other marks; for a face whose fullwidth punctuation is
+proportional it says "the UA must not add or remove space to these glyphs", which is how a mark whose advance is not
+within an eighth of the ic is left alone under every value; and the trim is a reduction of the mark's advance:
+where the ink sits in the mark's cell is the face's (`halt`/`vhal`), not moved here.
+Unit cases cover each position separately, the single keywords as their positions, the language table, and
+`text-autospace-size`; the Chromium CSS probe confirms the accepted and computed values it accepts. Chromium
+accepts `normal`, `space-all`, `space-first` and `trim-start` and Firefox 153.4 none, so `trim-both`, `trim-all`
+and the per-position keywords have unit tests and no browser differential. Its `vertical-text.ttf` fixture
+includes same-shape `halt` and `vhal` alternates, but Chromium currently produces the same geometry for
+`normal`/`trim-start` as for `space-all` in the trim-sensitive cases; the probe checks that no-op against explicit
+baselines and labels those measurements inconclusive; it does not count them as browser matches.
 
 Adding `text_spacing_trim` changes the public `GLAYINLINE_ParagraphOptions` layout.
 The package, SONAME and symbol namespace therefore move to ABI major 7; callers
@@ -881,8 +890,8 @@ before it was written down; where they differ the specification, or one browser'
 - **Soft hyphen after an ideograph:** Chromium keeps "日\u00ad本" on one line in a column that holds one of them
   (the soft hyphen takes away the ordinary break), Firefox breaks it there. No common behaviour: `MANUAL` follows
   Chromium and `MANUAL_PANGO` the other, as before.
-- **The hyphen's face.** CSS Text 4 (Working Draft of 14 August 2026), 6.3.2, `hyphenate-character: auto` says to
-  "find an appropriate string based on the content language's typographic conventions", and 6.3.1 says a soft
+- **The hyphen's face.** The pinned CSS Text 4 ("Hyphens: the `hyphenate-character` property") says `auto` should "find an appropriate string
+  based on the content language's typographic conventions", and its hyphenation section says a soft
   hyphen's hyphen is "styled according to the properties applied to it"; neither names a font or says what happens when
   the font lacks the glyph. With the text silent the whole family list is looked through (as `vector` does): the hyphen
   is U+2010 from the first face of the span's list that has it, else U+002D from the first that has that, else U+002D
