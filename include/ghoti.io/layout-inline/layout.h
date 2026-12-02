@@ -227,6 +227,29 @@ typedef enum GLAYINLINE_SpanOrientation {
   GLAYINLINE_SPAN_ORIENT_SIDEWAYS       ///< As ::GLAYINLINE_ORIENT_SIDEWAYS, for this span.
 } GLAYINLINE_SpanOrientation;
 
+/**
+ * @brief A span's `unicode-bidi` (CSS Writing Modes 3, 2.2), which says what its text does to the bidirectional algorithm.
+ *
+ * It is carried out as CSS defines it, with the Unicode bidirectional formatting characters put round the span's
+ * text for the algorithm only: the text, the clusters and the byte offsets the caller sees are unchanged. The
+ * direction in the formatting characters is the span's ::GLAYINLINE_TextStyle::direction.
+ */
+typedef enum GLAYINLINE_UnicodeBidi {
+  GLAYINLINE_UNICODE_BIDI_NORMAL = 0,       ///< `normal`: the span opens no embedding; its `direction` has no effect.
+  GLAYINLINE_UNICODE_BIDI_EMBED,            ///< `embed`: LRE or RLE before the text, PDF after.
+  GLAYINLINE_UNICODE_BIDI_ISOLATE,          ///< `isolate`: LRI or RLI before the text, PDI after.
+  GLAYINLINE_UNICODE_BIDI_OVERRIDE,         ///< `bidi-override`: LRO or RLO before the text, PDF after.
+  GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE, ///< `isolate-override`: an isolate round an override.
+  GLAYINLINE_UNICODE_BIDI_PLAINTEXT         ///< `plaintext`: FSI before the text, PDI after; the first strong character decides.
+} GLAYINLINE_UnicodeBidi;
+
+/** @brief A span's `direction`: the direction of the embedding, isolate or override its ::GLAYINLINE_UnicodeBidi opens. */
+typedef enum GLAYINLINE_SpanDirection {
+  GLAYINLINE_SPAN_DIRECTION_PARAGRAPH = 0, ///< The paragraph's base direction.
+  GLAYINLINE_SPAN_DIRECTION_LTR,
+  GLAYINLINE_SPAN_DIRECTION_RTL
+} GLAYINLINE_SpanDirection;
+
 /** @brief The metric CSS `font-size-adjust` holds constant across a span's faces. */
 typedef enum GLAYINLINE_SizeAdjustMetric {
   GLAYINLINE_SIZE_ADJUST_NONE = 0,   ///< `none`: every face at the span's size.
@@ -320,6 +343,14 @@ typedef struct GLAYINLINE_TextStyle {
    * `sideways-lr` every character is sideways, whatever this says.
    */
   GLAYINLINE_SpanOrientation text_orientation;
+  /**
+   * CSS `unicode-bidi` for this span; zero is `normal`. A paragraph whose direction is ::GFNT_BIDI_AUTO finds
+   * its direction from the text without any span's formatting characters, which the spans whose direction is
+   * ::GLAYINLINE_SPAN_DIRECTION_PARAGRAPH then follow.
+   */
+  GLAYINLINE_UnicodeBidi unicode_bidi;
+  /** CSS `direction` for this span; it matters only with a `unicode_bidi` other than `normal` and `plaintext`. */
+  GLAYINLINE_SpanDirection direction;
 } GLAYINLINE_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */

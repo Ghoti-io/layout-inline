@@ -1030,6 +1030,107 @@ static GLAYINLINE_Result create_styles(CreateState * cs) {
   return r;
 }
 
+/**
+ * The bidirectional levels of the text. A span with a `unicode-bidi` other than `normal` is wrapped, for the
+ * algorithm only, in the formatting characters CSS Writing Modes 3 (2.2) says it stands for; the levels of the
+ * wrapping characters are dropped, so the levels returned are those of the text.
+ */
+static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_BidiDirection dir) {
+  const LI_TextSpan * spans = cs->spans;
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+  size_t extra = 0;
+  size_t total;
+  uint32_t * wrapped;
+  uint8_t * wlevels;
+  size_t at = 0;
+  bool para_rtl = dir == GUNI_BIDI_RTL;
+  GUNI_Result r;
+
+  for (size_t sp = 0; sp < cs->span_count; sp++) {
+    const GLAYINLINE_UnicodeBidi ub = spans[sp].style.unicode_bidi;
+
+    if (ub != GLAYINLINE_UNICODE_BIDI_NORMAL && cs->span_cp[sp + 1] > cs->span_cp[sp]) {
+      extra += ub == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE ? 4 : 2;
+    }
+  }
+  if (!extra) {
+    return guni_bidi_levels_with_allocator(text, cs->n, dir, NULL, cs->levels, cs->n, &cs->p->para_level, NULL);
+  }
+  if (dir == GUNI_BIDI_AUTO) {
+    // The direction of a span that follows the paragraph's is the one the text alone has.
+    uint8_t first;
+    uint8_t * scratch = allocator->calloc_fn(allocator->ctx, cs->n, 1);
+
+    if (!scratch) {
+      return GUNI_ERR_OOM;
+    }
+    r = guni_bidi_levels_with_allocator(text, cs->n, dir, NULL, scratch, cs->n, &first, NULL);
+    allocator->free_fn(allocator->ctx, scratch);
+    if (r != GUNI_OK) {
+      return r;
+    }
+    para_rtl = (first & 1) != 0;
+  }
+  total = cs->n + extra;
+  wrapped = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapped);
+  wlevels = allocator->calloc_fn(allocator->ctx, total, 1);
+  if (!wrapped || !wlevels) {
+    allocator->free_fn(allocator->ctx, wrapped);
+    allocator->free_fn(allocator->ctx, wlevels);
+    return GUNI_ERR_OOM;
+  }
+  // `home[sp]` is where the span's text begins in the wrapped text.
+  size_t * home = allocator->calloc_fn(allocator->ctx, cs->span_count, sizeof *home);
+
+  if (!home) {
+    allocator->free_fn(allocator->ctx, wrapped);
+    allocator->free_fn(allocator->ctx, wlevels);
+    return GUNI_ERR_OOM;
+  }
+  for (size_t sp = 0; sp < cs->span_count; sp++) {
+    const LI_TextStyle * st = &spans[sp].style;
+    const size_t lo = cs->span_cp[sp];
+    const size_t hi = cs->span_cp[sp + 1];
+    const bool rtl = st->direction == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH ? para_rtl
+        : st->direction == GLAYINLINE_SPAN_DIRECTION_RTL;
+    uint32_t open = 0, open2 = 0;
+
+    switch (hi > lo ? st->unicode_bidi : GLAYINLINE_UNICODE_BIDI_NORMAL) {
+      case GLAYINLINE_UNICODE_BIDI_EMBED: open = rtl ? 0x202B : 0x202A; break;
+      case GLAYINLINE_UNICODE_BIDI_OVERRIDE: open = rtl ? 0x202E : 0x202D; break;
+      case GLAYINLINE_UNICODE_BIDI_ISOLATE: open = rtl ? 0x2067 : 0x2066; break;
+      case GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE:
+        open = rtl ? 0x2067 : 0x2066;
+        open2 = rtl ? 0x202E : 0x202D;
+        break;
+      case GLAYINLINE_UNICODE_BIDI_PLAINTEXT: open = 0x2068; break;
+      default: break;
+    }
+    if (open) wrapped[at++] = open;
+    if (open2) wrapped[at++] = open2;
+    home[sp] = at;
+    memcpy(wrapped + at, text + lo, (hi - lo) * sizeof *wrapped);
+    at += hi - lo;
+    // The PDI that closes an isolate also closes the override inside it.
+    if (open) {
+      wrapped[at++] = (open == 0x202A || open == 0x202B || open == 0x202D || open == 0x202E) ? 0x202C : 0x2069;
+    }
+  }
+  r = guni_bidi_levels_with_allocator(wrapped, total, dir, NULL, wlevels, total, &cs->p->para_level, NULL);
+  if (r == GUNI_OK) {
+    for (size_t sp = 0; sp < cs->span_count; sp++) {
+      const size_t lo = cs->span_cp[sp];
+      const size_t hi = cs->span_cp[sp + 1];
+
+      memcpy(cs->levels + lo, wlevels + home[sp], hi - lo);
+    }
+  }
+  allocator->free_fn(allocator->ctx, home);
+  allocator->free_fn(allocator->ctx, wrapped);
+  allocator->free_fn(allocator->ctx, wlevels);
+  return r;
+}
+
 /** Bidirectional levels, vertical orientation, item edges and break opportunities. */
 static GLAYINLINE_Result create_analyse(CreateState * cs) {
   const LI_TextSpan * spans = cs->spans;
@@ -1085,8 +1186,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         strong[i] = 0x41;
       }
     }
-    levelled = guni_bidi_levels_with_allocator(strong ? strong : cs->cps, cs->n, dir, NULL, cs->levels, cs->n,
-        &p->para_level, NULL);
+    levelled = bidi_levels(cs, strong ? strong : cs->cps, dir);
     allocator->free_fn(allocator->ctx, strong);
     if (levelled != GUNI_OK) {
       r = glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,

@@ -432,7 +432,15 @@ so Hebrew in it reads top to bottom as written, and a hyphen at a line's end is 
 it. A column is as thick as its thickest box, every box being centred on the same
 axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
-Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
+A span's `unicode-bidi` and `direction` (`GLAYINLINE_TextStyle::unicode_bidi`, `direction`) are carried out as
+CSS Writing Modes 3 2.2 defines them, by wrapping the span's text in the formatting characters it stands for
+(`embed`: LRE or RLE and PDF; `isolate`: LRI or RLI and PDI; `bidi-override`: LRO or RLO and PDF;
+`isolate-override`: an isolate round an override; `plaintext`: FSI and PDI) in the text the bidirectional
+algorithm is given; the characters are never in the text the caller sees and the levels returned are those
+of the span's own text. A span with no `direction` of its own takes the paragraph's, and in a paragraph of
+automatic direction that is the direction the text has alone. Spans are flat, so the nesting is the spans'
+order, not a tree. `direction` with `normal` has no effect. Which runs result is the algorithm's; the unit tests
+pin the order and the levels of each value. Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
 the other axis. Soft hyphens follow Chromium (measured, `make check-oracle-css`): the hyphen a line
 ends in is upright on its vertical advance in a `vertical-rl` or `vertical-lr` column with orientation
 mixed or upright, and turned otherwise; and after an ideograph a soft hyphen is invisible and no place
@@ -802,7 +810,6 @@ writing modes are built and described in §2.8; this is what is left.
   `hanging-punctuation` (neither pinned browser accepts it).
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
   `text-combine-upright`,
-  `unicode-bidi` at span level (the Unicode bidi control characters in the text go to UAX #9 with it, but no test pins their effect on layout),
   `initial-letter`, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
 - **A span's own dominant baseline.** A sideways span in a mixed or upright

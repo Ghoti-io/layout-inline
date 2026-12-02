@@ -23,6 +23,7 @@
 #include <iomanip>
 #include <cstdlib>
 #include <memory>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -5849,6 +5850,178 @@ TEST(LayoutHyphen, AnOptionOutOfRangeIsRefused) {
 }
 
 }  // namespace
+
+// ---- unicode-bidi and direction on a span (CSS Writing Modes 3, 2.2) ----
+
+/** The bidirectional level of each cluster of the first line, by the byte it starts at. */
+static std::map<uint32_t, int> cluster_levels(const GLAYINLINE_Layout & layout) {
+  std::map<uint32_t, int> out;
+
+  for (size_t k = 0; k < layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = layout.lines[0].runs[k];
+
+    for (size_t g = 0; g < run.glyph_count; g++) {
+      out[run.glyphs[g].cluster] = run.level;
+    }
+  }
+  return out;
+}
+
+/** The clusters of the first line in the order they are drawn, left to right. */
+static std::vector<uint32_t> visual_clusters(const GLAYINLINE_Layout & layout) {
+  std::vector<uint32_t> out;
+
+  for (size_t k = 0; k < layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = layout.lines[0].runs[k];
+
+    for (size_t g = 0; g < run.glyph_count; g++) {
+      out.push_back(run.glyphs[g].cluster);
+    }
+  }
+  return out;
+}
+
+/** The text cut into spans of the given lengths, the span at `at` carrying the bidi style. */
+static std::vector<GLAYINLINE_TextSpan> bidi_spans(const GFNT_Face * const * faces,
+    std::vector<size_t> lengths, size_t at, GLAYINLINE_UnicodeBidi ub, GLAYINLINE_SpanDirection dir) {
+  std::vector<GLAYINLINE_TextSpan> spans(lengths.size());
+
+  for (size_t i = 0; i < lengths.size(); i++) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[at].style.unicode_bidi = ub;
+  spans[at].style.direction = dir;
+  return spans;
+}
+
+TEST(LayoutBidiSpan, AnOverrideReversesLatinLettersAndAnEmbeddingDoesNot) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+
+  {
+    Para para("ABCDEF", bidi_spans(faces, {2, 2, 2}, 1, GLAYINLINE_UNICODE_BIDI_OVERRIDE,
+        GLAYINLINE_SPAN_DIRECTION_RTL), o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 1, 3, 2, 4, 5}));
+    EXPECT_EQ(cluster_levels(para.layout)[2], 1);
+    EXPECT_EQ(cluster_levels(para.layout)[0], 0);
+  }
+  {
+    Para para("ABCDEF", bidi_spans(faces, {2, 2, 2}, 1, GLAYINLINE_UNICODE_BIDI_EMBED,
+        GLAYINLINE_SPAN_DIRECTION_RTL), o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    // Latin letters inside a right-to-left embedding stay in reading order, at level 2.
+    EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(cluster_levels(para.layout)[2], 2);
+  }
+  {
+    // The default `normal` has no effect, whatever the direction says.
+    Para para("ABCDEF", bidi_spans(faces, {2, 2, 2}, 1, GLAYINLINE_UNICODE_BIDI_NORMAL,
+        GLAYINLINE_SPAN_DIRECTION_RTL), o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 1, 2, 3, 4, 5}));
+  }
+}
+
+TEST(LayoutBidiSpan, AnLtrOverrideKeepsHebrewInTheOrderItIsWritten) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  // A, alef bet gimel (6 bytes), B.
+  Para para("A\xD7\x90\xD7\x91\xD7\x92" "B", bidi_spans(faces, {1, 6, 1}, 1,
+      GLAYINLINE_UNICODE_BIDI_OVERRIDE, GLAYINLINE_SPAN_DIRECTION_LTR), o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 1, 3, 5, 7}));
+}
+
+TEST(LayoutBidiSpan, AnIsolateKeepsTheNeutralsInsideItAndOutsideApart) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  // A, then alef bet and a space, then B. The space ends the Hebrew: without the isolate it sits between a
+  // right-to-left and a left-to-right letter and takes the paragraph's direction; inside the isolate it
+  // is at the end of the isolate and takes the isolate's.
+  const std::string text = "A\xD7\x90\xD7\x91 B";
+  {
+    Para para(text, bidi_spans(faces, {1, 5, 1}, 1, GLAYINLINE_UNICODE_BIDI_ISOLATE,
+        GLAYINLINE_SPAN_DIRECTION_RTL), o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(cluster_levels(para.layout)[5], 1) << "the space is in the isolate";
+    EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 5, 3, 1, 6}));
+  }
+  {
+    Para para(text, bidi_spans(faces, {1, 5, 1}, 1, GLAYINLINE_UNICODE_BIDI_NORMAL,
+        GLAYINLINE_SPAN_DIRECTION_RTL), o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(cluster_levels(para.layout)[5], 0);
+  }
+}
+
+TEST(LayoutBidiSpan, AnIsolateOverrideIsAnOverrideThatDoesNotLeak) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  Para para("ABCDEF", bidi_spans(faces, {2, 2, 2}, 1, GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE,
+      GLAYINLINE_SPAN_DIRECTION_RTL), o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 1, 3, 2, 4, 5}));
+}
+
+TEST(LayoutBidiSpan, PlaintextTakesItsDirectionFromItsFirstStrongCharacter) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  // The plaintext span is alef bet, a space and C: a right-to-left stretch, in which the Latin C is level 2.
+  const std::string text = "A\xD7\x90\xD7\x91 C";
+  Para para(text, bidi_spans(faces, {1, 6, 0}, 1, GLAYINLINE_UNICODE_BIDI_PLAINTEXT,
+      GLAYINLINE_SPAN_DIRECTION_PARAGRAPH), o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(cluster_levels(para.layout)[1], 1);
+  EXPECT_EQ(cluster_levels(para.layout)[6], 2);
+  EXPECT_EQ(cluster_levels(para.layout)[0], 0);
+}
+
+TEST(LayoutBidiSpan, ASpanThatFollowsTheParagraphFollowsItsResolvedDirection) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_AUTO;
+  // The paragraph starts with Hebrew, so it is right to left and the embedding with no direction of its own is
+  // too: its embedding is RLE, the next odd level above 1 is 3, and Latin letters there are at level 4. A
+  // left-to-right embedding (LRE, level 2) would leave them at 2.
+  Para para("\xD7\x90" "AB", bidi_spans(faces, {2, 2}, 1, GLAYINLINE_UNICODE_BIDI_EMBED,
+      GLAYINLINE_SPAN_DIRECTION_PARAGRAPH), o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(cluster_levels(para.layout)[2], 4);
+}
+
+TEST(LayoutBidiSpan, AnUnknownUnicodeBidiOrDirectionIsRefused) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  Para bad_bidi("AB", bidi_spans(faces, {2}, 0, (GLAYINLINE_UnicodeBidi)(GLAYINLINE_UNICODE_BIDI_PLAINTEXT + 1), GLAYINLINE_SPAN_DIRECTION_LTR), o);
+  EXPECT_EQ(bad_bidi.created, GLAYINLINE_ERR_INVALID);
+  Para bad_dir("AB", bidi_spans(faces, {2}, 0, GLAYINLINE_UNICODE_BIDI_EMBED, (GLAYINLINE_SpanDirection)(GLAYINLINE_SPAN_DIRECTION_RTL + 1)), o);
+  EXPECT_EQ(bad_dir.created, GLAYINLINE_ERR_INVALID);
+}
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

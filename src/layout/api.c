@@ -269,6 +269,12 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     return GLAYINLINE_ERR_INVALID;
   }
   o->text_orientation = s->text_orientation;
+  if ((unsigned)s->unicode_bidi > GLAYINLINE_UNICODE_BIDI_PLAINTEXT
+      || (unsigned)s->direction > GLAYINLINE_SPAN_DIRECTION_RTL) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->unicode_bidi = s->unicode_bidi;
+  o->direction = s->direction;
   if ((unsigned)s->size_adjust.metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT) {
     return GLAYINLINE_ERR_INVALID;
   }
