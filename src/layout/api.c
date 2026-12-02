@@ -759,6 +759,9 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     l->descent = from26(s->descent, p->scale);
     l->truncated = s->truncated;
     l->justified = s->justified;
+    l->box_index = s->box_index;
+    l->segment = s->segment;
+    l->last = s->last;
     l->ink = rect_out(s->ink, p->scale);
     l->annotation_count = s->annotation_count;
     l->runs = runs_out(&c, s->runs, s->run_count);
@@ -769,6 +772,8 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   out->width = from26(engine->width, p->scale);
   out->height = from26(engine->height, p->scale);
   out->truncated = engine->truncated;
+  out->next_byte = engine->next_byte;
+  out->stopped_by_budget = engine->stopped_by_budget;
   out->ink = rect_out(engine->ink, p->scale);
   out->allocator = a;
   out->storage_ = st;

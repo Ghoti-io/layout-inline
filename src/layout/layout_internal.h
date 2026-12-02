@@ -295,6 +295,9 @@ typedef struct {
 typedef struct {
   const GLAYINLINE_Allocator * allocator;
   size_t * starts, * order, * cand_at;
+  size_t * box_of, * seg_of;         // per line: its line box and its segment's index in it (a flow's)
+  size_t next_unit;                   // where the text goes on after the lines
+  bool stopped_by_budget;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
   Slice * slices;
   uint8_t * slice_levels, * gjf;
@@ -501,6 +504,10 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state);
 void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state);
+
+/* boxes.c */
+GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+    GLAYINLINE_Error * error);
 
 /* columns.c */
 bool glayinline_lay_layout_union_rect(LI_Rect * bounds, const LI_Rect * rect);

@@ -51,11 +51,11 @@ def main() -> int:
         ("band offset", "align_line(p, line, band_starts[li], available",
          "(void)band_starts; align_line(p, line, 0, available",
          "LayoutFlow.BandOffsetMovesLineBoxAndGlyphs"),
-        ("measured-height retry", "constraint->band(constraint->ctx, top, height, &actual)",
-         "constraint->band(constraint->ctx, top, 0, &actual)",
+        ("measured-height retry", "ask(&meter, top, height, act, capacity, &act_count, &act_hint, error)",
+         "ask(&meter, top, 0, act, capacity, &act_count, &act_hint, error)",
          "LayoutFlow.RebreaksWhenMeasuredHeightChangesTheBand"),
-        ("clearing", "if (measured.natural > band.width && band.next_top > top)",
-         "if (false && measured.natural > band.width && band.next_top > top)",
+        ("clearing", "      if (act_hint > top) {\n        top = act_hint;\n        if (spec->stop",
+         "      if (false && act_hint > top) {\n        top = act_hint;\n        if (spec->stop",
          "LayoutFlow.ClearsAnUnbreakableStretchToTheNextBand"),
     )
     try:

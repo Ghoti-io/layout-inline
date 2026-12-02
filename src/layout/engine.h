@@ -270,6 +270,33 @@ typedef struct LI_LineConstraint {
   LI_LineBandFn band;
 } LI_LineConstraint;
 
+/** @brief One free stretch of a line box along the line, in 26.6 pixels (see ::GLAYINLINE_Segment). */
+typedef struct LI_Segment {
+  GFNT_F26Dot6 start;
+  GFNT_F26Dot6 width;
+} LI_Segment;
+
+/** The most segments a line box may have; a flow's own limit is at most this. */
+#define LI_SEGMENTS_MAX 4096
+
+/** @brief The free segments of the line box [top, top + height); see ::GLAYINLINE_LineBoxFn. */
+typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * segments,
+    size_t capacity, size_t * count, GFNT_F26Dot6 * next_top);
+
+/** Where the text flows: the engine's form of ::GLAYINLINE_FlowOptions. */
+typedef struct LI_FlowSpec {
+  LI_BoxFn boxes;
+  void * ctx;
+  const LI_LineConstraint * band; ///< The one-band callback these boxes come from, or NULL: only then is text-wrap optimised.
+  GFNT_F26Dot6 top;               ///< The first box's block position.
+  size_t start_unit;              ///< The unit the text starts at.
+  bool stop;                      ///< Text that does not fit is not laid out (else one piece overflows to make progress).
+  GFNT_F26Dot6 block_limit;       ///< Stop: no box is tried below this; INT32_MAX for none.
+  GFNT_F26Dot6 step;              ///< The search's step; 0 is a quarter of the line box's height.
+  uint64_t max_queries;           ///< The callback budget; 0 is the default.
+  size_t max_segments;            ///< How many segments a box may have, at most LI_SEGMENTS_MAX.
+} LI_FlowSpec;
+
 /** @brief A point in paragraph coordinates, 26.6 pixels, y down. */
 typedef struct LI_FlowPoint {
   GFNT_F26Dot6 x;
@@ -416,6 +443,9 @@ typedef struct LI_Line {
   GFNT_F26Dot6 descent;   ///< Below it, positive.
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
+  size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).
+  size_t segment;         ///< Its segment's index in the box, in the order the segments lie along the line.
+  bool last;              ///< The paragraph's last line, or one that ends at a forced break.
   LI_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const LI_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;
@@ -434,6 +464,8 @@ typedef struct LI_Layout {
   GFNT_F26Dot6 width;
   GFNT_F26Dot6 height;
   bool truncated;        ///< True when text was dropped by the line limit or the width.
+  size_t next_byte;      ///< Where the text goes on after the last line; its length when all of it was laid out.
+  bool stopped_by_budget; ///< The search for room used its whole budget before the text was placed.
   /**
    * The ink box: the union of the lines' ink, from the glyphs' outline bounds at
    * their placed positions. It differs from the typographic box (width by
@@ -602,6 +634,10 @@ GLAYINLINE_INTERNAL_API void glayinline_engine_column_layout_free(LI_ColumnLayou
  */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_layout_flow(const LI_Paragraph * paragraph,
     const LI_LineConstraint * constraint, LI_Layout * out, GLAYINLINE_Error * error);
+
+/** @brief Lay a paragraph out into line boxes of segments, from a unit, stopping where the text does not fit. */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_layout_boxes(const LI_Paragraph * paragraph,
+    const LI_FlowSpec * spec, LI_Layout * out, GLAYINLINE_Error * error);
 
 /** @brief Callback for a ::LI_Exclusions value, usable in a line constraint. */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_exclusions_band(void * ctx, GFNT_F26Dot6 top,

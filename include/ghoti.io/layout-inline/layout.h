@@ -930,6 +930,9 @@ typedef struct GLAYINLINE_Line {
   double descent;   ///< Below it, positive.
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
+  size_t box_index;       ///< In a flow: the line box it is in. Lines in one box share a block position and thickness; 0 outside a flow.
+  size_t segment;         ///< In a flow: its segment's index in the box, in the order the segments lie along the line.
+  bool last;              ///< The paragraph's last line, or one that ends at a forced break: what `text-align-last` applies to.
   GLAYINLINE_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const GLAYINLINE_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;
@@ -948,6 +951,17 @@ typedef struct GLAYINLINE_Layout {
   double width;
   double height;
   bool truncated;        ///< True when text was dropped by the line limit or the width.
+  /**
+   * Where the text goes on after the last line, as a byte offset: the text's length when all of it was laid out.
+   * In ::glayinline_paragraph_layout_boxes() with ::GLAYINLINE_FLOW_STOP, the rest did not fit.
+   */
+  size_t next_byte;
+  /**
+   * The search for room ran out of its budget before the text was placed. It is not the same as `next_byte` being short of
+   * the text (the shape's end: the rest does not fit); a caller that would otherwise draw less than its author wrote
+   * must treat it as a limit failure.
+   */
+  bool stopped_by_budget;
   /**
    * The ink box: the union of the lines' ink, from the glyphs' outline bounds at
    * their placed positions. It differs from the typographic box (width by

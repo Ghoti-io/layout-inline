@@ -6500,6 +6500,24 @@ TEST(LayoutJustify, ANoBreakSpaceIsWidenedAsASpaceIs) {
 }
 
 
+TEST(LayoutLastLine, IsTheParagraphsLastOrOneThatEndsAtAForcedBreakAndNextByteIsTheTextsEnd) {
+  Font font(latin());
+  Para para("AB CD\nEF", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(kLetter * 3), GLAYINLINE_OK);
+  const GLAYINLINE_Layout & l = para.layout;
+  ASSERT_EQ(l.line_count, 3u);
+  EXPECT_FALSE(l.lines[0].last) << "a soft break";
+  EXPECT_TRUE(l.lines[1].last) << "ends at the newline";
+  EXPECT_TRUE(l.lines[2].last) << "the paragraph's last";
+  EXPECT_EQ(l.next_byte, 8u);
+  EXPECT_FALSE(l.stopped_by_budget);
+  for (size_t i = 0; i < 3; ++i) {
+    EXPECT_EQ(l.lines[i].box_index, i);
+    EXPECT_EQ(l.lines[i].segment, 0u);
+  }
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
