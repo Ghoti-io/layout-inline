@@ -6660,6 +6660,7 @@ TEST(LayoutBoxes, StoppingLaysOutOnlyWhatFitsAndResumingTakesTheRest) {
   ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &first, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(first.line_count, 2u);
   EXPECT_EQ(first.next_byte, 8u) << "ABC DEF are placed, the rest is not";
+  EXPECT_EQ(first.lines[1].end, 8u) << "and the last line ends where the text goes on, not at the text's end";
   EXPECT_FALSE(first.stopped_by_budget);
   // The rest, in a shape of its own.
   Room again;
@@ -6766,6 +6767,25 @@ TEST(LayoutBoxes, AHintThatLiesCostsTimeAtMostAndNeverLoopsOrFails) {
     EXPECT_NEAR(layout.lines[0].box.y, 2000, 1.0) << lie;
     glayinline_layout_free(&layout);
   }
+}
+
+TEST(LayoutBoxes, ABoxThatHasRoomOnlyAtNoHeightIsNoRoomAndTheLayoutEnds) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room room;
+  // Room for a box of no height, none for a box as tall as a line: the answer never settles on a line.
+  room.answer = [](double, double height, double *) {
+    return height > 0 ? std::vector<GLAYINLINE_Segment>{} : std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 5000;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(layout.line_count, 0u);
+  EXPECT_FALSE(layout.stopped_by_budget);
+  EXPECT_LT(room.calls, 2000u) << "it is searched down to the limit once, not asked until the budget is spent";
+  glayinline_layout_free(&layout);
 }
 
 TEST(LayoutBoxes, AHintFoundMidSearchIsFollowedWithoutBisecting) {
@@ -6915,6 +6935,298 @@ TEST(LayoutBoxes, BadOptionsAndBoxesAreRefusedNotAcceptedOrLooped) {
   EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
   bad.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, -1}}; };
   EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+
+// ---- the shape cross-section (glayinline_shape_*) ----
+
+struct Poly {
+  std::vector<double> points;
+  std::vector<size_t> ends;
+  bool even_odd = false;
+
+  Poly & contour(const std::vector<std::pair<double, double>> & pts) {
+    for (const auto & q : pts) {
+      points.push_back(q.first);
+      points.push_back(q.second);
+    }
+    ends.push_back(points.size() / 2);
+    return *this;
+  }
+  Poly & rect(double x0, double y0, double x1, double y1, bool reverse = false) {
+    std::vector<std::pair<double, double>> v = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    if (reverse) std::reverse(v.begin(), v.end());
+    return contour(v);
+  }
+  GLAYINLINE_ShapeRegion region() const {
+    return {points.data(), points.size() / 2, ends.data(), ends.size(), even_odd};
+  }
+};
+
+static Poly circle(double cx, double cy, double r, int n) {
+  Poly p;
+  std::vector<std::pair<double, double>> v;
+  for (int i = 0; i < n; ++i) {
+    const double a = 6.283185307179586 * i / n;
+    v.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
+  }
+  p.contour(v);
+  return p;
+}
+
+/** The segments of a shape's line box [top, top + height). */
+static std::vector<GLAYINLINE_Segment> shape_boxes(GLAYINLINE_Shape * shape, double top, double height,
+    double * hint = nullptr, GLAYINLINE_Result * result = nullptr, size_t capacity = 256) {
+  std::vector<GLAYINLINE_Segment> out(capacity);
+  size_t count = 0;
+  double next = top;
+  const GLAYINLINE_Result r = glayinline_shape_boxes(shape, top, height, out.data(), capacity, &count, &next);
+
+  if (result) *result = r;
+  if (hint) *hint = next;
+  out.resize(r == GLAYINLINE_OK ? count : 0);
+  return out;
+}
+
+static GLAYINLINE_Shape * make_shape(const Poly & inside, const std::vector<Poly> & subtract = {}, double padding = 0,
+    double margin = 0, GLAYINLINE_Result * result = nullptr) {
+  GLAYINLINE_ShapeRegion in = inside.region();
+  std::vector<GLAYINLINE_ShapeRegion> subs;
+  for (const auto & q : subtract) subs.push_back(q.region());
+  GLAYINLINE_ShapeOptions o{};
+  GLAYINLINE_Shape * shape = nullptr;
+
+  o.inside = &in;
+  o.subtract = subs.data();
+  o.subtract_count = subs.size();
+  o.padding = padding;
+  o.margin = margin;
+  const GLAYINLINE_Result r = glayinline_shape_create(&o, &shape, nullptr);
+  if (result) *result = r;
+  return shape;
+}
+
+TEST(LayoutShape, ARectangleGivesItsWidthInsideAndNothingOutsideItsHeight) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000));
+  ASSERT_NE(shape, nullptr);
+  auto in = shape_boxes(shape, 100, 50);
+  ASSERT_EQ(in.size(), 1u);
+  EXPECT_EQ(in[0].start, 0);
+  EXPECT_EQ(in[0].width, 1000);
+  EXPECT_TRUE(shape_boxes(shape, 980, 50).empty()) << "the box would run out of the bottom";
+  EXPECT_TRUE(shape_boxes(shape, -60, 50).empty()) << "above it";
+  EXPECT_EQ(shape_boxes(shape, 950, 50).size(), 1u) << "the box ends exactly at the bottom";
+  double top = 0, bottom = 0;
+  ASSERT_EQ(glayinline_shape_extent(shape, &top, &bottom), GLAYINLINE_OK);
+  EXPECT_EQ(top, 0);
+  EXPECT_EQ(bottom, 1000);
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, ABoxFarBeyondTheGridLiesOutsideEveryShapeAndNothingOverflows) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000));
+  GLAYINLINE_Result r;
+
+  EXPECT_TRUE(shape_boxes(shape, 1e15, 10, nullptr, &r).empty());
+  EXPECT_EQ(r, GLAYINLINE_OK);
+  EXPECT_TRUE(shape_boxes(shape, -1e15, 1e15, nullptr, &r).empty());
+  EXPECT_EQ(r, GLAYINLINE_OK);
+  shape_boxes(shape, NAN, 10, nullptr, &r);
+  EXPECT_EQ(r, GLAYINLINE_ERR_INVALID);
+  shape_boxes(shape, 0, -1, nullptr, &r);
+  EXPECT_EQ(r, GLAYINLINE_ERR_INVALID);
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, ABoxAboveTheShapeIsToldWhereItCouldFirstReachIt) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 1000, 1000, 2000));
+  double hint = 0;
+  EXPECT_TRUE(shape_boxes(shape, 0, 50, &hint).empty());
+  EXPECT_EQ(hint, 950) << "no box that ends before 1000 can have room";
+  EXPECT_TRUE(shape_boxes(shape, 960, 50, &hint).empty() == false || hint >= 960);
+  shape_boxes(shape, 1200, 50, &hint);
+  EXPECT_EQ(hint, 1200) << "inside the extent there is no hint";
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, HolesFollowTheFillRule) {
+  // Two squares wound the same way: one solid under non-zero, a hole under even-odd. Wound the other way, a hole in both.
+  for (int rule = 0; rule < 3; ++rule) {
+    Poly p;
+    p.even_odd = rule == 1;
+    p.rect(0, 0, 1000, 1000).rect(300, 300, 700, 700, rule == 2);
+    GLAYINLINE_Shape * shape = make_shape(p);
+    auto mid = shape_boxes(shape, 400, 50);
+    auto edge = shape_boxes(shape, 100, 50);
+
+    ASSERT_EQ(edge.size(), 1u) << rule;
+    EXPECT_EQ(edge[0].width, 1000) << rule;
+    if (rule == 0) {
+      ASSERT_EQ(mid.size(), 1u) << "non-zero: the inner square is inside the outer, not a hole";
+      EXPECT_EQ(mid[0].width, 1000);
+    }
+    else {
+      ASSERT_EQ(mid.size(), 2u) << (rule == 1 ? "even-odd" : "non-zero, wound the other way") << ": a hole";
+      EXPECT_EQ(mid[0].start, 0);
+      EXPECT_EQ(mid[0].width, 300);
+      EXPECT_EQ(mid[1].start, 700);
+      EXPECT_EQ(mid[1].width, 300);
+    }
+    glayinline_shape_free(shape);
+  }
+}
+
+TEST(LayoutShape, PaddingInsetsTheInsideOnEverySide) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000), {}, 100);
+  EXPECT_TRUE(shape_boxes(shape, 50, 10).empty()) << "within 100 of the top";
+  EXPECT_TRUE(shape_boxes(shape, 895, 10).empty()) << "within 100 of the bottom";
+  auto in = shape_boxes(shape, 300, 10);
+  ASSERT_EQ(in.size(), 1u);
+  EXPECT_EQ(in[0].start, 100);
+  EXPECT_EQ(in[0].width, 800);
+  double top = 0, bottom = 0;
+  ASSERT_EQ(glayinline_shape_extent(shape, &top, &bottom), GLAYINLINE_OK);
+  EXPECT_EQ(top, 100);
+  EXPECT_EQ(bottom, 900);
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, MarginOutsetsEachSubtractedRegion) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000), {Poly().rect(400, 200, 600, 400)}, 0, 50);
+  auto clear = shape_boxes(shape, 600, 50);
+  auto beside = shape_boxes(shape, 250, 50);
+  auto near = shape_boxes(shape, 160, 30);   // within the margin above the subtracted region: still blocked
+  auto far = shape_boxes(shape, 100, 30);
+
+  ASSERT_EQ(clear.size(), 1u);
+  EXPECT_EQ(clear[0].width, 1000);
+  ASSERT_EQ(beside.size(), 2u);
+  EXPECT_EQ(beside[0].width, 350);
+  EXPECT_EQ(beside[1].start, 650);
+  EXPECT_EQ(near.size(), 2u) << "the margin reaches up to 150 and the box ends at 190";
+  ASSERT_EQ(far.size(), 1u);
+  EXPECT_EQ(far[0].width, 1000);
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, TheDiscsWidthIsRoundedUpSoAStretchIsLeftOutNeverAdded) {
+  // The box [190, 200) is 90 below a subtracted rectangle that ends at 100, with a margin of 100: the disc round the
+  // rectangle reaches it, and at the sampled height 87.5 below the rectangle's edge it is sqrt(100^2 - 87.5^2) = 48.4 wide
+  // either side. The sampled height is 87.5 below the edge: sqrt(100^2 - 87.5^2) = 48.41, 3098.4 steps of 1/64, which
+  // rounds up to 3099 (48.421875).
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000), {Poly().rect(400, 0, 600, 100)}, 0, 100);
+  auto seg = shape_boxes(shape, 190, 10);
+
+  ASSERT_EQ(seg.size(), 2u);
+  EXPECT_EQ(seg[0].start + seg[0].width, 400 - 48.421875);
+  EXPECT_EQ(seg[1].start, 600 + 48.421875);
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, ManySubtractedRegionsEachTakeTheirStretch) {
+  std::vector<Poly> subtract;
+  for (int i = 0; i < 300; ++i) subtract.push_back(Poly().rect(10.0 + 20 * i, 100, 20.0 + 20 * i, 200));
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 7000, 1000), subtract);
+  ASSERT_NE(shape, nullptr);
+  EXPECT_EQ(shape_boxes(shape, 120, 20, nullptr, nullptr, 1000).size(), 301u) << "the gaps between 300 squares, and the two ends";
+  EXPECT_EQ(shape_boxes(shape, 600, 20).size(), 1u);
+  GLAYINLINE_Result r;
+  shape_boxes(shape, 120, 20, nullptr, &r, 100);
+  EXPECT_EQ(r, GLAYINLINE_ERR_LIMIT) << "more segments than the capacity is an error, not a part of them";
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, ACircleNarrowsToItsChordAtTheFarthestHeightOfTheBox) {
+  // Polygon of 720 points, radius 1000. The grid is 1/64; a stretch edge may differ from the exact chord by
+  // grid * (2 + s / 2), s the steepest dx/dy of its edge, plus the polygon's own sagitta (0.01).
+  GLAYINLINE_Shape * shape = make_shape(circle(1000, 1000, 1000, 720));
+  const double g = glayinline_shape_grid(shape);
+  EXPECT_EQ(g, 1.0 / 64);
+  struct Case { double top, height; } cases[] = {{990, 20}, {500, 100}, {10, 20}, {1700, 30}};
+  for (const auto & c : cases) {
+    auto seg = shape_boxes(shape, c.top, c.height);
+    ASSERT_EQ(seg.size(), 1u) << c.top;
+    double far = 0;
+    for (double y : {c.top, c.top + c.height}) far = std::max(far, std::fabs(y - 1000));
+    if (c.top < 1000 && c.top + c.height > 1000) far = std::max(far, 0.0);
+    const double half = std::sqrt(1e6 - far * far);
+    const double slope = far / half;
+    const double tolerance = g * (2 + slope / 2) + 0.02;
+    EXPECT_NEAR(seg[0].start, 1000 - half, tolerance) << c.top;
+    EXPECT_NEAR(seg[0].start + seg[0].width, 1000 + half, tolerance) << c.top;
+  }
+  EXPECT_TRUE(shape_boxes(shape, 1995, 30).empty());
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, TheLimitsAndTheRefusals) {
+  GLAYINLINE_Result r;
+  // 65,536 points are held, one more is not.
+  Poly ok = circle(0, 0, 1000, 65536), over = circle(0, 0, 1000, 65537);
+  GLAYINLINE_Shape * shape = make_shape(ok, {}, 0, 0, &r);
+  EXPECT_EQ(r, GLAYINLINE_OK);
+  EXPECT_EQ(shape_boxes(shape, -10, 20).size(), 1u);
+  glayinline_shape_free(shape);
+  EXPECT_EQ(make_shape(over, {}, 0, 0, &r), nullptr);
+  EXPECT_EQ(r, GLAYINLINE_ERR_LIMIT);
+  // The count is of all the regions together.
+  Poly half = circle(0, 0, 1000, 40000);
+  EXPECT_EQ(make_shape(half, {half}, 0, 0, &r), nullptr);
+  EXPECT_EQ(r, GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(make_shape(Poly().rect(0, 0, 1e16, 1e16), {}, 0, 0, &r), nullptr);
+  EXPECT_EQ(r, GLAYINLINE_ERR_LIMIT) << "larger than the coarsest grid";
+  EXPECT_EQ(make_shape(Poly().rect(0, 0, NAN, 10), {}, 0, 0, &r), nullptr);
+  EXPECT_EQ(r, GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(make_shape(Poly().rect(0, 0, 10, 10), {}, -1, 0, &r), nullptr);
+  EXPECT_EQ(r, GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_ShapeOptions none{};
+  GLAYINLINE_Shape * made = nullptr;
+  EXPECT_EQ(glayinline_shape_create(&none, &made, nullptr), GLAYINLINE_ERR_INVALID) << "no inside";
+  // A contour of two points has no inside.
+  Poly line;
+  line.contour({{0, 0}, {10, 10}});
+  shape = make_shape(line, {}, 0, 0, &r);
+  ASSERT_NE(shape, nullptr);
+  EXPECT_TRUE(shape_boxes(shape, 0, 5).empty());
+  glayinline_shape_free(shape);
+  // A shape that is far from the origin is held on a coarser grid, and says so.
+  shape = make_shape(Poly().rect(0, 0, 1e7, 1e7), {}, 0, 0, &r);
+  ASSERT_NE(shape, nullptr);
+  EXPECT_GT(glayinline_shape_grid(shape), 1.0 / 64);
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, TextFlowsIntoACircleAndStopsWhereItIsFull) {
+  Font font(latin());
+  const std::string text = "ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF";
+  Para para(text, {font.face});
+  // A circle of radius 1800: lines are as wide as the chord at the line's farthest height.
+  GLAYINLINE_Shape * shape = make_shape(circle(1800, 1800, 1800, 360));
+  GLAYINLINE_FlowOptions o{};
+  double top = 0, bottom = 0;
+  ASSERT_EQ(glayinline_shape_extent(shape, &top, &bottom), GLAYINLINE_OK);
+  o.boxes = glayinline_shape_boxes;
+  o.ctx = shape;
+  o.policy = GLAYINLINE_FLOW_STOP;
+  o.top = top;
+  o.block_limit = bottom;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_GE(layout.line_count, 3u);
+  EXPECT_FALSE(layout.stopped_by_budget);
+  for (size_t i = 0; i < layout.line_count; ++i) {
+    const GLAYINLINE_Line & line = layout.lines[i];
+    const double y0 = line.box.y, y1 = line.box.y + line.box.height;
+    const double far = std::max(std::fabs(y0 - 1800), std::fabs(y1 - 1800));
+    const double half = far < 1800 ? std::sqrt(1800.0 * 1800 - far * far) : 0;
+
+    EXPECT_LE(line.extent, 2 * half + 1) << "line " << i << " fits the chord";
+    EXPECT_GE(line.offset, 1800 - half - 1) << "line " << i << " starts inside the circle";
+  }
+  EXPECT_LE(layout.lines[0].extent, layout.lines[layout.line_count / 2].extent) << "narrower at the top of the circle";
+  glayinline_layout_free(&layout);
+  glayinline_shape_free(shape);
 }
 
 

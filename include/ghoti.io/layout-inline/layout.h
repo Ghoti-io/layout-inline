@@ -1272,6 +1272,92 @@ typedef struct GLAYINLINE_FlowOptions {
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
 
+/** @brief A shape that text flows into, made by ::glayinline_shape_create(). Opaque. */
+typedef struct GLAYINLINE_Shape GLAYINLINE_Shape;
+
+/**
+ * @brief One region of a shape, as polygons the caller has already flattened and put in the layout's frame.
+ *
+ * The points are x, y pairs in the caller's unit; the contours are runs of them, @p contour_ends[k] being the index
+ * (in points, not numbers) one past the last of contour k; each is closed. A contour of fewer than three points has no
+ * inside and is dropped. The fill rule says what is inside where contours overlap or nest: even-odd, or non-zero
+ * winding (so the direction of each contour counts).
+ */
+typedef struct GLAYINLINE_ShapeRegion {
+  const double * points;
+  size_t point_count;
+  const size_t * contour_ends;
+  size_t contour_count;
+  bool even_odd;
+} GLAYINLINE_ShapeRegion;
+
+/** @brief What a shape is: a region text flows into, regions it keeps out of, and the distances CSS Shapes 2 puts round them. */
+typedef struct GLAYINLINE_ShapeOptions {
+  const GLAYINLINE_ShapeRegion * inside;     ///< Required: `shape-inside`.
+  const GLAYINLINE_ShapeRegion * subtract;   ///< `shape-subtract`, @p subtract_count of them.
+  size_t subtract_count;
+  double padding;                            ///< `shape-padding`: the inside is inset by it. Not negative, finite.
+  double margin;                             ///< `shape-margin`: each subtracted region is outset by it. Not negative, finite.
+  const GLAYINLINE_Allocator * allocator;    ///< Or NULL for the default.
+} GLAYINLINE_ShapeOptions;
+
+/**
+ * @brief Make a shape from polygons.
+ *
+ * Every region together may have at most 65,536 points; more is ::GLAYINLINE_ERR_LIMIT before any work is done. The
+ * subtracted regions have no count of their own. The shape is held on a power-of-two grid of its own, 1/64 of a unit or
+ * finer when the shape is large (see ::glayinline_shape_grid()); the arithmetic on it is exact integers, with no
+ * floating-point square root or library function, so the answer is the same on every platform.
+ *
+ * **Padding and margin** are the distance a disc is moved along the line box: a stretch is kept if the box rounded by the
+ * distance lies inside the shape (or clear of the subtracted region). The rounded ends of the box are sampled at eight
+ * regular heights on each side, rounded the way that takes a stretch out and never adds one.
+ *
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (no inside, a point that is not finite, a negative padding or
+ *   margin, contours out of order), ::GLAYINLINE_ERR_LIMIT (too many points; a shape larger than the grid can hold),
+ *   ::GLAYINLINE_ERR_OOM.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_shape_create(const GLAYINLINE_ShapeOptions * options,
+    GLAYINLINE_Shape ** out, GLAYINLINE_Error * error);
+
+/** @brief Release a shape; NULL is harmless. */
+GLAYINLINE_API void glayinline_shape_free(GLAYINLINE_Shape * shape);
+
+/**
+ * @brief A shape's grid step, in the caller's unit.
+ *
+ * Every point is rounded to it, and so is every stretch edge the shape gives. A stretch edge differs from the exact
+ * cross-section of the exact polygons (what a double-precision implementation gives) by at most
+ * `grid * (2 + s / 2)` where `s` is the steepest |dx / dy| of the edges that stretch edge lies on (a vertical edge has
+ * 0), plus the rounding of the disc's width, at most one grid step more, for a padded or margined box; the disc itself is
+ * sampled at the same eight heights a double-precision version of this method would use. This is the tolerance a
+ * differential against another implementation of CSS Shapes should allow. The shape's answer, in the layout's own grid,
+ * is rounded again by that (up to half a step of it).
+ */
+GLAYINLINE_API double glayinline_shape_grid(const GLAYINLINE_Shape * shape);
+
+/**
+ * @brief The block extent text can go in: the inside's top and bottom, less the padding at each.
+ *
+ * A flow with ::GLAYINLINE_FLOW_STOP uses the bottom as its block limit; there is no box above the top.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_shape_extent(const GLAYINLINE_Shape * shape, double * top, double * bottom);
+
+/**
+ * @brief A shape as a ::GLAYINLINE_LineBoxFn: pass the shape as the context and this as `boxes`.
+ *
+ * The segments are those of the line box [top, top + height) that lie inside the shape at every height of the box and
+ * clear of every subtracted region at every height of it, and they are the answer for that box, not the whole shape: a
+ * stretch that is narrower at some height of the box is narrower. A box above the shape gets `next_top`, the first
+ * position at which it could reach it, and a box elsewhere none (the answer changes continuously with the position, so
+ * the layout's search goes by its step). More segments than @p capacity is ::GLAYINLINE_ERR_LIMIT. Cost: the edges
+ * of the regions are visited a few times for each of the (at most 8 + 8 + vertices between) heights of the box, so one call
+ * is bounded by the number of points times those heights, and a layout by its query budget times that. A shape is used by
+ * one layout at a time (it keeps scratch).
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_shape_boxes(void * shape, double top, double height, GLAYINLINE_Segment * segments,
+    size_t capacity, size_t * count, double * next_top);
+
 /**
  * @brief Callback for a ::GLAYINLINE_Exclusions value, usable in a line constraint.
  *

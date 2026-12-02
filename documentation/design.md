@@ -897,6 +897,40 @@ case of it. The full contract is in the header; what is decided here:
   with `ERR_LIMIT` and is never cut short. Lines never outnumber units plus two.
 - **Text-wrap optimisation** (`balance`, `pretty`) runs only for the one-band flow; in a flow of boxes the lines are greedy.
 
+### 2.12 The shape cross-section
+
+`GLAYINLINE_Shape` (`src/layout/shape.c`) answers `GLAYINLINE_LineBoxFn` for CSS Shapes 2's `shape-inside`,
+`shape-subtract`, `shape-padding` and `shape-margin`: for a line box between two block positions, the segments that lie
+inside the shape at every height of the box and clear of every subtracted region at every height of it. The caller
+(`vector`) keeps reference resolution, parsing, flattening, the element's transform and the quarter turn of vertical
+text, and passes polygons in the layout's frame; `glayinline_shape_boxes` is the callback and the shape is its context,
+so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flowing into a shape.
+
+- **Fill rules and holes.** Each region has a fill rule: non-zero winding (the directions of the contours count) or
+  even-odd; contours may nest and overlap, each is closed, and one of fewer than three points has no inside and is dropped.
+- **Padding and margin** are a disc moved along the line box: a stretch is kept when the box rounded by the distance lies
+  inside the shape (or clear of the subtracted region). Between two vertex heights the edges are straight, so the narrowest
+  and widest sections of a range are at its ends; the rounded ends of the box are sampled at eight regular heights on each
+  side, with the disc's half-width rounded **up**, so a stretch is taken out and never added (a one-step difference, held
+  by `TheDiscsWidthIsRoundedUpSoAStretchIsLeftOutNeverAdded`).
+- **Exact arithmetic, no libm.** The shape holds its polygons on a power-of-two grid: 1/64 of a caller's unit, or
+  finer (down to 2^-20) for a large shape, so that every coordinate stays within 2^29 steps (`glayinline_shape_grid`);
+  one larger than the coarsest grid holds is `ERR_LIMIT`. The section at a height is by integer crossings (rounded to
+  the nearest step), the disc's width by an integer square root, so the answer is the same on every platform. **The grid step
+  and the error:** a stretch edge differs from the exact cross-section of the exact polygons by at most
+  `grid * (2 + s / 2)`, `s` being the steepest |dx/dy| of the edge it lies on (0 for a vertical edge), plus one step more
+  from the disc's width when there is a padding or margin; layout then rounds the answer once more to its own grid. That is the
+  tolerance a differential against a double-precision cross-section (`vector`'s on its `g35`, `g36`, `g37`-`g39` cases) should
+  allow.
+- **Limits and work.** All the regions together may have 65,536 points (more is `ERR_LIMIT` at creation), with no count of
+  subtracted regions of their own; a box has at most the flow's `max_segments` (more is `ERR_LIMIT`, never a cut-off
+  answer). One call visits the edges of each region for each of at most `8 + 8 + (vertices between the ends)` heights,
+  so it is bounded by the number of points times those heights, and a layout by its callback budget times that; the scratch
+  is sized once at creation, so a call allocates nothing and has no unbounded loop.
+- **Hints.** Above the shape, where no box can have room until it (and the disc round it) reaches the inside's top, the
+  callback gives that position as `next_top`. Anywhere else the answer changes continuously with the position (a slanted
+  edge moves its stretch), so there is none and the layout's search goes by its step.
+
 ### 2.7 Deliberately not here
 
 Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking

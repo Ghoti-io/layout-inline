@@ -370,6 +370,13 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
           stable = true;
           act_hint = act_hint > top ? act_hint : raw_hint;
         }
+        else if (act_count == 0 && height > 0) {
+          // A box as tall as the line has no room here, though a box of no height had: nothing fits at this position.
+          stable = true;
+          raw_count = 0;
+          filled = 0;
+          fits = false;
+        }
         else {
           memcpy(raw, act, act_count * sizeof *raw);
           raw_count = act_count;

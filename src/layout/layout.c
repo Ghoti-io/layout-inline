@@ -154,7 +154,8 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       state->box_of[li] = li;   // every line a box of its own
     }
   }
-  state->starts[state->line_count] = p->unit_count;
+  // The last line ends where the text goes on, which is the text's end unless the flow stopped.
+  state->starts[state->line_count] = spec ? state->next_unit : p->unit_count;
   state->total_lines = state->line_count;
   if (p->options.max_lines && state->line_count > p->options.max_lines) {
     state->line_count = p->options.max_lines;
