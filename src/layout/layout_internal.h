@@ -80,6 +80,8 @@ typedef struct {
   const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
   GFNT_F2Dot14 small_caps_scale, position_scale; // of its synthetic glyphs, or 0 (font's GFNT_ShapedRun)
   GFNT_F26Dot6 size;   // the size its face is set at: the span's, or font-size-adjust's for this face
+  bool combined;       // a text-combine-upright composition (one unit, one em along the line)
+  GFNT_F2Dot14 combine_scale; // font's GFNT_ShapedRun::combine_scale for it, or 0
 } PRun;
 
 /** The glyphs of one cluster. */
@@ -97,6 +99,7 @@ typedef struct {
   bool tab;                    // one tab character
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool object;                 // one synthetic glyph stands for a caller-owned object
+  bool combined;               // a text-combine-upright composition: one unit of several glyphs
 } Unit;
 
 /** A measured annotation; its text is shaped in a child paragraph at creation. */

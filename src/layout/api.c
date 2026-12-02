@@ -273,6 +273,12 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
       || (unsigned)s->direction > GLAYINLINE_SPAN_DIRECTION_RTL) {
     return GLAYINLINE_ERR_INVALID;
   }
+  if ((unsigned)s->text_combine_upright > GLAYINLINE_TEXT_COMBINE_DIGITS
+      || (s->combine_digits != 0 && (s->combine_digits < 2 || s->combine_digits > 4))) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->text_combine_upright = s->text_combine_upright;
+  o->combine_digits = s->combine_digits ? s->combine_digits : 2;
   o->unicode_bidi = s->unicode_bidi;
   o->direction = s->direction;
   if ((unsigned)s->size_adjust.metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT) {
@@ -658,6 +664,8 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->size = from26(in[i].size, c->scale);
     r->ascent = from26(in[i].ascent, c->scale);
     r->descent = from26(in[i].descent, c->scale);
+    r->combined = in[i].combined;
+    r->combine_scale = (double)in[i].combine_scale / 16384.0;
     for (size_t k = 0; k < in[i].glyph_count; k++) {
       const LI_PlacedGlyph * s = &in[i].glyphs[k];
 

@@ -121,6 +121,8 @@ typedef struct LI_TextStyle {
   GLAYINLINE_SpanOrientation text_orientation; ///< The span's own; zero is the paragraph's.
   GLAYINLINE_UnicodeBidi unicode_bidi;          ///< Zero is `normal`.
   GLAYINLINE_SpanDirection direction;           ///< Zero is the paragraph's.
+  GLAYINLINE_TextCombine text_combine_upright;  ///< Zero is `none`.
+  unsigned combine_digits;                      ///< 2 to 4 (0 was 2).
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -361,6 +363,8 @@ typedef struct LI_LineRun {
   const GFNT_Variation * variation; ///< The location its face was shaped at, or NULL.
   GFNT_F26Dot6 size;             ///< The size its face is set at (font-size-adjust's, or the span's).
   GFNT_F26Dot6 ascent, descent;  ///< Its face's at that size, positive (an object's own).
+  bool combined;                 ///< A `text-combine-upright` composition.
+  GFNT_F2Dot14 combine_scale;    ///< Its glyphs' horizontal scale, or 0.
 } LI_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

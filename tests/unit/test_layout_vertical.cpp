@@ -1124,6 +1124,426 @@ TEST(LayoutVertical, EveryAllocationFailureIsSurvived) {
   }
 }
 
+// ---- text-combine-upright (CSS Writing Modes 4, 9.1) ----
+
+/** The text cut at the given byte lengths, the span at `at` combined as asked and the rest not. */
+struct CombinePara {
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  const GFNT_Face * faces[1];
+  std::vector<GLAYINLINE_TextSpan> spans;
+  GLAYINLINE_Result created = GLAYINLINE_ERR_INTERNAL;
+
+  CombinePara(const Font & font, const std::string & text, std::vector<size_t> lengths, size_t at,
+      GLAYINLINE_TextCombine how, unsigned digits = 0,
+      GLAYINLINE_WritingMode mode = GLAYINLINE_WRITING_VERTICAL_RL, double letter_spacing = 0,
+      int also = -1) {
+    faces[0] = font.face;
+    spans.resize(lengths.size());
+    for (size_t i = 0; i < lengths.size(); ++i) {
+      spans[i].length = lengths[i];
+      spans[i].style.faces = faces;
+      spans[i].style.face_count = 1;
+      spans[i].style.size = kSize;
+    }
+    spans[at].style.text_combine_upright = how;
+    spans[at].style.combine_digits = digits;
+    spans[at].style.letter_spacing = letter_spacing;
+    if (also >= 0) {
+      spans[also].style.text_combine_upright = how;
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = mode;
+    o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+    created = glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(), spans.size(), &o,
+        nullptr, &p, nullptr);
+  }
+  GLAYINLINE_Result lay(double room) {
+    glayinline_layout_free(&layout);
+    return glayinline_paragraph_layout(p, room, &layout, nullptr);
+  }
+  ~CombinePara() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  CombinePara(const CombinePara &) = delete;
+  CombinePara & operator=(const CombinePara &) = delete;
+};
+
+/** The run of the first line that is a composition, or null. */
+const GLAYINLINE_LineRun * composition(const GLAYINLINE_Layout & layout, size_t line = 0) {
+  for (size_t i = 0; i < layout.lines[line].run_count; ++i) {
+    if (layout.lines[line].runs[i].combined) {
+      return &layout.lines[line].runs[i];
+    }
+  }
+  return nullptr;
+}
+
+TEST(LayoutCombine, AllComposesTheSpanIntoOneEmSqueezedAcrossTheColumn) {
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  CombinePara para(font, text, {3, 2, 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  const GLAYINLINE_LineRun * run = composition(para.layout);
+
+  ASSERT_NE(run, nullptr);
+  EXPECT_EQ(run->orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT);
+  EXPECT_EQ(line.extent, px(300)) << "an ideograph, the composition and an ideograph: one em each";
+  EXPECT_EQ(run->pos, px(100));
+  EXPECT_EQ(run->advance, px(100));
+  EXPECT_EQ(run->start, 3u);
+  EXPECT_EQ(run->end, 5u);
+  // A and B are 70 and 65 across, 135 in all: font squeezes them to the em, to 100 / 135.
+  EXPECT_NEAR(run->combine_scale, 100.0 / 135.0, 1e-3);
+  ASSERT_EQ(run->glyph_count, 2u);
+  EXPECT_EQ(run->glyphs[0].advance, 0);
+  EXPECT_EQ(run->glyphs[1].advance, px(100)) << "the em is the last glyph's";
+  EXPECT_EQ(run->glyphs[0].cluster, 3u);
+  EXPECT_EQ(run->glyphs[1].cluster, 4u);
+  // Centred on the column's axis, side by side across it, left to right.
+  EXPECT_NEAR(run->glyphs[0].x, line.baseline - px(50), 2);
+  EXPECT_NEAR(run->glyphs[1].x - run->glyphs[0].x, px(70) * 100.0 / 135.0, 4);
+  // Their em box is centred along the line: the baseline lies (ascent - descent) / 2 = 38 below the middle.
+  EXPECT_NEAR(run->glyphs[0].y, px(100 + 50 + 38), 2);
+  EXPECT_EQ(run->glyphs[0].y, run->glyphs[1].y);
+}
+
+TEST(LayoutCombine, ACompositionThatFitsIsNotSqueezed) {
+  Font font;
+  const std::string text = std::string(kJi) + "A" + kHon;
+  CombinePara para(font, text, {3, 1, 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun * run = composition(para.layout);
+
+  ASSERT_NE(run, nullptr);
+  EXPECT_EQ(run->combine_scale, 0);
+  EXPECT_EQ(run->advance, px(100)) << "still an em, though the glyph is 70";
+  EXPECT_NEAR(run->glyphs[0].x, para.layout.lines[0].baseline - px(35), 2);
+}
+
+TEST(LayoutCombine, ACompositionIsOneUnitAndNoLineBreaksInsideIt) {
+  Font font;
+  const std::string text = std::string(kJi) + kHon + kGo;
+  // Without it a line of 150 holds one ideograph; with the last two composed they are a unit that holds 100.
+  {
+    CombinePara plain(font, text, {3, 6}, 1, GLAYINLINE_TEXT_COMBINE_NONE);
+    ASSERT_EQ(plain.lay(px(150)), GLAYINLINE_OK);
+    EXPECT_EQ(plain.layout.line_count, 3u);
+  }
+  CombinePara para(font, text, {3, 6}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(150)), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_LineRun * run = composition(para.layout, 1);
+
+  ASSERT_NE(run, nullptr);
+  EXPECT_EQ(run->start, 3u);
+  EXPECT_EQ(run->end, 9u);
+  EXPECT_EQ(run->glyph_count, 2u);
+}
+
+TEST(LayoutCombine, NoLetterSpacingInOrAfterAComposition) {
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  CombinePara spaced(font, text, {3, 2, 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL, 0,
+      GLAYINLINE_WRITING_VERTICAL_RL, px(10));
+  ASSERT_EQ(spaced.created, GLAYINLINE_OK);
+  ASSERT_EQ(spaced.lay(px(600)), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun * run = composition(spaced.layout);
+
+  ASSERT_NE(run, nullptr);
+  EXPECT_EQ(run->advance, px(100)) << "Chromium 154 and Firefox 153.4 add none";
+  EXPECT_EQ(run->glyphs[0].space_after, 0);
+  EXPECT_EQ(spaced.layout.lines[0].extent, px(300)) << "the spans that are not composed have none either";
+}
+
+TEST(LayoutCombine, HasNoEffectInHorizontalTextOrTheSidewaysModes) {
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_SIDEWAYS_RL,
+           GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    CombinePara para(font, text, {3, 2, 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL, 0, mode);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << mode;
+    ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK) << mode;
+    EXPECT_EQ(composition(para.layout), nullptr) << mode;
+  }
+}
+
+TEST(LayoutCombine, DigitsComposesEachRunOfAtMostTheCountWhollyInTheSpan) {
+  Font font;
+  const std::string text = std::string(kJi) + "12" + kHon;
+  {
+    CombinePara para(font, text, {3, 2, 3}, 1, GLAYINLINE_TEXT_COMBINE_DIGITS);   // `digits`: 2
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+    ASSERT_NE(composition(para.layout), nullptr);
+    EXPECT_EQ(composition(para.layout)->glyph_count, 2u);
+  }
+  {
+    // Three digits are more than `digits 2` composes, and `digits 3` composes them.
+    const std::string three = std::string(kJi) + "112" + kHon;
+    CombinePara two(font, three, {3, 3, 3}, 1, GLAYINLINE_TEXT_COMBINE_DIGITS, 2);
+    ASSERT_EQ(two.lay(px(600)), GLAYINLINE_OK);
+    EXPECT_EQ(composition(two.layout), nullptr);
+    CombinePara most(font, three, {3, 3, 3}, 1, GLAYINLINE_TEXT_COMBINE_DIGITS, 3);
+    ASSERT_EQ(most.lay(px(600)), GLAYINLINE_OK);
+    ASSERT_NE(composition(most.layout), nullptr);
+    EXPECT_EQ(composition(most.layout)->glyph_count, 3u);
+  }
+  {
+    // A run that goes on past the box's edge is not composed: the span holds 1 and the next span's 2 goes on.
+    CombinePara across(font, text, {3, 1, 1, 3}, 1, GLAYINLINE_TEXT_COMBINE_DIGITS);
+    ASSERT_EQ(across.created, GLAYINLINE_OK);
+    ASSERT_EQ(across.lay(px(600)), GLAYINLINE_OK);
+    EXPECT_EQ(composition(across.layout), nullptr);
+  }
+  {
+    // ... or that began before it.
+    CombinePara before(font, text, {3, 1, 1, 3}, 2, GLAYINLINE_TEXT_COMBINE_DIGITS);
+    ASSERT_EQ(before.created, GLAYINLINE_OK);
+    ASSERT_EQ(before.lay(px(600)), GLAYINLINE_OK);
+    EXPECT_EQ(composition(before.layout), nullptr);
+  }
+  {
+    // `digits` alone is `digits 2`.
+    const std::string three = std::string(kJi) + "112" + kHon;
+    CombinePara bare(font, three, {3, 3, 3}, 1, GLAYINLINE_TEXT_COMBINE_DIGITS);
+    ASSERT_EQ(bare.lay(px(600)), GLAYINLINE_OK);
+    EXPECT_EQ(composition(bare.layout), nullptr);
+  }
+  {
+    // Two runs of digits in one span are two compositions.
+    const std::string two_runs = std::string("12") + kJi + "21";
+    CombinePara twice(font, two_runs, {2 + 3 + 2}, 0, GLAYINLINE_TEXT_COMBINE_DIGITS);
+    ASSERT_EQ(twice.lay(px(600)), GLAYINLINE_OK);
+    size_t n = 0;
+    for (size_t i = 0; i < twice.layout.lines[0].run_count; ++i) {
+      n += twice.layout.lines[0].runs[i].combined;
+    }
+    EXPECT_EQ(n, 2u);
+    EXPECT_EQ(twice.layout.lines[0].extent, px(300));
+  }
+}
+
+TEST(LayoutCombine, TwoAdjacentSpansOfAllAreComposedEachOnItsOwn) {
+  Font font;
+  CombinePara para(font, "ABAB", {2, 2}, 0, GLAYINLINE_TEXT_COMBINE_ALL, 0, GLAYINLINE_WRITING_VERTICAL_RL,
+      0, 1);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  size_t n = 0;
+  for (size_t i = 0; i < para.layout.lines[0].run_count; ++i) {
+    n += para.layout.lines[0].runs[i].combined;
+  }
+  EXPECT_EQ(n, 2u) << "Chromium 154 and Firefox 153.4 compose each";
+  EXPECT_EQ(para.layout.lines[0].extent, px(200));
+}
+
+TEST(LayoutCombine, ACompositionIsOnePlaceToHitAndOneRectangleToSelect) {
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  CombinePara para(font, text, {3, 2, 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  GLAYINLINE_Hit hit{};
+  const double axis = para.layout.lines[0].baseline;
+
+  // The composition is the 100 to 200 along the line: its nearer edge is the offset, never the byte between.
+  ASSERT_EQ(glayinline_layout_hit_test(para.p, &para.layout, axis, px(130), &hit), GLAYINLINE_OK);
+  EXPECT_EQ(hit.offset, 3u);
+  ASSERT_EQ(glayinline_layout_hit_test(para.p, &para.layout, axis, px(170), &hit), GLAYINLINE_OK);
+  EXPECT_EQ(hit.offset, 5u);
+  GLAYINLINE_Rect rects[4];
+  size_t count = 0;
+  ASSERT_EQ(glayinline_layout_range_rects(para.p, &para.layout, 3, 5, rects, 4, &count), GLAYINLINE_OK);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(rects[0].y, px(100));
+  EXPECT_EQ(rects[0].height, px(100));
+}
+
+TEST(LayoutCombine, ACompositionGetsOneEmphasisMark) {
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  GLAYINLINE_TextSpan spans[3]{};
+  const GFNT_Face * faces[1] = {font.face};
+  const size_t lengths[3] = {3, 2, 3};
+  for (int i = 0; i < 3; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.text_combine_upright = GLAYINLINE_TEXT_COMBINE_ALL;
+  GLAYINLINE_Annotation emphasis{};
+  emphasis.base_start = 3;
+  emphasis.base_end = 5;
+  emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+  emphasis.style.faces = faces;
+  emphasis.style.face_count = 1;
+  emphasis.style.size = kSize / 2;
+  emphasis.mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+  emphasis.filled = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  o.annotations = &emphasis;
+  o.annotation_count = 1;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(600), &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(layout.lines[0].annotation_count, 1u) << "one mark for the one character it is";
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutCombine, TheOutlinesAreNarrowedByTheSqueezeToo) {
+  Font font;
+  CombinePara para(font, "AB", {2}, 0, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  // Unsqueezed, A (70 across) and B (65) side by side are 135 wide; squeezed to the em they are not wider than it.
+  EXPECT_LE(para.layout.ink.width, px(100) + 64);
+  EXPECT_GT(para.layout.ink.width, px(60));
+}
+
+TEST(LayoutCombine, TextNoSingleFaceCoversOrThatBreaksALineIsLeftAlone) {
+  Font font;
+  // The primary face has no Cyrillic, and a tab is not text to compose.
+  for (const char * text : {"A\xD0\x96", "A\tB", "A\nB"}) {
+    CombinePara para(font, text, {std::strlen(text)}, 0, GLAYINLINE_TEXT_COMBINE_ALL);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << text;
+    ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK) << text;
+    EXPECT_EQ(composition(para.layout), nullptr) << text;
+  }
+}
+
+TEST(LayoutCombine, JustificationExpandsBeforeACompositionThatFollowsLatinToo) {
+  Font font;
+  GLAYINLINE_TextSpan spans[2]{};
+  const GFNT_Face * faces[1] = {font.face};
+  const size_t lengths[2] = {1, 2};
+  for (int i = 0; i < 2; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.text_combine_upright = GLAYINLINE_TEXT_COMBINE_ALL;
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_AUTO;
+  o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths("AAB", 3, spans, 2, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(300), &layout, nullptr), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun * run = composition(layout);
+
+  ASSERT_NE(run, nullptr);
+  // A is 70 across, turned; the composition is 100; the 130 of slack is not left after the line's end.
+  EXPECT_GT(run->glyphs[0].y, px(70 + 50 + 38) + px(10)) << "some of it goes before the composition";
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutCombine, ACompositionOfSeveralScriptsIsStillOneRun) {
+  Font font;
+  // Latin and Han are different scripts, which cut an item; a composition is not cut.
+  const std::string text = std::string("A") + kJi;
+  CombinePara para(font, text, {4}, 0, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun * run = composition(para.layout);
+
+  ASSERT_NE(run, nullptr);
+  EXPECT_EQ(run->glyph_count, 2u);
+  EXPECT_EQ(run->start, 0u);
+  EXPECT_EQ(run->end, 4u);
+}
+
+TEST(LayoutCombine, JustificationExpandsAfterACompositionThatPrecedesLatinToo) {
+  Font font;
+  GLAYINLINE_TextSpan spans[2]{};
+  const GFNT_Face * faces[1] = {font.face};
+  const size_t lengths[2] = {2, 1};
+  for (int i = 0; i < 2; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[0].style.text_combine_upright = GLAYINLINE_TEXT_COMBINE_ALL;
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_AUTO;
+  o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths("ABA", 3, spans, 2, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(300), &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.lines[0].run_count, 2u);
+  EXPECT_GT(layout.lines[0].runs[1].pos, px(100) + px(10)) << "the slack goes after the composition";
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutCombine, AnUnknownCombineOrDigitsCountIsRefused) {
+  Font font;
+  CombinePara bad(font, "AB", {2}, 0, (GLAYINLINE_TextCombine)(GLAYINLINE_TEXT_COMBINE_DIGITS + 1));
+  EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
+  for (unsigned n : {1u, 5u}) {
+    CombinePara digits(font, "12", {2}, 0, GLAYINLINE_TEXT_COMBINE_DIGITS, n);
+    EXPECT_EQ(digits.created, GLAYINLINE_ERR_INVALID) << n;
+  }
+  for (unsigned n : {0u, 2u, 3u, 4u}) {
+    CombinePara digits(font, "12", {2}, 0, GLAYINLINE_TEXT_COMBINE_DIGITS, n);
+    EXPECT_EQ(digits.created, GLAYINLINE_OK) << n;
+  }
+}
+
+TEST(LayoutCombine, JustificationExpandsAroundAComposition) {
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  GLAYINLINE_TextSpan spans[3]{};
+  const GFNT_Face * faces[1] = {font.face};
+  const size_t lengths[3] = {3, 2, 3};
+  for (int i = 0; i < 3; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.text_combine_upright = GLAYINLINE_TEXT_COMBINE_ALL;
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_AUTO;
+  o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(400), &layout, nullptr), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun * run = composition(layout);
+
+  ASSERT_NE(run, nullptr);
+  // The 100 of slack goes in the two gaps beside the composition, as it does beside an ideograph.
+  EXPECT_NEAR(run->pos, px(100) + px(50), 2);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
 }  // namespace
 
 int main(int argc, char ** argv) {

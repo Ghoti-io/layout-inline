@@ -62,6 +62,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->hanging = slice->hang;
     run->level = slice->level;
     run->orientation = (GLAYINLINE_Orientation)pr->orient;
+    run->combined = pr->combined;
+    run->combine_scale = pr->combine_scale;
     run->small_caps_scale = pr->small_caps_scale;
     run->position_scale = pr->position_scale;
     run->variation = pr->object ? NULL : glayinline_lay_face_variation(&p->styles[pr->span], pr->face_index);

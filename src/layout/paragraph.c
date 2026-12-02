@@ -526,9 +526,39 @@ GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing
   }
 }
 
+/**
+ * Lay the glyphs of a composition out as one upright character (CSS Writing Modes 4, 9.1): an em along the
+ * line, in the last glyph's advance, with the glyphs side by side across the column, centred on its axis,
+ * and their em box centred along the line. The shaper has fitted them into the em and says by how much it
+ * squeezed them; the outlines, which it did not see, are narrowed by the same.
+ */
+static void compose_glyphs(PGlyph * glyphs, size_t count, const PRun * run) {
+  int64_t across = 0, width = 0;
+  // The baseline sits (ascent - descent) / 2 below the middle of the em.
+  const int64_t down = ((int64_t)run->ascent - run->descent) / 2;
+
+  for (size_t g = 0; g < count; g++) {
+    width += glyphs[g].advance;
+  }
+  for (size_t g = 0; g < count; g++) {
+    PGlyph * pg = &glyphs[g];
+    const int64_t advance = pg->advance;
+
+    pg->dx = (GFNT_F26Dot6)(across - width / 2 + pg->dx);
+    pg->dy = (GFNT_F26Dot6)(pg->dy - run->size / 2 - down);
+    if (run->combine_scale) {
+      pg->ix0 = (GFNT_F26Dot6)(((int64_t)pg->ix0 * run->combine_scale) >> 14);
+      pg->ix1 = (GFNT_F26Dot6)(((int64_t)pg->ix1 * run->combine_scale) >> 14);
+    }
+    pg->advance = g + 1 == count ? run->size : 0;
+    pg->spacing = 0;
+    across += advance;
+  }
+}
+
 /** Append the units of one face run, in logical order. */
 static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
-    size_t item_start, bool rtl, bool stored_reversed, size_t run, size_t glyph_base,
+    size_t item_start, bool rtl, bool stored_reversed, bool combined, size_t run, size_t glyph_base,
     const uint32_t * cps, GLAYINLINE_Error * error) {
   size_t first = item_start + fr->start;
   size_t last = first + fr->length;
@@ -543,6 +573,19 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     u->cp_end = last;
     u->run = run;
     u->g_lo = u->g_hi = glyph_base;
+  }
+  if (combined && count) {
+    // A composition is one unit, whatever clusters the shaper reports.
+    Unit * u = &p->units[p->unit_count++];
+
+    memset(u, 0, sizeof *u);
+    u->cp_start = first;
+    u->cp_end = last;
+    u->run = run;
+    u->g_lo = glyph_base;
+    u->g_hi = glyph_base + count;
+    u->combined = true;
+    count = 0;
   }
   for (size_t k = 0; k < count; k++) {
     size_t g = rtl ? count - 1 - k : k;
@@ -586,7 +629,9 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
 
     if (u->g_hi > u->g_lo) {
       for (size_t g = u->g_lo; g < u->g_hi; g++) p->glyphs[g].unit = i;
-      const int64_t extra = (int64_t)glayinline_lay_letter_spacing_for(cps[u->cp_start], style->letter_spacing)
+      // No spacing in or after a composition (measured: Chromium 154 and Firefox 153.4 add neither).
+      const int64_t extra = u->combined ? 0
+          : (int64_t)glayinline_lay_letter_spacing_for(cps[u->cp_start], style->letter_spacing)
           + (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(cps[u->cp_start])
               ? style->word_spacing : 0);
       PGlyph * last = &p->glyphs[rtl ? u->g_lo : u->g_hi - 1];
@@ -641,6 +686,7 @@ typedef struct {
   LI_Paragraph * p;
   uint32_t * cps;
   uint8_t * levels;
+  uint8_t * comb;              // text-combine-upright: 1 starts a composition, 2 continues it, 0 is outside one
   uint8_t * ori;               // per code point, in vertical text: ORI_UPRIGHT or ORI_SIDEWAYS
   size_t * span_cp;            // span_count + 1 code point starts
   size_t * source_span_cp;
@@ -1131,6 +1177,89 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
   return r;
 }
 
+/** Whether one face has a glyph for every character of [lo, hi). */
+static bool face_maps_all(const GFNT_Face * face, const uint32_t * cps, size_t lo, size_t hi) {
+  for (size_t i = lo; i < hi; i++) {
+    if (!glayinline_lay_face_maps(face, cps[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Where `text-combine-upright` composes text (CSS Writing Modes 4, 9.1), in vertical text with upright
+ * characters (not the sideways modes). `all` composes the whole span, as both pinned browsers do, each span on
+ * its own. `digits n` composes each maximal run of ASCII digits of at most n that lies wholly in the span: a
+ * run that goes on past the box's edge is not "part of an otherwise-combinable sequence that begins or ends
+ * outside the box" (neither pinned browser applies `digits` at all). A composition is one face run, so the
+ * span's first face must have every character, and it holds no line or paragraph break or tab.
+ */
+static GLAYINLINE_Result mark_combinations(CreateState * cs) {
+  const LI_Paragraph * p = cs->p;
+
+  cs->comb = NULL;
+  if (!p->vertical || p->mode == GLAYINLINE_WRITING_SIDEWAYS_RL || p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR
+      || cs->n == 0) {
+    return GLAYINLINE_OK;
+  }
+  for (size_t sp = 0; sp < cs->span_count; sp++) {
+    const LI_TextStyle * st = &cs->spans[sp].style;
+    const size_t lo = cs->span_cp[sp], hi = cs->span_cp[sp + 1];
+
+    if (st->text_combine_upright == GLAYINLINE_TEXT_COMBINE_NONE || st->inline_object || hi <= lo
+        || st->face_count == 0) {
+      continue;
+    }
+    for (size_t i = lo; i < hi;) {
+      size_t a = i, b = hi;
+
+      if (st->text_combine_upright == GLAYINLINE_TEXT_COMBINE_DIGITS) {
+        size_t run_lo, run_hi;
+
+        if (cs->cps[i] < '0' || cs->cps[i] > '9') {
+          i++;
+          continue;
+        }
+        for (run_lo = i; run_lo > 0 && cs->cps[run_lo - 1] >= '0' && cs->cps[run_lo - 1] <= '9'; run_lo--) {
+        }
+        for (run_hi = i; run_hi < cs->n && cs->cps[run_hi] >= '0' && cs->cps[run_hi] <= '9'; run_hi++) {
+        }
+        a = i;
+        b = run_hi < hi ? run_hi : hi;
+        i = b;
+        if (run_lo < lo || run_hi > hi || run_hi - run_lo > st->combine_digits) {
+          continue;
+        }
+      }
+      else {
+        i = hi;
+      }
+      for (size_t c = a; c < b; c++) {
+        if (glayinline_lay_is_newline(cs->cps[c]) || cs->cps[c] == 0x09) {
+          b = a;
+          break;
+        }
+      }
+      if (b <= a || !face_maps_all(st->faces[0], cs->cps, a, b)) {
+        continue;
+      }
+      if (!cs->comb) {
+        cs->comb = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n, 1);
+        if (!cs->comb) {
+          return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+              "no memory for the paragraph");
+        }
+      }
+      cs->comb[a] = 1;
+      for (size_t c = a + 1; c < b; c++) {
+        cs->comb[c] = 2;
+      }
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Bidirectional levels, vertical orientation, item edges and break opportunities. */
 static GLAYINLINE_Result create_analyse(CreateState * cs) {
   const LI_TextSpan * spans = cs->spans;
@@ -1154,6 +1283,9 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         "no memory for the paragraph");
     return r;
   }
+  if ((r = mark_combinations(cs)) != GLAYINLINE_OK) {
+    return r;
+  }
   if (cs->n) {
     GUNI_BidiDirection dir = options->direction == GFNT_BIDI_RTL ? GUNI_BIDI_RTL
         : options->direction == GFNT_BIDI_AUTO ? GUNI_BIDI_AUTO : GUNI_BIDI_LTR;
@@ -1172,7 +1304,8 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         while (sp + 1 < span_count && cs->span_cp[sp + 1] <= i) {
           sp++;
         }
-        if (glayinline_lay_orientation_of(p, &spans[sp].style) != GLAYINLINE_ORIENT_UPRIGHT) {
+        if (!(cs->comb && cs->comb[i])
+            && glayinline_lay_orientation_of(p, &spans[sp].style) != GLAYINLINE_ORIENT_UPRIGHT) {
           continue;
         }
         if (!strong) {
@@ -1219,6 +1352,9 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
                       &cs->ori[i], error)) != GLAYINLINE_OK) {
           return r;
         }
+        if (cs->comb && cs->comb[i]) {
+          cs->ori[i] = ORI_UPRIGHT;   // a composition is one upright character
+        }
       }
     }
     // A call with no room reports the count it needs, with a limit error.
@@ -1252,6 +1388,18 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     for (size_t i = 1; i < cs->n; i++) {
       if (cs->levels[i] != cs->levels[i - 1] || (p->vertical && cs->ori[i] != cs->ori[i - 1])) {
         cs->edge[i] = true;
+      }
+    }
+    for (size_t i = 0; cs->comb && i < cs->n; i++) {
+      // A composition is one item, and the text on either side of it is another.
+      if (cs->comb[i] == 1) {
+        cs->edge[i] = true;
+      }
+      else if (cs->comb[i] == 2) {
+        cs->edge[i] = false;
+      }
+      if (cs->comb[i] && (i + 1 == cs->n || cs->comb[i + 1] != 2)) {
+        cs->edge[i + 1] = true;
       }
     }
     cs->edge[0] = true;
@@ -1482,6 +1630,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       bool rtl;
       bool upright;
       bool rev;
+      bool combined;
       uint16_t upem;
       const GFNT_Face * const * flist;
       size_t fcount;
@@ -1505,12 +1654,15 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       flist = style->faces;
       fcount = style->face_count;
       upright = p->vertical && cs->ori[start] == ORI_UPRIGHT;
+      combined = cs->comb && cs->comb[start] == 1;
       rtl = !upright && (cs->levels[start] & 1) != 0;
-      rev = upright && (cs->levels[start] & 1) != 0;
+      rev = upright && !combined && (cs->levels[start] & 1) != 0;
       memset(&so, 0, sizeof so);
       glayinline_lay_shape_options(p, style, &so);
-      so.direction = upright ? GFNT_DIRECTION_TTB
+      so.direction = upright && !combined ? GFNT_DIRECTION_TTB
                              : rtl ? GFNT_DIRECTION_RTL : GFNT_DIRECTION_LTR;
+      // A composition is one horizontal run that font fits into an em.
+      so.combine_upright = combined;
       features = cut_features(allocator, style, cs->span_cp[span], start, end,
           &feature_count);
       if (style->feature_count && !features) {
@@ -1599,6 +1751,12 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         owned = NULL;
         return r;
       }
+      if (combined && fr.count != 1) {
+        gfnt_face_runs_free(&fr);
+        allocator->free_fn(allocator->ctx, owned);
+        return glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
+            "a composition was shaped as more than one face run");
+      }
       // The face runs come back in visual order; take them in logical order.
       for (size_t k = 0; k < fr.count && r == GLAYINLINE_OK; k++) {
         const GFNT_FaceRun * f = &fr.runs[rtl ? fr.count - 1 - k : k];
@@ -1668,6 +1826,8 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
                                    : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
           pr->small_caps_scale = f->run.small_caps_scale;
           pr->position_scale = f->run.position_scale;
+          pr->combined = combined;
+          pr->combine_scale = combined ? f->run.combine_scale : 0;
           upem = 0;
           if ((r = glayinline_lay_face_size(p, pstyle, f->face, pr->face, p->cp_byte[start], &pr->size, error))
                   != GLAYINLINE_OK
@@ -1688,7 +1848,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             size_t cp = start + sg->cluster;
 
             if (r == GLAYINLINE_OK) {
-              r = glayinline_lay_take_glyph(pg, sg, pr, pstyle, scale, upright, allocator);
+              r = glayinline_lay_take_glyph(pg, sg, pr, pstyle, scale, upright && !combined, allocator);
               if (r != GLAYINLINE_OK) {
                 r = glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
                     "no memory for a glyph's outline");
@@ -1700,10 +1860,13 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             }
             pg->cluster = (uint32_t)p->cp_byte[cp < cs->n ? cp : cs->n];
           }
+          if (combined && r == GLAYINLINE_OK) {
+            compose_glyphs(&p->glyphs[p->glyph_count + pl], n, pr);
+          }
           {
             // Not `r = `: an out-of-memory in a glyph's outline above would be lost,
             // and the glyphs after it would be left without their ink flag.
-            GLAYINLINE_Result units = add_units(p, &sub, start, rtl || rev, rev, p->run_count,
+            GLAYINLINE_Result units = add_units(p, &sub, start, rtl || rev, rev, combined, p->run_count,
                 p->glyph_count + pl, cs->cps, error);
 
             if (r == GLAYINLINE_OK) {
@@ -1877,6 +2040,7 @@ static void create_state_free(CreateState * cs) {
     cs->allocator->free_fn(cs->allocator->ctx, cs->cps);
   }
   cs->allocator->free_fn(cs->allocator->ctx, cs->levels);
+  cs->allocator->free_fn(cs->allocator->ctx, cs->comb);
   cs->allocator->free_fn(cs->allocator->ctx, cs->ori);
   cs->allocator->free_fn(cs->allocator->ctx, cs->collapsed);
   cs->allocator->free_fn(cs->allocator->ctx, cs->removed_break);

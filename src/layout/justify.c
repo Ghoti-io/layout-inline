@@ -79,13 +79,13 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     if (mode == GLAYINLINE_JUSTIFY_AUTO && more) {
       const Unit * v = &p->units[j + 1];
 
-      if (glayinline_lay_is_ideographic(p->cps[u->cp_start])) {
+      if (u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start])) {
         // After an ideograph, whatever follows (a space included).
         gjf[rtl ? first : last] |= rtl ? 1 : 2;
         n++;
       }
       else if (!u->object && !v->space && !v->tab && v->g_hi > v->g_lo
-          && glayinline_lay_is_ideographic(p->cps[v->cp_start])) {
+          && (v->combined || glayinline_lay_is_ideographic(p->cps[v->cp_start]))) {
         // Before an ideograph that follows something else but a space.
         const bool vrtl = (p->runs[v->run].level & 1) != 0;
 

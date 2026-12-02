@@ -203,6 +203,21 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
     bool rtl = (run->level & 1) != 0;
     size_t g = 0;
 
+    if (run->combined && run->glyph_count && run->end > run->start) {
+      // A composition is one character: one place, whatever its glyphs and characters.
+      GFNT_F26Dot6 x0 = canon(layout, run->glyphs[0].pen_y), x1 = x0;
+
+      for (size_t q = 0; q < run->glyph_count; q++) {
+        x1 += run->glyphs[q].advance;
+      }
+      boxes[n].lo = run->start;
+      boxes[n].hi = run->end;
+      boxes[n].x0 = x0;
+      boxes[n].x1 = x1;
+      boxes[n].rtl = rtl;
+      n++;
+      continue;
+    }
     while (g < run->glyph_count) {
       size_t e = g + 1;
       size_t lo = run->glyphs[g].cluster, hi;

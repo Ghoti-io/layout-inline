@@ -250,6 +250,24 @@ typedef enum GLAYINLINE_SpanDirection {
   GLAYINLINE_SPAN_DIRECTION_RTL
 } GLAYINLINE_SpanDirection;
 
+/**
+ * @brief A span's `text-combine-upright` (CSS Writing Modes 4, 9.1): in vertical text, text composed into the
+ * space of one upright character.
+ *
+ * The composition is one unit of the layout: one em along the line, no line break and no letter- or
+ * word-spacing inside or after it, its glyphs side by side across the column and squeezed to fit
+ * (::GLAYINLINE_LineRun::combined). It has no effect in horizontal text or in the sideways writing modes.
+ */
+typedef enum GLAYINLINE_TextCombine {
+  GLAYINLINE_TEXT_COMBINE_NONE = 0, ///< `none`.
+  GLAYINLINE_TEXT_COMBINE_ALL,      ///< `all`: the span's whole text.
+  /**
+   * `digits <n>`: each sequence of ASCII digits (U+0030 to U+0039) of at most ::GLAYINLINE_TextStyle::combine_digits
+   * (2 to 4) that lies wholly in the span and is not part of a longer one beyond its edge.
+   */
+  GLAYINLINE_TEXT_COMBINE_DIGITS
+} GLAYINLINE_TextCombine;
+
 /** @brief The metric CSS `font-size-adjust` holds constant across a span's faces. */
 typedef enum GLAYINLINE_SizeAdjustMetric {
   GLAYINLINE_SIZE_ADJUST_NONE = 0,   ///< `none`: every face at the span's size.
@@ -351,6 +369,10 @@ typedef struct GLAYINLINE_TextStyle {
   GLAYINLINE_UnicodeBidi unicode_bidi;
   /** CSS `direction` for this span; it matters only with a `unicode_bidi` other than `normal` and `plaintext`. */
   GLAYINLINE_SpanDirection direction;
+  /** CSS `text-combine-upright` for this span; zero is `none`. */
+  GLAYINLINE_TextCombine text_combine_upright;
+  /** The integer of `text-combine-upright: digits`: 2 to 4, or 0 for 2. Anything else is refused. */
+  unsigned combine_digits;
 } GLAYINLINE_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -845,6 +867,14 @@ typedef struct GLAYINLINE_LineRun {
    */
   double ascent;
   double descent; ///< See @p ascent.
+  /**
+   * True for a `text-combine-upright` composition: one unit, one em long, its glyphs laid side by side across
+   * the column, every glyph at the same place along the line: the advance of all but the last is 0, and the
+   * last carries the em.
+   */
+  bool combined;
+  /** For a composition: the scale to draw each glyph's outline at across the column, about its origin, or 0 when they fit as they are. */
+  double combine_scale;
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

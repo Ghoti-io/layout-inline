@@ -432,6 +432,24 @@ so Hebrew in it reads top to bottom as written, and a hyphen at a line's end is 
 it. A column is as thick as its thickest box, every box being centred on the same
 axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
+`text-combine-upright` (`GLAYINLINE_TextStyle::text_combine_upright`, `combine_digits`) composes text into the space
+of one upright character, in the vertical writing modes (not the sideways ones, nor horizontal text, where it has
+no effect in either browser). A composition is one unit and one run (`GLAYINLINE_LineRun::combined`): one em long
+(the last glyph's advance carries it), strong left to right and upright for the bidirectional algorithm, its glyphs
+shaped left to right by `font` with `combine_upright`, which fits them into the em with the face's width variants or,
+failing those, a squeeze (`combine_scale`, the factor the outlines are drawn at about their origins, which `font`
+has applied to the advances and offsets). The glyphs sit side by side across the column, centred on its axis, with
+their em box centred along the line, as in `vector`. The line may break before and after it as the characters it
+holds would allow, never inside; hit testing and selection see one character; an emphasis mark is one mark; for
+justification it counts as an ideograph. Measured in Chromium 154 and Firefox 153.4 (`repro/layout-combine/`):
+`all` makes the span one em tall however long it is; two adjacent `all` spans are each composed; neither
+`letter-spacing` nor `word-spacing` reaches it, inside or after; the sideways modes and horizontal text are
+unaffected; neither browser applies `digits` at all, in any form, so it follows CSS Writing Modes 4: each
+maximal run of ASCII digits of at most the count, lying wholly in the span and not part of a longer run beyond its
+edge. A composition is one face run, so it is made only if the span's first face has every character and the text
+has no tab or segment break; otherwise the text is set as it would be without it. The tab and segment-break guard
+is not exercised by the fixture font, which maps neither.
+
 A span's `unicode-bidi` and `direction` (`GLAYINLINE_TextStyle::unicode_bidi`, `direction`) are carried out as
 CSS Writing Modes 3 2.2 defines them, by wrapping the span's text in the formatting characters it stands for
 (`embed`: LRE or RLE and PDF; `isolate`: LRI or RLI and PDI; `bidi-override`: LRO or RLO and PDF;
@@ -712,9 +730,8 @@ line-edge behavior. Those remain explicit oracle coverage gaps.
 
 Chromium and Firefox 153.4 reject the tested `hanging-punctuation` values, so
 those behaviors currently lack a pinned browser oracle. Shaping-facing CSS such as
-`font-optical-sizing` and
-`text-combine-upright`, plus `initial-letter`, also remains outside the current
-oracle matrix.
+`font-optical-sizing`, plus `initial-letter`, also remains outside the current
+oracle matrix. `text-combine-upright` is held to both browsers by probe (below) and to unit tests.
 
 **Locations in the design space.** `GLAYINLINE_TextStyle.variation` puts every
 face of the span's list at one location, and `face_variations` puts each at its
@@ -809,7 +826,6 @@ writing modes are built and described in §2.8; this is what is left.
   `text-autospace` `punctuation`, `insert`, `replace` and `math-auto`; `text-spacing-trim` `trim-both` and `trim-all`;
   `hanging-punctuation` (neither pinned browser accepts it).
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
-  `text-combine-upright`,
   `initial-letter`, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
 - **A span's own dominant baseline.** A sideways span in a mixed or upright
