@@ -246,7 +246,7 @@ typedef enum GLAYINLINE_SizeAdjustMetric {
  */
 typedef struct GLAYINLINE_SizeAdjust {
   GLAYINLINE_SizeAdjustMetric metric; ///< Zero is `none`.
-  double value;    ///< The aspect wanted, more than zero and finite; ignored with @p from_font.
+  double value;    ///< The aspect wanted, finite and not negative (0 sets the text at size 0); ignored with @p from_font.
   bool from_font;  ///< `from-font`: the first face's own aspect (at its location), which every face then takes.
 } GLAYINLINE_SizeAdjust;
 
@@ -258,7 +258,11 @@ typedef struct GLAYINLINE_SizeAdjust {
 typedef struct GLAYINLINE_TextStyle {
   const GFNT_Face * const * faces; ///< The fallback list, most preferred first.
   size_t face_count;               ///< How many; at least one.
-  double size;                     ///< The font size (an em) in the caller's unit; finite and more than zero.
+  /**
+   * The font size (an em) in the caller's unit; finite and not negative. Text at size 0 draws nothing and takes no
+   * room, but its letter-spacing and word-spacing still add, and a line height given as a length still counts, as in CSS.
+   */
+  double size;
   GFNT_Tag language;               ///< The OpenType language system tag, or 0.
   GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
   /** Features; a range counts code points from the start of the span. */

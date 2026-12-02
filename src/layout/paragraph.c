@@ -177,7 +177,7 @@ GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_Text
   double wanted, own, used;
   GLAYINLINE_Result r;
 
-  if (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE) {
+  if (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE || style->size == 0) {
     *out = style->size;
     return GLAYINLINE_OK;
   }
@@ -188,6 +188,10 @@ GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_Text
   }
   else {
     wanted = (double)style->size_adjust.value / 65536.0;
+    if (wanted == 0) {
+      *out = 0;   /* `font-size-adjust: 0` sets the text at size 0 (CSS Fonts 5) */
+      return GLAYINLINE_OK;
+    }
   }
   if ((r = face_aspect(p, style, face_index, face, offset, &own, error)) != GLAYINLINE_OK) {
     return r;
@@ -643,7 +647,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
     for (size_t i = 0; i < span_count; i++) {
       const LI_TextStyle * s = &spans[i].style;
 
-      if (!s->faces || !s->face_count || s->size <= 0) {
+      if (!s->faces || !s->face_count || s->size < 0) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "a span has no face or no size");
       }

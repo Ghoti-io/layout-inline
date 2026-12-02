@@ -275,20 +275,20 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->size_adjust.metric = s->size_adjust.metric;
   o->size_adjust.from_font = s->size_adjust.from_font;
   if (s->size_adjust.metric != GLAYINLINE_SIZE_ADJUST_NONE && !s->size_adjust.from_font) {
-    /* An aspect of 0 would set the text at size 0, which is refused as a size of 0 is. */
-    if (not_finite(s->size_adjust.value) || !(s->size_adjust.value > 0)) {
+    /* An aspect of 0 sets the text at size 0 (CSS Fonts 5), as a size of 0 does. */
+    if (not_finite(s->size_adjust.value) || !(s->size_adjust.value >= 0)) {
       return GLAYINLINE_ERR_INVALID;
     }
     if ((r = to16(s->size_adjust.value, false, &o->size_adjust.value)) != GLAYINLINE_OK) {
       return r;
     }
-    if (o->size_adjust.value <= 0) {
+    if (s->size_adjust.value > 0 && o->size_adjust.value <= 0) {
       return GLAYINLINE_ERR_LIMIT;   /* under 1/65536 */
     }
   }
   o->position = s->position;
   o->forbid_synthesis = s->forbid_synthesis;
-  if (not_finite(s->size) || !(s->size > 0)) {
+  if (not_finite(s->size) || !(s->size >= 0)) {
     return GLAYINLINE_ERR_INVALID;
   }
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
@@ -297,7 +297,7 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
       || (r = align_in(s->vertical_align, s->vertical_align_value, c->scale, &o->vertical_align_value)) != GLAYINLINE_OK) {
     return r;
   }
-  if (o->size <= 0) {
+  if (s->size > 0 && o->size <= 0) {
     return GLAYINLINE_ERR_LIMIT; /* a span too small to be told from nothing beside the paragraph's largest */
   }
   if (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE) {
@@ -402,7 +402,7 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
   Convert c;
   GLAYINLINE_Result r;
   uint16_t upem = 0;
-  double lo, hi;
+  double lo, hi, reference;
 
   if (!allocator) {
     allocator = glayinline_allocator_default();
@@ -418,15 +418,25 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
   /* The scale, from the first span's face and every em in the paragraph. */
   lo = INFINITY;
   hi = 0;
+  reference = 0;
   for (size_t i = 0; i < span_count; i++) {
     double s = spans[i].style.size;
 
-    if (not_finite(s) || !(s > 0)) {
+    if (not_finite(s) || !(s >= 0)) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-          "a span's size must be finite and more than zero");
+          "a span's size must be finite and not negative");
+    }
+    if (s == 0) {
+      continue;   /* text at size 0 has no em to scale for */
+    }
+    if (reference == 0) {
+      reference = s;
     }
     lo = s < lo ? s : lo;
     hi = s > hi ? s : hi;
+  }
+  if (reference == 0) {   /* every span is at size 0: nothing has a size, so any scale will do */
+    reference = lo = hi = 1;
   }
   sizes_of_annotations(options->annotations, options->annotation_count, &lo, &hi);
   if (!spans[0].style.faces || !spans[0].style.face_count || !spans[0].style.faces[0]
@@ -435,7 +445,7 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
   }
   memset(&c, 0, sizeof c);
   c.allocator = allocator;
-  c.scale = choose_scale(spans[0].style.size, upem, lo, hi);
+  c.scale = choose_scale(reference, upem, lo, hi);
 
   li_spans = allocator->malloc_fn(allocator->ctx, span_count * sizeof *li_spans);
   if (!li_spans) {

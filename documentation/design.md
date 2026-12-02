@@ -731,7 +731,16 @@ oracle images (Chromium 154 and Firefox 153.4):
   ascent for ex and 0.5 em for cap, the reverse; Firefox would not load the test
   face, so it says nothing there.
 
-An aspect of 0 would set the text at size 0 and is refused, as a size of 0 is.
+**Size 0.** A span at `size` 0, or with a `font-size-adjust` aspect of 0, is valid: its
+glyphs have no advance and draw nothing, its run reports size 0 and has no ascent or
+descent. Its `letter_spacing` and `word_spacing` still add, and a line height given as
+a length still counts while `normal` adds nothing. Chromium 154 and Firefox 153.4 agree
+on each of these (a box of `AB`, a size-0 `XY`, `CD` is as wide as `ABCD`; with
+`letter-spacing: 5px` on the `XY`, 10px wider; with `line-height: 60px` on it, a 60px
+line; and `font-size-adjust: 0` is the same as `font-size: 0`). A negative size, or a
+non-finite one, is refused. The scale the API chooses (section 3) takes its reference
+size and its smallest and largest em from the spans that have a size, and a paragraph
+with none has no em to scale for.
 
 **Capitals and positions.** `GLAYINLINE_TextStyle.caps`, `position` and
 `forbid_synthesis` are CSS Fonts 4's `font-variant-caps`, `font-variant-position`

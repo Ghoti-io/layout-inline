@@ -2838,7 +2838,7 @@ TEST(Layout, BadArgumentsAreRefused) {
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(p, nullptr);
   span.length = 3;
-  span.style.size = 0;
+  span.style.size = -1;   // a size of 0 is valid (it draws nothing); a negative one is not
   EXPECT_EQ(glayinlinetest::create_in_64ths("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr),
       GLAYINLINE_ERR_INVALID);
   span.style.size = kSize;
@@ -4036,12 +4036,12 @@ TEST(LayoutSizeAdjust, AVariableFacesXHeightIsReadAtItsLocation) {
   }
 }
 
-TEST(LayoutSizeAdjust, AnAspectThatIsNotAPositiveNumberIsRefused) {
-  // An aspect of 0 would set the text at size 0, which is refused as a size of 0 is; from-font ignores the
+TEST(LayoutSizeAdjust, AnAspectThatIsNotANumberOrIsNegativeIsRefused) {
+  // An aspect of 0 is valid (it sets the text at size 0, tested with LayoutSizeZero); from-font ignores the
   // value; an unknown metric is refused.
   Font face({'A'}, true);
   const std::vector<std::pair<GLAYINLINE_SizeAdjust, GLAYINLINE_Result>> cases = {
-      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false}, GLAYINLINE_ERR_INVALID},
+      {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false}, GLAYINLINE_OK},
       {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, -0.5, false}, GLAYINLINE_ERR_INVALID},
       {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, std::nan(""), false}, GLAYINLINE_ERR_INVALID},
       {{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, INFINITY, false}, GLAYINLINE_ERR_INVALID},
@@ -5169,6 +5169,106 @@ TEST(LayoutSpanShaping, AGlyphThatCoversTwoSpansTakesTheSpacingOfTheSpanItStarts
   ASSERT_EQ(line.runs[0].glyph_count, 1u);
   EXPECT_NEAR(line.runs[0].glyphs[0].advance - line.runs[0].glyphs[0].natural_advance, 5, 0.25)
       << "the ligature starts in the first span, so it has that span's letter-spacing and not the second's";
+}
+
+/** "A", "B", "C" in three spans of the Latin fixture; @p change edits the middle one. */
+template <typename Edit>
+static GLAYINLINE_Result lay_abc_with_middle(Font & font, Edit change, GLAYINLINE_Layout * out, size_t which = 1) {
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_TextSpan> spans(3);
+
+  for (auto & span : spans) {
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  change(spans[which].style);
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Result r = glayinlinetest::create_in_64ths("ABC", 3, spans.data(), spans.size(), nullptr, nullptr, &p,
+      nullptr);
+
+  if (r == GLAYINLINE_OK) {
+    r = glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, out, nullptr);
+  }
+  glayinline_paragraph_free(p);
+  return r;
+}
+
+TEST(LayoutSizeZero, TextAtSizeZeroTakesNoRoomButKeepsItsSpacingAndItsLineHeight) {
+  // Chromium and Firefox agree: `font-size: 0` and `font-size-adjust: 0` give glyphs no advance, the letter-spacing
+  // still adds, and a line-height given as a length still counts while `normal` adds nothing.
+  Font font(latin());
+  GLAYINLINE_Layout l{};
+
+  ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) { s.size = 0; }, &l), GLAYINLINE_OK);
+  EXPECT_EQ(l.lines[0].extent, 2 * kLetter);
+  EXPECT_EQ(l.lines[0].ascent, 512);
+  EXPECT_EQ(l.lines[0].descent, 128);
+  double middle = -1;
+  for (size_t k = 0; k < l.lines[0].run_count; k++) {
+    if (l.lines[0].runs[k].span == 1) {
+      middle = l.lines[0].runs[k].size;
+      ASSERT_EQ(l.lines[0].runs[k].glyph_count, 1u);
+      EXPECT_EQ(l.lines[0].runs[k].glyphs[0].advance, 0);
+      EXPECT_EQ(l.lines[0].runs[k].ascent, 0);
+    }
+  }
+  EXPECT_EQ(middle, 0) << "the run reports the size it was set at";
+  glayinline_layout_free(&l);
+
+  ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) { s.size = 0; s.letter_spacing = 64; }, &l),
+      GLAYINLINE_OK);
+  EXPECT_NEAR(l.lines[0].extent, 2 * kLetter + 64, 0.5);
+  glayinline_layout_free(&l);
+
+  ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) {
+    s.size = 0;
+    s.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    s.line_height.value = 5 * kSize;
+  }, &l), GLAYINLINE_OK);
+  EXPECT_NEAR(l.lines[0].box.height, 5 * kSize, 0.5) << "the line is as tall as that line-height asks";
+  glayinline_layout_free(&l);
+
+  ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) {
+    s.size_adjust.metric = GLAYINLINE_SIZE_ADJUST_EX_HEIGHT;
+    s.size_adjust.value = 0;
+  }, &l), GLAYINLINE_OK);
+  EXPECT_EQ(l.lines[0].extent, 2 * kLetter) << "`font-size-adjust: 0` is size 0";
+  glayinline_layout_free(&l);
+
+  // Size 0 stays size 0 under an aspect, and a paragraph whose first span is at size 0 is scaled by the spans that
+  // have a size.
+  ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) {
+    s.size = 0;
+    s.size_adjust.metric = GLAYINLINE_SIZE_ADJUST_EX_HEIGHT;
+    s.size_adjust.value = 0.5;
+  }, &l), GLAYINLINE_OK);
+  EXPECT_EQ(l.lines[0].extent, 2 * kLetter);
+  glayinline_layout_free(&l);
+  ASSERT_EQ(lay_abc_with_middle(font, [](GLAYINLINE_TextStyle & s) { s.size = 0; }, &l, 0), GLAYINLINE_OK);
+  EXPECT_EQ(l.lines[0].extent, 2 * kLetter);
+  glayinline_layout_free(&l);
+}
+
+TEST(LayoutSizeZero, ANegativeSizeIsRefusedAndASizeOfZeroEverywhereIsLaidOut) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  GLAYINLINE_Paragraph * p = nullptr;
+
+  span.length = 3;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = -1;
+  EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  span.style.size = 0;
+  ASSERT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &l, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(l.lines[0].extent, 0);
+  glayinline_layout_free(&l);
+  glayinline_paragraph_free(p);
 }
 
 TEST(LayoutSpanShaping, SpansThatDifferInAShapingInputAreShapedApart) {

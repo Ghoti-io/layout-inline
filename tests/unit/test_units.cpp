@@ -273,7 +273,7 @@ TEST(Units, NothingThatIsNotALengthGetsIn) {
   Font font(1000);
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
-  for (double size : {nan, inf, -inf, -1.0, 0.0}) {
+  for (double size : {nan, inf, -inf, -1.0}) {   // a size of 0 is valid: it draws nothing
     Para para(font, "ABC", size);
     EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID) << size;
     EXPECT_EQ(para.p, nullptr);
