@@ -362,8 +362,12 @@ punctuation inside the text (Chromium none, Firefox spaced), where this library 
 the specification (the tatweel connects, punctuation does not). The space between words
 does take it, in both.
 Word-spacing (`GLAYINLINE_TextStyle.word_spacing`) adds a signed amount after each
-U+0020 space before line breaking; it affects wrapping and content-size
-measurements. Chromium's oracle shows U+3000 ideographic spaces are not affected.
+word-separator character before line breaking; it affects wrapping and content-size
+measurements. The characters are CSS Text 3's list (4.3): U+0020, U+00A0, the Ethiopic word
+space U+1361 and the Aegean and Phoenician separators U+10100, U+10101, U+1039F and
+U+1091F. Chromium 154 and Firefox 153.4 agree on the first two and on giving none to the
+others tried (U+3000, U+2003, U+202F, U+200B), and neither spaces U+1361 or the Aegean
+separators; the specification is followed for those, where it is explicit.
 The CSS oracle covers positive and negative values, wrapping and vertical writing.
 
 Negative spacing has no lower bound (CSS Text 3 leaves the limit to the implementation),

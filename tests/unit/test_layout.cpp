@@ -4419,6 +4419,32 @@ TEST(LayoutSpacing, WordSpacingIsAppliedToSpaceBeforeBreakingAndMeasurement) {
   EXPECT_EQ(tight.layout.lines[0].extent, ordinary.layout.lines[0].extent - 32);
 }
 
+TEST(LayoutSpacing, WordSpacingGoesToTheWordSeparatorCharactersOfCssText) {
+  // CSS Text 3 lists the space, the no-break space, the Ethiopic word space and three Aegean and Phoenician
+  // separators. Chromium and Firefox space the first two only (the other characters here are probed as not spaced
+  // in both); the specification's list is followed. Other spaces, an em space and the ideographic space among them,
+  // take none in either.
+  Font font(latin());
+  const std::vector<std::pair<std::string, int>> cases = {
+      {" ", 1}, {"\u00a0", 1}, {"\u1361", 1}, {"\U00010100", 1}, {"\U00010101", 1}, {"\U0001039F", 1},
+      {"\U0001091F", 1}, {"\u3000", 0}, {"\u2003", 0}, {"\u202f", 0}, {"\u200b", 0}, {"B", 0},
+  };
+
+  for (const auto & [separator, spaced] : cases) {
+    const std::string text = "A" + separator + "A";
+    GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    Para ordinary(text, {span});
+    span.style.word_spacing = 64;
+    Para wide(text, {span});
+    ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+    ASSERT_EQ(wide.created, GLAYINLINE_OK);
+    ASSERT_EQ(ordinary.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(wide.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(wide.layout.lines[0].extent, ordinary.layout.lines[0].extent + spaced * 64) << "the separator of "
+        << separator.size() << " bytes starting " << std::hex << static_cast<unsigned>(static_cast<uint8_t>(separator[0]));
+  }
+}
+
 TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   Font font({0x65E5, 'A', '1'});
   GLAYINLINE_ParagraphOptions normal_options{};

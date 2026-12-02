@@ -210,7 +210,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
       for (size_t v = pt->lo; v <= pt->hi; v++) {
         const Unit * x = &p->units[v];
 
-        if (x->cp_end == x->cp_start + 1 && p->cps[x->cp_start] == 0x20) {
+        if (x->cp_end == x->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[x->cp_start])) {
           for (size_t i = 0; i < m; i++) {
             if (ocp[i] == x->cp_start) {
               const int64_t advance = (int64_t)out[i].advance + word_spacing;

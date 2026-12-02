@@ -485,6 +485,13 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p);
 }
 
+bool glayinline_lay_is_word_separator(uint32_t cp) {
+  /* CSS Text 3, 4.3 (word-separator characters): the space, the no-break space, the Ethiopic word space and the
+   * Aegean and Phoenician word separators. Chromium 154 and Firefox 153.4 give word-spacing to the first two only. */
+  return cp == 0x20 || cp == 0xA0 || cp == 0x1361 || cp == 0x10100 || cp == 0x10101 || cp == 0x1039F
+      || cp == 0x1091F;
+}
+
 GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing) {
   /* Letters that join are not spaced apart: a gap between them breaks the join, and CSS Text 3, 7.2.1, says a user
    * agent that cannot lengthen the joins must not space any pair of a cursive script's letters. A character that
@@ -580,7 +587,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     if (u->g_hi > u->g_lo) {
       for (size_t g = u->g_lo; g < u->g_hi; g++) p->glyphs[g].unit = i;
       const int64_t extra = (int64_t)glayinline_lay_letter_spacing_for(cps[u->cp_start], style->letter_spacing)
-          + (u->cp_end == u->cp_start + 1 && cps[u->cp_start] == 0x20
+          + (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(cps[u->cp_start])
               ? style->word_spacing : 0);
       PGlyph * last = &p->glyphs[rtl ? u->g_lo : u->g_hi - 1];
       const int64_t advance = (int64_t)last->advance + extra;
