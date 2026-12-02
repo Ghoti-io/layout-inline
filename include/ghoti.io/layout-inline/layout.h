@@ -777,6 +777,12 @@ typedef struct GLAYINLINE_LineRun {
    * is U+2010 if the span's first face has it and U+002D if not, set in that face.
    */
   bool hyphen;
+  /**
+   * True for spaces at the end of the line that hang: they are placed (with no advance when the white
+   * space collapses, as in `white-space: normal`) and left out of the line's extent. A caller that anchors
+   * text at its end adds their advances back.
+   */
+  bool hanging;
   uint8_t level;                ///< The bidirectional level; odd reads right to left.
   GLAYINLINE_Orientation orientation; ///< How its glyphs sit; horizontal in a horizontal paragraph.
   size_t start;                 ///< The first byte of the text it stands for.

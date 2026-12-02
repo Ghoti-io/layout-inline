@@ -59,6 +59,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->fallback = pr->face_index != 0;
     run->ellipsis = slice->ellipsis;
     run->hyphen = slice->hyphen;
+    run->hanging = slice->hang;
     run->level = slice->level;
     run->orientation = (GLAYINLINE_Orientation)pr->orient;
     run->small_caps_scale = pr->small_caps_scale;

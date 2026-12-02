@@ -636,6 +636,7 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->fallback = in[i].fallback;
     r->ellipsis = in[i].ellipsis;
     r->hyphen = in[i].hyphen;
+    r->hanging = in[i].hanging;
     r->level = in[i].level;
     r->orientation = in[i].orientation;
     r->start = in[i].start;

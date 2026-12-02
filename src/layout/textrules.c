@@ -89,13 +89,10 @@ bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakT
 }
 
 bool glayinline_lay_hangs(uint32_t cp) {
-  if (cp == 0x20 || glayinline_lay_is_newline(cp)) {
-    return true;
-  }
-  if (cp == 0xA0 || cp == 0x202F || cp == 0x2007) {
-    return false;
-  }
-  return guni_general_category(cp) == GUNI_GC_ZS;
+  /* The space and the ideographic space hang at the end of a line; the other space separators (the em, en and
+   * thin spaces among them) do not, and neither do the no-break ones. Chromium 154 and Firefox 153.4 agree on
+   * every one tried (right-aligned text ending in each). */
+  return cp == 0x20 || cp == 0x3000 || glayinline_lay_is_newline(cp);
 }
 
 /**

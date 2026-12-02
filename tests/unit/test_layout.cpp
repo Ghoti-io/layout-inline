@@ -5277,6 +5277,37 @@ TEST(LayoutSizeZero, TextAtSizeZeroTakesNoRoomButKeepsItsSpacingAndItsLineHeight
   glayinline_layout_free(&l);
 }
 
+TEST(LayoutHang, OnlyTheSpaceAndTheIdeographicSpaceHangAtTheEndOfALine) {
+  // Right-aligned text ending in each space separator, in Chromium 154 and Firefox 153.4: the space and U+3000 hang
+  // (the text ends at the edge), and an em, en or thin space, or a no-break one, does not.
+  Font font(latin());
+  const std::vector<std::pair<std::string, bool>> cases = {
+      {" ", true}, {"\u3000", true}, {"\u2003", false}, {"\u2002", false}, {"\u2009", false},
+      {"\u00a0", false}, {"\u202f", false}, {"\u2007", false},
+  };
+  GLAYINLINE_ParagraphOptions options{};
+  options.white_space = GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+
+  for (const auto & [space, hangs] : cases) {
+    const std::string text = "AAA" + space;   // the separator ends the line, and the paragraph
+    GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    Para para(text, {span}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    bool any_hanging = false;
+
+    for (size_t k = 0; k < line.run_count; k++) {
+      any_hanging = any_hanging || line.runs[k].hanging;
+    }
+    EXPECT_EQ(any_hanging, hangs) << "the separator of " << space.size() << " bytes starting "
+        << std::hex << static_cast<unsigned>(static_cast<uint8_t>(space[0]));
+    if (hangs) {
+      EXPECT_EQ(line.extent, 3 * kLetter) << "a hanging space is not in the extent";
+    }
+  }
+}
+
 TEST(LayoutStrut, TheStrutTakesTheRootsStyleAndNotTheFirstSpansWhenOneIsGiven) {
   // The strut of a text element is its own inline box, on every line, whatever its first span is. With
   // `strut_style` the root's style says it; without, the first span's does.
