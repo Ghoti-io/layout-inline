@@ -661,6 +661,46 @@ typedef struct {
   size_t total_runs;
 } CreateState;
 
+/** Refuse a style the paragraph cannot be made from. */
+static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error * error) {
+  if (!s->faces || !s->face_count || s->size < 0) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a span has no face or no size");
+  }
+  if (s->feature_count && !s->features) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a span has shaping features without a feature array");
+  }
+  if ((unsigned)s->line_height.kind > GLAYINLINE_LINE_HEIGHT_LENGTH
+      || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
+      || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
+      || (unsigned)s->vertical_align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM
+      || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+      || ((unsigned)s->text_transform & ~0x0fu) != 0
+      || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
+      || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK) == GLAYINLINE_TEXT_TRANSFORM_NONE
+          && s->case_tailoring != GLAYINLINE_CASE_TAILORING_NONE)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a span has an invalid line-height, vertical alignment, or text transform");
+  }
+  if (s->inline_object) {
+    const LI_InlineObject * object = s->inline_object;
+    if (object->advance < 0 || object->ascent < 0 || object->descent < 0
+        || (int64_t)object->ascent + object->descent > INT32_MAX
+        || (unsigned)object->align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "an inline object has invalid dimensions or alignment");
+    }
+  }
+  for (size_t f = 0; f < s->face_count; f++) {
+    if (!s->faces[f]) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "a span's face list holds a NULL");
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Refuse an option, a style or a span list the paragraph cannot be made from. */
 static GLAYINLINE_Result create_validate(const char * text, size_t length, const LI_TextSpan * spans,
     size_t span_count, const LI_ParagraphOptions * options, GLAYINLINE_Error * error) {
@@ -682,46 +722,25 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->text_orientation > GLAYINLINE_ORIENT_MIXED_PANGO) {
     return GLAYINLINE_ERR_INVALID;
   }
+  if (options->strut_style) {
+    GLAYINLINE_Result valid = validate_style(options->strut_style, error);
+
+    if (valid != GLAYINLINE_OK) {
+      return valid;
+    }
+    if (options->strut_style->inline_object) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "the strut's style cannot be an inline object");
+    }
+  }
   {
     size_t sum = 0;
 
     for (size_t i = 0; i < span_count; i++) {
-      const LI_TextStyle * s = &spans[i].style;
+      GLAYINLINE_Result valid = validate_style(&spans[i].style, error);
 
-      if (!s->faces || !s->face_count || s->size < 0) {
-        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-            "a span has no face or no size");
-      }
-      if (s->feature_count && !s->features) {
-        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-            "a span has shaping features without a feature array");
-      }
-      if ((unsigned)s->line_height.kind > GLAYINLINE_LINE_HEIGHT_LENGTH
-          || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
-          || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
-          || (unsigned)s->vertical_align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM
-          || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
-          || ((unsigned)s->text_transform & ~0x0fu) != 0
-          || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
-          || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK) == GLAYINLINE_TEXT_TRANSFORM_NONE
-              && s->case_tailoring != GLAYINLINE_CASE_TAILORING_NONE)) {
-        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-            "a span has an invalid line-height, vertical alignment, or text transform");
-      }
-      if (s->inline_object) {
-        const LI_InlineObject * object = s->inline_object;
-        if (object->advance < 0 || object->ascent < 0 || object->descent < 0
-            || (int64_t)object->ascent + object->descent > INT32_MAX
-            || (unsigned)object->align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM) {
-          return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-              "an inline object has invalid dimensions or alignment");
-        }
-      }
-      for (size_t f = 0; f < s->face_count; f++) {
-        if (!s->faces[f]) {
-          return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-              "a span's face list holds a NULL");
-        }
+      if (valid != GLAYINLINE_OK) {
+        return valid;
       }
       if (spans[i].length > length - sum) {
         sum = length + 1;
@@ -760,6 +779,11 @@ static GLAYINLINE_Result create_allocate(CreateState * cs) {
   }
   p->allocator = allocator;
   p->options = *options;
+  if (options->strut_style) {
+    p->strut_style = *options->strut_style;
+    p->has_strut_style = true;
+    p->options.strut_style = NULL;   // the paragraph holds the copy
+  }
   p->mode = options->writing_mode;
   p->vertical = options->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
   p->provider = options->font_provider;
@@ -1721,19 +1745,23 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
       p->tab_width = w > 0 ? 8 * w : 2 * spans[0].style.size;
     }
   }
-  p->fallback_metrics.face = spans[0].style.faces[0];
-  if ((r = glayinline_lay_face_size(p, &spans[0].style, 0, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
-           error)) != GLAYINLINE_OK) {
-    return r;
-  }
-  if ((r = glayinline_lay_scale_metrics(p->fallback_metrics.face, &spans[0].style, &p->fallback_metrics,
-           NULL, 0, error)) != GLAYINLINE_OK) {
-    return r;
-  }
-  if (!glayinline_lay_set_inline_metrics(p, &p->fallback_metrics, &spans[0].style)) {
-    r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-        "the root span has an invalid line-height or vertical alignment");
-    return r;
+  {
+    const LI_TextStyle * root = p->has_strut_style ? &p->strut_style : &spans[0].style;
+
+    p->fallback_metrics.face = root->faces[0];
+    if ((r = glayinline_lay_face_size(p, root, 0, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
+             error)) != GLAYINLINE_OK) {
+      return r;
+    }
+    if ((r = glayinline_lay_scale_metrics(p->fallback_metrics.face, root, &p->fallback_metrics,
+             NULL, 0, error)) != GLAYINLINE_OK) {
+      return r;
+    }
+    if (!glayinline_lay_set_inline_metrics(p, &p->fallback_metrics, root)) {
+      r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "the root span has an invalid line-height or vertical alignment");
+      return r;
+    }
   }
   return r;
 }

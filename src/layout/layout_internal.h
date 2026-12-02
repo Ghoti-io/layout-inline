@@ -156,7 +156,9 @@ struct LI_Paragraph {
   KPoint * kpoints;            // for ::GLAYINLINE_JUSTIFY_KASHIDA
   size_t kcount;
   GFNT_F26Dot6 kmin_adv;       // the shortest tatweel among the points
-  PRun fallback_metrics;       // the first span's first face, for an empty text
+  PRun fallback_metrics;       // the strut style's (the first span's when none) first face, for an empty text
+  LI_TextStyle strut_style;    // the strut's own style, when the options gave one
+  bool has_strut_style;
 };
 
 int32_t glayinline_phrase_japanese_boundary_score(const uint32_t * cps, size_t cp_count,

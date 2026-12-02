@@ -214,6 +214,8 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_TextOrientation text_orientation;
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
+  /** The strut's own style in place of the first span's, or NULL; copied during creation. */
+  const LI_TextStyle * strut_style;
   /** Indent the first line in 26.6 pixels; with hanging_indent, indent every later line instead. */
   GFNT_F26Dot6 text_indent;
   bool hanging_indent;

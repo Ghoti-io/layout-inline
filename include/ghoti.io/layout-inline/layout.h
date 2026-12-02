@@ -622,6 +622,13 @@ typedef struct GLAYINLINE_ParagraphOptions {
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   /**
+   * The style the strut takes (its faces, size, line height, vertical alignment, line-metrics policy and
+   * locations) in place of the first span's, or NULL for the first span's: a root element's own style, when the
+   * first span is not the root's, or has no characters. Its faces and variations outlive the paragraph as a span's
+   * do. Copied during creation.
+   */
+  const GLAYINLINE_TextStyle * strut_style;
+  /**
    * Indent the first line from its start edge (CSS `text-indent`: the right edge in a right-to-left
    * paragraph); negative outdents. With hanging_indent, indent every later line instead.
    */

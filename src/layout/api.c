@@ -403,6 +403,7 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
   GLAYINLINE_Result r;
   uint16_t upem = 0;
   double lo, hi, reference;
+  LI_TextStyle li_strut;
 
   if (!allocator) {
     allocator = glayinline_allocator_default();
@@ -438,6 +439,21 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
   if (reference == 0) {   /* every span is at size 0: nothing has a size, so any scale will do */
     reference = lo = hi = 1;
   }
+  if (options->strut_style) {
+    const double s = options->strut_style->size;
+
+    if (not_finite(s) || !(s >= 0)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "the strut's size must be finite and not negative");
+    }
+    if (s > 0) {
+      if (reference == 0) {
+        reference = s;
+      }
+      lo = s < lo ? s : lo;
+      hi = s > hi ? s : hi;
+    }
+  }
   sizes_of_annotations(options->annotations, options->annotation_count, &lo, &hi);
   if (!spans[0].style.faces || !spans[0].style.face_count || !spans[0].style.faces[0]
       || gfnt_face_units_per_em(spans[0].style.faces[0], &upem, NULL) != GFNT_OK || !upem) {
@@ -472,6 +488,10 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     o.writing_mode = options->writing_mode;
     o.text_orientation = options->text_orientation;
     o.strut = options->strut;
+    if (options->strut_style) {
+      r = style_in(&c, options->strut_style, &li_strut);
+      o.strut_style = &li_strut;
+    }
     o.hanging_indent = options->hanging_indent;
     o.tabs_from_container = options->tabs_from_container;
     o.annotation_count = options->annotation_count;

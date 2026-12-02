@@ -5277,6 +5277,70 @@ TEST(LayoutSizeZero, TextAtSizeZeroTakesNoRoomButKeepsItsSpacingAndItsLineHeight
   glayinline_layout_free(&l);
 }
 
+TEST(LayoutStrut, TheStrutTakesTheRootsStyleAndNotTheFirstSpansWhenOneIsGiven) {
+  // The strut of a text element is its own inline box, on every line, whatever its first span is. With
+  // `strut_style` the root's style says it; without, the first span's does.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle root{};
+
+  root.faces = faces;
+  root.face_count = 1;
+  root.size = 2 * kSize;
+  GLAYINLINE_ParagraphOptions options{};
+  options.strut = true;
+  {
+    Para para("A", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].ascent, 512) << "the first span's strut";
+    EXPECT_EQ(para.layout.lines[0].descent, 128);
+  }
+  options.strut_style = &root;
+  {
+    Para para("A", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].ascent, 1024) << "the root's strut is twice as tall";
+    EXPECT_EQ(para.layout.lines[0].descent, 256);
+    EXPECT_EQ(para.layout.lines[0].box.height, 1280);
+  }
+  {
+    // No strut asked for: the style given alone changes nothing.
+    options.strut = false;
+    Para para("A", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].ascent, 512);
+  }
+  {
+    // An empty text takes its line from the strut style too.
+    options.strut = true;
+    Para para("", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    EXPECT_EQ(para.layout.lines[0].ascent, 1024);
+  }
+  {
+    // A style with no face, a negative size, or an inline object is refused.
+    GLAYINLINE_TextStyle bad = root;
+    GLAYINLINE_ParagraphOptions refused{};
+    GLAYINLINE_TextSpan span = plain_span(font, 1);
+    GLAYINLINE_Paragraph * p = nullptr;
+
+    refused.strut = true;
+    refused.strut_style = &bad;
+    bad.size = -1;
+    EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &refused, nullptr, &p, nullptr),
+        GLAYINLINE_ERR_INVALID);
+    bad = root;
+    bad.faces = nullptr;
+    EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &refused, nullptr, &p, nullptr),
+        GLAYINLINE_ERR_INVALID);
+  }
+}
+
 TEST(LayoutSizeZero, ANegativeSizeIsRefusedAndASizeOfZeroEverywhereIsLaidOut) {
   Font font(latin());
   const GFNT_Face * faces[1] = {font.face};

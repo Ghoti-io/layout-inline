@@ -206,8 +206,9 @@ signed length, signed percentage of that style's computed line-height,
 text-top, text-bottom, middle, top or bottom. Positive lengths and percentages
 raise horizontal text. The line box is the union of shifted inline boxes;
 top/bottom runs align to the final line-box edges. `GLAYINLINE_ParagraphOptions.strut`
-is off by default. When enabled, the first span's style (the root style)
-contributes its inline box to every line, including empty lines. In vertical
+is off by default. When enabled, the root style contributes its inline box to every
+line, including empty lines: `GLAYINLINE_ParagraphOptions.strut_style` when given (a root
+element whose own text is not the first span, or has none), else the first span's. In vertical
 writing the same shifts affect the cross axis and line thickness. This API takes
 resolved values and does not parse CSS or perform cascade. Sub/super and
 font-relative alignment follow Chromium measurements for the bundled oracle
