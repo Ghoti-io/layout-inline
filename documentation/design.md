@@ -807,7 +807,14 @@ writing modes are built and described in §2.8; this is what is left.
   own sideways characters are. CSS gives such a span the alphabetic dominant
   baseline and aligns that to its parent's, and Chromium moves it by half its
   ascent less its descent (19 px of a 50 px font), thickening the line; the
-  baseline model (`dominant-baseline`, `alignment-baseline`) is not built.
+  baseline model (`dominant-baseline`, `alignment-baseline`) is not built, and
+  is left to the caller on purpose: in SVG text, Chromium 154 applies
+  `alignment-baseline` on a `tspan` and Firefox 153.4 does not, while Firefox
+  applies a `dominant-baseline` set on a `tspan` (the probe read each character's
+  start position, which does not show a shift of the whole element), so there is
+  no common behaviour to hold a model to. A caller that wants one shifts each run by the
+  baseline of the run's own face, which `GLAYINLINE_LineRun::face`, `size` and
+  `variation` give it, and the line box then ignores the shift.
 - **Reshaping at a line break** (§2.2). It needs `font`'s shaper to report which
   glyph boundaries are unsafe to break at (a contextual substitution or
   positioning, a kerning pair, cursive attachment or joining across them), which
