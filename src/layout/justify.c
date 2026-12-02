@@ -71,7 +71,8 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
       }
       continue;
     }
-    if (u->space) {
+    if (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]))) {
+      // A space, or another word separator such as the no-break space (both browsers widen it, as CSS Text 3 says).
       gjf[last] |= 2;
       n++;
       continue;

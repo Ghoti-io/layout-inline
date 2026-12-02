@@ -6351,6 +6351,123 @@ TEST(LayoutReshape, AReshapedLineKeepsTheSpansLetterSpacingAndTakesItsNewWidth) 
   EXPECT_GT(glyphs, 0u);
 }
 
+TEST(LayoutEmergency, AClusterThatDoesNotFitStillGetsALineOfItsOwn) {
+  // Chromium 154 and Firefox 153.4: with `overflow-wrap: anywhere` or `break-word` a line is cut after one cluster
+  // when not even one fits, so "ABCD" in half a letter is four lines (`repro/layout-trailing/probe2.py`).
+  Font font(latin());
+  for (auto wrap : {GLAYINLINE_OVERFLOW_WRAP_ANYWHERE, GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.overflow_wrap = wrap;
+    Para para("ABCD", {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(kLetter / 2), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 4u) << wrap;
+    for (size_t l = 0; l < 4; ++l) {
+      EXPECT_EQ(para.layout.lines[l].start, l) << wrap;
+      EXPECT_EQ(para.layout.lines[l].end, l + 1) << wrap;
+    }
+  }
+  // A word after a space: the first word still breaks by cluster, the second after it.
+  GLAYINLINE_ParagraphOptions o{};
+  o.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
+  Para two("AB CD", {font.face}, o);
+  ASSERT_EQ(two.lay(kLetter / 2), GLAYINLINE_OK);
+  EXPECT_EQ(two.layout.line_count, 4u);
+  // And with room for one letter and a bit, still one to a line.
+  Para room("ABCD", {font.face}, o);
+  ASSERT_EQ(room.lay(kLetter * 3 / 2), GLAYINLINE_OK);
+  EXPECT_EQ(room.layout.line_count, 4u);
+  // The default is unchanged: the word overflows whole.
+  Para plain("ABCD", {font.face});
+  ASSERT_EQ(plain.lay(kLetter / 2), GLAYINLINE_OK);
+  EXPECT_EQ(plain.layout.line_count, 1u);
+}
+
+/** The lines a text takes in a column narrower than any letter, with the breaking properties given. */
+static size_t narrow_lines(const std::string & text, GLAYINLINE_WordBreak word_break, GLAYINLINE_LineBreak line_break) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.word_break = word_break;
+  o.line_break = line_break;
+  Para para(text, {font.face}, o);
+  EXPECT_EQ(para.created, GLAYINLINE_OK) << text;
+  EXPECT_EQ(para.lay(1), GLAYINLINE_OK) << text;
+  return para.layout.line_count;
+}
+
+TEST(LayoutWordBreak, EveryTextBothBrowsersBreakTheSameBreaksTheSameHere) {
+  // `repro/layout-trailing/probe2.py` with g22.json: lines in a 1px column, `word-break: break-all`, `keep-all`, and
+  // `line-break: anywhere`, over letters, digits, CJK, Hangul, Thai, Arabic, Hebrew, punctuation, marks and emoji. The
+  // two browsers differ on some (Firefox does not break between punctuation under break-all, Chromium does);
+  // those are left out (-1), and Thai under keep-all is too, as the layout has no dictionary word breaking.
+  // text, break-all, keep-all, line-break: anywhere with keep-all; -1 where the two browsers differ
+  static const struct { const char * text; int break_all, keep_all, anywhere; } rows[] = {
+      {"%1%", -1, 1, 3},
+      {"(ab)", 2, 1, 4},
+      {"1.5", -1, 1, 3},
+      {"123", 3, 1, 3},
+      {"a'b", 1, 1, 3},
+      {"a,b", -1, 1, 3},
+      {"a-b", -1, 2, 3},
+      {"a.b.c", -1, 1, 5},
+      {"a/b", 2, -1, 3},
+      {"a1b2", 4, 1, 4},
+      {"a_b", 3, 1, 3},
+      {"abc", 3, 1, 3},
+      {"ab\342\200\246", 2, 1, 3},
+      {"a\302\240b", 1, 1, 3},
+      {"a\342\200\224b", 3, 3, 3},
+      {"e\314\201e\314\201", 2, 1, 2},
+      {"\316\261\316\262\316\263", 3, 1, 3},
+      {"\320\260\320\261\320\262", 3, 1, 3},
+      {"\327\251\327\234\327\225\327\235", -1, 1, 4},
+      {"\330\271\330\261\330\250\331\212", 4, 1, 4},
+      {"\340\244\225\340\245\215\340\244\267\340\244\277", -1, 1, 1},
+      {"\340\270\201\340\270\202\340\270\203", 3, -1, 3},
+      {"\340\271\204\340\270\227\340\270\242\340\271\204\340\270\227\340\270\242", 6, 2, 6},
+      {"\343\201\202\343\201\204\343\201\206", 3, 1, 3},
+      {"\343\202\242\343\203\273\343\202\242", 2, 2, 3},
+      {"\344\270\255a\344\270\255", 3, 1, 3},
+      {"\346\227\245\346\234\254\350\252\236\343\200\201\346\227\245\346\234\254\350\252\236\343\200\202", 6, 2, 8},
+      {"\355\225\234a\355\225\234", 3, 1, 3},
+      {"\355\225\234\352\270\200\355\225\234", 3, 1, 3},
+      {"\357\275\201\357\275\202\357\275\203", 3, 1, 3},
+      {"\360\237\230\200\360\237\230\200", 2, -1, 2},
+  };
+  for (const auto & r : rows) {
+    const std::string text = r.text;
+
+    if (r.break_all > 0) {
+      EXPECT_EQ(narrow_lines(text, GLAYINLINE_WORD_BREAK_BREAK_ALL, GLAYINLINE_LINE_BREAK_NORMAL), (size_t)r.break_all)
+          << "break-all " << r.text;
+    }
+    if (r.keep_all > 0 && text != "\340\271\204\340\270\227\340\270\242\340\271\204\340\270\227\340\270\242") {
+      EXPECT_EQ(narrow_lines(text, GLAYINLINE_WORD_BREAK_KEEP_ALL, GLAYINLINE_LINE_BREAK_NORMAL), (size_t)r.keep_all)
+          << "keep-all " << r.text;
+    }
+    if (r.anywhere > 0) {
+      EXPECT_EQ(narrow_lines(text, GLAYINLINE_WORD_BREAK_KEEP_ALL, GLAYINLINE_LINE_BREAK_ANYWHERE), (size_t)r.anywhere)
+          << "line-break: anywhere " << r.text;
+    }
+  }
+}
+
+TEST(LayoutJustify, ANoBreakSpaceIsWidenedAsASpaceIs) {
+  // Chromium 154 and Firefox 153.4 both widen it (`repro/layout-trailing/probe3.py`).
+  Font font(latin());
+  for (const char * text : {"A B", "A\xC2\xA0" "B"}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+    Para para(text, {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << text;
+    ASSERT_EQ(para.lay(px(100)), GLAYINLINE_OK) << text;
+    EXPECT_TRUE(para.layout.lines[0].justified) << text;
+    EXPECT_NEAR(para.layout.lines[0].extent, px(100), 1.0) << text;
+  }
+}
+
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

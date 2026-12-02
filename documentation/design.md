@@ -834,6 +834,36 @@ fixture, so the code is there without a test that fails without it: the span's f
 feature of the fixtures that alters a glyph also stops the context that flags the cut), a stretch with a hanging
 space, a tab, or an upright run, a stretch of two kinds of run, and right-to-left letter-spacing (Arabic takes none).
 
+### 2.10 Breaking and spacing decisions, from the browsers
+
+Each was measured in Chromium 154 and Firefox 153.4 (`repro/layout-trailing/`, the pixel-strip harness for Firefox)
+before it was written down; where they differ the specification, or one browser's reading, is named.
+
+- **Spacing after a line's last character counts.** `letter-spacing` and `word-spacing` after the last character are
+  part of the line's width for fitting, alignment and the box (a right-aligned "AB" at `letter-spacing: 10px` ends
+  10px short of the edge, and "A A" does not fit where the spacing before the last letter alone would). Both
+  browsers agree; the layout already did so, and keeps it.
+- **A cluster that does not fit still gets a line of its own** under `overflow-wrap: anywhere` and `break-word`:
+  "ABCD" in half a letter's width is four lines, one cluster each, with the spaces after a cluster hanging off it
+  (both browsers). Without those properties the word overflows whole. `word-break: break-all` and
+  `line-break: anywhere` already broke between every pair they allow.
+- **`word-break: break-all` judges a cluster by its base character**, so a letter with a combining mark after it
+  still breaks from the next letter; **`keep-all`** keeps letters, numerals, ideographs and Hangul syllables and
+  jamo together, so Hangul next to Latin is not broken. Held to the 36 texts of `repro/layout-trailing/g22.json`
+  on which the two browsers agree (the ones where they differ, such as break-all between punctuation, are left out
+  of the test). Thai under `keep-all` is not: the browsers break between its words and the layout has no dictionary
+  word breaking.
+- **Justification widens every word separator**, no-break space included (both browsers); a space and the
+  ideographic space (Chromium widens U+3000, Firefox does not) as before. **Ideographs:** Chromium widens after each
+  ideograph, Firefox none at all under `text-justify: auto`, so there is no common behaviour; the layout keeps
+  Chromium's (`AUTO`), and its extra gap before an ideograph that follows a non-space, which Chromium does not make,
+  stays until measured to cause a difference.
+- **Soft hyphen after an ideograph:** Chromium keeps "日\u00ad本" on one line in a column that holds one of them
+  (the soft hyphen takes away the ordinary break), Firefox breaks it there. No common behaviour: `MANUAL` follows
+  Chromium and `MANUAL_PANGO` the other, as before. Which face supplies the hyphen when the first of the list lacks
+  U+2010 is not settled by either browser here (the fixtures have no pair of faces to tell them apart) and the layout
+  still takes the span's first face only.
+
 ### 2.7 Deliberately not here
 
 Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking

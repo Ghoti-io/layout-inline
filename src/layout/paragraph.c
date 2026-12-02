@@ -1955,7 +1955,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       }
       if (options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
           && u->cp_end < cs->n
-          && glayinline_lay_word_break_letter(cs->cps[u->cp_end - 1],
+          && glayinline_lay_word_break_letter(cs->cps[u->cp_start],   // the cluster's base, not a mark after it
               options->line_break == GLAYINLINE_LINE_BREAK_STRICT
                   ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL)
           && glayinline_lay_word_break_letter(cs->cps[u->cp_end],

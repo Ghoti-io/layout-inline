@@ -78,14 +78,17 @@ bool glayinline_lay_word_break_letter(uint32_t cp, GUNI_LineBreakTailoring tailo
       || lb == GUNI_LB_COMPLEX_CONTEXT;
 }
 
+/** The classes `word-break: keep-all` keeps together: letters, numerals, ideographs and Hangul syllables and jamo. */
+static bool keep_all_class(uint32_t cp, GUNI_LineBreakTailoring tailoring) {
+  const GUNI_LineBreak lb = word_break_class(cp, tailoring);
+
+  return lb == GUNI_LB_ALPHABETIC || lb == GUNI_LB_IDEOGRAPHIC || lb == GUNI_LB_NUMERIC || lb == GUNI_LB_H2
+      || lb == GUNI_LB_H3 || lb == GUNI_LB_JL || lb == GUNI_LB_JV || lb == GUNI_LB_JT;
+}
+
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring) {
   return (guni_script(left) == GUNI_SCRIPT_HANGUL && guni_script(right) == GUNI_SCRIPT_HANGUL)
-      || ((word_break_class(left, tailoring) == GUNI_LB_ALPHABETIC
-              || word_break_class(left, tailoring) == GUNI_LB_IDEOGRAPHIC
-              || word_break_class(left, tailoring) == GUNI_LB_NUMERIC)
-          && (word_break_class(right, tailoring) == GUNI_LB_ALPHABETIC
-              || word_break_class(right, tailoring) == GUNI_LB_IDEOGRAPHIC
-              || word_break_class(right, tailoring) == GUNI_LB_NUMERIC));
+      || (keep_all_class(left, tailoring) && keep_all_class(right, tailoring));
 }
 
 bool glayinline_lay_hangs(uint32_t cp) {

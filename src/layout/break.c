@@ -199,6 +199,19 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
       result.end = emergency_at + 1;
       break;
     }
+    if (can_wrap && bounded && fit > width && !cands && u->emergency && j + 1 < p->unit_count
+        && (p->options.overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
+            || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
+      // Not even one cluster fits: it goes on a line of its own, as `overflow-wrap: anywhere` and `break-word`
+      // break "at least by a cluster" (Chromium 154 and Firefox 153.4 agree, `repro/layout-trailing`).
+      result.end = j + 1;
+      // The spaces that follow hang off its end, as after any break.
+      while (result.end < p->unit_count && p->units[result.end].space && !p->units[result.end - 1].hard
+          && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
+        result.end++;
+      }
+      break;
+    }
     if (can_wrap && u->opportunity && j + 1 < p->unit_count) {
       if (bounded && fit > width) {
         result.end = j + 1;
