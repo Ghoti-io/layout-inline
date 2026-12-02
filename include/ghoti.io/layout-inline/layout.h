@@ -1179,6 +1179,99 @@ GLAYINLINE_API void glayinline_column_layout_free(GLAYINLINE_ColumnLayout * layo
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
 
+/** @brief The most segments a line box may have (::GLAYINLINE_FlowOptions::max_segments). */
+#define GLAYINLINE_SEGMENTS_MAX 4096
+
+/** @brief One free stretch of a line box along the line, in the caller's unit: x in horizontal text, y in vertical. */
+typedef struct GLAYINLINE_Segment {
+  double start;  ///< Where it begins; may be negative.
+  double width;  ///< How long it is; not negative, finite.
+} GLAYINLINE_Segment;
+
+/**
+ * @brief Callback that says where a line box can lie: the free segments of the block-axis interval [top, top + height).
+ *
+ * The segments go in @p segments, at most @p capacity of them (::GLAYINLINE_FlowOptions::max_segments), in increasing
+ * @p start, not overlapping, each with a width that is finite and not negative; a stretch of no width is not a segment and
+ * need not be returned. A callback with more than @p capacity returns ::GLAYINLINE_ERR_LIMIT, never a part of them: a
+ * box silently shorter than its shape would draw less text than was written. @p count says how many.
+ *
+ * @p next_top is a hint about this height: the answer is the same for every top in [top, *next_top) at this height,
+ * so nothing between is worth asking about. A hint that is not greater than @p top, is not a number, or lies past the
+ * caller's block limit or range is no hint at all, and the layout goes on by its own step; it is never an error. A hint
+ * that is wrong can only make the layout take longer or place a line somewhere else than the best place, never make it
+ * loop without a bound (the callbacks are counted, ::GLAYINLINE_FlowOptions::max_queries) or read or write what it
+ * should not. Repeat-safe, as ::GLAYINLINE_LineBandFn is: the same answer for the same arguments, whatever the
+ * order or number of calls.
+ */
+typedef GLAYINLINE_Result (*GLAYINLINE_LineBoxFn)(void * ctx, double top, double height, GLAYINLINE_Segment * segments,
+    size_t capacity, size_t * count, double * next_top);
+
+/** @brief What a flow does with text that does not fit. */
+typedef enum GLAYINLINE_FlowPolicy {
+  /** A box that has no room takes one piece anyway, so that the layout always ends: what ::glayinline_paragraph_layout_flow() does. */
+  GLAYINLINE_FLOW_PROGRESS = 0,
+  /** Text that does not fit is not laid out: the layout ends where there is no more room and says where the text goes on. */
+  GLAYINLINE_FLOW_STOP
+} GLAYINLINE_FlowPolicy;
+
+/** @brief Where and how a paragraph flows: see ::glayinline_paragraph_layout_boxes(). */
+typedef struct GLAYINLINE_FlowOptions {
+  GLAYINLINE_LineBoxFn boxes; ///< Required.
+  void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
+  double top;                 ///< The first box's block position; may be negative.
+  size_t start_byte;          ///< Where the text starts: 0, or the first byte of a unit (a cluster), else ::GLAYINLINE_ERR_INVALID.
+  GLAYINLINE_FlowPolicy policy;
+  /**
+   * With ::GLAYINLINE_FLOW_STOP: no box is tried below this block position. Finite, or infinite only when the
+   * callback gives hints that lead past the end of its shape. Ignored by ::GLAYINLINE_FLOW_PROGRESS.
+   */
+  double block_limit;
+  double search_step;         ///< The step the search for room goes by; 0 is a quarter of the line box's height. Finite, not negative.
+  /**
+   * How many times the callback may be called; 0 is `16 * (units + 1) + 4096`, and with a stop and a finite
+   * block limit also four for every step of the search from the top to the limit (at most 2^24), so that a tall
+   * shape with little text does not run out for want of text.
+   */
+  uint64_t max_queries;
+  size_t max_segments;        ///< Segments a box may have: 0 is 64, at most ::GLAYINLINE_SEGMENTS_MAX, else ::GLAYINLINE_ERR_INVALID.
+} GLAYINLINE_FlowOptions;
+
+/**
+ * @brief Lay a paragraph out into line boxes of segments.
+ *
+ * A line box is asked for at a block position and its free segments are filled with the text in the paragraph's direction
+ * (the last segment first in a right-to-left paragraph). **Each segment is a line** for everything: its own line
+ * breaking under every `line-break`, `word-break`, `overflow-wrap` and `hyphens` rule, its own bidirectional order,
+ * alignment, justification (::GLAYINLINE_Line::last decides `text-align-last`), tab stops (from its start) and hyphen.
+ * `text-indent` is the first line's of the paragraph, when the text starts at byte 0, and after a forced break with
+ * `each-line`. A segment the next piece of text does not fit in (even broken, where `overflow-wrap` or `break-all` lets
+ * it be) takes nothing and the text tries the next one; a forced break ends the box and its later segments stay empty.
+ * The box is as tall as its tallest line, its lines share a baseline, and it is asked for again at that height until
+ * it gives the same segments.
+ *
+ * When no segment of the box takes the next piece: the layout goes to the callback's `next_top`, and without one
+ * ::GLAYINLINE_FLOW_PROGRESS lays one overflowing piece where it is, while ::GLAYINLINE_FLOW_STOP searches the block axis
+ * below for the lowest position where one does (probes at the hints, else at ::GLAYINLINE_FlowOptions::search_step,
+ * then 14 bisections), up to the block limit. If there is none the layout ends: the lines placed are the result, which may
+ * be none, ::GLAYINLINE_Layout::next_byte says where the text goes on, and a caller can lay the rest out in another
+ * region with ::GLAYINLINE_FlowOptions::start_byte.
+ *
+ * **A stop has two causes, and they are different.** The rest of the text did not fit in the shape (`next_byte` is
+ * short of the text and ::GLAYINLINE_Layout::stopped_by_budget is clear), or the callback's budget ran out before the
+ * search could finish (the flag is set). A caller that would otherwise draw less text than its author wrote must
+ * treat the flag as a limit failure, not as the end of the shape. Without a stop, a spent budget is
+ * ::GLAYINLINE_ERR_LIMIT.
+ *
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing callback or output, a value not finite where one is
+ *   required, a start byte inside a cluster, too many segments asked for, a segment out of order or with a negative width),
+ *   ::GLAYINLINE_ERR_LIMIT (a box with more segments than allowed, a position or length beyond the paragraph's range, a
+ *   budget spent without a stop, a box that never gave the same answer twice), ::GLAYINLINE_ERR_OOM, or what the
+ *   callback returned.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
+
 /**
  * @brief Callback for a ::GLAYINLINE_Exclusions value, usable in a line constraint.
  *

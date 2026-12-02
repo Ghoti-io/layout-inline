@@ -54,8 +54,8 @@ def main() -> int:
         ("measured-height retry", "ask(&meter, top, height, act, capacity, &act_count, &act_hint, error)",
          "ask(&meter, top, 0, act, capacity, &act_count, &act_hint, error)",
          "LayoutFlow.RebreaksWhenMeasuredHeightChangesTheBand"),
-        ("clearing", "      if (act_hint > top) {\n        top = act_hint;\n        if (spec->stop",
-         "      if (false && act_hint > top) {\n        top = act_hint;\n        if (spec->stop",
+        ("clearing", "      if (act_hint > top) {\n        top = act_hint;   // a hint is never past a stopping flow's limit",
+         "      if (false && act_hint > top) {\n        top = act_hint;   // a hint is never past a stopping flow's limit",
          "LayoutFlow.ClearsAnUnbreakableStretchToTheNextBand"),
     )
     try:

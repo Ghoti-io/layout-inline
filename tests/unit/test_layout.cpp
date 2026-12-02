@@ -6518,6 +6518,406 @@ TEST(LayoutLastLine, IsTheParagraphsLastOrOneThatEndsAtAForcedBreakAndNextByteIs
   }
 }
 
+// ---- line boxes of segments, resuming, stopping, searching (glayinline_paragraph_layout_boxes) ----
+
+#include <functional>
+#include <cmath>
+
+/** A box callback from a lambda; counts its calls. */
+struct Room {
+  std::function<std::vector<GLAYINLINE_Segment>(double top, double height, double * next)> answer;
+  size_t calls = 0;
+  GLAYINLINE_Result fail = GLAYINLINE_OK;
+};
+
+static GLAYINLINE_Result room_cb(void * ctx, double top, double height, GLAYINLINE_Segment * out, size_t capacity,
+    size_t * count, double * next_top) {
+  Room * room = static_cast<Room *>(ctx);
+
+  ++room->calls;
+  if (room->fail != GLAYINLINE_OK) return room->fail;
+  double next = top;
+  const auto segs = room->answer(top, height, &next);
+  if (segs.size() > capacity) return GLAYINLINE_ERR_LIMIT;
+  for (size_t i = 0; i < segs.size(); ++i) out[i] = segs[i];
+  *count = segs.size();
+  *next_top = next;
+  return GLAYINLINE_OK;
+}
+
+static GLAYINLINE_FlowOptions flow_of(Room & room, GLAYINLINE_FlowPolicy policy = GLAYINLINE_FLOW_PROGRESS) {
+  GLAYINLINE_FlowOptions o{};
+  o.boxes = room_cb;
+  o.ctx = &room;
+  o.policy = policy;
+  o.block_limit = INFINITY;
+  return o;
+}
+
+TEST(LayoutBoxes, TheSegmentsOfABoxAreEachALineAndTheBoxIsAsTallAsItsTallestLine) {
+  Font font(latin());
+  Para para("ABC DEF", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  // Two segments three letters wide, with a gap between, in every box.
+  room.answer = [](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}, {5 * kLetter, 3 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].box_index, 0u);
+  EXPECT_EQ(layout.lines[1].box_index, 0u) << "the same box";
+  EXPECT_EQ(layout.lines[0].segment, 0u);
+  EXPECT_EQ(layout.lines[1].segment, 1u);
+  EXPECT_EQ(layout.lines[0].box.y, layout.lines[1].box.y) << "side by side";
+  EXPECT_EQ(layout.lines[0].baseline, layout.lines[1].baseline);
+  EXPECT_EQ(layout.lines[0].box.x, 0);
+  EXPECT_GE(layout.lines[1].box.x, 5 * kLetter);
+  EXPECT_EQ(layout.lines[0].start, 0u);
+  EXPECT_EQ(layout.lines[0].end, 4u) << "ABC and the space that hangs";
+  EXPECT_EQ(layout.lines[1].start, 4u);
+  EXPECT_EQ(layout.next_byte, 7u);
+  EXPECT_FALSE(layout.lines[0].last);
+  EXPECT_TRUE(layout.lines[1].last);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, ARightToLeftParagraphFillsTheLastSegmentFirst) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions po{};
+  po.direction = GFNT_BIDI_RTL;
+  Para para("ABC DEF", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}, {5 * kLetter, 3 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].start, 0u);
+  EXPECT_EQ(layout.lines[0].segment, 1u) << "the first text is in the segment at the right";
+  EXPECT_EQ(layout.lines[1].segment, 0u);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, ASegmentTooNarrowForTheNextPieceIsSkippedAndTheTextGoesToTheNextOne) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room room;
+  room.answer = [](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, kLetter / 2}, {2 * kLetter, 4 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 1u);
+  EXPECT_EQ(layout.lines[0].segment, 1u);
+  EXPECT_EQ(layout.lines[0].end, 3u);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, AForcedBreakEndsTheBoxAndItsLaterSegmentsStayEmpty) {
+  Font font(latin());
+  Para para("AB\nCD", {font.face});
+  Room room;
+  room.answer = [](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}, {5 * kLetter, 4 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].box_index, 0u);
+  EXPECT_EQ(layout.lines[0].end, 3u) << "AB and the newline";
+  EXPECT_TRUE(layout.lines[0].last);
+  EXPECT_EQ(layout.lines[1].box_index, 1u) << "CD is in the next box, in its first segment";
+  EXPECT_EQ(layout.lines[1].segment, 0u);
+  EXPECT_GT(layout.lines[1].box.y, layout.lines[0].box.y);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, StoppingLaysOutOnlyWhatFitsAndResumingTakesTheRest) {
+  Font font(latin());
+  Para para("ABC DEF ABC DEF", {font.face});
+  Room room;
+  // Room for the first two lines (down to y = 1280) and nothing below.
+  room.answer = [](double top, double, double * next) {
+    *next = top;
+    return top < 1280 ? std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 5000;
+  GLAYINLINE_Layout first{}, rest{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &first, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(first.line_count, 2u);
+  EXPECT_EQ(first.next_byte, 8u) << "ABC DEF are placed, the rest is not";
+  EXPECT_FALSE(first.stopped_by_budget);
+  // The rest, in a shape of its own.
+  Room again;
+  again.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}}; };
+  GLAYINLINE_FlowOptions r = flow_of(again, GLAYINLINE_FLOW_STOP);
+  r.block_limit = 5000;
+  r.start_byte = first.next_byte;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &r, &rest, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(rest.line_count, 2u);
+  EXPECT_EQ(rest.lines[0].start, 8u);
+  EXPECT_EQ(rest.next_byte, 15u);
+  glayinline_layout_free(&first);
+  glayinline_layout_free(&rest);
+  // The block limit is where no box is tried: room everywhere, but nothing starts below 600.
+  Room open;
+  open.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}}; };
+  GLAYINLINE_FlowOptions l = flow_of(open, GLAYINLINE_FLOW_STOP);
+  GLAYINLINE_Layout limited{};
+  l.block_limit = 600;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &l, &limited, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(limited.line_count, 1u) << "the second box would start at 640";
+  EXPECT_EQ(limited.next_byte, 4u);
+  glayinline_layout_free(&limited);
+}
+
+TEST(LayoutBoxes, StoppingWithNoRoomAtAllGivesNoLinesAndSaysWhereTheTextIs) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{}; };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 3000;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(layout.line_count, 0u);
+  EXPECT_EQ(layout.next_byte, 0u);
+  EXPECT_FALSE(layout.stopped_by_budget) << "the shape ended; the budget did not";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, TheSearchFindsTheLowestPositionWithRoomWithoutAnyHint) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room room;
+  // Nothing until y = 4000, then room; no hints.
+  room.answer = [](double top, double, double *) {
+    return top >= 4000 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 100000;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 1u);
+  EXPECT_NEAR(layout.lines[0].box.y, 4000, 64.0 / 8) << "the lowest, to a fraction of a step";
+  EXPECT_GE(layout.lines[0].box.y, 4000 - 1e-9);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, AHintLetsTheSearchJumpToTheNextPositionAndAskFarLessOften) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room hinted, blind;
+  auto room_at = [](double top) {
+    return top >= 400000 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  hinted.answer = [&](double top, double, double * next) {
+    *next = top < 400000 ? 400000 : top;
+    return room_at(top);
+  };
+  blind.answer = [&](double top, double, double *) { return room_at(top); };
+  GLAYINLINE_FlowOptions a = flow_of(hinted, GLAYINLINE_FLOW_STOP), b = flow_of(blind, GLAYINLINE_FLOW_STOP);
+  a.block_limit = b.block_limit = 1e7;
+  GLAYINLINE_Layout la{}, lb{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &a, &la, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &b, &lb, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(la.line_count, 1u);
+  ASSERT_EQ(lb.line_count, 1u);
+  EXPECT_EQ(la.lines[0].box.y, 400000);
+  EXPECT_NEAR(lb.lines[0].box.y, 400000, 1.0);
+  EXPECT_LT(hinted.calls, 10u);
+  EXPECT_GT(blind.calls, 100u) << "a quarter of a line at a time";
+  glayinline_layout_free(&la);
+  glayinline_layout_free(&lb);
+}
+
+TEST(LayoutBoxes, AHintThatLiesCostsTimeAtMostAndNeverLoopsOrFails) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  for (double lie : std::vector<double>{0.0, -5.0, (double)NAN, (double)INFINITY, 1e300, 1e6}) {
+    Room room;
+    room.answer = [lie](double top, double, double * next) {
+      *next = lie;   // never greater than top, not a number, or past any range
+      return top >= 2000 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+    o.block_limit = 50000;
+    GLAYINLINE_Layout layout{};
+
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK) << lie;
+    ASSERT_EQ(layout.line_count, 1u) << lie;
+    EXPECT_NEAR(layout.lines[0].box.y, 2000, 1.0) << lie;
+    glayinline_layout_free(&layout);
+  }
+}
+
+TEST(LayoutBoxes, AHintFoundMidSearchIsFollowedWithoutBisecting) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room room;
+  // No hint at the top; from y = 1000 on the callback says nothing changes until 400000.
+  room.answer = [](double top, double, double * next) {
+    if (top >= 1000 && top < 400000) *next = 400000;
+    return top >= 400000 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 1e7;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 1u);
+  EXPECT_EQ(layout.lines[0].box.y, 400000) << "exactly, as the hint says nothing is between";
+  EXPECT_LT(room.calls, 30u) << "no bisections after the jump";
+  glayinline_layout_free(&layout);
+}
+
+static GLAYINLINE_Result over_capacity(void *, double, double, GLAYINLINE_Segment * segments, size_t capacity,
+    size_t * count, double *) {
+  for (size_t i = 0; i < capacity; ++i) segments[i] = {i * 1000.0, 500.0};
+  *count = capacity + 1;   // says it has one more than it was given room for, which it does not return
+  return GLAYINLINE_OK;
+}
+
+TEST(LayoutBoxes, ACallbackThatCountsMoreSegmentsThanItWasGivenRoomForIsALimitError) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  GLAYINLINE_FlowOptions o{};
+  o.boxes = over_capacity;
+  o.max_segments = 3;
+  GLAYINLINE_Layout layout{};
+
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_LIMIT);
+}
+
+TEST(LayoutBoxes, ATallShapeWithShortTextDoesNotRunOutOfBudget) {
+  Font font(latin());
+  Para para("A", {font.face});
+  Room room;
+  room.answer = [](double top, double, double *) {
+    return top >= 6.4e6 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 1e7;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(layout.line_count, 1u);
+  EXPECT_FALSE(layout.stopped_by_budget);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxes, ASpentBudgetIsAFlaggedStopWhenStoppingAndALimitErrorWhenMakingProgress) {
+  Font font(latin());
+  Para para("ABC", {font.face});
+  Room room;
+  room.answer = [](double top, double, double *) {
+    return top >= 400000 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 1e7;
+  o.max_queries = 20;
+  GLAYINLINE_Layout layout{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_TRUE(layout.stopped_by_budget);
+  EXPECT_EQ(layout.line_count, 0u);
+  EXPECT_EQ(layout.next_byte, 0u);
+  EXPECT_LE(room.calls, 21u);
+  glayinline_layout_free(&layout);
+  // Making progress, the same budget on a box that never gives the same answer twice is an error.
+  Room flicker;
+  size_t asked = 0;
+  flicker.answer = [&asked](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, (++asked & 1) ? 3 * kLetter : 4 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions p = flow_of(flicker);
+  p.max_queries = 20;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &p, &layout, nullptr), GLAYINLINE_ERR_LIMIT);
+}
+
+TEST(LayoutBoxes, TextIndentIsTheFirstLinesOnlyAndNotOfAResumedLayout) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_indent = kLetter;
+  Para para("ABC DEF", {font.face}, po);
+  Room room;
+  room.answer = [](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}, {6 * kLetter, 4 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{}, resumed{};
+
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].offset, kLetter) << "the first line is indented";
+  EXPECT_EQ(layout.lines[1].offset, 6 * kLetter) << "the second segment is not";
+  o.start_byte = 4;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &resumed, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(resumed.line_count, 1u);
+  EXPECT_EQ(resumed.lines[0].offset, 0) << "a resumed layout is not the paragraph's first line";
+  glayinline_layout_free(&layout);
+  glayinline_layout_free(&resumed);
+}
+
+TEST(LayoutBoxes, BadOptionsAndBoxesAreRefusedNotAcceptedOrLooped) {
+  Font font(latin());
+  Para para("AB\xE2\x80\x8D" "C", {font.face});
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}}; };
+  GLAYINLINE_Layout layout{};
+  GLAYINLINE_FlowOptions o = flow_of(room);
+
+  o.max_segments = GLAYINLINE_SEGMENTS_MAX + 1;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+  o = flow_of(room);
+  o.start_byte = 3;   // inside the zero-width joiner's bytes
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+  o = flow_of(room);
+  o.top = NAN;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+  o = flow_of(room);
+  o.boxes = nullptr;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+  // A callback with more segments than the capacity says so; the layout does not take a part of them.
+  Room many;
+  many.answer = [](double, double, double *) {
+    std::vector<GLAYINLINE_Segment> v;
+    for (int i = 0; i < 5; ++i) v.push_back({i * 1000.0, 500.0});
+    return v;
+  };
+  o = flow_of(many);
+  o.max_segments = 4;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_LIMIT);
+  o.max_segments = 5;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  glayinline_layout_free(&layout);
+  // Segments out of order, or with a negative width, are invalid.
+  Room bad;
+  bad.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{500, 100}, {0, 100}}; };
+  o = flow_of(bad);
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+  bad.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, -1}}; };
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

@@ -45,6 +45,7 @@
 #include "layout_internal.h"
 
 #include <ghoti.io/font/face.h>
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -1200,6 +1201,110 @@ static GLAYINLINE_Result exclusions_in(const GLAYINLINE_Allocator * a, const GLA
     exclusions_free(a, out);
   }
   return r;
+}
+
+/** The bridge between the engine's box question, in 26.6, and the caller's, in its own units. */
+typedef struct {
+  const GLAYINLINE_FlowOptions * options;
+  GLAYINLINE_Segment * segments;   ///< Room for the caller's answer.
+  double scale;
+  bool stop;
+} BoxBridge;
+
+static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * out,
+    size_t capacity, size_t * count, GFNT_F26Dot6 * next_top) {
+  BoxBridge * b = ctx;
+  const double t = from26(top, b->scale);
+  double next = t;
+  size_t n = 0;
+  GLAYINLINE_Result r = b->options->boxes(b->options->ctx, t, from26(height, b->scale), b->segments, capacity, &n,
+      &next);
+
+  *count = 0;
+  *next_top = top;
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  if (n > capacity) {
+    return GLAYINLINE_ERR_LIMIT;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (not_finite(b->segments[i].start) || not_finite(b->segments[i].width)) {
+      return GLAYINLINE_ERR_INVALID;
+    }
+    if ((r = to26(b->segments[i].start, b->scale, true, &out[i].start)) != GLAYINLINE_OK
+        || (r = to26(b->segments[i].width, b->scale, false, &out[i].width)) != GLAYINLINE_OK) {
+      return r;
+    }
+  }
+  *count = n;
+  // A hint that goes nowhere (not greater, not a number, or beyond the range) is none.
+  if (!(next > t) || not_finite(next) || to26(next, b->scale, true, next_top) != GLAYINLINE_OK) {
+    *next_top = top;
+  }
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  BoxBridge b;
+  LI_FlowSpec spec;
+  LI_Layout engine;
+  GLAYINLINE_Result r;
+  const size_t max_segments = options && options->max_segments ? options->max_segments : 64;
+
+  if (!paragraph || !options || !options->boxes || !out) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "a paragraph, options with a boxes callback and an output are required");
+  }
+  if ((unsigned)options->policy > GLAYINLINE_FLOW_STOP || max_segments > GLAYINLINE_SEGMENTS_MAX
+      || not_finite(options->top) || !(options->search_step >= 0) || not_finite(options->search_step)
+      || options->block_limit != options->block_limit
+      || (options->policy == GLAYINLINE_FLOW_STOP && !(options->block_limit > -INFINITY) )) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "the flow options are not valid");
+  }
+  memset(&b, 0, sizeof b);
+  b.options = options;
+  b.scale = paragraph->scale;
+  b.stop = options->policy == GLAYINLINE_FLOW_STOP;
+  b.segments = paragraph->allocator->calloc_fn(paragraph->allocator->ctx, max_segments, sizeof *b.segments);
+  if (!b.segments) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+  }
+  memset(&spec, 0, sizeof spec);
+  spec.boxes = bridge_boxes;
+  spec.ctx = &b;
+  spec.stop = b.stop;
+  spec.start_byte = options->start_byte;
+  spec.max_queries = options->max_queries;
+  spec.max_segments = max_segments;
+  spec.block_limit = INT32_MAX;
+  r = to26(options->top, b.scale, true, &spec.top);
+  if (r == GLAYINLINE_OK && options->search_step > 0) {
+    r = to26(options->search_step, b.scale, false, &spec.step);
+    if (r == GLAYINLINE_OK && spec.step < 1) {
+      spec.step = 1;
+    }
+  }
+  if (r == GLAYINLINE_OK && b.stop && options->block_limit < HUGE_VAL) {
+    GFNT_F26Dot6 limit;
+
+    // A limit past the range is none: no box lies beyond the range anyway.
+    spec.block_limit = to26(options->block_limit, b.scale, true, &limit) == GLAYINLINE_OK ? limit
+        : options->block_limit < 0 ? INT32_MIN : INT32_MAX;
+  }
+  if (r != GLAYINLINE_OK) {
+    paragraph->allocator->free_fn(paragraph->allocator->ctx, b.segments);
+    return refuse(error, r);
+  }
+  memset(&engine, 0, sizeof engine);
+  r = glayinline_engine_paragraph_layout_boxes(paragraph->engine, &spec, &engine, error);
+  paragraph->allocator->free_fn(paragraph->allocator->ctx, b.segments);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  return layout_out(paragraph, &engine, out, error);
 }
 
 GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,

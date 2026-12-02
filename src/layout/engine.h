@@ -289,7 +289,8 @@ typedef struct LI_FlowSpec {
   void * ctx;
   const LI_LineConstraint * band; ///< The one-band callback these boxes come from, or NULL: only then is text-wrap optimised.
   GFNT_F26Dot6 top;               ///< The first box's block position.
-  size_t start_unit;              ///< The unit the text starts at.
+  size_t start_byte;              ///< The byte the text starts at: 0, the text's length, or the first byte of a unit.
+  size_t start_unit;              ///< Resolved from start_byte by the engine.
   bool stop;                      ///< Text that does not fit is not laid out (else one piece overflows to make progress).
   GFNT_F26Dot6 block_limit;       ///< Stop: no box is tried below this; INT32_MAX for none.
   GFNT_F26Dot6 step;              ///< The search's step; 0 is a quarter of the line box's height.

@@ -81,10 +81,6 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
   if (r != GLAYINLINE_OK) {
     return r;
   }
-  if (*count > capacity) {
-    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
-        "a line box has more segments than the flow allows");
-  }
   for (size_t i = 0; i < *count; i++) {
     if (segments[i].width < 0 || (int64_t)segments[i].start + segments[i].width > INT32_MAX
         || (i && (int64_t)segments[i].start < (int64_t)segments[i - 1].start + segments[i - 1].width)) {
@@ -98,8 +94,9 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
     segments[0].width = 0;
     *count = 1;
   }
-  // A hint is a promise about the same height from here to there; one that goes nowhere is none.
-  *hint = next > top ? next : top;
+  // A hint is a promise about the same height from here to there. One that goes nowhere is none, and so is one past
+  // a stopping flow's limit: a callback that lies cannot end the layout or leave it to run on.
+  *hint = next > top && !(meter->spec->stop && next > meter->spec->block_limit) ? next : top;
   return GLAYINLINE_OK;
 }
 
@@ -318,6 +315,9 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
     meter.budget += scan;
   }
   state->line_count = 0;
+  if (spec->start_unit >= p->unit_count && spec->start_unit > 0) {
+    finished = true;   // resumed at the end of the text: nothing is left to lay out
+  }
   while (!finished && r == GLAYINLINE_OK) {
     size_t raw_count = 0, act_count = 0, filled = 0;
     GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0;
@@ -355,10 +355,6 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
         if (!room && raw_hint > top) {
           top = raw_hint;
           have = false;
-          if (spec->stop && top > spec->block_limit) {
-            finished = true;
-            break;
-          }
           continue;
         }
         r = fill_box(p, state, raw, raw_count, unit, state->line_count + resumed, top, lines, &filled, &height,
@@ -397,11 +393,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
       }
       // Nothing fits at this position.
       if (act_hint > top) {
-        top = act_hint;
-        if (spec->stop && top > spec->block_limit) {
-          finished = true;
-          break;
-        }
+        top = act_hint;   // a hint is never past a stopping flow's limit
         continue;
       }
       if (spec->stop) {

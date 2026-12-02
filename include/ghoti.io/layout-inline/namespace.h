@@ -89,6 +89,10 @@
 #define GLAYINLINE_LineAnnotation                                                                \
   GHOTIIO_LAYOUT_INLINE(GLAYINLINE_LineAnnotation)
 #define GLAYINLINE_LineBandFn GHOTIIO_LAYOUT_INLINE(GLAYINLINE_LineBandFn)
+#define GLAYINLINE_Segment GHOTIIO_LAYOUT_INLINE(GLAYINLINE_Segment)
+#define GLAYINLINE_LineBoxFn GHOTIIO_LAYOUT_INLINE(GLAYINLINE_LineBoxFn)
+#define GLAYINLINE_FlowPolicy GHOTIIO_LAYOUT_INLINE(GLAYINLINE_FlowPolicy)
+#define GLAYINLINE_FlowOptions GHOTIIO_LAYOUT_INLINE(GLAYINLINE_FlowOptions)
 #define GLAYINLINE_LineBreak GHOTIIO_LAYOUT_INLINE(GLAYINLINE_LineBreak)
 #define GLAYINLINE_LineConstraint                                                                \
   GHOTIIO_LAYOUT_INLINE(GLAYINLINE_LineConstraint)
@@ -262,6 +266,8 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_layout_columns)
 #define glayinline_paragraph_layout_flow                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_layout_flow)
+#define glayinline_paragraph_layout_boxes                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_layout_boxes)
 #define glayinline_paragraph_max_content                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_max_content)
 #define glayinline_paragraph_min_content                                                                \

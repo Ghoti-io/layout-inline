@@ -147,7 +147,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
     GLAYINLINE_Result r = glayinline_lay_flow_boxes(p, spec, state, error);
 
     if (r != GLAYINLINE_OK) return r;
-    if (!state->line_count && !spec->stop) state->line_count = 1;
+    if (!state->line_count && !spec->stop && !spec->start_unit) state->line_count = 1;
   }
   if (!spec) {
     for (size_t li = 0; li < state->line_count; li++) {
@@ -620,6 +620,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
   LayoutState state = {0};
   const LI_LineConstraint * constraint = spec ? spec->band : NULL;
   const bool flow = spec != NULL;
+  LI_FlowSpec local;
   bool para_rtl;
   const bool vertical = p ? p->vertical : false;
   GLAYINLINE_Result r = GLAYINLINE_OK;
@@ -630,6 +631,25 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
       && (int64_t)width - p->options.text_indent > INT32_MAX) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "line indentation exceeds the supported coordinate range");
+  }
+  if (spec) {
+    // The unit the text starts at: a byte that begins one, the start, or the end.
+    local = *spec;
+    local.start_unit = 0;
+    if (spec->start_byte) {
+      size_t u = 0;
+
+      while (u < p->unit_count && p->cp_byte[p->units[u].cp_start] < spec->start_byte) {
+        u++;
+      }
+      if (u < p->unit_count ? p->cp_byte[p->units[u].cp_start] != spec->start_byte
+                            : spec->start_byte != p->cp_byte[p->length]) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, spec->start_byte, GFNT_GLYPH_NONE,
+            "the start byte is inside a character");
+      }
+      local.start_unit = u;
+    }
+    spec = &local;
   }
   para_rtl = (p->para_level & 1) != 0;
   state.allocator = p->allocator;

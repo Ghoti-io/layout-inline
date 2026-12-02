@@ -869,6 +869,34 @@ before it was written down; where they differ the specification, or one browser'
   in the first face; the run says which face (`face_index`, `fallback`). Untested: that the hyphen's measured width is
   the chosen face's (the fixtures' faces all have one width).
 
+### 2.11 Line boxes of segments, resuming and stopping
+
+`glayinline_paragraph_layout_boxes()` lays a paragraph into line boxes whose free room is a list of segments
+(`GLAYINLINE_LineBoxFn`); `glayinline_paragraph_layout_flow()` is the same loop with one segment per box, so there is one
+filling loop (`src/layout/boxes.c`) and the one-band flow, held to what it gave before by its tests and the gates, is a
+case of it. The full contract is in the header; what is decided here:
+
+- **Each segment is a line** for breaking, bidi, alignment, justification, tab stops, hyphen and indent; a box's lines share
+  a block position, a thickness (the tallest line's) and a baseline. The text goes into the segments in the paragraph's
+  direction. A segment the next piece does not fit in is skipped and the text tries the next; a forced break ends the box.
+- **Resuming** starts at a byte that begins a unit; the first-line indent is the paragraph's, so only a layout that starts
+  at byte 0 has it. **Stopping** ends where no box has room below the block limit: the lines placed are the result
+  (possibly none), `next_byte` is where the text goes on.
+- **The search for room** is for a callback that gives no hints: it goes down by `search_step` (a quarter of the line
+  box's height) and then bisects 14 times to the lowest position where the next piece fits, asking at the line's height and
+  comparing each segment's room with the piece's width, measured once. A hint ("the answer is the same at this height for
+  every top before it") is followed, and then the first position that works is exact.
+- **Budget:** the callback is called at most `max_queries` times, by default `16 * (units + 1) + 4096` plus, with a stop and
+  a finite block limit, four per step from the top to the limit (at most 2^24), so a tall shape with short text does not
+  fail on the text. A spent budget with a stop ends the layout with `stopped_by_budget` set (distinct from the shape's end,
+  where `next_byte` is short and the flag clear: a caller that would draw less than was written treats the flag as a
+  limit failure); without a stop it is `ERR_LIMIT`.
+- **A hint that lies** (not greater than the top, not a number, outside the range, or past a stopping flow's limit) is no
+  hint; the layout goes on by its step, and every call is counted, so it costs time at most.
+- **Limits:** a box has at most `max_segments` segments (64 by default, at most 4096); a callback that has more says so
+  with `ERR_LIMIT` and is never cut short. Lines never outnumber units plus two.
+- **Text-wrap optimisation** (`balance`, `pretty`) runs only for the one-band flow; in a flow of boxes the lines are greedy.
+
 ### 2.7 Deliberately not here
 
 Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking
