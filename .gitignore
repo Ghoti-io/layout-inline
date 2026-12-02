@@ -12,3 +12,6 @@ docs
 # Python
 **/__pycache__
 *.pyc
+
+# CSS Text 4 source, fetched by tools/css-text/fetch.sh
+/third_party/
