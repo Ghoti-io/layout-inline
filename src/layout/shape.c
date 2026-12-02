@@ -348,7 +348,17 @@ static size_t region_band(const GLAYINLINE_Shape * shape, const Region * region,
     here = single ? shape->sample_w[i]
                   : (shape->sample_w[i] > shape->sample_w[i + 1] ? shape->sample_w[i] : shape->sample_w[i + 1]);
     an = section(shape, region, ya, true, a);
-    bn = single ? section(shape, region, ya, true, b) : section(shape, region, yb, false, b);
+    // A box of no height is the line at one height: the stretches just under it and just over it both count, so that
+    // the edge of a region belongs to the region (inside) and the edge of a subtracted one is clear of it.
+    bn = section(shape, region, single ? ya : yb, false, b);
+    if (single && inside) {
+      size_t cn = unite(a, an, b, bn, m);
+
+      memcpy(out, m, cn * sizeof *m);
+      count = cn;
+      first = false;
+      continue;
+    }
     if (inside) {
       size_t cn = intersect(a, an, b, bn, c);
 
@@ -369,6 +379,13 @@ static size_t region_band(const GLAYINLINE_Shape * shape, const Region * region,
       // The stretch the region takes over the range is the hull of its ends where they match, else both of them.
       size_t hn = 0;
 
+      if (single) {
+        hn = intersect(a, an, b, bn, c);   // only the inside of the region, which the edge is not
+        memcpy(out, c, hn * sizeof *c);
+        count = hn;
+        first = false;
+        continue;
+      }
       if (an == bn) {
         for (size_t k = 0; k < an; k++) {
           c[hn].from = (a[k].from < b[k].from ? a[k].from : b[k].from) - here;
@@ -625,7 +642,8 @@ GLAYINLINE_Result glayinline_shape_boxes(void * ctx, double top, double height, 
   if (b < t) {
     b = t;
   }
-  if (b + shape->padding <= shape->top) {
+  // The shape's top edge is in the shape: a box of no height on it is not above it.
+  if (b + shape->padding < shape->top || (b + shape->padding == shape->top && !(b == t && shape->padding == 0))) {
     // Above the shape: nothing until the box (and the disc round it) reaches it.
     const double reach = (double)(shape->top - shape->padding - (b - t)) / shape->scale;
 

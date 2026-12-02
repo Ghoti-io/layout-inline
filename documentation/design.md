@@ -931,8 +931,8 @@ case of it. The full contract is in the header; what is decided here:
 `GLAYINLINE_Shape` (`src/layout/shape.c`) answers `GLAYINLINE_LineBoxFn` for CSS Shapes 2's `shape-inside`,
 `shape-subtract`, `shape-padding` and `shape-margin`: for a line box between two block positions, the segments that lie
 inside the shape at every height of the box and clear of every subtracted region at every height of it. The caller
-(`vector`) keeps reference resolution, parsing, flattening, the element's transform and the quarter turn of vertical
-text, and passes polygons in the layout's frame; `glayinline_shape_boxes` is the callback and the shape is its context,
+keeps reference resolution, parsing, flattening, the element's transform and the quarter turn of vertical text, and
+passes polygons in the layout's frame; `glayinline_shape_boxes` is the callback and the shape is its context,
 so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flowing into a shape.
 
 - **Fill rules and holes.** Each region has a fill rule: non-zero winding (the directions of the contours count) or
@@ -949,13 +949,19 @@ so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flo
   and the error:** a stretch edge differs from the exact cross-section of the exact polygons by at most
   `grid * (2 + s / 2)`, `s` being the steepest |dx/dy| of the edge it lies on (0 for a vertical edge), plus one step more
   from the disc's width when there is a padding or margin; layout then rounds the answer once more to its own grid. That is the
-  tolerance a differential against a double-precision cross-section (`vector`'s on its `g35`, `g36`, `g37`-`g39` cases) should
-  allow.
+  tolerance a differential against a double-precision cross-section should allow.
 - **Limits and work.** All the regions together may have 65,536 points (more is `ERR_LIMIT` at creation), with no count of
   subtracted regions of their own; a box has at most the flow's `max_segments` (more is `ERR_LIMIT`, never a cut-off
   answer). One call visits the edges of each region for each of at most `8 + 8 + (vertices between the ends)` heights,
   so it is bounded by the number of points times those heights, and a layout by its callback budget times that; the scratch
   is sized once at creation, so a call allocates nothing and has no unbounded loop.
+- **Edges.** The inside is a closed region and a subtracted region is open, so a boundary belongs to the text: a box
+  that starts on the shape's top edge or ends on its bottom edge is inside it, and one that starts at the bottom of a
+  subtracted region, or ends at its top, is clear of it. A box of no height is the line at that one height and follows
+  the same rule, at the top and the bottom of the shape and at the top and the bottom of a subtracted region
+  (`ABoxOfNoHeightOnAnEdgeOfTheShapeIsInsideItAsAnyHeightIs`,
+  `ABoxOfNoHeightOnTheEdgeOfASubtractedRegionIsClearOfIt`). A flow's first probe at a position has no height, so a line
+  that starts on the shape's top is not pushed down a step.
 - **Hints.** Above the shape, where no box can have room until it (and the disc round it) reaches the inside's top, the
   callback gives that position as `next_top`. Anywhere else the answer changes continuously with the position (a slanted
   edge moves its stretch), so there is none and the layout's search goes by its step.
@@ -965,11 +971,12 @@ so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flo
 Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking
 for the `SA` scripts (a caller-supplied `unicode` break provider is supported),
 Knuth-Plass optimal breaking, and the behaviours below are not built. Inline
-objects, flow, columns, ruby, emphasis marks, decoration geometry and vertical
-writing modes are built and described in §2.8; this is what is left.
+objects, columns, ruby, emphasis marks, decoration geometry and vertical
+writing modes are built and described in §2.8; flow, with lines split into
+segments by a box, in §2.11 and §2.12. This is what is left.
 
-- **Flow.** Lines split into several segments by a box in the middle (there is
-  no browser that does it, so no oracle); the built-in `GLAYINLINE_Exclusions` helper
+- **Flow.** Lines split into several segments by a box in the middle are built
+  (§2.11) but have no browser oracle, since no browser does it. Not built: the `GLAYINLINE_Exclusions` helper
   in vertical writing modes (a vertical paragraph takes a custom
   `GLAYINLINE_LineBandFn`); exclusions that leave text on both sides.
 - **Ruby.** The subset `GLAYINLINE_Annotation` documents. Not built: `ruby-position:

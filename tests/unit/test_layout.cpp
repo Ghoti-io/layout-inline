@@ -7261,6 +7261,38 @@ TEST(LayoutShape, ARectangleGivesItsWidthInsideAndNothingOutsideItsHeight) {
   glayinline_shape_free(shape);
 }
 
+TEST(LayoutShape, ABoxOfNoHeightOnAnEdgeOfTheShapeIsInsideItAsAnyHeightIs) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 100, 1000, 200));
+  ASSERT_NE(shape, nullptr);
+  for (const double y : {100.0, 150.0, 200.0}) {
+    auto zero = shape_boxes(shape, y, 0);
+    ASSERT_EQ(zero.size(), 1u) << "at " << y;
+    EXPECT_EQ(zero[0].start, 0);
+    EXPECT_EQ(zero[0].width, 1000);
+  }
+  EXPECT_TRUE(shape_boxes(shape, 99, 0).empty());
+  EXPECT_TRUE(shape_boxes(shape, 201, 0).empty());
+  EXPECT_EQ(shape_boxes(shape, 100, 20).size(), 1u) << "a box that starts on the top edge";
+  EXPECT_EQ(shape_boxes(shape, 180, 20).size(), 1u) << "a box that ends on the bottom edge";
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, ABoxOfNoHeightOnTheEdgeOfASubtractedRegionIsClearOfIt) {
+  GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000), {Poly().rect(400, 300, 600, 500)});
+  ASSERT_NE(shape, nullptr);
+  for (const double y : {0.0, 1000.0, 300.0, 500.0}) {
+    auto zero = shape_boxes(shape, y, 0);
+    ASSERT_EQ(zero.size(), 1u) << "at " << y << ": the edge of the rectangle is not inside it";
+    EXPECT_EQ(zero[0].width, 1000);
+  }
+  auto mid = shape_boxes(shape, 400, 0);
+  ASSERT_EQ(mid.size(), 2u);
+  EXPECT_EQ(mid[0].width, 400);
+  EXPECT_EQ(mid[1].start, 600);
+  EXPECT_EQ(shape_boxes(shape, 300, 10).size(), 2u) << "a box with height still meets the rectangle at its top edge";
+  glayinline_shape_free(shape);
+}
+
 TEST(LayoutShape, ABoxFarBeyondTheGridLiesOutsideEveryShapeAndNothingOverflows) {
   GLAYINLINE_Shape * shape = make_shape(Poly().rect(0, 0, 1000, 1000));
   GLAYINLINE_Result r;
