@@ -191,7 +191,7 @@ GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
   }
   ideograph = left_ideo ? left : right;
   style = &p->styles[p->runs[ideograph->run].span];
-  ic = ideograph->base_width - style->letter_spacing;
+  ic = p->ideographic_advance[p->runs[ideograph->run].span];
   if (ic <= 0) ic = style->size;
   gap = (ic + 4) / 8;
   return gap > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)gap;

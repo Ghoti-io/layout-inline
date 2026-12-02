@@ -97,7 +97,8 @@ struct Font {
   GFNT_Face * face = nullptr;
 
   explicit Font(const std::vector<uint32_t> & chars, bool outlines = false,
-      int16_t x_height = 0, int16_t line_gap = 0) {
+      int16_t x_height = 0, int16_t line_gap = 0,
+      const std::map<uint32_t, uint16_t> & widths = {}) {
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -121,6 +122,12 @@ struct Font {
       if (chars[i] == ' ') {
         metrics[i + 1].first = 250;
         metrics[i + 1].second = 0;
+      }
+    }
+    for (size_t i = 0; i < chars.size(); ++i) {
+      auto w = widths.find(chars[i]);
+      if (w != widths.end()) {
+        metrics[i + 1].first = w->second;
       }
     }
     std::vector<glayinlinetest::Table> extra;
@@ -4481,7 +4488,7 @@ TEST(LayoutSpacing, WordSpacingGoesToTheWordSeparatorCharactersOfCssText) {
 }
 
 TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
-  Font font({0x65E5, 'A', '1'});
+  Font font({0x6C34, 0x65E5, 'A', '1'});
   GLAYINLINE_ParagraphOptions normal_options{};
   Para normal("日A", {font.face}, normal_options);
   ASSERT_EQ(normal.created, GLAYINLINE_OK);
@@ -4511,8 +4518,32 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   EXPECT_EQ(disabled.layout.lines[0].extent, 2 * kLetter);
 }
 
+// CSS Text 4 8.4.1: the gap is 1/8 ic, and ic (CSS Values 4 6.1.1) is the advance of U+6C34, not of the ideograph
+// beside it; a face without it gives 1em.
+TEST(LayoutSpacing, TextAutospaceGapIsAnEighthOfTheWaterAdvance) {
+  Font wide({0x65E5, 'A', 0x6C34}, false, 0, 0, {{0x6C34, 800}});
+  Para p("日A", {wide.face});
+  ASSERT_EQ(p.created, GLAYINLINE_OK);
+  double width = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(p.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + 64);  // 800/1000 em = 512; 512/8
+
+  Font none({0x65E5, 'A'});
+  Para q("日A", {none.face});
+  ASSERT_EQ(q.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(q.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kSize / 8);  // no U+6C34: 1em
+
+  // The first face that maps it decides, not the first face.
+  Font water_only({0x6C34}, false, 0, 0, {{0x6C34, 1000}});
+  Para r("日A", std::vector<const GFNT_Face *>{none.face, water_only.face});
+  ASSERT_EQ(r.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(r.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kSize / 8);
+}
+
 TEST(LayoutSpacing, TextAutospaceCanSelectTheLetterAndNumberClasses) {
-  Font font({0x65E5, 'A', '1'});
+  Font font({0x6C34, 0x65E5, 'A', '1'});
   GLAYINLINE_ParagraphOptions alpha_options{};
   alpha_options.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_ALPHA;
   double width = 0;
@@ -4538,7 +4569,7 @@ TEST(LayoutSpacing, TextAutospaceCanSelectTheLetterAndNumberClasses) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll) {
-  Font font({0x65E5, 0x300C, 0x300D});
+  Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
   double width = 0;
 
   Para normal("「「日」」", {font.face});
@@ -4567,7 +4598,7 @@ TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll
 }
 
 TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
-  Font font({0x65E5, 0x300C});
+  Font font({0x6C34, 0x65E5, 0x300C});
   GLAYINLINE_ParagraphOptions trim_options{};
   trim_options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START;
   Para trim("日\n「日", {font.face}, trim_options);
@@ -4588,7 +4619,7 @@ TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimSpaceFirstKeepsForcedBreaksButTrimsWrappedStarts) {
-  Font font({0x65E5, 0x300C});
+  Font font({0x6C34, 0x65E5, 0x300C});
   GLAYINLINE_ParagraphOptions first_options{};
   first_options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST;
   Para first("日日「日", {font.face}, first_options);
@@ -4606,7 +4637,7 @@ TEST(LayoutSpacing, TextSpacingTrimSpaceFirstKeepsForcedBreaksButTrimsWrappedSta
 }
 
 TEST(LayoutSpacing, TextSpacingTrimNormalUsesHalfWidthClosingMarkOnlyToFit) {
-  Font font({0x65E5, 0x300D});
+  Font font({0x6C34, 0x65E5, 0x300D});
   const std::string text = "日日日」";
   Para normal(text, {font.face});
   ASSERT_EQ(normal.created, GLAYINLINE_OK);
@@ -4628,7 +4659,7 @@ TEST(LayoutSpacing, TextSpacingTrimNormalUsesHalfWidthClosingMarkOnlyToFit) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimUsesJapaneseColonClass) {
-  Font font({0x300D, 0xFF1A});
+  Font font({0x6C34, 0x300D, 0xFF1A});
   const std::string text = "日：」";
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_TextSpan span{};
@@ -4652,7 +4683,7 @@ TEST(LayoutSpacing, TextSpacingTrimUsesJapaneseColonClass) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimKeepsACombiningMarkClusterPlaceable) {
-  Font font({0x65E5, 0x300D, 0x0301});
+  Font font({0x6C34, 0x65E5, 0x300D, 0x0301});
   const std::string text = "日日」\xCC\x81";
   Para para(text, {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);

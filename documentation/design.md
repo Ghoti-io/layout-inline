@@ -685,6 +685,12 @@ probe.
 `GLAYINLINE_TEXT_WRAP_STABLE` uses the ordinary greedy breaker, which already makes
 each break without considering later lines; Chromium compares that equivalence
 in the CSS matrix.
+The autospace gap is 1/8 ic (CSS Text 4 8.4.1), and `ic` is the CSS Values 4 6.1.1 unit: the advance of U+6C34
+(水) in the first face of the span's list that maps it, set upright in a vertical paragraph, and the span's
+size (1em) when no face does. It is measured once per span, from the face and not from the ideograph beside
+the gap, so a face whose 水 is not as wide as its neighbouring ideograph gives the gap the spec gives; the
+spec is silent on which side of the boundary the space goes, and this puts it after the left character, as
+Chromium does. The half-ideographic trim of `text-spacing-trim` uses the same `ic`.
 `text-autospace` implements the spec-default `normal` (ideograph-alpha plus
 ideograph-numeric) and `no-autospace`, with spacing at direct same-line
 boundaries and in intrinsic sizing. Chromium 154 compares normal, disabled,
@@ -1018,7 +1024,12 @@ writing modes are built and described in §2.8; this is what is left.
   hold in 31 bits, never a wrapped value. The range is the paragraph's, not the unit's: the same text at
   1/64 px or at 1000 px to the unit has the same range in ems. A span whose em is under half a grid step,
   which takes one 16,384 to 32,768 times smaller than the paragraph's largest (where in that span depends on
-  the face's units per em), cannot be told from nothing and is `GLAYINLINE_ERR_LIMIT` too.
+  the face's units per em), cannot be told from nothing and is `GLAYINLINE_ERR_LIMIT` too. Stated exactly: when
+  *j* = *j*_cap, the largest em *L* is *sL* grid steps with 8192 < *sL* ≤ 16384, and a span of em *e* is kept
+  while *se* ≥ 0.5, so the greatest ratio *L*/*e* accepted is 2*sL*, between 16,384 and 32,768 depending on
+  where *L* falls in its octave (32,768 when *sL* is exactly 16384, 16,384 when it is just over 8192). A smaller
+  ratio is always accepted and a larger one never is. When *j* < *j*_cap the smallest em is at least 1024
+  steps, so nothing is refused.
 - **Refused.** NaN, an infinity other than `GLAYINLINE_UNBOUNDED` as a width, a negative value where none is
   meaningful (a size, a width, a thickness, a line height, an object's advance), and a size of zero, are
   `GLAYINLINE_ERR_INVALID`.

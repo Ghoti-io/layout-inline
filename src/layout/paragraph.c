@@ -658,13 +658,6 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
       u->width += p->glyphs[g].advance;
     }
     u->base_width = u->width;
-    if (!p->ideographic_advance[p->runs[run].span]
-        && glayinline_lay_text_spacing_ideograph(glayinline_lay_autospace_base_cp(p, u))) {
-      int64_t advance = (int64_t)u->base_width - style->letter_spacing;
-      if (advance > 0 && advance <= INT32_MAX) {
-        p->ideographic_advance[p->runs[run].span] = (GFNT_F26Dot6)advance;
-      }
-    }
     for (size_t c = u->cp_start; c < u->cp_end; c++) {
       all_space = all_space && glayinline_lay_hangs(cps[c]);
     }
@@ -1901,12 +1894,47 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
   return r;
 }
 
+/**
+ * The ideographic advance of every span (CSS Values 4 6.1.1, the ic unit): the advance of U+6C34 in the first
+ * face of the span's list that maps it, upright in a vertical paragraph, or the span's size if none does.
+ */
+static GLAYINLINE_Result measure_ic(LI_Paragraph * p, GLAYINLINE_Error * error) {
+  for (size_t i = 0; i < p->span_count; i++) {
+    const uint32_t water = 0x6C34;
+    p->ideographic_advance[i] = 0;
+    for (size_t k = 0; k < p->styles[i].face_count; k++) {
+      PGlyph g[ELL_GLYPHS];
+      size_t count = 0;
+      GFNT_F26Dot6 width = 0;
+      PRun run;
+      GLAYINLINE_Result r;
+
+      if (!glayinline_lay_face_maps(p->styles[i].faces[k], water)) {
+        continue;
+      }
+      r = glayinline_lay_shape_string_face(p, i, k, &water, 1, g, &count, &width, &run,
+          p->vertical ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_HORIZONTAL, -1, ELL_GLYPHS, error);
+      if (r != GLAYINLINE_OK) {
+        return r;
+      }
+      if (width > 0) {
+        p->ideographic_advance[i] = width;
+      }
+      break;
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Put the break opportunities, collapsed spaces and hard breaks onto the units. */
 static GLAYINLINE_Result create_units(CreateState * cs) {
   const LI_ParagraphOptions * options = cs->options;
   LI_Paragraph * p = cs->p;
-  GLAYINLINE_Result r = GLAYINLINE_OK;
+  GLAYINLINE_Result r = measure_ic(p, cs->error);
 
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
   for (size_t i = 1; i < p->unit_count; i++) {
     // Where the font says a cut would change the shaping, between two units it shaped together.
     Unit * u = &p->units[i];
