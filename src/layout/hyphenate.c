@@ -159,8 +159,9 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
   }
   p->hyphen_width = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_width);
   p->hyphen_cp = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_cp);
+  p->hyphen_face = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_face);
   wanted = a->calloc_fn(a->ctx, p->span_count, sizeof *wanted);
-  if (!p->hyphen_width || !p->hyphen_cp || !wanted) {
+  if (!p->hyphen_width || !p->hyphen_cp || !p->hyphen_face || !wanted) {
     a->free_fn(a->ctx, wanted);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for hyphenation");
   }
@@ -178,8 +179,25 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     if (!wanted[i]) {
       continue;
     }
-    p->hyphen_cp[i] = glayinline_lay_face_maps(p->styles[i].faces[0], 0x2010) ? 0x2010 : 0x2D;
-    r = glayinline_lay_shape_string(p, i, &p->hyphen_cp[i], 1, g, &count, &width, &run, glayinline_lay_hyphen_orientation(p, i), error);
+    // U+2010 from the first face of the list that has it, else U+002D from the first that has that (CSS Text 4 6.3.2
+    // does not say which font, so the whole list is looked through), else U+002D in the first face.
+    p->hyphen_cp[i] = 0x2D;
+    p->hyphen_face[i] = 0;
+    for (size_t k = 0; k < p->styles[i].face_count; k++) {
+      if (glayinline_lay_face_maps(p->styles[i].faces[k], 0x2010)) {
+        p->hyphen_cp[i] = 0x2010;
+        p->hyphen_face[i] = k;
+        break;
+      }
+    }
+    for (size_t k = 0; p->hyphen_cp[i] == 0x2D && k < p->styles[i].face_count; k++) {
+      if (glayinline_lay_face_maps(p->styles[i].faces[k], 0x2D)) {
+        p->hyphen_face[i] = k;
+        break;
+      }
+    }
+    r = glayinline_lay_shape_string_face(p, i, p->hyphen_face[i], &p->hyphen_cp[i], 1, g, &count, &width, &run,
+        glayinline_lay_hyphen_orientation(p, i), -1, ELL_GLYPHS, error);
     p->hyphen_width[i] = width;
     if (count > p->hyphen_glyphs) {
       p->hyphen_glyphs = count;

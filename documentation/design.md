@@ -406,8 +406,8 @@ bitmap strike) has none.
 hyphen (U+00AD) is a place a line may break and a line that does break there ends in a hyphen; `NONE`
 makes it no place at all; `AUTO` adds the points a caller's `GLAYINLINE_Hyphenator` names in each word of
 two or more letters (a stretch of letters and marks inside one span, with that span's language),
-asked once when the paragraph is made. The hyphen is U+2010 if the span's first face maps it and
-U+002D if not, set in that face and level; it is a run of its own (`GLAYINLINE_LineRun::hyphen`) that
+asked once when the paragraph is made. The hyphen is U+2010 from the first face of the span's list that maps it, else
+U+002D (2.10), set in that face and level; it is a run of its own (`GLAYINLINE_LineRun::hyphen`) that
 stands for no text, as the ellipsis does, and it counts in the line's width: of the places a line
 could end, the last whose text and hyphen fit is taken, and when none does the first (the
 overflow is the least). `min_content` ends a stretch at a point with its hyphen on it. A last line
@@ -860,9 +860,14 @@ before it was written down; where they differ the specification, or one browser'
   stays until measured to cause a difference.
 - **Soft hyphen after an ideograph:** Chromium keeps "日\u00ad本" on one line in a column that holds one of them
   (the soft hyphen takes away the ordinary break), Firefox breaks it there. No common behaviour: `MANUAL` follows
-  Chromium and `MANUAL_PANGO` the other, as before. Which face supplies the hyphen when the first of the list lacks
-  U+2010 is not settled by either browser here (the fixtures have no pair of faces to tell them apart) and the layout
-  still takes the span's first face only.
+  Chromium and `MANUAL_PANGO` the other, as before.
+- **The hyphen's face.** CSS Text 4 (Working Draft of 14 August 2026), 6.3.2, `hyphenate-character: auto` says to
+  "find an appropriate string based on the content language's typographic conventions", and 6.3.1 says a soft
+  hyphen's hyphen is "styled according to the properties applied to it"; neither names a font or says what happens when
+  the font lacks the glyph. With the text silent the whole family list is looked through (as `vector` does): the hyphen
+  is U+2010 from the first face of the span's list that has it, else U+002D from the first that has that, else U+002D
+  in the first face; the run says which face (`face_index`, `fallback`). Untested: that the hyphen's measured width is
+  the chosen face's (the fixtures' faces all have one width).
 
 ### 2.7 Deliberately not here
 

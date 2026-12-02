@@ -161,6 +161,7 @@ struct LI_Paragraph {
   size_t annotation_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span
   uint32_t * hyphen_cp;        // per span: the character it is set with
+  size_t * hyphen_face;        // per span: the face of its list that has it
   size_t hyphen_glyphs;        // the most glyphs any span's hyphen shapes to
   KPoint * kpoints;            // for ::GLAYINLINE_JUSTIFY_KASHIDA
   size_t kcount;
@@ -469,6 +470,10 @@ GLAYINLINE_Result glayinline_lay_shape_string(const LI_Paragraph * p, size_t spa
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force,
     GLAYINLINE_Error * error);
 GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t span,
+    const uint32_t * text, size_t text_count,
+    PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
+    size_t cap, GLAYINLINE_Error * error);
+GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_t span, size_t face,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error);

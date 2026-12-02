@@ -5564,6 +5564,38 @@ TEST(LayoutHyphen, ALineThatBreaksAtASoftHyphenEndsInAHyphenThatTakesRoom) {
   }
 }
 
+TEST(LayoutHyphen, TheHyphenIsU2010FromTheFirstFaceOfTheListThatHasItElseU002D) {
+  // CSS Text 4 6.3.2 leaves the font open ("an appropriate string based on the content language's typographic
+  // conventions"; a soft hyphen's is "styled according to the properties applied to it"), so the whole family list
+  // is looked through, as vector does: the first face has U+002D only, the second has U+2010 too.
+  Font plain(latin_hyphen_ascii_only());
+  Font fuller(latin_hyphens());
+  Para para("ABC\xC2\xAD" "DEF", std::vector<const GFNT_Face *>{plain.face, fuller.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1300), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & first = para.layout.lines[0];
+  ASSERT_EQ(first.run_count, 2u);
+  ASSERT_TRUE(first.runs[1].hyphen);
+  ASSERT_EQ(first.runs[1].glyph_count, 1u);
+  EXPECT_EQ(first.runs[1].glyphs[0].glyph, 10u) << "U+2010 in the second face";
+  EXPECT_EQ(first.runs[1].face, fuller.face);
+  EXPECT_EQ(first.runs[1].face_index, 1u);
+  EXPECT_TRUE(first.runs[1].fallback);
+  // With no U+2010 anywhere, U+002D from the first face that has it: the second face here.
+  Font none(latin());
+  Font ascii(latin_hyphen_ascii_only());
+  Para hyphen("ABC\xC2\xAD" "DEF", std::vector<const GFNT_Face *>{none.face, ascii.face});
+  ASSERT_EQ(hyphen.created, GLAYINLINE_OK);
+  ASSERT_EQ(hyphen.lay(1300), GLAYINLINE_OK);
+  ASSERT_EQ(hyphen.layout.line_count, 2u);
+  const GLAYINLINE_LineRun & mark = hyphen.layout.lines[0].runs[hyphen.layout.lines[0].run_count - 1];
+  ASSERT_TRUE(mark.hyphen);
+  EXPECT_EQ(mark.face, ascii.face);
+  EXPECT_EQ(mark.glyphs[0].glyph, 9u);
+}
+
+
 TEST(LayoutHyphen, MinContentNeverCountsAHyphenAtTheEndOfTheTextAndNeverExceedsMaxContent) {
   Font font(latin_hyphen_ascii_only());
   // The soft hyphen after C is the last character: there is no line after it to break to.

@@ -55,6 +55,15 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error) {
+  return glayinline_lay_shape_string_face(p, span, 0, text, text_count, glyphs, count, total, run, force, rtl, cap,
+      error);
+}
+
+/** As glayinline_lay_shape_string_dir(), with the span's face number @p face in place of the first. */
+GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_t span, size_t face,
+    const uint32_t * text, size_t text_count,
+    PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
+    size_t cap, GLAYINLINE_Error * error) {
   const LI_TextStyle * style = &p->styles[span];
   GFNT_ShapeOptions so;
   GFNT_FaceRuns fr;
@@ -67,6 +76,11 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
   memset(&so, 0, sizeof so);
   memset(&fr, 0, sizeof fr);
   glayinline_lay_shape_options(p, style, &so);
+  if (face) {
+    // One face of the list, at its own location.
+    so.face_variations = NULL;
+    so.variation = glayinline_lay_face_variation(style, face);
+  }
   if (text_count) {
     if (force >= 0) {
       orient = (uint8_t)force;
@@ -86,7 +100,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
     GFNT_Result fr_result;
 
     gfnt_error_clear(&font_error);
-    fr_result = gfnt_faces_shape(style->faces, 1, text, text_count, &so, p->allocator, &fr,
+    fr_result = gfnt_faces_shape(style->faces + face, 1, text, text_count, &so, p->allocator, &fr,
         &font_error);
     if (fr_result != GFNT_OK) {
       return glayinline_lay_error_font(error, fr_result, &font_error, 0,
@@ -94,11 +108,12 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
     }
   }
   memset(run, 0, sizeof *run);
-  run->face = style->faces[0];
+  run->face = style->faces[face];
+  run->face_index = face;
   run->span = span;
   run->level = p->para_level;
   run->orient = orient;
-  if ((r = glayinline_lay_face_size(p, style, 0, run->face, 0, &run->size, error)) != GLAYINLINE_OK
+  if ((r = glayinline_lay_face_size(p, style, face, run->face, 0, &run->size, error)) != GLAYINLINE_OK
       || (r = glayinline_lay_scale_metrics(run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
     gfnt_face_runs_free(&fr);
     return r;
