@@ -4597,6 +4597,109 @@ TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll
   EXPECT_EQ(all.layout.lines[0].extent, 5 * kLetter);
 }
 
+namespace {
+double max_width(const std::string & text, const GFNT_Face * face, GLAYINLINE_TextSpacingTrim trim) {
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_spacing_trim = trim;
+  Para para(text, {face}, options);
+  double width = -1;
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_paragraph_max_content(para.p, &width), GLAYINLINE_OK);
+  return width;
+}
+
+double line_extent(const std::string & text, const GFNT_Face * face, GLAYINLINE_TextSpacingTrim trim,
+    double available, size_t line) {
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_spacing_trim = trim;
+  Para para(text, {face}, options);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(para.lay(available), GLAYINLINE_OK);
+  EXPECT_GT(para.layout.line_count, line);
+  return para.layout.line_count > line ? para.layout.lines[line].extent : -1;
+}
+}  // namespace
+
+// CSS Text 4 8.5: trim-both trims a closing mark at the end of every line, fit or not, and an opening mark at
+// the start of every one; marks inside a line are left to the adjacent-pair rules.
+TEST(LayoutSpacing, TextSpacingTrimBothTrimsEveryLineEndAndStart) {
+  Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
+  const auto normal = GLAYINLINE_TEXT_SPACING_TRIM_NORMAL, both = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH;
+  const GFNT_Face * f = font.face;
+
+  EXPECT_EQ(max_width("日」", f, normal), 2 * kLetter);
+  EXPECT_EQ(max_width("日」", f, both), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(line_extent("日」", f, both, GLAYINLINE_UNBOUNDED, 0), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(line_extent("日」", f, normal, GLAYINLINE_UNBOUNDED, 0), 2 * kLetter);
+  // The start of the line, and the end of a line that a forced break ends.
+  EXPECT_EQ(max_width("「日", f, both), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(line_extent("日」\n日", f, both, GLAYINLINE_UNBOUNDED, 0), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(line_extent("日」\n日", f, normal, GLAYINLINE_UNBOUNDED, 0), 2 * kLetter);
+  // A closing mark inside the line is not at a line end.
+  EXPECT_EQ(max_width("日」日", f, both), 3 * kLetter);
+  // A mark that ends a wrapped line is trimmed, and is what lets it fit.
+  EXPECT_EQ(line_extent("日」日", f, both, 2 * kLetter - kLetter / 2, 0), 2 * kLetter - kLetter / 2);
+  EXPECT_EQ(line_extent("日」日", f, both, 2 * kLetter - kLetter / 2, 1), kLetter);
+  // The adjacent-pair rule still applies, as under normal.
+  EXPECT_EQ(max_width("「「日", f, both), 3 * kLetter - kLetter);
+}
+
+// `trim-all`: every opening, closing and middle-dot mark is half-width, wherever it is and whatever is
+// beside it.
+TEST(LayoutSpacing, TextSpacingTrimAllTrimsEveryMarkWhereverItIs) {
+  Font font({0x6C34, 0x65E5, 0x300C, 0x300D, 0x30FB});
+  const auto normal = GLAYINLINE_TEXT_SPACING_TRIM_NORMAL, all = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL;
+  const GFNT_Face * f = font.face;
+
+  EXPECT_EQ(max_width("日」日「日", f, normal), 5 * kLetter);
+  EXPECT_EQ(max_width("日」日「日", f, all), 5 * kLetter - kLetter);
+  EXPECT_EQ(max_width("日・日", f, normal), 3 * kLetter);
+  EXPECT_EQ(max_width("日・日", f, all), 3 * kLetter - kLetter / 2);
+  // Not a mark beside a mark only: two opening marks lose half each, not one.
+  EXPECT_EQ(max_width("「「日", f, normal), 3 * kLetter - kLetter / 2);
+  EXPECT_EQ(max_width("「「日", f, all), 3 * kLetter - kLetter);
+  // The same figure from the laid-out line, and no second trim at the line end.
+  EXPECT_EQ(line_extent("日」", f, all, GLAYINLINE_UNBOUNDED, 0), 2 * kLetter - kLetter / 2);
+}
+
+TEST(LayoutSpacing, TextAutospaceReplaceMakesTheSpaceTheGap) {
+  Font font({0x6C34, 0x65E5, 'A', ' '});
+  GLAYINLINE_ParagraphOptions insert{};
+  GLAYINLINE_ParagraphOptions replace{};
+  replace.text_autospace_replace = true;
+  double width = 0;
+
+  Para kept("日 A", {font.face}, insert);
+  ASSERT_EQ(kept.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(kept.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kSpace);       // insert: a space stops the autospace
+
+  Para replaced("日 A", {font.face}, replace);
+  ASSERT_EQ(replaced.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(replaced.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kLetter / 8);  // the space is the gap
+  ASSERT_EQ(replaced.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(replaced.layout.lines[0].extent, 2 * kLetter + kLetter / 8);
+
+  // Not between an ideograph and a letter: untouched.
+  Para plain("A A", {font.face}, replace);
+  ASSERT_EQ(plain.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(plain.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kSpace);
+  // Two spaces are not "a space (U+0020)": the pair is left alone, as under insert.
+  Para twice("日  A", {font.face}, replace);
+  ASSERT_EQ(twice.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(twice.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + 2 * kSpace);
+  // The ideograph-numeric-only mode does not space a letter, so nothing is replaced there.
+  GLAYINLINE_ParagraphOptions numeric = replace;
+  numeric.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NUMERIC;
+  Para not_numeric("日 A", {font.face}, numeric);
+  ASSERT_EQ(not_numeric.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(not_numeric.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter + kSpace);
+}
+
 TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
   Font font({0x6C34, 0x65E5, 0x300C});
   GLAYINLINE_ParagraphOptions trim_options{};

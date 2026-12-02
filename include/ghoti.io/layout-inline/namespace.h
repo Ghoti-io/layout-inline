@@ -243,6 +243,10 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_text_spacing_open_at_start)
 #define glayinline_lay_text_spacing_punctuation                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_text_spacing_punctuation)
+#define glayinline_lay_autospace_replace GHOTIIO_LAYOUT_INLINE(glayinline_lay_autospace_replace)
+#define glayinline_lay_text_spacing_end_always_trim GHOTIIO_LAYOUT_INLINE(glayinline_lay_text_spacing_end_always_trim)
+#define glayinline_lay_text_spacing_end_fit_trim GHOTIIO_LAYOUT_INLINE(glayinline_lay_text_spacing_end_fit_trim)
+#define glayinline_lay_text_spacing_trims GHOTIIO_LAYOUT_INLINE(glayinline_lay_text_spacing_trims)
 #define glayinline_lay_text_spacing_trim_close_pair                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_text_spacing_trim_close_pair)
 #define glayinline_lay_text_spacing_trim_open_pair                                                                \

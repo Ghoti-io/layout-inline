@@ -757,7 +757,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
       || (unsigned)options->text_wrap_style > GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE
       || (unsigned)options->text_autospace > GLAYINLINE_TEXT_AUTOSPACE_NUMERIC
-      || (unsigned)options->text_spacing_trim > GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START
+      || (unsigned)options->text_spacing_trim > GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL
       || (unsigned)options->justify > GLAYINLINE_JUSTIFY_NONE
       || options->space_share < 0 || options->space_share > 0x10000
       || (unsigned)options->writing_mode > GLAYINLINE_WRITING_SIDEWAYS_LR
@@ -2014,6 +2014,22 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       GFNT_F26Dot6 gap = glayinline_lay_autospace_boundary(p, left, &p->units[i]);
 
       left->autospace_after = gap;
+    }
+    // text-autospace: replace. The space is the gap, so its advance is the gap and nothing else (not the
+    // space's own advance or word spacing: it is not there).
+    for (size_t i = 2; i < p->unit_count; i++) {
+      Unit * space = &p->units[i - 1];
+      const GFNT_F26Dot6 gap = glayinline_lay_autospace_replace(p, &p->units[i - 2], space, &p->units[i]);
+
+      if (gap > 0 && space->g_hi > space->g_lo) {
+        for (size_t g = space->g_lo; g < space->g_hi; g++) {
+          p->glyphs[g].advance = 0;
+          p->glyphs[g].spacing = 0;
+        }
+        p->glyphs[space->g_lo].advance = gap;
+        space->width = space->base_width = gap;
+        space->replaced = true;
+      }
     }
   }
   return r;

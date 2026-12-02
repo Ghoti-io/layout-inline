@@ -95,6 +95,7 @@ typedef struct {
   GFNT_F26Dot6 width, base_width, ruby_added;
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   bool space;                  // hangs at the end of a line
+  bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it
   bool emergency;              // an overflow-wrap grapheme break may follow it
   bool hyphen;                 // ... and then a hyphen is added to the line
@@ -344,6 +345,12 @@ int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index
 bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start);
 bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t left, size_t right);
 bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right);
+GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit * left, const Unit * space,
+    const Unit * right);
+bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p);
+bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p);
+void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,
+    int64_t * current, int64_t * previous);
 
 /* break.c */
 int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,

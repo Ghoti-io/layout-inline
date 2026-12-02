@@ -697,9 +697,8 @@ boundaries and in intrinsic sizing. Chromium 154 compares normal, disabled,
 both boundary directions, numeric boundaries, and suppression by a space or
 fullwidth Latin. `ideograph-alpha` and `ideograph-numeric` are available as
 options too, but Chromium 154 rejects those keywords, so those individual
-modes currently have no browser differential. The CSS `punctuation`, `insert`,
-and `replace` keywords are not implemented; the pinned browser does not expose
-them as accepted values. `math-auto` remains unimplemented because its CSS
+modes currently have no browser differential. The CSS `punctuation` keyword is not implemented (below);
+`replace` is, with no browser differential, as the pinned browser does not accept it. `math-auto` remains unimplemented because its CSS
 behavior depends on MathML operator context not represented in this text layout
 API. `text-spacing-trim` exposes Chromium's accepted values `normal`, `space-all`,
 `space-first`, and `trim-start`. The implementation applies the CSS Text 4
@@ -717,8 +716,23 @@ Chromium CSS probe confirms the accepted and computed property values. Its
 checks that no-op against explicit baselines and labels those measurements
 inconclusive; it does not count them as browser matches. Firefox 153.4 rejects
 all tested `text-spacing-trim` values.
-`trim-both` and `trim-all` are not exposed by either pinned browser and are not
-implemented. Full CSS comparison remains an explicit gap until a pinned browser
+`trim-both` and `trim-all` (CSS Text 4 8.5, 14 August 2026 draft) are built from the spec alone: neither pinned
+browser accepts them, so they have unit tests and no browser differential, and the draft has no `trim-end`
+value. `trim-both` is `trim-start` plus a closing mark trimmed at the end of every line (the last line and
+a line a forced break ends too), fit or not, where `normal` trims it only so that the line fits; opening marks
+are trimmed at every line start and adjacent pairs collapse as under `normal`. `trim-all` trims every opening,
+closing and middle-dot mark by half an ic wherever it is and whatever is beside it, and so takes no
+end-of-line trim on top. What the draft leaves open, and what is chosen: it gives no side or amount for a
+middle dot (the glyph is centred), so the half is taken from the advance as it is for the other marks; and
+it is silent on whether `trim-all` applies to a face whose punctuation is proportional, so a mark whose advance
+is not within an eighth of the ic is left alone under every value, as before. The trim is a reduction of
+the mark's advance; where the ink sits in the mark's cell is the face's (`halt`/`vhal`), not moved here.
+`text-autospace: replace` is `text_autospace_replace`: one U+0020 between an ideograph and a letter or
+number that the mode spaces becomes the gap, with no word spacing and no justification of its own; a space
+of any other kind, or two, leaves the pair as under `insert`. `punctuation` is not built: CSS Text 4 gives it
+no class or character list, only that in this level it acts for French (U+202F and U+00A0), so there is
+nothing to implement it from without inventing it. `insert` is the default.
+Full CSS comparison remains an explicit gap until a pinned browser
 and a fixture font can expose the spacing behavior.
 
 Adding `text_spacing_trim` changes the public `GLAYINLINE_ParagraphOptions` layout.
@@ -958,7 +972,7 @@ writing modes are built and described in §2.8; this is what is left.
   the face (`post` underline position, `OS/2` strikeout) is not done, nor are
   decoration style, colour or propagation across inline boxes.
 - **Line breaking and spacing.** An optimal (Knuth–Plass) `text-wrap-style`;
-  `text-autospace` `punctuation`, `insert`, `replace` and `math-auto`; `text-spacing-trim` `trim-both` and `trim-all`;
+  `text-autospace` `punctuation` and `math-auto`;
   `hanging-punctuation` (neither pinned browser accepts it).
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
   `initial-letter`, and synthetic bold and oblique.

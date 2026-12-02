@@ -237,6 +237,7 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.
+  bool text_autospace_replace; ///< CSS `text-autospace: replace`.
   /**
    * 26.6 units per CSS pixel of the caller's (the public API's scale over the caller's
    * css_px_per_unit; documentation/design.md section 3). What the engine defines in CSS pixels reads it:

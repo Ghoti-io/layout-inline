@@ -516,6 +516,7 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     o.text_wrap_style = options->text_wrap_style;
     o.text_autospace = options->text_autospace;
     o.text_spacing_trim = options->text_spacing_trim;
+    o.text_autospace_replace = options->text_autospace_replace;
     o.caller_scale = c.scale;
     if (options->css_px_per_unit != 0) {
       if (not_finite(options->css_px_per_unit) || !(options->css_px_per_unit > 0)) {

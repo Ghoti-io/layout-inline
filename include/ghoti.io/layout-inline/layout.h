@@ -585,7 +585,9 @@ typedef enum GLAYINLINE_TextSpacingTrim {
   GLAYINLINE_TEXT_SPACING_TRIM_NORMAL = 0, ///< Collapse adjacent punctuation; trim a closing mark at line end only to fit.
   GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL, ///< Keep full-width punctuation full-width everywhere.
   GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST, ///< Keep opening punctuation full-width on the first and forced-break lines.
-  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START ///< Trim full-width opening punctuation at every line start.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START, ///< Trim full-width opening punctuation at every line start.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH, ///< As `trim-start`, and trim a closing mark at the end of every line.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL ///< Trim every opening, closing and middle-dot mark, wherever it is.
 } GLAYINLINE_TextSpacingTrim;
 
 /** @brief What hyphenation a paragraph does, after CSS `hyphens`. */
@@ -704,6 +706,12 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.
+  /**
+   * CSS `text-autospace: replace`: a U+0020 between an ideograph and a letter or number that
+   * `text_autospace` spaces is replaced by the autospace gap, not kept beside it. False is `insert`, the
+   * default, which adds the gap only where there is no space of any kind.
+   */
+  bool text_autospace_replace;
   /**
    * How many CSS pixels one of the caller's units is; 0 means 1, the caller's unit being the CSS pixel.
    * Three things read it, each defined in CSS pixels whatever the unit: half-leading, rounded toward zero to

@@ -248,17 +248,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       ew[j - 1] += p->units[j - 1].autospace_after;
       pos += p->units[j - 1].autospace_after;
     }
-    if (j == start && glayinline_lay_text_spacing_open_at_start(p, start)) {
-      trim_current = glayinline_lay_text_spacing_half_ic(p, j);
-    }
-    else if (j > start) {
-      if (glayinline_lay_text_spacing_trim_open_pair(p, j - 1, j)) {
-        trim_current = glayinline_lay_text_spacing_half_ic(p, j);
-      }
-      if (glayinline_lay_text_spacing_trim_close_pair(p, j - 1, j)) {
-        trim_previous = glayinline_lay_text_spacing_half_ic(p, j - 1);
-      }
-    }
+    glayinline_lay_text_spacing_trims(p, j, j == start, j > start, &trim_current, &trim_previous);
     /* A trim takes at most what the unit occupies; a unit that negative spacing has given a negative
      * width has nothing to give, and keeps its width. */
     if (trim_previous > ew[j - 1]) trim_previous = ew[j - 1] > 0 ? ew[j - 1] : 0;
@@ -375,12 +365,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = start; j < state.hang_from; j++) {
     state.natural += ew[j];
   }
-  if (state.natural > width && state.hang_from > start
-      && p->options.text_spacing_trim != GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL) {
+  if ((state.natural > width || glayinline_lay_text_spacing_end_always_trim(p)) && state.hang_from > start
+      && glayinline_lay_text_spacing_end_fit_trim(p)) {
     size_t last = state.hang_from - 1;
     if (glayinline_lay_text_spacing_punctuation(p, &p->units[last]) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, last);
-      if (trim_end && state.natural - trim_end <= width && trim_end <= ew[last]) {
+      if (trim_end && (glayinline_lay_text_spacing_end_always_trim(p) || state.natural - trim_end <= width)
+          && trim_end <= ew[last]) {
         ew[last] -= (GFNT_F26Dot6)trim_end;
         state.natural -= (GFNT_F26Dot6)trim_end;
         spacing_trim[last] += (GFNT_F26Dot6)trim_end;
