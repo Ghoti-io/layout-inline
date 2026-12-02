@@ -399,6 +399,56 @@ static GFNT_ShapeFeature * cut_features(const GLAYINLINE_Allocator * allocator,
   return out;
 }
 
+/** Whether two locations in the design space are the same. */
+static bool variation_equal(const GFNT_Variation * a, const GFNT_Variation * b) {
+  if (a == b) {
+    return true;
+  }
+  if (!a || !b) {
+    return false;
+  }
+  return a->count == b->count && a->delta_rounding == b->delta_rounding
+      && (a->count == 0 || (a->coords && b->coords
+          && memcmp(a->coords, b->coords, a->count * sizeof *a->coords) == 0));
+}
+
+/**
+ * Whether the text of two adjacent spans can be shaped as one item: every input of the shaper is the
+ * same, so kerning, ligatures and joining carry across the edge (CSS Text 3, 7.3: the break between
+ * boxes does not by itself stop them). What differs may be anything the shaper does not read, such as
+ * letter-spacing, word-spacing, line-height, vertical-align and the metrics policy: the shaped runs are
+ * split at the span edge afterwards. A feature that covers a span only partly cannot be shared.
+ */
+static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
+  if (a->inline_object || b->inline_object || a->face_count != b->face_count || a->size != b->size
+      || a->language != b->language || a->caps != b->caps || a->position != b->position
+      || a->forbid_synthesis != b->forbid_synthesis || a->text_orientation != b->text_orientation
+      || a->size_adjust.metric != b->size_adjust.metric || a->size_adjust.value != b->size_adjust.value
+      || a->size_adjust.from_font != b->size_adjust.from_font
+      || a->feature_count != b->feature_count || !variation_equal(a->variation, b->variation)
+      || (a->face_variations == NULL) != (b->face_variations == NULL)) {
+    return false;
+  }
+  for (size_t i = 0; i < a->face_count; i++) {
+    if (a->faces[i] != b->faces[i]) {
+      return false;
+    }
+    if (a->face_variations && !variation_equal(a->face_variations[i], b->face_variations[i])) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < a->feature_count; i++) {
+    const GFNT_ShapeFeature * x = &a->features[i];
+    const GFNT_ShapeFeature * y = &b->features[i];
+
+    if (x->tag != y->tag || x->value != y->value || x->start != 0 || y->start != 0
+        || x->end != GFNT_SHAPE_END || y->end != GFNT_SHAPE_END) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   if (!p) {
     return;
@@ -1018,10 +1068,17 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         }
       }
     }
-    for (size_t s = 0; s < span_count; s++) {
-      if (cs->span_cp[s] < cs->n) {
-        cs->edge[cs->span_cp[s]] = true;
+    for (size_t s = 0, before = 0; s < span_count; s++) {
+      if (cs->span_cp[s] >= cs->n || cs->span_cp[s + 1] == cs->span_cp[s]) {
+        continue;   // past the text, or empty: its edge is its successor's
       }
+      // An item is cut at a span edge only where a shaping input changes.
+      if (cs->span_cp[s] > 0 && shaping_inputs_equal(&spans[before].style, &spans[s].style)) {
+        before = s;
+        continue;
+      }
+      cs->edge[cs->span_cp[s]] = true;
+      before = s;
     }
     for (size_t i = 1; i < cs->n; i++) {
       if (cs->levels[i] != cs->levels[i - 1] || (p->vertical && cs->ori[i] != cs->ori[i - 1])) {
@@ -1157,6 +1214,67 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   p->glyph_count++;
   p->run_count++;
   return r;
+}
+
+/** One span's share of a shaped run: its glyphs [lo, hi) as the shaper returned them, and its code points. */
+typedef struct {
+  size_t lo, hi;      // the shaper's glyph indices
+  size_t span;
+  size_t cp_lo, cp_hi; // the code points, in the whole text
+} SpanPart;
+
+/** The span a code point is in. */
+static size_t span_of(const CreateState * cs, size_t from, size_t cp) {
+  size_t span = from;
+
+  while (span + 1 < cs->span_count && cs->span_cp[span + 1] <= cp) {
+    span++;
+  }
+  return span;
+}
+
+/**
+ * Cut a shaped run at the edges of the spans its glyphs start in, and put the parts in logical order
+ * with the code points divided between them. A glyph that covers characters of the next span (a
+ * ligature) stays with the span it starts in. Returns how many parts there are.
+ */
+static size_t split_by_span(const CreateState * cs, const GFNT_FaceRun * f, size_t item_start,
+    size_t first_span, size_t run_lo, size_t run_hi, SpanPart * parts) {
+  size_t n = 0;
+
+  for (size_t g = 0; g < f->run.count; g++) {
+    size_t cp = item_start + f->run.glyphs[g].cluster;
+    size_t sp;
+
+    if (cp < run_lo) cp = run_lo;
+    sp = span_of(cs, first_span, cp);
+    if (n && parts[n - 1].span == sp) {
+      parts[n - 1].hi = g + 1;
+      if (cp < parts[n - 1].cp_lo) parts[n - 1].cp_lo = cp;
+      continue;
+    }
+    parts[n].lo = g;
+    parts[n].hi = g + 1;
+    parts[n].span = sp;
+    parts[n].cp_lo = cp;
+    n++;
+  }
+  // Logical order is by the code point each part starts at.
+  for (size_t i = 1; i < n; i++) {
+    SpanPart x = parts[i];
+    size_t j = i;
+
+    while (j > 0 && parts[j - 1].cp_lo > x.cp_lo) {
+      parts[j] = parts[j - 1];
+      j--;
+    }
+    parts[j] = x;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (i == 0) parts[i].cp_lo = run_lo;
+    parts[i].cp_hi = i + 1 < n ? parts[i + 1].cp_lo : run_hi;
+  }
+  return n;
 }
 
 /** Shape every item into runs, glyphs and units. */
@@ -1315,19 +1433,20 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       // The face runs come back in visual order; take them in logical order.
       for (size_t k = 0; k < fr.count && r == GLAYINLINE_OK; k++) {
         const GFNT_FaceRun * f = &fr.runs[rtl ? fr.count - 1 - k : k];
-        GFNT_F16Dot16 scale;
-        PRun * pr;
+        const size_t count = f->run.count;
+        const size_t run_cp = start + f->start;
+        // The item may cover several spans (their shaping inputs are the same): the run is cut at
+        // each, so each span's glyphs have the span's own metrics and spacing.
+        SpanPart one = {0, count, span, run_cp, run_cp + f->length};
+        SpanPart * parts = &one;
+        size_t part_count = 1;
+        SpanPart * grown_parts = NULL;
 
-        if (p->run_count >= cs->total_runs) {
-          r = glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
-              "more face runs than characters");
-          break;
-        }
-        if (p->glyph_count + f->run.count > glyph_cap) {
+        if (p->glyph_count + count > glyph_cap) {
           size_t cap = glyph_cap ? glyph_cap * 2 : 64;
           PGlyph * bigger;
 
-          while (cap < p->glyph_count + f->run.count) {
+          while (cap < p->glyph_count + count) {
             cap *= 2;
           }
           bigger = allocator->realloc_fn(allocator->ctx, p->glyphs,
@@ -1340,60 +1459,92 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           p->glyphs = bigger;
           glyph_cap = cap;
         }
-        pr = &p->runs[p->run_count];
-        memset(pr, 0, sizeof *pr);
-        pr->face = flist[f->face];
-        pr->span = span;
-        pr->face_index = f->face;
-        pr->level = cs->levels[start];
-        pr->orient = p->vertical ? (upright ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW)
-                                 : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
-        pr->small_caps_scale = f->run.small_caps_scale;
-        pr->position_scale = f->run.position_scale;
-        upem = 0;
-        if ((r = glayinline_lay_face_size(p, style, f->face, pr->face, p->cp_byte[start], &pr->size, error))
-                != GLAYINLINE_OK
-            || (r = glayinline_lay_scale_metrics(pr->face, style, pr, &upem, p->cp_byte[start], error))
-            != GLAYINLINE_OK) {
-          break;
+        if (span + 1 < span_count && cs->span_cp[span + 1] < end && count > 0) {
+          grown_parts = allocator->calloc_fn(allocator->ctx, count, sizeof *grown_parts);
+          if (!grown_parts) {
+            r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+                "no memory for the glyphs");
+            break;
+          }
+          part_count = split_by_span(cs, f, start, span, run_cp, run_cp + f->length, grown_parts);
+          parts = grown_parts;
         }
-        if (!glayinline_lay_set_inline_metrics(p, pr, style)) {
-          r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-              "a span has an invalid line-height or vertical alignment");
-          break;
-        }
-        scale = (GFNT_F16Dot16)(((int64_t)pr->size * 1024 + upem / 2) / upem);
-        for (size_t g = 0; g < f->run.count; g++) {
-          // Upright text at an odd level is stored the way a right-to-left run is: visually.
-          const GFNT_ShapedGlyph * sg = &f->run.glyphs[rev ? f->run.count - 1 - g : g];
-          PGlyph * pg = &p->glyphs[p->glyph_count + g];
-          size_t cp = start + sg->cluster;
+        for (size_t q = 0; q < part_count && r == GLAYINLINE_OK; q++) {
+          const SpanPart * part = &parts[q];
+          const LI_TextStyle * pstyle = &spans[part->span].style;
+          GFNT_FaceRun sub = *f;
+          GFNT_F16Dot16 scale;
+          PRun * pr;
 
-          if (r == GLAYINLINE_OK) {
-            r = glayinline_lay_take_glyph(pg, sg, pr, style, scale, upright, allocator);
-            if (r != GLAYINLINE_OK) {
-              r = glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
-                  "no memory for a glyph's outline");
+          if (p->run_count >= cs->total_runs) {
+            r = glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
+                "more face runs than characters");
+            break;
+          }
+          // The part's glyphs are [lo, hi) of the shaped run; as stored they are [pl, pl + n).
+          const size_t n = part->hi - part->lo;
+          const size_t pl = rev ? count - part->hi : part->lo;
+
+          sub.run.glyphs = f->run.glyphs + part->lo;
+          sub.run.count = n;
+          sub.start = part->cp_lo - start;
+          sub.length = part->cp_hi - part->cp_lo;
+          pr = &p->runs[p->run_count];
+          memset(pr, 0, sizeof *pr);
+          pr->face = flist[f->face];
+          pr->span = part->span;
+          pr->face_index = f->face;
+          pr->level = cs->levels[start];
+          pr->orient = p->vertical ? (upright ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW)
+                                   : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
+          pr->small_caps_scale = f->run.small_caps_scale;
+          pr->position_scale = f->run.position_scale;
+          upem = 0;
+          if ((r = glayinline_lay_face_size(p, pstyle, f->face, pr->face, p->cp_byte[start], &pr->size, error))
+                  != GLAYINLINE_OK
+              || (r = glayinline_lay_scale_metrics(pr->face, pstyle, pr, &upem, p->cp_byte[start], error))
+              != GLAYINLINE_OK) {
+            break;
+          }
+          if (!glayinline_lay_set_inline_metrics(p, pr, pstyle)) {
+            r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+                "a span has an invalid line-height or vertical alignment");
+            break;
+          }
+          scale = (GFNT_F16Dot16)(((int64_t)pr->size * 1024 + upem / 2) / upem);
+          for (size_t g = 0; g < n; g++) {
+            // Upright text at an odd level is stored the way a right-to-left run is: visually.
+            const GFNT_ShapedGlyph * sg = &f->run.glyphs[rev ? count - 1 - (pl + g) : pl + g];
+            PGlyph * pg = &p->glyphs[p->glyph_count + pl + g];
+            size_t cp = start + sg->cluster;
+
+            if (r == GLAYINLINE_OK) {
+              r = glayinline_lay_take_glyph(pg, sg, pr, pstyle, scale, upright, allocator);
+              if (r != GLAYINLINE_OK) {
+                r = glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
+                    "no memory for a glyph's outline");
+              }
+            }
+            else {
+              memset(pg, 0, sizeof *pg);
+              pg->glyph = sg->glyph;
+            }
+            pg->cluster = (uint32_t)p->cp_byte[cp < cs->n ? cp : cs->n];
+          }
+          {
+            // Not `r = `: an out-of-memory in a glyph's outline above would be lost,
+            // and the glyphs after it would be left without their ink flag.
+            GLAYINLINE_Result units = add_units(p, &sub, start, rtl || rev, rev, p->run_count,
+                p->glyph_count + pl, cs->cps, error);
+
+            if (r == GLAYINLINE_OK) {
+              r = units;
             }
           }
-          else {
-            memset(pg, 0, sizeof *pg);
-            pg->glyph = sg->glyph;
-          }
-          pg->cluster = (uint32_t)p->cp_byte[cp < cs->n ? cp : cs->n];
+          p->run_count++;
         }
-        {
-          // Not `r = `: an out-of-memory in a glyph's outline above would be lost,
-          // and the glyphs after it would be left without their ink flag.
-          GLAYINLINE_Result units = add_units(p, f, start, rtl || rev, rev, p->run_count,
-              p->glyph_count, cs->cps, error);
-
-          if (r == GLAYINLINE_OK) {
-            r = units;
-          }
-        }
-        p->glyph_count += f->run.count;
-        p->run_count++;
+        allocator->free_fn(allocator->ctx, grown_parts);
+        p->glyph_count += count;
       }
       gfnt_face_runs_free(&fr);
       allocator->free_fn(allocator->ctx, owned);

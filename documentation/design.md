@@ -162,9 +162,16 @@ division when it does not.
 
 `layout.h`, tier 3 over the shaper. `glayinline_paragraph_create()` decodes the UTF-8
 (an ill-formed sequence is one U+FFFD), runs UAX #9 over it once, and cuts it
-into items at span edges, script edges (`guni_script_items`) and level
-changes; each item is shaped with its span's face list by
-`gfnt_faces_shape()`. The result is kept as *units* - the glyphs of one cluster
+into items at script edges (`guni_script_items`), level changes and the edges of spans
+that differ in an input of the shaper (the face list and its locations, the size,
+`font-size-adjust`, language, capitals, position, features that cover a span only in part,
+and an inline object); each item is shaped with its span's face list by
+`gfnt_faces_shape()`. Spans that differ only in what the shaper does not read
+(letter-spacing, word-spacing, line-height, vertical-align, the line-metrics policy) are
+shaped together, so kerning, ligatures and joining carry across the edge, as CSS Text 3
+asks; the shaped runs are then cut at the span edges, each part taking its own span's
+metrics and spacing. A glyph that covers characters of two spans (a ligature) stays with
+the span it starts in. The result is kept as *units* - the glyphs of one cluster
 with the code points they stand for, in logical order, already scaled to the paragraph's grid (§3) -
 so `glayinline_paragraph_layout(width)` is a pass over units and never calls the
 shaper again. It breaks greedily at the UAX #14 opportunities (`unicode`'s

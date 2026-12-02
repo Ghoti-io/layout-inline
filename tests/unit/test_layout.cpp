@@ -5094,6 +5094,96 @@ struct Fixture {
   }
 };
 
+/** The glyphs of the first line, as (cluster, advance) in the order laid out. */
+static std::vector<std::pair<uint32_t, double>> line_glyphs(const GLAYINLINE_Layout & layout) {
+  std::vector<std::pair<uint32_t, double>> out;
+
+  for (size_t k = 0; k < layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = layout.lines[0].runs[k];
+
+    for (size_t g = 0; g < run.glyph_count; g++) {
+      out.emplace_back(run.glyphs[g].cluster, run.glyphs[g].advance);
+    }
+  }
+  return out;
+}
+
+/** Two spans "f" and "i" in the ligature fixture; @p change edits the second. */
+template <typename Edit>
+static std::vector<std::pair<uint32_t, double>> fi_in_two_spans(Fixture & font, Edit change) {
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+
+  for (auto & span : spans) {
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  change(spans[1].style);
+  Para para("fi", spans);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  return line_glyphs(para.layout);
+}
+
+TEST(LayoutSpanShaping, SpansThatDifferOnlyInWhatTheShaperDoesNotReadAreShapedTogether) {
+  // CSS Text 3: a ligature is not broken by the edge of an inline box whose font is the same. Each edit
+  // changes a property the layout reads after shaping, never one that shaping reads.
+  Fixture font;
+  const std::vector<std::pair<const char *, std::function<void(GLAYINLINE_TextStyle &)>>> edits = {
+      {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 16; }},
+      {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 16; }},
+      {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH; s.line_height.value = 3 * kSize; }},
+      {"vertical_align", [](GLAYINLINE_TextStyle & s) { s.vertical_align = GLAYINLINE_VERTICAL_ALIGN_SUPER; }},
+  };
+
+  for (const auto & [name, edit] : edits) {
+    const auto glyphs = fi_in_two_spans(font, edit);
+
+    EXPECT_EQ(glyphs.size(), 1u) << name << ": the `f i` ligature forms across the span edge";
+    if (!glyphs.empty()) {
+      EXPECT_EQ(glyphs[0].first, 0u) << name << ": and it stays with the span it starts in";
+    }
+  }
+}
+
+TEST(LayoutSpanShaping, AGlyphThatCoversTwoSpansTakesTheSpacingOfTheSpanItStartsIn) {
+  Fixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+
+  for (auto & span : spans) {
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  spans[0].style.letter_spacing = 5;
+  spans[1].style.letter_spacing = 40;
+  Para para("fi", spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 1u);
+  ASSERT_EQ(line.runs[0].glyph_count, 1u);
+  EXPECT_NEAR(line.runs[0].glyphs[0].advance - line.runs[0].glyphs[0].natural_advance, 5, 0.25)
+      << "the ligature starts in the first span, so it has that span's letter-spacing and not the second's";
+}
+
+TEST(LayoutSpanShaping, SpansThatDifferInAShapingInputAreShapedApart) {
+  Fixture font;
+  const std::vector<std::pair<const char *, std::function<void(GLAYINLINE_TextStyle &)>>> edits = {
+      {"size", [](GLAYINLINE_TextStyle & s) { s.size = kSize + 64; }},
+      {"language", [](GLAYINLINE_TextStyle & s) { s.language = GFNT_TAG('T', 'R', 'K', ' '); }},
+      {"caps", [](GLAYINLINE_TextStyle & s) { s.caps = GFNT_CAPS_SMALL; }},
+  };
+
+  for (const auto & [name, edit] : edits) {
+    EXPECT_EQ(fi_in_two_spans(font, edit).size(), 2u) << name;
+  }
+}
+
 TEST(LayoutHit, ALigatureIsDividedBetweenItsCharacters) {
   Fixture font;
   Para para("fi", {font.face});
