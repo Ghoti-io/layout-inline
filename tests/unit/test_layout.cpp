@@ -5802,6 +5802,36 @@ TEST(LayoutHyphen, ALineThatBreaksAtASoftHyphenEndsInAHyphenThatTakesRoom) {
   }
 }
 
+TEST(LayoutHyphen, ASoftHyphenWhoseHyphenDoesNotFitIsSkippedWhenAnEarlierPlaceToBreakHas) {
+  // Chromium 154: in a box of 7 characters, "xx aaaa-cccc" is not broken at the soft hyphen (the hyphen would be the
+  // eighth); the line ends after the space and the word goes down, to break at its soft hyphen where the hyphen fits.
+  Font font(latin_hyphen_ascii_only());
+  Para para("AB CDE\xC2\xAD" "FGHIJ", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(2000), GLAYINLINE_OK);   // "AB CDE" is 1760 and the hyphen would make 2080.
+  const GLAYINLINE_Layout & l = para.layout;
+  ASSERT_EQ(l.line_count, 3u);
+  EXPECT_EQ(l.lines[0].end, 3u) << "after the space";
+  EXPECT_EQ(l.lines[1].start, 3u);
+  EXPECT_EQ(l.lines[1].end, 8u) << "the word broken at its soft hyphen, as it fits with its hyphen on the next line";
+  EXPECT_EQ(l.lines[1].extent, 4 * kLetter);
+  EXPECT_EQ(l.lines[2].start, 8u);
+}
+
+TEST(LayoutHyphen, ASoftHyphenWhoseHyphenDoesNotFitIsTakenWhenItIsTheOnlyPlaceToBreak) {
+  // Chromium 154: with no earlier place to break, "aaaa-" in a box of 4 characters breaks at the soft hyphen and the
+  // hyphen overflows, rather than the whole word overflowing.
+  Font font(latin_hyphen_ascii_only());
+  Para para("CDE\xC2\xAD" "FGH", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1100), GLAYINLINE_OK);   // "CDE" is 960 and the hyphen would make 1280.
+  const GLAYINLINE_Layout & l = para.layout;
+  ASSERT_EQ(l.line_count, 2u);
+  EXPECT_EQ(l.lines[0].end, 5u);
+  EXPECT_EQ(l.lines[0].extent, 4 * kLetter);
+  EXPECT_EQ(l.lines[1].start, 5u);
+}
+
 TEST(LayoutHyphen, TheHyphenIsU2010FromTheFirstFaceOfTheListThatHasItElseU002D) {
   // The pinned CSS Text 4 (hyphenate-character) leaves the font open ("an appropriate string based on the content language's typographic
   // conventions"; a soft hyphen's is "styled according to the properties applied to it"), so the whole family list
