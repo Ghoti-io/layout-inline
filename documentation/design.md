@@ -939,6 +939,10 @@ case of it. The full contract is in the header; what is decided here:
 - **Limits:** a box has at most `max_segments` segments (64 by default, at most 4096); a callback that has more says so
   with `ERR_LIMIT` and is never cut short. Lines never outnumber units plus two.
 - **Text-wrap optimisation** (`balance`, `pretty`) runs only for the one-band flow; in a flow of boxes the lines are greedy.
+  Balancing and pretty-wrapping the lines of a flow of boxes is not built but is planned, not left out: it needs the
+  lines' widths to be known before the boxes they go in, which a callback that answers per position does not give, so
+  it will be built as a search over candidate breaks that asks the boxes of each line, with a budget. A caller that
+  cannot have it today must refuse the combination, not approximate it.
 
 ### 2.12 The shape cross-section
 
@@ -1072,7 +1076,11 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   center, all of it for end, read off the two layouts), and the layout's width and each line box are the real width.
   A line that justification has widened is refused (`ERR_LIMIT`), since it would move every glyph by a different share, as is
   `sideways-lr`, whose lines read upward; so is a paragraph whose max-content is itself out of range.
-  (`AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth`, `AJustifiedLineBeyondTheRange...`). The range is the paragraph's, not the unit's: the same text at
+  (`AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth`, `AJustifiedLineBeyondTheRange...`). **Limits that stay:** a
+  justified line beyond the range, and `glayinline_paragraph_layout_boxes()` and the flow with a segment (its start or its
+  width) or a band beyond the range: those are `ERR_LIMIT` from the call that met the length, because a segment is the
+  caller's own geometry and the lines are placed in it, with no real width to move a line by. A caller that has a box wider
+  than the range clips it to the range, as it clips at the paragraph's end. The range is the paragraph's, not the unit's: the same text at
   1/64 px or at 1000 px to the unit has the same range in ems. A span whose em is under half a grid step,
   which takes one 16,384 to 32,768 times smaller than the paragraph's largest (where in that span depends on
   the face's units per em), cannot be told from nothing and is `GLAYINLINE_ERR_LIMIT` too. Stated exactly: when
