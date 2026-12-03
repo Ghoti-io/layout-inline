@@ -1088,7 +1088,7 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
 
     memset(&st->engine.layout, 0, sizeof st->engine.layout);
     if ((r = layout_out(paragraph, &lines, &out->layout, error)) != GLAYINLINE_OK) {
-      glayinline_engine_column_layout_free(&st->engine);
+      a->free_fn(a->ctx, st->engine.storage_);   // the starts; the lines went to layout_out, which left the engine's empty
       a->free_fn(a->ctx, st);
       memset(out, 0, sizeof *out);
       return r;
@@ -1111,8 +1111,9 @@ void glayinline_column_layout_free(GLAYINLINE_ColumnLayout * layout) {
   st = layout->storage_;
   a = layout->layout.allocator;
   glayinline_layout_free(&layout->layout);
-  glayinline_engine_column_layout_free(&st->engine);
   if (a) {
+    // The starts are the column record's own; the engine's layout is empty, its lines having gone to the caller's.
+    a->free_fn(a->ctx, st->engine.storage_);
     a->free_fn(a->ctx, st);
   }
   memset(layout, 0, sizeof *layout);

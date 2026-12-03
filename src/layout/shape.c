@@ -352,9 +352,9 @@ static size_t region_band(const GLAYINLINE_Shape * shape, const Region * region,
     // the edge of a region belongs to the region (inside) and the edge of a subtracted one is clear of it.
     bn = section(shape, region, single ? ya : yb, false, b);
     if (single && inside) {
-      size_t cn = unite(a, an, b, bn, m);
+      const size_t cn = unite(a, an, b, bn, m);   // merged and sorted, in a
 
-      memcpy(out, m, cn * sizeof *m);
+      memcpy(out, a, cn * sizeof *a);
       count = cn;
       first = false;
       continue;

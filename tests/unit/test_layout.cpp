@@ -1913,6 +1913,31 @@ TEST(LayoutColumns, AutoHonorsConfiguredOrphansAndWidows) {
   glayinline_column_layout_free(&conflict);
 }
 
+TEST(LayoutColumns, TheColumnStartsAreFreedWithTheLayout) {
+  Font font(latin());
+  glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
+  const std::string text = "AB CD EF";
+  GLAYINLINE_TextSpan span{};
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_Paragraph * p = nullptr;
+
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, counting.get(), &p, nullptr),
+      GLAYINLINE_OK);
+  GLAYINLINE_ColumnOptions options{};
+  options.inline_size = 1000;
+  options.block_extent = 100000;
+  options.count = 2;
+  GLAYINLINE_ColumnLayout columns{};
+  ASSERT_EQ(glayinline_paragraph_layout_columns(p, &options, &columns, nullptr), GLAYINLINE_OK);
+  glayinline_column_layout_free(&columns);
+  glayinline_paragraph_free(p);
+  EXPECT_EQ(counting.live(), 0u) << "a block was left behind";
+}
+
 TEST(LayoutColumns, OversizedFirstLineMakesProgressUnlessConfiguredToError) {
   Font font(latin());
   Para para("A", {font.face});
@@ -2960,6 +2985,85 @@ TEST(Layout, EveryAllocationFailureIsReportedAndNothingLeaks) {
     EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
   }
 }
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#include <unistd.h>
+
+namespace {
+// An allocator whose every block starts on a page with an unreadable page just before it, so that a read before the
+// start of any array the layout makes stops the process, as Valgrind reports it, with no tool in the way.
+struct GuardPages {
+  std::map<void *, size_t> maps;   // the block -> the mapping's size
+  static void * get(void * ctx, size_t size) {
+    GuardPages * g = static_cast<GuardPages *>(ctx);
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    const size_t body = (size + page - 1) / page * page + page;   // at least one page, so a zero size works
+    void * base = mmap(nullptr, body + page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    if (base == MAP_FAILED) return nullptr;
+    mprotect(base, page, PROT_NONE);
+    void * block = static_cast<char *>(base) + page;
+    g->maps[block] = body + page;
+    return block;
+  }
+  static void * calloc_(void * ctx, size_t n, size_t size) {
+    if (size && n > SIZE_MAX / size) return nullptr;
+    return get(ctx, n * size);   // fresh pages are zero
+  }
+  static void * realloc_(void * ctx, void * ptr, size_t size) {
+    GuardPages * g = static_cast<GuardPages *>(ctx);
+    void * fresh = get(ctx, size);
+
+    if (fresh && ptr) {
+      const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+      const size_t old = g->maps[ptr] - page;
+
+      memcpy(fresh, ptr, old < size ? old : size);
+      free_(ctx, ptr);
+    }
+    return fresh;
+  }
+  static void free_(void * ctx, void * ptr) {
+    GuardPages * g = static_cast<GuardPages *>(ctx);
+
+    if (!ptr) return;
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    munmap(static_cast<char *>(ptr) - page, g->maps[ptr]);
+    g->maps.erase(ptr);
+  }
+  static void * malloc_(void * ctx, size_t size) { return get(ctx, size); }
+};
+}  // namespace
+
+static void lay_on_guard_pages() {
+  GuardPages guard;
+  GLAYINLINE_Allocator a{&guard, GuardPages::malloc_, GuardPages::calloc_, GuardPages::realloc_, GuardPages::free_};
+  Font font(latin());
+  GLAYINLINE_TextSpan span{};
+  const std::string text = "AB CD";
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout l{};
+
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  if (glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, &a, &p, nullptr) != GLAYINLINE_OK
+      || glayinline_paragraph_layout(p, 700, &l, nullptr) != GLAYINLINE_OK) {
+    _exit(2);
+  }
+  glayinline_layout_free(&l);
+  glayinline_paragraph_free(p);
+  _exit(0);
+}
+
+TEST(LayoutMemory, NothingReadsBeforeTheStartOfAnArrayTheLayoutMade) {
+  // The first unit of a line has no unit before it, and its width must not be compared with one.
+  EXPECT_EXIT(lay_on_guard_pages(), ::testing::ExitedWithCode(0), "");
+}
+#endif
 
 TEST(LayoutContent, MinIsTheWidestUnbreakableStretchAndMaxIsTheWidestLine) {
   Font font(latin());
@@ -7320,6 +7424,34 @@ TEST(LayoutShape, ABoxOfNoHeightOnTheEdgeOfASubtractedRegionIsClearOfIt) {
   EXPECT_EQ(mid[0].width, 400);
   EXPECT_EQ(mid[1].start, 600);
   EXPECT_EQ(shape_boxes(shape, 300, 10).size(), 2u) << "a box with height still meets the rectangle at its top edge";
+  glayinline_shape_free(shape);
+}
+
+TEST(LayoutShape, ABoxOfNoHeightAcrossAnEvenOddHoleGivesDisjointIncreasingStretches) {
+  // An outer 0..400 by 0..200 and an inner 100..300 by 50..150, even-odd: a ring.
+  Poly ring;
+  ring.even_odd = true;
+  ring.rect(0, 0, 400, 200).rect(100, 50, 300, 150);
+  GLAYINLINE_Shape * shape = make_shape(ring);
+  ASSERT_NE(shape, nullptr);
+  for (const double y : {50.0, 75.0, 100.0, 125.0, 150.0}) {
+    for (const double h : {0.0, 1.0}) {
+      const auto s = shape_boxes(shape, y, h);
+      for (size_t i = 1; i < s.size(); ++i) {
+        EXPECT_GE(s[i].start, s[i - 1].start + s[i - 1].width) << "at " << y << " height " << h;
+      }
+    }
+  }
+  const auto mid = shape_boxes(shape, 100, 0);
+  ASSERT_EQ(mid.size(), 2u);
+  EXPECT_EQ(mid[0].start, 0);
+  EXPECT_EQ(mid[0].width, 100);
+  EXPECT_EQ(mid[1].start, 300);
+  EXPECT_EQ(mid[1].width, 100);
+  // The same at height 1, and at the hole's edges a box of no height may sit above or below the hole.
+  EXPECT_EQ(shape_boxes(shape, 100, 1).size(), 2u);
+  EXPECT_EQ(shape_boxes(shape, 50, 0).size(), 1u);
+  EXPECT_EQ(shape_boxes(shape, 150, 0).size(), 1u);
   glayinline_shape_free(shape);
 }
 
