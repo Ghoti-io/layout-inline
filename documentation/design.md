@@ -1065,7 +1065,14 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   is the same *n*, so it breaks nowhere new. Ratios are held to 1/65536.
 - **Range.** A length given must be within 2^30 grid steps (about half a million to a million of the smallest
   em, for ems within a factor of 16); beyond it is `GLAYINLINE_ERR_LIMIT`, and so is a result the layout cannot
-  hold in 31 bits, never a wrapped value. The range is the paragraph's, not the unit's: the same text at
+  hold in 31 bits, never a wrapped value. **One exception, the width of `glayinline_paragraph_layout()`:** a finite width
+  beyond the range, up to 2^52 grid steps, is accepted when the paragraph's max-content is within the range (a line then never wraps for width
+  as it would not at any width that wide). The text is laid out at the end of the range and again a step inside it, each
+  line is moved along the line by what the real width adds to its alignment (nothing for start, half of the difference for
+  center, all of it for end, read off the two layouts), and the layout's width and each line box are the real width.
+  A line that justification has widened is refused (`ERR_LIMIT`), since it would move every glyph by a different share, as is
+  `sideways-lr`, whose lines read upward; so is a paragraph whose max-content is itself out of range.
+  (`AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth`, `AJustifiedLineBeyondTheRange...`). The range is the paragraph's, not the unit's: the same text at
   1/64 px or at 1000 px to the unit has the same range in ems. A span whose em is under half a grid step,
   which takes one 16,384 to 32,768 times smaller than the paragraph's largest (where in that span depends on
   the face's units per em), cannot be told from nothing and is `GLAYINLINE_ERR_LIMIT` too. Stated exactly: when

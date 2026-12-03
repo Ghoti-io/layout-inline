@@ -905,6 +905,148 @@ static GLAYINLINE_Result refuse(GLAYINLINE_Error * error, GLAYINLINE_Result r) {
                                 : "a length is not a number, is infinite, or is negative where it may not be");
 }
 
+/** Add @p d to a coordinate along the line. */
+static void shift_runs(GLAYINLINE_LineRun * runs, size_t count, double d, bool vertical) {
+  for (size_t i = 0; i < count; i++) {
+    GLAYINLINE_PlacedGlyph * g = (GLAYINLINE_PlacedGlyph *)runs[i].glyphs;
+
+    runs[i].pos += d;
+    for (size_t k = 0; k < runs[i].glyph_count; k++) {
+      if (vertical) {
+        g[k].pen_y += d;
+        g[k].y += d;
+      }
+      else {
+        g[k].pen_x += d;
+        g[k].x += d;
+      }
+    }
+  }
+}
+
+static void shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, double d, bool vertical) {
+  for (size_t i = 0; i < count; i++) {
+    if (vertical) items[i].box.y += d;
+    else items[i].box.x += d;
+    shift_runs((GLAYINLINE_LineRun *)items[i].runs, items[i].run_count, d, vertical);
+    shift_annotations((GLAYINLINE_LineAnnotation *)items[i].children, items[i].child_count, d, vertical);
+  }
+}
+
+/**
+ * A finite width beyond the range the paragraph's grid holds, which is at least the paragraph's max-content: the
+ * paragraph is laid out at the end of the range, which breaks it as any width that wide would (no line is
+ * wrapped), and each line is then moved along the line by what the real width adds to its alignment. How far a line
+ * moves is read off two layouts, at the end of the range and a step inside it: its offset changes by nothing (start),
+ * half of the difference in width (center) or all of it (end). A line that justification has widened would move every
+ * glyph by a different share, which is not done: that is refused, as is a layout that is not of the same lines both
+ * times.
+ */
+static GLAYINLINE_Result layout_beyond_range(const GLAYINLINE_Paragraph * paragraph, double width, GLAYINLINE_Layout * out,
+    GLAYINLINE_Error * error) {
+  const GFNT_F26Dot6 w1 = (GFNT_F26Dot6)API_LIMIT, w2 = w1 - (1 << 20);
+  GFNT_F26Dot6 content = 0;
+  LI_Layout near_end, inside;
+  GLAYINLINE_Result r;
+  double * shift;
+  bool vertical;
+
+  memset(&near_end, 0, sizeof near_end);
+  memset(&inside, 0, sizeof inside);
+  if (paragraph->engine == NULL
+      || glayinline_engine_paragraph_max_content(paragraph->engine, &content) != GLAYINLINE_OK || content > w2) {
+    return refuse(error, GLAYINLINE_ERR_LIMIT);
+  }
+  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w2, &inside, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w1, &near_end, error)) != GLAYINLINE_OK) {
+    glayinline_engine_layout_free(&inside);
+    return r;
+  }
+  vertical = near_end.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+  shift = paragraph->allocator->calloc_fn(paragraph->allocator->ctx, near_end.line_count ? near_end.line_count : 1,
+      sizeof *shift);
+  r = GLAYINLINE_OK;
+  if (!shift) {
+    r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+  }
+  else if (near_end.line_count != inside.line_count || near_end.truncated || inside.truncated
+      || near_end.writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR) {
+    r = GLAYINLINE_ERR_LIMIT;
+  }
+  for (size_t i = 0; r == GLAYINLINE_OK && i < near_end.line_count; i++) {
+    const int64_t d = (int64_t)near_end.lines[i].offset - inside.lines[i].offset, whole = (int64_t)w1 - w2;
+    const int64_t half = d * 2 - whole;
+
+    if (near_end.lines[i].justified || inside.lines[i].justified) r = GLAYINLINE_ERR_LIMIT;
+    else if (d >= -1 && d <= 1) shift[i] = 0;
+    else if (half >= -2 && half <= 2) shift[i] = 0.5;
+    else if (d - whole >= -1 && d - whole <= 1) shift[i] = 1;
+    else r = GLAYINLINE_ERR_LIMIT;
+  }
+  glayinline_engine_layout_free(&inside);
+  if (r != GLAYINLINE_OK) {
+    paragraph->allocator->free_fn(paragraph->allocator->ctx, shift);
+    glayinline_engine_layout_free(&near_end);
+    return r == GLAYINLINE_ERR_OOM ? r : refuse(error, r);
+  }
+  {
+    const double more = width - from26(w1, paragraph->scale);
+    const GFNT_F26Dot6 box_was = vertical ? (near_end.line_count ? near_end.lines[0].box.height : 0)
+                                          : (near_end.line_count ? near_end.lines[0].box.width : 0);
+    const bool full_box = near_end.line_count && box_was == w1;
+
+    if ((r = layout_out(paragraph, &near_end, out, error)) != GLAYINLINE_OK) {
+      paragraph->allocator->free_fn(paragraph->allocator->ctx, shift);
+      return r;
+    }
+    out->ink = (GLAYINLINE_Rect){0, 0, 0, 0};
+    {
+      bool ink_set = false;
+
+      for (size_t i = 0; i < out->line_count; i++) {
+        GLAYINLINE_Line * l = &out->lines[i];
+        const double d = shift[i] * more;
+
+        l->offset += d;
+        if (vertical) {
+          l->box.y += d;
+          l->ink.y += d;
+          if (full_box) l->box.height = width;
+        }
+        else {
+          l->box.x += d;
+          l->ink.x += d;
+          if (full_box) l->box.width = width;
+        }
+        shift_runs((GLAYINLINE_LineRun *)l->runs, l->run_count, d, vertical);
+        shift_annotations((GLAYINLINE_LineAnnotation *)l->annotations, l->annotation_count, d, vertical);
+        if (l->ink.width > 0 && l->ink.height > 0) {
+          if (!ink_set) {
+            out->ink = l->ink;
+            ink_set = true;
+          }
+          else {
+            const double x0 = out->ink.x < l->ink.x ? out->ink.x : l->ink.x;
+            const double y0 = out->ink.y < l->ink.y ? out->ink.y : l->ink.y;
+            const double x1 = out->ink.x + out->ink.width > l->ink.x + l->ink.width ? out->ink.x + out->ink.width
+                                                                                     : l->ink.x + l->ink.width;
+            const double y1 = out->ink.y + out->ink.height > l->ink.y + l->ink.height ? out->ink.y + out->ink.height
+                                                                                      : l->ink.y + l->ink.height;
+
+            out->ink = (GLAYINLINE_Rect){x0, y0, x1 - x0, y1 - y0};
+          }
+        }
+      }
+    }
+    if (vertical) out->height = width;
+    else out->width = width;
+  }
+  paragraph->allocator->free_fn(paragraph->allocator->ctx, shift);
+  return GLAYINLINE_OK;
+}
+
 GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph, double width,
     GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   LI_Layout engine;
@@ -915,6 +1057,9 @@ GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * parag
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a paragraph and an output are required");
   }
   if ((r = width_in(width, paragraph->scale, &w)) != GLAYINLINE_OK) {
+    if (r == GLAYINLINE_ERR_LIMIT && !not_finite(width) && width > 0 && width * paragraph->scale <= 4503599627370496.0) {   // 2^52 steps
+      return layout_beyond_range(paragraph, width, out, error);   // beyond the range of the paragraph's grid
+    }
     return refuse(error, r);
   }
   memset(&engine, 0, sizeof engine);

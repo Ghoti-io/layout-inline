@@ -3065,6 +3065,52 @@ TEST(LayoutMemory, NothingReadsBeforeTheStartOfAnArrayTheLayoutMade) {
 }
 #endif
 
+// A finite width beyond the range of the paragraph's grid, at least the paragraph's max-content, is laid out as the
+// range's end is and each line moved by what the real width adds to its alignment.
+TEST(LayoutRange, AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth) {
+  Font font(latin());
+  const double wide = 1e12;
+
+  for (const auto & c : {std::make_pair(GLAYINLINE_ALIGN_START, 0.0), std::make_pair(GLAYINLINE_ALIGN_CENTER, 0.5),
+           std::make_pair(GLAYINLINE_ALIGN_END, 1.0)}) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.align = c.first;
+    Para para("AB\nCD", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(wide), GLAYINLINE_OK) << "align " << c.first;
+    const GLAYINLINE_Layout & l = para.layout;
+    ASSERT_EQ(l.line_count, 2u);
+    EXPECT_EQ(l.width, wide);
+    for (size_t i = 0; i < 2; ++i) {
+      const double extent = l.lines[i].extent;
+      EXPECT_NEAR(l.lines[i].offset, c.second * (wide - extent), 1e-3 * wide * 1e-9 + 1) << "line " << i;
+      EXPECT_EQ(l.lines[i].box.width, wide);
+      ASSERT_GE(l.lines[i].run_count, 1u);
+      EXPECT_NEAR(l.lines[i].runs[0].pos, l.lines[i].offset, 1.0);
+      EXPECT_NEAR(l.lines[i].runs[0].glyphs[0].pen_x, l.lines[i].offset, 1.0);
+    }
+    // The same text at the width the grid holds gives the same lines, so the line breaks are the ones of any wide width.
+    Para narrow("AB\nCD", {font.face}, options);
+    ASSERT_EQ(narrow.lay(1e6), GLAYINLINE_OK);
+    EXPECT_EQ(narrow.layout.line_count, 2u);
+  }
+}
+
+TEST(LayoutRange, AJustifiedLineBeyondTheRangeIsRefusedAndAWidthBelowTheContentIsNotAccepted) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.align = GLAYINLINE_ALIGN_JUSTIFY;
+  options.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  Para para("AB CD", {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(para.lay(1e12), GLAYINLINE_ERR_LIMIT) << "a justified line would move every glyph by its own share";
+  GLAYINLINE_ParagraphOptions plain{};
+  Para flat("AB CD", {font.face}, plain);
+  EXPECT_EQ(flat.lay(-1), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(flat.lay(1e12), GLAYINLINE_OK);
+  EXPECT_EQ(flat.lay(1e300), GLAYINLINE_ERR_LIMIT) << "past 2^52 steps";
+}
+
 TEST(LayoutContent, MinIsTheWidestUnbreakableStretchAndMaxIsTheWidestLine) {
   Font font(latin());
   Para para("AB CDE F", {font.face});
