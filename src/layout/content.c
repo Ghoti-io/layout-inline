@@ -78,7 +78,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     // A stretch that ends at a hyphenation point ends in the hyphen; the end of the text is not one.
     shown = fit + (u->hyphen && u->opportunity && j + 1 < p->unit_count
                        ? p->hyphen_width[p->runs[u->run].span] : 0);
-    if (!u->hard && u->opportunity && glayinline_lay_text_spacing_end_fit_trim(p)
+    if (!u->hard && u->opportunity && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
       if (trim_end && shown >= trim_end) shown -= trim_end;
@@ -115,7 +115,6 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
 GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p,
     GFNT_F26Dot6 * out) {
   int64_t total = 0, fit = 0, widest = 0, end_trim = 0;
-  const bool trim_ends = glayinline_lay_text_spacing_end_always_trim(p);
   bool line_start = true;
 
   if (!p || !out) {
@@ -141,7 +140,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       end_trim = 0;
       // `trim-both` trims a closing mark at the end of every line, so a line that ends at this unit is
       // that much narrower.
-      if (trim_ends && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
+      if (glayinline_lay_text_spacing_end_always_trim(p, j) && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
         end_trim = glayinline_lay_text_spacing_half_ic(p, j);
         if (end_trim > unit_width) end_trim = unit_width > 0 ? unit_width : 0;
       }

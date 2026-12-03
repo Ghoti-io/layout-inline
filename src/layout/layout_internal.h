@@ -347,8 +347,8 @@ bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t l
 bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right);
 GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit * left, const Unit * space,
     const Unit * right);
-bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p);
-bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p);
+bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p, size_t last);
+bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t last);
 void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,
     int64_t * current, int64_t * previous);
 

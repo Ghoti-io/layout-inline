@@ -83,6 +83,31 @@ typedef struct LI_SizeAdjust {
   bool from_font;                     ///< The first face's own aspect.
 } LI_SizeAdjust;
 
+/** The spacing properties a span gives, each with a flag that says it does; the rest are the paragraph's. */
+typedef struct LI_SpacingGiven {
+  bool autospace_set;
+  GLAYINLINE_TextAutospace autospace;
+  bool replace;
+  bool size_set;
+  int32_t size;                   ///< 16.16 of an ic.
+  bool trim_set;
+  GLAYINLINE_TrimStart trim_start;
+  GLAYINLINE_TrimAdjacent trim_adjacent;
+  GLAYINLINE_TrimEnd trim_end;
+  bool trim_all;
+} LI_SpacingGiven;
+
+/** The spacing properties in force at a place: the paragraph's, with a span's own put over them. */
+typedef struct LI_Spacing {
+  GLAYINLINE_TextAutospace autospace;
+  bool replace;
+  int32_t size;
+  GLAYINLINE_TrimStart trim_start;
+  GLAYINLINE_TrimAdjacent trim_adjacent;
+  GLAYINLINE_TrimEnd trim_end;
+  bool trim_all;
+} LI_Spacing;
+
 /* A field added here is added to annotation_style_equal() in annotation.c too. */
 typedef struct LI_TextStyle {
   const GFNT_Face * const * faces; ///< The fallback list, most preferred first.
@@ -123,6 +148,10 @@ typedef struct LI_TextStyle {
   GLAYINLINE_SpanDirection direction;           ///< Zero is the paragraph's.
   GLAYINLINE_TextCombine text_combine_upright;  ///< Zero is `none`.
   unsigned combine_digits;                      ///< 2 to 4 (0 was 2).
+  LI_SpacingGiven spacing;        ///< The span's own text-autospace and text-spacing-trim; the paragraph's where not given.
+  LI_SpacingGiven start_boundary; ///< The same, for the boundary at the span's start (the containing element's).
+  LI_Spacing own;                 ///< Resolved when the paragraph is made: what applies inside the span.
+  LI_Spacing edge;                ///< Resolved: what applies at the boundary at the span's start.
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */

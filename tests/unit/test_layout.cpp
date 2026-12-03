@@ -4647,6 +4647,128 @@ TEST(LayoutSpacing, TextAutospaceGapIsAnEighthOfTheWaterAdvance) {
   EXPECT_EQ(width, 2 * kLetter + kSize / 8);
 }
 
+// ---- the spacing properties per span, and at the boundary between two ----
+
+static double spans_max_width(const std::string & text, const std::vector<GLAYINLINE_TextSpan> & spans,
+    const GLAYINLINE_ParagraphOptions & options = {}) {
+  Para para(text, spans, options);
+  double width = -1;
+
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_paragraph_max_content(para.p, &width), GLAYINLINE_OK);
+  return width;
+}
+
+static GLAYINLINE_TextSpacingValues autospace_value(GLAYINLINE_TextAutospace v) {
+  GLAYINLINE_TextSpacingValues s{};
+  s.text_autospace_set = true;
+  s.text_autospace = v;
+  return s;
+}
+
+static GLAYINLINE_TextSpacingValues trim_value(GLAYINLINE_TextSpacingTrim v) {
+  GLAYINLINE_TextSpacingValues s{};
+  s.text_spacing_trim_set = true;
+  s.text_spacing_trim = v;
+  return s;
+}
+
+// Between two sibling spans the boundary is in their common ancestor, whose values the later span carries as the
+// values at its start; the spans' own values are for the boundaries inside their text.
+TEST(LayoutSpacing, ABoundaryBetweenSiblingsTakesTheValuesOfTheirAncestor) {
+  Font font({0x6C34, 0x65E5, 'A'});
+  const auto none = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NONE), normal = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NORMAL);
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 1);
+
+  // The ancestor spaces; both spans, said to space nothing, leave the boundary to it.
+  a.style.spacing = none;
+  b.style.spacing = none;
+  b.style.start_boundary = normal;
+  EXPECT_EQ(spans_max_width("日A", {a, b}), 2 * kLetter + kLetter / 8);
+  // The ancestor does not, though both spans space.
+  a.style.spacing = normal;
+  b.style.spacing = normal;
+  b.style.start_boundary = none;
+  EXPECT_EQ(spans_max_width("日A", {a, b}), 2 * kLetter);
+}
+
+// The boundary between a parent's text and a child span lies in the parent: the child's own values are for its text.
+TEST(LayoutSpacing, ABoundaryBesideAChildSpanTakesTheParentAndTheChildKeepsItsOwnInside) {
+  Font font({0x6C34, 0x65E5, 'A'});
+  const auto none = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NONE), normal = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NORMAL);
+  GLAYINLINE_TextSpan parent = plain_span(font, 3), child = plain_span(font, 4);
+
+  // "日" in the parent, "A日" in the child, which spaces nothing in its own text: the gap after 日 is the parent's, and
+  // there is none between A and 日.
+  child.style.spacing = none;
+  child.style.start_boundary = normal;
+  EXPECT_EQ(spans_max_width("日A日", {parent, child}), 3 * kLetter + kLetter / 8);
+  // And the other way: the parent spaces nothing, the child spaces.
+  parent.style.spacing = none;
+  child.style.spacing = normal;
+  child.style.start_boundary = none;
+  EXPECT_EQ(spans_max_width("日A日", {parent, child}), 3 * kLetter + kLetter / 8) << "only the gap inside the child";
+}
+
+TEST(LayoutSpacing, ASpacingValueNotGivenIsTheParagraphsAndTheStartBoundaryDefaultsToIt) {
+  Font font({0x6C34, 0x65E5, 'A'});
+  GLAYINLINE_ParagraphOptions off{};
+  off.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 4);
+
+  EXPECT_EQ(spans_max_width("日A日", {a, b}, off), 3 * kLetter) << "nothing given: the paragraph's none";
+  // The second span gives its own: a gap inside it, none at its start, where the paragraph's value stands.
+  b.style.spacing = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NORMAL);
+  EXPECT_EQ(spans_max_width("日A日", {a, b}, off), 3 * kLetter + kLetter / 8);
+  // And its start boundary given too.
+  b.style.start_boundary = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NORMAL);
+  EXPECT_EQ(spans_max_width("日A日", {a, b}, off), 3 * kLetter + 2 * (kLetter / 8));
+  // A given size is the span's own, and a boundary's size is the boundary's.
+  b.style.spacing.text_autospace_size_set = true;
+  b.style.spacing.text_autospace_size = 0.25;
+  EXPECT_EQ(spans_max_width("日A日", {a, b}, off), 3 * kLetter + kLetter / 8 + kLetter / 4);
+}
+
+TEST(LayoutSpacing, TextSpacingTrimAtABoundaryFollowsTheSameRule) {
+  Font font({0x6C34, 0x65E5, 0x300C});
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 6);
+
+  // 「 | 「日: the pair collapses under normal.
+  EXPECT_EQ(spans_max_width("「「日", {a, b}), 3 * kLetter - kLetter / 2);
+  // The span's own value is for its own text: the boundary is not in it.
+  b.style.spacing = trim_value(GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL);
+  EXPECT_EQ(spans_max_width("「「日", {a, b}), 3 * kLetter - kLetter / 2);
+  // The ancestor's value, at the boundary, is what stops it.
+  b.style.start_boundary = trim_value(GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL);
+  EXPECT_EQ(spans_max_width("「「日", {a, b}), 3 * kLetter);
+  // And a pair inside one span follows that span's own value.
+  GLAYINLINE_TextSpan c = plain_span(font, 9);
+  c.style.spacing = trim_value(GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL);
+  EXPECT_EQ(spans_max_width("「「日", {c}), 3 * kLetter);
+}
+
+TEST(LayoutSpacing, ASpacingValueThatIsNotOneIsRefused) {
+  Font font({0x6C34, 0x65E5, 'A'});
+  GLAYINLINE_TextSpan a = plain_span(font, 3);
+  GLAYINLINE_TextStyle * styles[2] = {&a.style, &a.style};
+  GLAYINLINE_TextSpacingValues * values[2] = {&a.style.spacing, &a.style.start_boundary};
+
+  (void)styles;
+  for (GLAYINLINE_TextSpacingValues * v : values) {
+    *v = GLAYINLINE_TextSpacingValues{};
+    v->text_autospace_set = true;
+    v->text_autospace = static_cast<GLAYINLINE_TextAutospace>(99);
+    Para bad("日", {a}, {});
+    EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
+    *v = GLAYINLINE_TextSpacingValues{};
+    v->text_autospace_size_set = true;
+    v->text_autospace_size = -1;
+    Para negative("日", {a}, {});
+    EXPECT_EQ(negative.created, GLAYINLINE_ERR_INVALID);
+    *v = GLAYINLINE_TextSpacingValues{};
+  }
+}
+
 TEST(LayoutSpacing, TextAutospaceCanSelectTheLetterAndNumberClasses) {
   Font font({0x6C34, 0x65E5, 'A', '1'});
   GLAYINLINE_ParagraphOptions alpha_options{};

@@ -736,6 +736,20 @@ this does not). What the text leaves open, and what is chosen: it gives no amoun
 proportional it says "the UA must not add or remove space to these glyphs", which is how a mark whose advance is not
 within an eighth of the ic is left alone under every value; and the trim is a reduction of the mark's advance:
 where the ink sits in the mark's cell is the face's (`halt`/`vhal`), not moved here.
+**Per span.** The three properties apply to text and are inherited (the pinned property tables), so each
+`GLAYINLINE_TextStyle` carries the computed values of its element in `spacing`, each group with a flag that says it is
+given, the paragraph's `ParagraphOptions` values being what is not given. The pinned text gives the spacing at an element
+boundary to "the innermost element that contains the boundary" (under `text-autospace`); it states no such rule for
+`text-spacing-trim`, so the same rule is used for it by analogy. A boundary between two sibling spans lies in their
+nearest common ancestor, and one between a parent's text and a child span lies in the parent; neither is "inside" the span
+a flat list would put it in. The caller, who has the element tree, therefore gives each span `start_boundary`: the values
+of the element that contains the boundary at the span's start (not given: the paragraph's), which decides the autospace gap
+and the adjacent-pair trim between the previous span's last character and this span's first. The span's own `spacing`
+decides everything inside its text, and the line-start and line-end positions at its characters. The first span's start is
+the paragraph's start, with no boundary. A gap across one space (`replace`) takes the rule for the two characters it lies
+between. Tests: `ABoundaryBetweenSiblingsTakesTheValuesOfTheirAncestor`,
+`ABoundaryBesideAChildSpanTakesTheParentAndTheChildKeepsItsOwnInside`,
+`ASpacingValueNotGivenIsTheParagraphsAndTheStartBoundaryDefaultsToIt`, `TextSpacingTrimAtABoundaryFollowsTheSameRule`.
 Unit cases cover each position separately, the single keywords as their positions, the language table, and
 `text-autospace-size`; the Chromium CSS probe confirms the accepted and computed values it accepts. Chromium
 accepts `normal`, `space-all`, `space-first` and `trim-start` and Firefox 153.4 none, so `trim-both`, `trim-all`

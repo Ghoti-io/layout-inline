@@ -142,7 +142,7 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
       have_emergency = true;
     }
     if (can_wrap && bounded && u->opportunity
-        && fit > width && glayinline_lay_text_spacing_end_fit_trim(p)
+        && fit > width && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
       if (trim_end && fit - trim_end <= width) {
@@ -321,13 +321,14 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
     width += p->hyphen_width[p->runs[unit->run].span];
   }
   /* Match glayinline_lay_measure_line's end punctuation trim: when it is needed to fit, or always. */
-  if ((width > available || glayinline_lay_text_spacing_end_always_trim(p)) && content_end > start
-      && glayinline_lay_text_spacing_end_fit_trim(p)) {
+  if (content_end > start
+      && (width > available || glayinline_lay_text_spacing_end_always_trim(p, content_end - 1))
+      && glayinline_lay_text_spacing_end_fit_trim(p, content_end - 1)) {
     size_t last = content_end - 1;
     if (glayinline_lay_text_spacing_punctuation(p, &p->units[last]) == TEXT_SPACING_CLOSE) {
       int64_t trim = glayinline_lay_text_spacing_half_ic(p, last);
       if (trim > p->units[last].width) trim = p->units[last].width;
-      if (trim > 0 && (glayinline_lay_text_spacing_end_always_trim(p) || width - trim <= available)) width -= trim;
+      if (trim > 0 && (glayinline_lay_text_spacing_end_always_trim(p, last) || width - trim <= available)) width -= trim;
     }
   }
   return width;

@@ -158,6 +158,21 @@ static bool autospace_non_ideographic_number(const LI_Paragraph * p, const Unit 
       && !(p->vertical && p->runs[unit->run].orient == GLAYINLINE_ORIENT_RUN_UPRIGHT);
 }
 
+/** What applies inside the span of @p unit: its own text-autospace and text-spacing-trim. */
+static const LI_Spacing * spacing_of(const LI_Paragraph * p, const Unit * unit) {
+  return &p->styles[p->runs[unit->run].span].own;
+}
+
+/**
+ * What applies between @p left and @p right, which are neighbours: the span's own where both are in it, else what
+ * the element that contains the boundary gives, which the later span carries as the values at its start.
+ */
+static const LI_Spacing * spacing_between(const LI_Paragraph * p, const Unit * left, const Unit * right) {
+  const size_t a = p->runs[left->run].span, b = p->runs[right->run].span;
+
+  return a == b ? &p->styles[a].own : &p->styles[b].edge;
+}
+
 /**
  * The CSS 0.125ic advance at an ideograph/non-ideograph boundary. With @p through_space the two units
  * have a space between them (`text-autospace: replace`), which is the reason they are not adjacent.
@@ -167,9 +182,10 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
   bool left_ideo, right_ideo, left_alpha, right_alpha, left_number, right_number;
   const Unit * ideograph;
   const LI_TextStyle * style;
+  const LI_Spacing * spacing = spacing_between(p, left, right);
   int64_t ic, gap;
 
-  if (p->options.text_autospace == GLAYINLINE_TEXT_AUTOSPACE_NONE || left->hard || right->hard
+  if (spacing->autospace == GLAYINLINE_TEXT_AUTOSPACE_NONE || left->hard || right->hard
       || left->object || right->object || left->space || right->space
       || (!through_space && left->cp_end != right->cp_start)) {
     return 0;
@@ -182,10 +198,10 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
   right_alpha = autospace_non_ideographic_letter(p, right, right_cp);
   left_number = autospace_non_ideographic_number(p, left, left_cp);
   right_number = autospace_non_ideographic_number(p, right, right_cp);
-  if (p->options.text_autospace == GLAYINLINE_TEXT_AUTOSPACE_ALPHA) {
+  if (spacing->autospace == GLAYINLINE_TEXT_AUTOSPACE_ALPHA) {
     if (!((left_ideo && right_alpha) || (left_alpha && right_ideo))) return 0;
   }
-  else if (p->options.text_autospace == GLAYINLINE_TEXT_AUTOSPACE_NUMERIC) {
+  else if (spacing->autospace == GLAYINLINE_TEXT_AUTOSPACE_NUMERIC) {
     if (!((left_ideo && right_number) || (left_number && right_ideo))) return 0;
   }
   else if (!((left_ideo && (right_alpha || right_number))
@@ -197,7 +213,7 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
   ic = p->ideographic_advance[p->runs[ideograph->run].span];
   if (ic <= 0) ic = style->size;
   /* text-autospace-size times ic, rounded half up; 0.125 is the initial value. */
-  gap = (ic * p->options.text_autospace_size + 0x8000) >> 16;
+  gap = (ic * spacing->size + 0x8000) >> 16;
   return gap > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)gap;
 }
 
@@ -214,7 +230,7 @@ GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
  */
 GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit * left, const Unit * space,
     const Unit * right) {
-  if (!p->options.text_autospace_replace || !space->space || space->hard || space->object
+  if (!spacing_between(p, left, right)->replace || !space->space || space->hard || space->object
       || space->cp_end != space->cp_start + 1 || p->cps[space->cp_start] != 0x20
       || left->cp_end != space->cp_start || space->cp_end != right->cp_start) {
     return 0;
@@ -301,8 +317,8 @@ static bool text_spacing_is_space(const Unit * unit, const LI_Paragraph * p) {
 bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start) {
   if (start >= p->unit_count
       || glayinline_lay_text_spacing_punctuation(p, &p->units[start]) != TEXT_SPACING_OPEN) return false;
-  if (p->options.trim_start == GLAYINLINE_TRIM_START_TRIM) return true;
-  if (p->options.trim_start != GLAYINLINE_TRIM_START_SPACE_FIRST) return false;
+  if (spacing_of(p, &p->units[start])->trim_start == GLAYINLINE_TRIM_START_TRIM) return true;
+  if (spacing_of(p, &p->units[start])->trim_start != GLAYINLINE_TRIM_START_SPACE_FIRST) return false;
   return start > 0 && !p->units[start - 1].hard;
 }
 
@@ -314,7 +330,7 @@ bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t l
   const LI_TextStyle * before_style = &p->styles[p->runs[before->run].span];
   const LI_TextStyle * open_style = &p->styles[p->runs[open->run].span];
 
-  if (p->options.trim_adjacent == GLAYINLINE_TRIM_ADJACENT_SPACE || before->hard) {
+  if (spacing_between(p, before, open)->trim_adjacent == GLAYINLINE_TRIM_ADJACENT_SPACE || before->hard) {
     return false;
   }
   return current == TEXT_SPACING_OPEN
@@ -333,7 +349,7 @@ bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t 
   const LI_TextStyle * close_style = &p->styles[p->runs[close->run].span];
   const LI_TextStyle * after_style = &p->styles[p->runs[after->run].span];
 
-  if (p->options.trim_adjacent == GLAYINLINE_TRIM_ADJACENT_SPACE || close->hard) {
+  if (spacing_between(p, close, after)->trim_adjacent == GLAYINLINE_TRIM_ADJACENT_SPACE || close->hard) {
     return false;
   }
   return previous == TEXT_SPACING_CLOSE
@@ -348,13 +364,17 @@ bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t 
  * Whether a closing mark at the end of a line may be trimmed to make the line fit: every value but
  * `space-all`, which never trims, and `trim-all`, which has trimmed every mark already.
  */
-bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p) {
-  return !p->options.trim_all && p->options.trim_end != GLAYINLINE_TRIM_END_SPACE;
+bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p, size_t last) {
+  const LI_Spacing * spacing = spacing_of(p, &p->units[last]);
+
+  return !spacing->trim_all && spacing->trim_end != GLAYINLINE_TRIM_END_SPACE;
 }
 
 /** Whether a closing mark at the end of every line is trimmed, fit or not (`trim-both`). */
-bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p) {
-  return !p->options.trim_all && p->options.trim_end == GLAYINLINE_TRIM_END_TRIM;
+bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t last) {
+  const LI_Spacing * spacing = spacing_of(p, &p->units[last]);
+
+  return !spacing->trim_all && spacing->trim_end == GLAYINLINE_TRIM_END_TRIM;
 }
 
 /**
@@ -367,7 +387,7 @@ void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool li
     int64_t * current, int64_t * previous) {
   *current = 0;
   *previous = 0;
-  if (p->options.trim_all) {
+  if (spacing_of(p, &p->units[j])->trim_all) {
     *current = glayinline_lay_text_spacing_half_ic(p, j);
   }
   else if (line_start && glayinline_lay_text_spacing_open_at_start(p, j)) {

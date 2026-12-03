@@ -365,12 +365,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = start; j < state.hang_from; j++) {
     state.natural += ew[j];
   }
-  if ((state.natural > width || glayinline_lay_text_spacing_end_always_trim(p)) && state.hang_from > start
-      && glayinline_lay_text_spacing_end_fit_trim(p)) {
+  if (state.hang_from > start
+      && (state.natural > width || glayinline_lay_text_spacing_end_always_trim(p, state.hang_from - 1))
+      && glayinline_lay_text_spacing_end_fit_trim(p, state.hang_from - 1)) {
     size_t last = state.hang_from - 1;
     if (glayinline_lay_text_spacing_punctuation(p, &p->units[last]) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, last);
-      if (trim_end && (glayinline_lay_text_spacing_end_always_trim(p) || state.natural - trim_end <= width)
+      if (trim_end && (glayinline_lay_text_spacing_end_always_trim(p, last) || state.natural - trim_end <= width)
           && trim_end <= ew[last]) {
         ew[last] -= (GFNT_F26Dot6)trim_end;
         state.natural -= (GFNT_F26Dot6)trim_end;

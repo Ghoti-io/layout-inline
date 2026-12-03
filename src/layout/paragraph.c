@@ -1042,6 +1042,24 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
 }
 
 /** Copy the span styles, mapping shaping-feature ranges across a text transform. */
+/** The paragraph's spacing properties with the ones a span gives put over them. */
+static LI_Spacing spacing_over(const LI_Spacing * paragraph, const LI_SpacingGiven * given) {
+  LI_Spacing s = *paragraph;
+
+  if (given->autospace_set) {
+    s.autospace = given->autospace;
+    s.replace = given->replace;
+  }
+  if (given->size_set) s.size = given->size;
+  if (given->trim_set) {
+    s.trim_start = given->trim_start;
+    s.trim_adjacent = given->trim_adjacent;
+    s.trim_end = given->trim_end;
+    s.trim_all = given->trim_all;
+  }
+  return s;
+}
+
 static GLAYINLINE_Result create_styles(CreateState * cs) {
   const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
@@ -1052,6 +1070,14 @@ static GLAYINLINE_Result create_styles(CreateState * cs) {
 
   for (size_t i = 0; i < span_count; i++) {
     p->styles[i] = spans[i].style;
+    {
+      const LI_Spacing base = {p->options.text_autospace, p->options.text_autospace_replace,
+          p->options.text_autospace_size, p->options.trim_start, p->options.trim_adjacent, p->options.trim_end,
+          p->options.trim_all};
+
+      p->styles[i].own = spacing_over(&base, &spans[i].style.spacing);
+      p->styles[i].edge = spacing_over(&base, &spans[i].style.start_boundary);
+    }
     if (cs->source_to_layout && spans[i].style.feature_count) {
       const size_t source_start = cs->source_span_cp[i];
       const size_t source_length = cs->source_span_cp[i + 1] - source_start;

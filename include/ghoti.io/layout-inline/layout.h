@@ -294,6 +294,70 @@ typedef struct GLAYINLINE_SizeAdjust {
   bool from_font;  ///< `from-font`: the first face's own aspect (at its location), which every face then takes.
 } GLAYINLINE_SizeAdjust;
 
+/** @brief Automatic spacing at boundaries between ideographs and Latin characters/numbers. */
+typedef enum GLAYINLINE_TextAutospace {
+  GLAYINLINE_TEXT_AUTOSPACE_NORMAL = 0, ///< CSS `normal`: ideograph-alpha and ideograph-numeric.
+  GLAYINLINE_TEXT_AUTOSPACE_NONE,       ///< CSS `no-autospace`.
+  GLAYINLINE_TEXT_AUTOSPACE_ALPHA,      ///< CSS `ideograph-alpha` only.
+  GLAYINLINE_TEXT_AUTOSPACE_NUMERIC     ///< CSS `ideograph-numeric` only.
+} GLAYINLINE_TextAutospace;
+
+/** @brief CJK punctuation spacing policy, after CSS `text-spacing-trim`. */
+typedef enum GLAYINLINE_TextSpacingTrim {
+  GLAYINLINE_TEXT_SPACING_TRIM_NORMAL = 0, ///< Collapse adjacent punctuation; trim a closing mark at line end only to fit.
+  GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL, ///< Keep full-width punctuation full-width everywhere.
+  GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST, ///< Keep opening punctuation full-width on the first and forced-break lines.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START, ///< Trim full-width opening punctuation at every line start.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH, ///< As `trim-start`, and trim a closing mark at the end of every line.
+  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL, ///< Trim every opening, closing and middle-dot mark, wherever it is.
+  /**
+   * The three controlled positions are given by `text_spacing_trim_start`, `_adjacent` and `_end`: the CSS
+   * `<spacing-trim>` form with a keyword for each position. The other values are the single-keyword forms
+   * (`normal` is space-start, trim-adjacent, allow-end), and ignore those three fields.
+   */
+  GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS
+} GLAYINLINE_TextSpacingTrim;
+
+/** @brief The line-start position of `text-spacing-trim`. */
+typedef enum GLAYINLINE_TrimStart {
+  GLAYINLINE_TRIM_START_SPACE = 0, ///< `space-start`: opening punctuation full-width at every line start.
+  GLAYINLINE_TRIM_START_TRIM,      ///< `trim-start`: half-width at every line start.
+  GLAYINLINE_TRIM_START_SPACE_FIRST ///< `space-first`: full-width on the first line and after a forced break.
+} GLAYINLINE_TrimStart;
+
+/** @brief The between-pairs position of `text-spacing-trim`. */
+typedef enum GLAYINLINE_TrimAdjacent {
+  GLAYINLINE_TRIM_ADJACENT_TRIM = 0, ///< `trim-adjacent`: adjacent punctuation collapses.
+  GLAYINLINE_TRIM_ADJACENT_SPACE     ///< `space-adjacent`: it does not.
+} GLAYINLINE_TrimAdjacent;
+
+/** @brief The line-end position of `text-spacing-trim`. */
+typedef enum GLAYINLINE_TrimEnd {
+  GLAYINLINE_TRIM_END_ALLOW = 0, ///< `allow-end`: a closing mark is trimmed only if the line needs it to fit.
+  GLAYINLINE_TRIM_END_TRIM,      ///< `trim-end`: trimmed at the end of every line.
+  GLAYINLINE_TRIM_END_SPACE      ///< `space-end`: never trimmed there.
+} GLAYINLINE_TrimEnd;
+
+/**
+ * @brief A span's `text-autospace`, `text-autospace-size` and `text-spacing-trim` (CSS Text 4), each of which a flag
+ * says is given; one that is not takes the paragraph's value from ::GLAYINLINE_ParagraphOptions.
+ *
+ * The properties apply to text and are inherited, so the caller gives each span the computed value of its element.
+ * The fields read as the ::GLAYINLINE_ParagraphOptions ones of the same names do.
+ */
+typedef struct GLAYINLINE_TextSpacingValues {
+  bool text_autospace_set;       ///< `text_autospace` and `text_autospace_replace` are given.
+  GLAYINLINE_TextAutospace text_autospace;
+  bool text_autospace_replace;
+  bool text_autospace_size_set;  ///< `text_autospace_size` is given.
+  double text_autospace_size;
+  bool text_spacing_trim_set;    ///< `text_spacing_trim` (and its positions) is given.
+  GLAYINLINE_TextSpacingTrim text_spacing_trim;
+  GLAYINLINE_TrimStart text_spacing_trim_start;       ///< Read with ::GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS.
+  GLAYINLINE_TrimAdjacent text_spacing_trim_adjacent;
+  GLAYINLINE_TrimEnd text_spacing_trim_end;
+} GLAYINLINE_TextSpacingValues;
+
 /**
  * @brief How a stretch of text is set. Nothing here is owned: it all outlives the paragraph.
  *
@@ -376,7 +440,22 @@ typedef struct GLAYINLINE_TextStyle {
   GLAYINLINE_TextCombine text_combine_upright;
   /** The integer of `text-combine-upright: digits`: 2 to 4, or 0 for 2. Anything else is refused. */
   unsigned combine_digits;
+  /**
+   * `text-autospace`, `text-autospace-size` and `text-spacing-trim` of this span's element: what applies between two
+   * characters of its text, and at the start and end of a line at one of its characters.
+   */
+  GLAYINLINE_TextSpacingValues spacing;
+  /**
+   * The values of the element that contains the boundary at the START of this span, which decides the spacing
+   * between the last character of the span before and the first of this one. CSS Text 4 gives the spacing at an
+   * element boundary to "the innermost element that contains the boundary": for two sibling spans that is their
+   * nearest common ancestor, which the caller finds, and for a parent's text beside a child span it is the parent. A
+   * value not given is the paragraph's. The first span's start is the paragraph's start, where there is no boundary,
+   * so it is ignored there.
+   */
+  GLAYINLINE_TextSpacingValues start_boundary;
 } GLAYINLINE_TextStyle;
+
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
 typedef struct GLAYINLINE_TextSpan {
@@ -575,49 +654,6 @@ typedef enum GLAYINLINE_TextWrapStyle {
   GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE ///< Move a trailing word to a short final line when it fits.
 } GLAYINLINE_TextWrapStyle;
 
-/** @brief Automatic spacing at boundaries between ideographs and Latin characters/numbers. */
-typedef enum GLAYINLINE_TextAutospace {
-  GLAYINLINE_TEXT_AUTOSPACE_NORMAL = 0, ///< CSS `normal`: ideograph-alpha and ideograph-numeric.
-  GLAYINLINE_TEXT_AUTOSPACE_NONE,       ///< CSS `no-autospace`.
-  GLAYINLINE_TEXT_AUTOSPACE_ALPHA,      ///< CSS `ideograph-alpha` only.
-  GLAYINLINE_TEXT_AUTOSPACE_NUMERIC     ///< CSS `ideograph-numeric` only.
-} GLAYINLINE_TextAutospace;
-
-/** @brief CJK punctuation spacing policy, after CSS `text-spacing-trim`. */
-typedef enum GLAYINLINE_TextSpacingTrim {
-  GLAYINLINE_TEXT_SPACING_TRIM_NORMAL = 0, ///< Collapse adjacent punctuation; trim a closing mark at line end only to fit.
-  GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL, ///< Keep full-width punctuation full-width everywhere.
-  GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST, ///< Keep opening punctuation full-width on the first and forced-break lines.
-  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START, ///< Trim full-width opening punctuation at every line start.
-  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH, ///< As `trim-start`, and trim a closing mark at the end of every line.
-  GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL, ///< Trim every opening, closing and middle-dot mark, wherever it is.
-  /**
-   * The three controlled positions are given by `text_spacing_trim_start`, `_adjacent` and `_end`: the CSS
-   * `<spacing-trim>` form with a keyword for each position. The other values are the single-keyword forms
-   * (`normal` is space-start, trim-adjacent, allow-end), and ignore those three fields.
-   */
-  GLAYINLINE_TEXT_SPACING_TRIM_POSITIONS
-} GLAYINLINE_TextSpacingTrim;
-
-/** @brief The line-start position of `text-spacing-trim`. */
-typedef enum GLAYINLINE_TrimStart {
-  GLAYINLINE_TRIM_START_SPACE = 0, ///< `space-start`: opening punctuation full-width at every line start.
-  GLAYINLINE_TRIM_START_TRIM,      ///< `trim-start`: half-width at every line start.
-  GLAYINLINE_TRIM_START_SPACE_FIRST ///< `space-first`: full-width on the first line and after a forced break.
-} GLAYINLINE_TrimStart;
-
-/** @brief The between-pairs position of `text-spacing-trim`. */
-typedef enum GLAYINLINE_TrimAdjacent {
-  GLAYINLINE_TRIM_ADJACENT_TRIM = 0, ///< `trim-adjacent`: adjacent punctuation collapses.
-  GLAYINLINE_TRIM_ADJACENT_SPACE     ///< `space-adjacent`: it does not.
-} GLAYINLINE_TrimAdjacent;
-
-/** @brief The line-end position of `text-spacing-trim`. */
-typedef enum GLAYINLINE_TrimEnd {
-  GLAYINLINE_TRIM_END_ALLOW = 0, ///< `allow-end`: a closing mark is trimmed only if the line needs it to fit.
-  GLAYINLINE_TRIM_END_TRIM,      ///< `trim-end`: trimmed at the end of every line.
-  GLAYINLINE_TRIM_END_SPACE      ///< `space-end`: never trimmed there.
-} GLAYINLINE_TrimEnd;
 
 /** @brief What hyphenation a paragraph does, after CSS `hyphens`. */
 typedef enum GLAYINLINE_Hyphens {
