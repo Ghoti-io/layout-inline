@@ -4693,6 +4693,9 @@ TEST(LayoutSpacing, ABoundaryBetweenSiblingsTakesTheValuesOfTheirAncestor) {
 }
 
 // The boundary between a parent's text and a child span lies in the parent: the child's own values are for its text.
+// What it pins is that the later (child) span's own values do not decide the boundary: planting that break fails both
+// cases. It cannot tell the parent's own values from the boundary's, which are the same element's, so the sibling test
+// is the one that pins the boundary's values against the earlier span's own.
 TEST(LayoutSpacing, ABoundaryBesideAChildSpanTakesTheParentAndTheChildKeepsItsOwnInside) {
   Font font({0x6C34, 0x65E5, 'A'});
   const auto none = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NONE), normal = autospace_value(GLAYINLINE_TEXT_AUTOSPACE_NORMAL);
