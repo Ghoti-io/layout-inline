@@ -998,6 +998,19 @@ case of it. The full contract is in the header; what is decided here:
   are OS/2's at each face's location, the ascent for a face without one). The caller makes the letter paragraph at that
   size, answers the body's band or box callback with its width over `[0, extent)`, and places it. Planned, not built, and
   owned by step 1b: `initial-letter-align` other than alphabetic (`hanging`, `ideographic`), and `initial-letter-wrap`.
+- **`text-box-trim`** is a measurement on a finished layout: `glayinline_text_box_trim()` gives the amount to take from the
+  first line box's over side and the last line box's under side. At the start it is the distance from the top of the first
+  line box to its baseline, less the distance from the baseline to the over edge of the root inline box's font; at the end
+  the last line's bottom less its baseline, less the under edge's. Chromium 156 was measured: `text` trims the half-leading
+  (8 for a 20px face of ascent 19 and descent 5 at line height 40), `cap` and `ex` add the ascent less the cap height or
+  x-height on the over side, `alphabetic` adds the descent on the under side, the trim is negative when the line height is
+  below the face's own (-2 at 20px), a taller span on the first line trims more (15 where 8, by the 7px it adds above the
+  baseline), `auto` is `text`, and `leading` was not accepted at all. The over edge may be `text`, `cap` or `ex`, the under
+  edge `text` or `alphabetic` (the grammar's other combinations are refused); `leading` is accepted and trims nothing,
+  which is what the specification says it is. The edge distances are the face's own in the caller's unit, not rounded to the
+  paragraph's grid. Not built: the `ideographic` edges, vertical text and a root style with `font-size-adjust`; the first
+  and last lines are the layout's, so a flow of boxes that is laid out in pieces needs the caller to pass the piece that
+  holds the line.
 - **The search for room** is for a callback that gives no hints: it goes down by `search_step` (a quarter of the line
   box's height) and then bisects 14 times to the lowest position where the next piece fits, asking at the line's height and
   comparing each segment's room with the piece's width, measured once. A hint ("the answer is the same at this height for

@@ -7605,6 +7605,249 @@ TEST(FirstLetter, BadInputIsRefusedAndWritesNothing) {
   EXPECT_EQ(out, 1u);
 }
 
+/** Two lines "A" and "B" in the test face, the line height a length of @p lh_size sizes (0 for `normal`); the first line's
+ *  span is set at @p second_size when it is not 0. */
+struct TrimPara {
+  Font font;
+  const GFNT_Face * faces[1];
+  GLAYINLINE_TextSpan span{};
+  std::unique_ptr<Para> para;
+  explicit TrimPara(double lh_size, double second_size = 0) : font(latin()) {
+    faces[0] = font.face;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    if (lh_size > 0) {
+      span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+      span.style.line_height.value = lh_size * kSize;
+    }
+    std::vector<GLAYINLINE_TextSpan> spans;
+    GLAYINLINE_TextSpan a = span, b = span;
+    a.length = 2;   // "A\n"
+    b.length = 1;
+    if (second_size > 0) a.style.size = second_size;
+    spans = {a, b};
+    para = std::make_unique<Para>("A\nB", spans);
+    EXPECT_EQ(para->created, GLAYINLINE_OK);
+    EXPECT_EQ(para->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  }
+  GLAYINLINE_Result trim(GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * s, double * e) {
+    return glayinline_text_box_trim(&para->layout, &span.style, over, under, s, e, nullptr);
+  }
+};
+
+TEST(TextBoxTrim, TheTextEdgesTrimTheHalfLeadingAndTheCapAndExEdgesMoreOnTheOverSide) {
+  // The test face ascends 0.8 em and descends 0.2, has no OS/2 (the x-height is half an em, the cap height the ascent).
+  // Chromium 156 on a 20px monospace face of ascent 19 and descent 5, line height 40: text/text trim 8 = the half-leading
+  // (40 - 24) / 2, cap/alphabetic 13 = 8 + (19 - 14) and 13 = 8 + 5, ex/alphabetic 16 = 8 + (19 - 11).
+  TrimPara p(2);
+  double s = 77, e = 77;
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 0.5 * kSize, 1e-9);
+  EXPECT_NEAR(e, 0.5 * kSize, 1e-9);
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_TEXT_EDGE_AUTO, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 0.5 * kSize, 1e-9) << "auto is text";
+  EXPECT_NEAR(e, 0.5 * kSize, 1e-9);
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_ALPHABETIC, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(e, 0.7 * kSize, 1e-9) << "the baseline, the descent below the text edge";
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 0.8 * kSize, 1e-9) << "the half-leading and the ascent less the x-height";
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_CAP, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 0.5 * kSize, 1e-9) << "no OS/2, so the cap height is the ascent";
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_LEADING, GLAYINLINE_TEXT_EDGE_LEADING, &s, &e), GLAYINLINE_OK);
+  EXPECT_EQ(s, 0);
+  EXPECT_EQ(e, 0) << "the line box's own edges";
+}
+
+TEST(TextBoxTrim, ANormalLineHeightLeavesNothingForTheTextEdges) {
+  TrimPara p(0);
+  double s = 77, e = 77;
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 0, 1e-9);
+  EXPECT_NEAR(e, 0, 1e-9);
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_ALPHABETIC, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 0.3 * kSize, 1e-9) << "Chromium: lh normal, ex trims the ascent less the x-height (19 - 11 = 8 of 20px, here 0.3 em)";
+  EXPECT_NEAR(e, 0.2 * kSize, 1e-9);
+}
+
+TEST(TextBoxTrim, ALineHeightBelowTheFontsOwnTrimsANegativeAmount) {
+  // Chromium 156: line height 20px on that face (content area 24), text/text: -2 = (20 - 24) / 2. Here the content area
+  // is one em and the line height 0.4 em: the half-leading is -0.3 em, which is three whole pixels at this size.
+  TrimPara p(0.4);
+  double s = 77, e = 77;
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(s, -0.3 * kSize, 1e-9);
+  EXPECT_NEAR(e, -0.3 * kSize, 1e-9);
+}
+
+TEST(TextBoxTrim, TallerContentOnTheLineTrimsMoreAsInTheBrowsers) {
+  // Chromium 156: a 40px span on a 20px first line (line height 40px) makes the first line box 7px taller above its
+  // baseline (34 above it, where the 20px root has 27) and the start trim 15 where it was 8; the end trim is unchanged.
+  // Here the span is twice the size: 0.8 * 2 em above the baseline against the root's 0.5 + 0.8, which is 0.3 em more.
+  TrimPara plain(2), tall(2, 2 * kSize);
+  double ps, pe, ts, te;
+  ASSERT_EQ(plain.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &ps, &pe), GLAYINLINE_OK);
+  ASSERT_EQ(tall.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &ts, &te), GLAYINLINE_OK);
+  EXPECT_NEAR(ts - ps, 0.3 * kSize, 1e-9);
+  EXPECT_NEAR(te, pe, 1e-9);
+  EXPECT_NEAR(ts, (tall.para->layout.lines[0].baseline - tall.para->layout.lines[0].box.y) - 0.8 * kSize, 1e-9);
+}
+
+TEST(TextBoxTrim, AFlowsLinesAreMeasuredFromTheirOwnBoxesNotFromTheTop) {
+  // The trims do not depend on where the first line box is: a flow that starts 640 down gives what one at the top does.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 3;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+  span.style.line_height.value = 2 * kSize;
+  Para para("A B", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  double start[2] = {0, 0}, end[2] = {0, 0};
+  const double tops[2] = {0, 640};
+  for (int k = 0; k < 2; ++k) {
+    Room room;
+    room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 100 * kLetter}}; };
+    GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+    o.block_limit = 100000;
+    o.top = tops[k];
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(layout.line_count, 1u);
+    EXPECT_NEAR(layout.lines[0].box.y, tops[k], 1e-9) << "the line box is where the flow put it";
+    ASSERT_EQ(glayinline_text_box_trim(&layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT,
+                                       &start[k], &end[k], nullptr), GLAYINLINE_OK);
+    glayinline_layout_free(&layout);
+  }
+  EXPECT_NEAR(start[0], 0.5 * kSize, 1e-9);
+  EXPECT_NEAR(start[1], start[0], 1e-9);
+  EXPECT_NEAR(end[1], end[0], 1e-9);
+}
+
+TEST(TextBoxTrim, AnEdgeThatSideCannotHaveOrASceneItCannotDoIsRefused) {
+  TrimPara p(2);
+  double s = 7, e = 8;
+  const GLAYINLINE_TextEdge text = GLAYINLINE_TEXT_EDGE_TEXT;
+  EXPECT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_ALPHABETIC, text, &s, &e), GLAYINLINE_ERR_INVALID) << "over: not alphabetic";
+  EXPECT_EQ(p.trim(text, GLAYINLINE_TEXT_EDGE_CAP, &s, &e), GLAYINLINE_ERR_INVALID) << "under: not cap";
+  EXPECT_EQ(p.trim(text, GLAYINLINE_TEXT_EDGE_EX, &s, &e), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(p.trim(static_cast<GLAYINLINE_TextEdge>(99), text, &s, &e), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(p.trim(text, static_cast<GLAYINLINE_TextEdge>(99), &s, &e), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_text_box_trim(nullptr, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, nullptr, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &p.span.style, text, text, nullptr, &e, nullptr),
+            GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &p.span.style, text, text, &s, nullptr, nullptr),
+            GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_TextStyle no_face = p.span.style;
+  no_face.face_count = 0;
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &no_face, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_TextStyle no_size = p.span.style;
+  no_size.size = 0;
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &no_size, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_TextStyle adjusted = p.span.style;
+  adjusted.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.5, false};
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &adjusted, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_Layout empty{};
+  EXPECT_EQ(glayinline_text_box_trim(&empty, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_Layout no_lines = p.para->layout;
+  no_lines.line_count = 0;
+  EXPECT_EQ(glayinline_text_box_trim(&no_lines, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_Layout no_array = p.para->layout;
+  no_array.lines = nullptr;
+  EXPECT_EQ(glayinline_text_box_trim(&no_array, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_Layout vertical = p.para->layout;
+  vertical.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  EXPECT_EQ(glayinline_text_box_trim(&vertical, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_UNSUPPORTED);
+  EXPECT_EQ(s, 7);
+  EXPECT_EQ(e, 8) << "a refusal writes nothing";
+}
+
+TEST(TextBoxTrim, TheCapEdgeIsTheFacesOwnCapHeight) {
+  FileFont variable("variable-hvar.ttf");
+  const GFNT_Os2 * os2 = nullptr;
+  uint16_t upem = 0;
+  ASSERT_EQ(gfnt_face_os2(variable.face, &os2, nullptr), GFNT_OK);
+  ASSERT_EQ(gfnt_face_units_per_em(variable.face, &upem, nullptr), GFNT_OK);
+  ASSERT_NE(os2->cap_height, os2->x_height);
+  const GFNT_Face * faces[1] = {variable.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 1;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+  span.style.line_height.value = 3 * kSize;
+  Para para("B", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  double text_start = 0, cap_start = 0, ex_start = 0, e = 0;
+  ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT,
+                                     &text_start, &e, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_CAP, GLAYINLINE_TEXT_EDGE_TEXT,
+                                     &cap_start, &e, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_TEXT,
+                                     &ex_start, &e, nullptr), GLAYINLINE_OK);
+  // The text edge is the ascent above the baseline; the cap edge is the cap height; the ex edge the x-height.
+  const GFNT_Face * one = variable.face;
+  GFNT_LineMetrics m{};
+  ASSERT_EQ(gfnt_face_line_metrics(one, GFNT_LINE_METRICS_FONT, nullptr, &m, nullptr), GFNT_OK);
+  const double ascent = static_cast<double>(m.ascent) * kSize / upem;
+  EXPECT_NEAR(cap_start - text_start, ascent - static_cast<double>(os2->cap_height) * kSize / upem, 1e-9);
+  EXPECT_NEAR(ex_start - text_start, ascent - static_cast<double>(os2->x_height) * kSize / upem, 1e-9);
+  double auto_start = 0;
+  ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_TEXT_EDGE_AUTO,
+                                     &auto_start, &e, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(auto_start, text_start, 1e-9) << "auto is the text edge, not the cap";
+  EXPECT_NE(cap_start, text_start);
+}
+
+TEST(TextBoxTrim, TheEdgesAreReadAtTheRootsLocationInAVariableFace) {
+  FileFont variable("variable-hvar.ttf");
+  GFNT_F16Dot16 user[2] = {900 << 16, 100 << 16};
+  GFNT_F2Dot14 normal[2] = {0, 0};
+  ASSERT_EQ(gfnt_face_normalize(variable.face, user, 2, normal, 2, nullptr), GFNT_OK);
+  const GFNT_Variation heavy{normal, 2, GFNT_DELTA_ROUND_HALF_UP};
+  uint16_t upem = 0;
+  ASSERT_EQ(gfnt_face_units_per_em(variable.face, &upem, nullptr), GFNT_OK);
+  int32_t x_default = 0, x_heavy = 0;
+  ASSERT_EQ(gfnt_face_mvar_value(variable.face, GFNT_TAG('x', 'h', 'g', 't'), 520, nullptr, &x_default, nullptr), GFNT_OK);
+  ASSERT_EQ(gfnt_face_mvar_value(variable.face, GFNT_TAG('x', 'h', 'g', 't'), 520, &heavy, &x_heavy, nullptr), GFNT_OK);
+  ASSERT_NE(x_default, x_heavy) << "the weight must move the x-height for this to say anything";
+  const GFNT_Face * faces[1] = {variable.face};
+  double ex_start[3] = {0, 0, 0}, text_start[3] = {0, 0, 0}, e = 0;
+  const GFNT_Variation * at[3] = {nullptr, &heavy, nullptr};
+  const GFNT_Variation * per_face[1] = {&heavy};
+  for (int k = 0; k < 3; ++k) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.variation = at[k];
+    if (k == 2) span.style.face_variations = per_face;   // the face's own location, as the first face of a list has it
+    span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    span.style.line_height.value = 3 * kSize;
+    Para para("B", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_TEXT,
+                                       &ex_start[k], &e, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT,
+                                       &text_start[k], &e, nullptr), GLAYINLINE_OK);
+    GFNT_LineMetrics m{};
+    ASSERT_EQ(gfnt_face_line_metrics(variable.face, GFNT_LINE_METRICS_FONT, k == 2 ? &heavy : at[k], &m, nullptr), GFNT_OK);
+    const double ascent = static_cast<double>(m.ascent) * kSize / upem;
+    const double x_height = static_cast<double>(k ? x_heavy : x_default) * kSize / upem;
+    EXPECT_NEAR(ex_start[k] - text_start[k], ascent - x_height, 1e-9) << (k ? "heavy" : "default") << k;
+  }
+  EXPECT_NE(ex_start[0] - text_start[0], ex_start[1] - text_start[1]);
+  EXPECT_NEAR(ex_start[2], ex_start[1], 1e-9) << "a per-face location is the same as the style's";
+}
+
 TEST(InitialLetter, WhatItCannotGiveItRefuses) {
   Font font(latin());
   const GFNT_Face * faces[1] = {font.face};
