@@ -5,11 +5,14 @@ Each build tree keeps a .flags file holding the flag string it was built
 with, and the object rules depend on it, so a flag change - including one
 that arrives on the command line and touches no file - moves an mtime and
 forces a rebuild.  That only works if the stamp records the variables the
-recipes actually expand.  A stamp that records $(CFLAGS) while the library
-objects compile with $(LIB_CFLAGS) rebuilds nothing when a flag that lives
-only in LIB_CFLAGS changes.  A rebuild that does not happen is invisible - it
-looks exactly like a build already current - which is why this is checked here
-rather than left to a comment.
+recipes actually expand.  It did not, in model: the release stamp recorded
+$(CFLAGS) while the library objects compile with $(LIB_CFLAGS), so changing a
+flag that lives only in LIB_CFLAGS rebuilt nothing at all.  A rebuild that
+does not happen is invisible - it looks exactly like a build already current
+- which is why this is checked here rather than left to a comment.
+
+This is the flag-stamp half of model's tools/check-lists.py, unchanged; the
+other half of that script checks lists that only model has.
 
 Usage: check-stamps.py [Makefile]
 """
@@ -41,8 +44,9 @@ for name, body in re.findall(
         r"^\$\((\w*FLAGS_STAMP)\): force-flags\n((?:\t.*\n)+)",
         makefile, re.M):
     # Find the printf line, then harvest every $(VAR) on it - rather than
-    # matching the format and the flag string as one adjacent pattern, which
-    # is an assumption about spelling.
+    # matching the format and the flag string as one adjacent pattern.
+    # Adjacency is an assumption about spelling, and it was wrong twice in
+    # model; scanning the whole line has no adjacency to get wrong.
     printf_lines = [l for l in body.splitlines() if "printf" in l]
     if not printf_lines:
         fail("the %s recipe does not printf a flag string; this gate is "
