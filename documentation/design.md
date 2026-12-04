@@ -963,6 +963,24 @@ case of it. The full contract is in the header; what is decided here:
   indent (or the hanging one, which is every line but the first) goes by it. A resume with no line placed is line 0, a first
   line. **Stopping** ends where no box has room below the block limit: the lines placed are the result
   (possibly none), `next_byte` is where the text goes on.
+- **A first line in another style** (CSS `::first-line`) is two calls on two paragraphs of the same text: one made with the
+  first-line styles and options (its strut style, line height and sizes included), laid out one line with a stopping flow;
+  and the ordinary one, resumed at that line's `next_byte` with `line_base` 1. There is no merged layout: hit tests,
+  carets and range rectangles go to the layout that holds the line. The minimum and maximum content widths are the first-line
+  paragraph's, which is what Chromium 156 does (it sets the whole text in the first-line style for both). The stop must
+  be a unit start of the ordinary paragraph, or the resume is `ERR_INVALID`; units are shaping clusters, so a style can
+  break it only by changing what the shaper reads or the text itself:
+  - *Safe*: size, letter and word spacing, line height, vertical alignment, color, decoration (the shaper does not read
+    them; pinned for spacing, height and alignment by the span-shaping tests). A break opportunity is always at a unit start.
+  - *Can break it*: another face, `font-feature-settings`, `font-variant-*` and `font-kerning` (a ligature or cluster forms in
+    one paragraph and not the other), and the language where it selects features. It matters only when the first line ends
+    inside such a cluster, which only an emergency break (`overflow-wrap`, `word-break: break-all`) can do. Pinned with
+    ligatures: a stop inside `fi` is `ERR_INVALID`, a stop after it is fine.
+  - *Changes the text*: `text-transform` with a case mapping that changes the length (a sharp s), so the two paragraphs are not the same
+    text and no byte of one means the other. `text-combine-upright` (vertical text) makes a composition one unit.
+  - *Not units*: `text-autospace` and `text-spacing-trim` change gaps and trims, not clusters.
+  - `text-wrap: balance`, `pretty` and avoid-short-last are not available for a paragraph with a different first-line style:
+    they would have to balance with line 0 set in its own style. They are step 1b's, and until they are built the caller refuses.
 - **The search for room** is for a callback that gives no hints: it goes down by `search_step` (a quarter of the line
   box's height) and then bisects 14 times to the lowest position where the next piece fits, asking at the line's height and
   comparing each segment's room with the piece's width, measured once. A hint ("the answer is the same at this height for

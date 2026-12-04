@@ -7269,6 +7269,122 @@ TEST(LayoutBoxes, TheLineBaseSaysHowManyLinesTheEarlierCallsPlaced) {
   }
 }
 
+TEST(LayoutBoxes, TheFirstLineInAnotherStyleIsTwoCallsOnTwoParagraphsOfTheSameText) {
+  // ::first-line: the first line is laid out from a paragraph whose styles are the first-line ones, and the rest from the
+  // ordinary paragraph, resumed where that line stopped, as line 1.
+  Font font(latin());
+  const std::string text = "AB CD EF GH IJ";
+  Para plain(text, {font.face});
+  Para styled(text, {font.face}, {}, 2 * kSize);
+  ASSERT_EQ(plain.created, GLAYINLINE_OK);
+  ASSERT_EQ(styled.created, GLAYINLINE_OK);
+  Room head;
+  head.answer = [](double top, double, double * next) {
+    *next = top;
+    return top < 1 ? std::vector<GLAYINLINE_Segment>{{0, 8 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions h = flow_of(head, GLAYINLINE_FLOW_STOP);
+  h.block_limit = 5000;
+  GLAYINLINE_Layout first{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(styled.p, &h, &first, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(first.line_count, 1u);
+  EXPECT_EQ(first.next_byte, 3u) << "the larger letters leave room for AB only";
+
+  Room tail;
+  tail.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 8 * kLetter}}; };
+  GLAYINLINE_FlowOptions t = flow_of(tail, GLAYINLINE_FLOW_STOP);
+  t.block_limit = 5000;
+  t.start_byte = first.next_byte;
+  t.line_base = 1;
+  GLAYINLINE_Layout rest{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(plain.p, &t, &rest, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(rest.line_count, 2u);
+  EXPECT_EQ(rest.lines[0].start, 3u) << "the rest starts where the first line stopped";
+  EXPECT_EQ(rest.lines[1].start, 12u);
+  EXPECT_EQ(rest.next_byte, text.size());
+  ASSERT_GE(plain.lay(8 * kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(plain.layout.line_count, 2u) << "without the first-line style the same text breaks differently";
+  glayinline_layout_free(&rest);
+  glayinline_layout_free(&first);
+}
+
+/** One line of "fifi" from the ligature fixture, set with ligatures on or off, @p width wide; where it stops. */
+static size_t first_line_stops_at(Fixture & font, bool ligatures_on, double width) {
+  static const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 4;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  if (!ligatures_on) {
+    span.style.features = &liga;
+    span.style.feature_count = 1;
+  }
+  GLAYINLINE_ParagraphOptions po{};
+  po.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD;
+  Para para("fifi", {span}, po);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [width](double top, double, double * next) {
+    *next = top;
+    return top < 1 ? std::vector<GLAYINLINE_Segment>{{0, width}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 5000;
+  GLAYINLINE_Layout layout{};
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  const size_t stop = layout.next_byte;
+  glayinline_layout_free(&layout);
+  return stop;
+}
+
+TEST(LayoutBoxes, AFirstLineStopMustBeAUnitStartOfTheParagraphItIsResumedIn) {
+  // What decides it: the resuming paragraph's units are its shaping clusters. A first-line style that changes what the
+  // shaper reads (here, ligatures) can stop the first line inside a cluster of the ordinary paragraph.
+  Fixture font;
+  const GFNT_Face * one[1] = {font.face};
+  GLAYINLINE_TextSpan f_span{};
+  f_span.length = 1;
+  f_span.style.faces = one;
+  f_span.style.face_count = 1;
+  f_span.style.size = kSize;
+  Para f_alone("f", {f_span});
+  double f_width = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(f_alone.p, &f_width), GLAYINLINE_OK);
+  const size_t stop_apart = first_line_stops_at(font, false, f_width);
+  GLAYINLINE_TextSpan fi_span = f_span;
+  fi_span.length = 2;
+  Para fi_alone("fi", {fi_span});
+  double fi_width = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(fi_alone.p, &fi_width), GLAYINLINE_OK);
+  ASSERT_GT(fi_width, f_width);
+  const size_t stop_joined = first_line_stops_at(font, true, fi_width);
+  EXPECT_EQ(stop_apart, 1u) << "without the ligature the first line may hold one f";
+  EXPECT_EQ(stop_joined, 2u) << "with it the first unit is `fi`";
+
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 4;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  Para ordinary("fifi", {span});
+  ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+  for (size_t stop : {stop_apart, stop_joined}) {
+    Room room;
+    room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 100 * kLetter}}; };
+    GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+    o.block_limit = 5000;
+    o.start_byte = stop;
+    o.line_base = 1;
+    GLAYINLINE_Layout layout{};
+    const GLAYINLINE_Result r = glayinline_paragraph_layout_boxes(ordinary.p, &o, &layout, nullptr);
+    EXPECT_EQ(r, stop == 1 ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK) << "stop " << stop;
+    glayinline_layout_free(&layout);
+  }
+}
+
 TEST(LayoutBoxes, StoppingWithNoRoomAtAllGivesNoLinesAndSaysWhereTheTextIs) {
   Font font(latin());
   Para para("ABC", {font.face});
