@@ -958,8 +958,10 @@ case of it. The full contract is in the header; what is decided here:
 - **Each segment is a line** for breaking, bidi, alignment, justification, tab stops, hyphen and indent; a box's lines share
   a block position, a thickness (the tallest line's) and a baseline. The text goes into the segments in the paragraph's
   direction. A segment the next piece does not fit in is skipped and the text tries the next; a forced break ends the box.
-- **Resuming** starts at a byte that begins a unit; the first-line indent is the paragraph's, so only a layout that starts
-  at byte 0 has it. **Stopping** ends where no box has room below the block limit: the lines placed are the result
+- **Resuming** starts at a byte that begins a unit. The paragraph keeps no count of lines between calls, so the caller gives
+  `line_base`, the lines the calls before this one placed: the first line this call lays out is that line, and the first-line
+  indent (or the hanging one, which is every line but the first) goes by it. A resume with no line placed is line 0, a first
+  line. **Stopping** ends where no box has room below the block limit: the lines placed are the result
   (possibly none), `next_byte` is where the text goes on.
 - **The search for room** is for a callback that gives no hints: it goes down by `search_step` (a quarter of the line
   box's height) and then bisects 14 times to the lowest position where the next piece fits, asking at the line's height and

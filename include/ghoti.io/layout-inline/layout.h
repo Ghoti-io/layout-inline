@@ -1350,6 +1350,16 @@ typedef struct GLAYINLINE_FlowOptions {
   void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
   double top;                 ///< The first box's block position; may be negative.
   size_t start_byte;          ///< Where the text starts: 0, or the first byte of a unit (a cluster), else ::GLAYINLINE_ERR_INVALID.
+  /**
+   * How many lines of the paragraph have already been placed, by calls this one continues (0 for the first). The
+   * paragraph does not keep a count between calls, and what depends on a line's number does not know whether this is
+   * the first line without it: the first-line `text_indent` (and the hanging one: every line but the first),
+   * and later `::first-line` and `initial-letter`. A call that continues one gives the lines the earlier calls placed,
+   * and the first line it lays out is line number @p line_base. It is what the caller says: a @p start_byte after the
+   * text's start with no line placed (a float that took the room first) is line 0, a first line. (An earlier version
+   * counted any call that started after the text's start as one line placed.)
+   */
+  size_t line_base;
   GLAYINLINE_FlowPolicy policy;
   /**
    * With ::GLAYINLINE_FLOW_STOP: no box is tried below this block position. Finite, or infinite only when the

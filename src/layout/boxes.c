@@ -293,7 +293,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
   GLAYINLINE_Result r = GLAYINLINE_OK;
   GFNT_F26Dot6 top = spec->top;
   size_t unit = spec->start_unit;
-  const size_t resumed = spec->start_unit > 0 ? 1 : 0;
+  const size_t resumed = spec->line_base;   /* the lines the calls before this one placed */
   size_t box = 0;
   bool trailing_empty = false;
   bool finished = false;

@@ -7229,6 +7229,46 @@ TEST(LayoutBoxes, StoppingLaysOutOnlyWhatFitsAndResumingTakesTheRest) {
   glayinline_layout_free(&limited);
 }
 
+TEST(LayoutBoxes, TheLineBaseSaysHowManyLinesTheEarlierCallsPlaced) {
+  Font font(latin());
+  for (bool hanging : {false, true}) {
+    GLAYINLINE_ParagraphOptions po{};
+    po.text_indent = 160;
+    po.hanging_indent = hanging;
+    Para para("ABC DEF GHI", {font.face}, po);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    // The first call lays the first line only.
+    Room one;
+    one.answer = [](double top, double, double * next) {
+      *next = top;
+      return top < 640 ? std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(one, GLAYINLINE_FLOW_STOP);
+    o.block_limit = 5000;
+    GLAYINLINE_Layout first{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &first, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(first.line_count, 1u);
+    ASSERT_GT(first.next_byte, 0u);
+    // The rest, as the second call: indented as a first line or not, as the caller says it is.
+    for (size_t base : {0u, 1u}) {
+      Room again;
+      again.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}}; };
+      GLAYINLINE_FlowOptions r = flow_of(again, GLAYINLINE_FLOW_STOP);
+      r.block_limit = 5000;
+      r.start_byte = first.next_byte;
+      r.line_base = base;
+      GLAYINLINE_Layout rest{};
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &r, &rest, nullptr), GLAYINLINE_OK);
+      ASSERT_GE(rest.line_count, 1u);
+      const bool is_first = base == 0;
+      const bool indented = hanging ? !is_first : is_first;
+      EXPECT_EQ(rest.lines[0].offset, indented ? 160 : 0) << "hanging " << hanging << " base " << base;
+      glayinline_layout_free(&rest);
+    }
+    glayinline_layout_free(&first);
+  }
+}
+
 TEST(LayoutBoxes, StoppingWithNoRoomAtAllGivesNoLinesAndSaysWhereTheTextIs) {
   Font font(latin());
   Para para("ABC", {font.face});
@@ -7432,6 +7472,7 @@ TEST(LayoutBoxes, TextIndentIsTheFirstLinesOnlyAndNotOfAResumedLayout) {
   EXPECT_EQ(layout.lines[0].offset, kLetter) << "the first line is indented";
   EXPECT_EQ(layout.lines[1].offset, 6 * kLetter) << "the second segment is not";
   o.start_byte = 4;
+  o.line_base = 1;   // the first call placed the line "ABC "
   ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &resumed, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(resumed.line_count, 1u);
   EXPECT_EQ(resumed.lines[0].offset, 0) << "a resumed layout is not the paragraph's first line";
