@@ -3957,6 +3957,75 @@ TEST(LayoutTruncate, WithoutAMarkTheLinesAreSimplyCut) {
   EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter);
 }
 
+static GLAYINLINE_ParagraphOptions overflowing(GLAYINLINE_WhiteSpace white_space = GLAYINLINE_WHITE_SPACE_PRE) {
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space = white_space;
+  o.ellipsis = "\xE2\x80\xA6";
+  o.overflow_ellipsis = true;
+  return o;
+}
+
+TEST(LayoutTruncate, TextOverflowEllipsisCutsEveryLineThatOverflowsAndOnlyThose) {
+  Font font(latin_ellipsis());
+  // Three lines that cannot break: the first fits in 1000, the others are wider. Room for the mark leaves 680: two letters.
+  Para para("AB\nABCDEF\nABC DEF", {font.face}, overflowing());
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  const GLAYINLINE_Layout & l = para.layout;
+  ASSERT_EQ(l.line_count, 3u);
+  EXPECT_TRUE(l.truncated);
+  EXPECT_FALSE(l.lines[0].truncated) << "it fits";
+  EXPECT_EQ(l.lines[0].extent, 2 * kLetter);
+  ASSERT_TRUE(l.lines[1].truncated);
+  EXPECT_EQ(l.lines[1].start, 3u);
+  EXPECT_EQ(l.lines[1].end, 5u) << "AB is what shows";
+  EXPECT_EQ(l.lines[1].extent, 3 * kLetter);
+  ASSERT_GE(l.lines[1].run_count, 2u);
+  EXPECT_TRUE(l.lines[1].runs[l.lines[1].run_count - 1].ellipsis);
+  ASSERT_TRUE(l.lines[2].truncated);
+  EXPECT_EQ(l.lines[2].start, 10u);
+  EXPECT_EQ(l.lines[2].end, 12u);
+  EXPECT_EQ(l.lines[2].extent, 3 * kLetter);
+  EXPECT_TRUE(l.lines[2].runs[l.lines[2].run_count - 1].ellipsis);
+}
+
+TEST(LayoutTruncate, TextOverflowEllipsisNeedsAMarkAWidthAndTheOption) {
+  Font font(latin_ellipsis());
+  GLAYINLINE_ParagraphOptions none = overflowing();
+  none.overflow_ellipsis = false;
+  Para off("ABCDEF", {font.face}, none);
+  ASSERT_EQ(off.lay(1000), GLAYINLINE_OK);
+  EXPECT_FALSE(off.layout.lines[0].truncated) << "no option";
+  EXPECT_FALSE(off.layout.truncated);
+  EXPECT_EQ(off.layout.lines[0].extent, 6 * kLetter);
+  GLAYINLINE_ParagraphOptions nomark = overflowing();
+  nomark.ellipsis = nullptr;
+  Para bare("ABCDEF", {font.face}, nomark);
+  ASSERT_EQ(bare.lay(1000), GLAYINLINE_OK);
+  EXPECT_FALSE(bare.layout.lines[0].truncated) << "no mark";
+  EXPECT_EQ(bare.layout.lines[0].extent, 6 * kLetter);
+  Para wide("ABCDEF", {font.face}, overflowing());
+  ASSERT_EQ(wide.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_FALSE(wide.layout.lines[0].truncated) << "no width to overflow";
+  ASSERT_EQ(wide.lay(6 * kLetter), GLAYINLINE_OK);
+  EXPECT_FALSE(wide.layout.lines[0].truncated) << "exactly as wide as the room fits";
+  ASSERT_EQ(wide.lay(6 * kLetter - 1), GLAYINLINE_OK);
+  EXPECT_TRUE(wide.layout.lines[0].truncated) << "a hair wider does not";
+}
+
+TEST(LayoutTruncate, TextOverflowEllipsisAndALineLimitWorkTogether) {
+  Font font(latin_ellipsis());
+  GLAYINLINE_ParagraphOptions o = overflowing(GLAYINLINE_WHITE_SPACE_PRE);
+  o.max_lines = 2;
+  Para para("ABCDEF\nAB\nAB", {font.face}, o);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  const GLAYINLINE_Layout & l = para.layout;
+  ASSERT_EQ(l.line_count, 2u);
+  EXPECT_TRUE(l.lines[0].truncated) << "overflows";
+  EXPECT_TRUE(l.lines[1].truncated) << "text follows the last line";
+  EXPECT_TRUE(l.truncated);
+}
+
 TEST(LayoutTruncate, TheMarkOfARightToLeftParagraphIsOnTheLeft) {
   std::vector<uint32_t> chars = latin_and_hebrew();
   chars.push_back(0x2026);

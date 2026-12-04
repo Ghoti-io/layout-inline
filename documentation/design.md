@@ -315,7 +315,9 @@ unbounded layout are start-aligned instead. Truncation is `max_lines` plus an
 `ellipsis` string (at most 8 characters, copied): when text is left over past the
 last line, or that line overflows a bounded width, units are dropped from its
 end until the mark, shaped in the style of the text it follows with that span's
-first face, fits; with no string the lines are only counted. The mark is a
+first face, fits; with no string the lines are only counted. `overflow_ellipsis` (`text-overflow: ellipsis`) does the same to every
+line that overflows a bounded width, not only the last one allowed; a cut line's `end` is then short of the next
+line's `start`, the bytes between being the ones that were cut. It needs a width and a mark, and combines with `max_lines`. The mark is a
 `GLAYINLINE_LineRun` with `ellipsis` set, stands for no bytes and is not a box for hit
 testing.
 
@@ -1033,8 +1035,9 @@ case of it. The full contract is in the header; what is decided here:
   the letter's baseline and size follow another alignment point of the faces (the hanging baseline, the ideographic
   bottom), and the wrap decides how the text beside a letter that overruns the first lines wraps. Until then a caller
   refuses them by name.
-- **Ellipsis placement** (`text-overflow: ellipsis`, `line-clamp`) is not built but is planned: the layout will report
-  where the last line truncates and the box the ellipsis takes, so a caller draws it without measuring text itself.
+- **`line-clamp`'s block-level form** (clamping by a count of lines across several paragraphs) is the caller's: it passes
+  each paragraph its share as `max_lines`. `text-overflow: ellipsis` on every line is built (`overflow_ellipsis`,
+  above); `text-overflow` with a custom string is the same option with that string as `ellipsis`.
 
 ### 2.12 The shape cross-section
 

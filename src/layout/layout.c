@@ -172,7 +172,8 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
     }
   }
   state->total_bytes = state->runs_bytes
-      + (p->glyph_count + state->line_count * p->hyphen_glyphs + ELL_GLYPHS + 1
+      + (p->glyph_count + state->line_count * p->hyphen_glyphs
+          + (p->options.overflow_ellipsis ? state->line_count : 1) * ELL_GLYPHS + 1
           + state->stroke_room) * sizeof *state->placed;
   state->lines = allocator->calloc_fn(allocator->ctx, state->line_count ? state->line_count : 1, sizeof *state->lines);
   state->storage = allocator->calloc_fn(allocator->ctx, state->total_bytes, 1);
@@ -503,8 +504,9 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       hy_line = true;
       natural += hy_w;
     }
-    if (p->options.max_lines && p->ell_count && li + 1 == line_count
-        && (more || (bounded && natural > line_width))) {
+    if (p->ell_count
+        && ((p->options.max_lines && li + 1 == line_count && (more || (bounded && natural > line_width)))
+            || (p->options.overflow_ellipsis && bounded && natural > line_width))) {
       size_t span = ub > ua ? p->runs[p->units[ub - 1].run].span
                             : (ua < p->unit_count ? p->runs[p->units[ua].run].span
                                                   : 0);

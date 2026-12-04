@@ -752,6 +752,14 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   const char * ellipsis;
   /**
+   * CSS `text-overflow: ellipsis`: every line whose text is wider than its room (a line that cannot break, in `white-space:
+   * pre` or `nowrap` or a long word) is cut and ends in the mark, with @p ellipsis as the mark and not only the last line of
+   * a @p max_lines. The mark is shaped as for @p max_lines. With no mark, or an unbounded width, nothing is cut. A cut line
+   * ends where its visible text does, so its ::GLAYINLINE_Line::end is short of where the next line starts, and the text
+   * between is not on any line (CSS hides it as well).
+   */
+  bool overflow_ellipsis;
+  /**
    * The distance between tab stops, from the start of each line, in the caller's unit
    * pixels; 0 for eight spaces of the first span's first face.
    */
