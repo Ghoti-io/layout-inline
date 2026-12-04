@@ -581,6 +581,9 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     o.font_provider = options->font_provider;
     o.hyphens = options->hyphens;
     o.hyphenator = options->hyphenator;
+    o.hyphenate_limit_word = options->hyphenate_limit_word;
+    o.hyphenate_limit_before = options->hyphenate_limit_before;
+    o.hyphenate_limit_after = options->hyphenate_limit_after;
     o.justify = options->justify;
     o.justify_last = options->justify_last;
     o.writing_mode = options->writing_mode;

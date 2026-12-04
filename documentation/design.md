@@ -411,8 +411,13 @@ U+002D (2.10), set in that face and level; it is a run of its own (`GLAYINLINE_L
 stands for no text, as the ellipsis does, and it counts in the line's width: of the places a line
 could end, the last whose text and hyphen fit is taken, and when none does the first (the
 overflow is the least). `min_content` ends a stretch at a point with its hyphen on it. A last line
-cut by `max_lines` shows the ellipsis and no hyphen. The library carries no hyphenation data
-(§2.7); the tests use a callback that names offsets.
+cut by `max_lines` shows the ellipsis and no hyphen. `hyphenate_limit_word`, `hyphenate_limit_before` and
+`hyphenate_limit_after` are CSS's `hyphenate-limit-chars`: of the points the hyphenator names, a word of fewer
+characters than the first is not hyphenated (and the hyphenator is not asked about it), and a point with fewer than
+the second before it or the third after it is dropped. A character is a grapheme cluster. Soft hyphens are not
+limited. Zero is no limit, which is how the library behaved before it had them; CSS's `auto` is the user agent's, so a
+caller that wants Chromium's passes 5, 2 and 2.
+The library carries no hyphenation data (§2.7); the tests use a callback that names offsets.
 
 **Vertical text** (`GLAYINLINE_ParagraphOptions::writing_mode` and `text_orientation`, CSS Writing
 Modes). The coordinates stay

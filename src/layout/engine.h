@@ -231,6 +231,15 @@ typedef struct LI_ParagraphOptions {
   GFNT_FontProvider font_provider; ///< Or zeroed for none.
   GLAYINLINE_Hyphens hyphens;            ///< What hyphenation is done.
   GLAYINLINE_Hyphenator hyphenator;      ///< Or zeroed for none; read only for ::GLAYINLINE_HYPHENS_AUTO.
+  /**
+   * CSS `hyphenate-limit-chars`, which limits the points the ::GLAYINLINE_Hyphenator names (soft hyphens are not limited):
+   * the fewest characters (grapheme clusters) in a word that may be hyphenated, in front of the hyphen and after it. 0 is no
+   * limit, which is how the library behaved before it had them; CSS's `auto` is the user agent's, and a caller that wants
+   * Chromium's passes 5, 2 and 2.
+   */
+  size_t hyphenate_limit_word;
+  size_t hyphenate_limit_before; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_word.
+  size_t hyphenate_limit_after;  ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_word.
   GLAYINLINE_Justify justify;            ///< Where a justified line's slack goes.
   /**
    * For ::GLAYINLINE_JUSTIFY_KASHIDA, the part of the slack that goes to the spaces, as 16.16 from 0

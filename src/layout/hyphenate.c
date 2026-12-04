@@ -102,6 +102,8 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       size_t first;
       size_t limit;
       size_t bytes;
+      size_t total = 1, seen;
+      GUNI_BreakOptions grapheme;
       bool soft = false;
 
       if (!is_word_cp(p->cps[c])) {
@@ -120,6 +122,18 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       if (c - first < 2 || soft) {
         continue;
       }
+      // The word's characters are its grapheme clusters; a point is limited by how many stand before and after it.
+      memset(&grapheme, 0, sizeof grapheme);
+      grapheme.kind = GUNI_BREAK_GRAPHEME;
+      for (i = first + 1; i < c; i++) {
+        if (p->cp_byte[i] > p->cp_byte[i - 1] && guni_break_at_codepoints(&grapheme, p->cps, p->length, i)) {
+          total++;
+        }
+      }
+      if (total < p->options.hyphenate_limit_word) {
+        continue;   // too short a word to hyphenate: the hyphenator is not asked
+      }
+      seen = 0;
       bytes = p->cp_byte[c] - p->cp_byte[first];
       if (bytes + 1 > allowed_cap) {
         a->free_fn(a->ctx, allowed);
@@ -142,6 +156,13 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
         const size_t k = p->cp_byte[i] - p->cp_byte[first];
         const size_t unit = unit_by_end[i];
 
+        if (p->cp_byte[i] > p->cp_byte[i - 1] && guni_break_at_codepoints(&grapheme, p->cps, p->length, i)) {
+          const size_t before = ++seen;   // the clusters in front of this point
+
+          if (before < p->options.hyphenate_limit_before || total - before < p->options.hyphenate_limit_after) {
+            continue;
+          }
+        }
         if (p->cp_byte[i] > p->cp_byte[i - 1] && allowed[k]
             && unit != (size_t)-1 && !p->units[unit].hard
             && !p->units[unit].opportunity) {

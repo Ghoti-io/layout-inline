@@ -6267,6 +6267,62 @@ TEST(LayoutHyphen, AHyphenatorsPointsAreUsedOnlyWhenAsked) {
   EXPECT_EQ(off.layout.line_count, 1u);
 }
 
+TEST(LayoutHyphen, HyphenateLimitCharsLimitsTheHyphenatorsPointsAndNotSoftHyphens) {
+  Font font(latin_hyphen_ascii_only());
+  Points points;
+  points.at = {1, 2, 3, 4, 5, 6, 7};
+  auto end_of_first_line = [&](size_t word, size_t before, size_t after, double width, size_t * asked) {
+    GLAYINLINE_ParagraphOptions o = hyphenating(GLAYINLINE_HYPHENS_AUTO);
+    o.hyphenator.ctx = &points;
+    o.hyphenator.points = mark_points;
+    o.hyphenate_limit_word = word;
+    o.hyphenate_limit_before = before;
+    o.hyphenate_limit_after = after;
+    points.asked.clear();
+    Para para("ABCDEFGH", {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (asked) *asked = points.asked.size();
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    return para.layout.lines[0].end;
+  };
+  size_t asked = 0;
+
+  // Room for six letters and the hyphen: the line breaks after the sixth, two letters before the end.
+  EXPECT_EQ(end_of_first_line(0, 0, 0, 7 * kLetter, &asked), 6u);
+  EXPECT_EQ(asked, 1u);
+  EXPECT_EQ(end_of_first_line(0, 0, 2, 7 * kLetter, nullptr), 6u) << "two after it is allowed";
+  EXPECT_EQ(end_of_first_line(0, 0, 3, 7 * kLetter, nullptr), 5u) << "three after it is not, so it breaks a letter earlier";
+  EXPECT_EQ(end_of_first_line(0, 0, 8, 7 * kLetter, nullptr), 8u) << "no place is allowed, and the word stays whole";
+  // Room for one letter and the hyphen: the first point is after one letter, which two before it do not allow.
+  EXPECT_EQ(end_of_first_line(0, 0, 0, 2 * kLetter, nullptr), 1u);
+  EXPECT_EQ(end_of_first_line(0, 2, 0, 2 * kLetter, nullptr), 2u) << "the first allowed point is after two letters";
+  EXPECT_EQ(end_of_first_line(0, 3, 0, 2 * kLetter, nullptr), 3u);
+  // A word shorter than the limit is not hyphenated, and the hyphenator is not asked about it.
+  EXPECT_EQ(end_of_first_line(8, 0, 0, 7 * kLetter, &asked), 6u);
+  EXPECT_EQ(asked, 1u) << "eight letters meet a limit of eight";
+  EXPECT_EQ(end_of_first_line(9, 0, 0, 7 * kLetter, &asked), 8u);
+  EXPECT_EQ(asked, 0u) << "and not a limit of nine";
+  // A character is a grapheme cluster: "A" with a combining acute and six more letters are seven.
+  for (size_t word : {7u, 8u}) {
+    GLAYINLINE_ParagraphOptions marked = hyphenating(GLAYINLINE_HYPHENS_AUTO);
+    marked.hyphenator.ctx = &points;
+    marked.hyphenator.points = mark_points;
+    marked.hyphenate_limit_word = word;
+    points.asked.clear();
+    Para combining("A\xCC\x81" "BCDEFG", {font.face}, marked);
+    ASSERT_EQ(combining.created, GLAYINLINE_OK);
+    EXPECT_EQ(points.asked.size(), word == 7 ? 1u : 0u) << "limit " << word;
+  }
+  // A soft hyphen is a place to break whatever the limits say.
+  GLAYINLINE_ParagraphOptions o = hyphenating(GLAYINLINE_HYPHENS_AUTO);
+  o.hyphenate_limit_word = 20;
+  o.hyphenate_limit_before = 5;
+  o.hyphenate_limit_after = 5;
+  Para soft("AB\xC2\xAD" "CD", {font.face}, o);
+  ASSERT_EQ(soft.lay(3 * kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(soft.layout.line_count, 2u);
+}
+
 TEST(LayoutHyphen, TheHyphenatorIsAskedAboutWordsOfLettersWithTheSpansLanguageOnly) {
   Font font(latin_hyphen_ascii_only());
   Points points;
