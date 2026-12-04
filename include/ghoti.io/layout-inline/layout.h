@@ -1526,6 +1526,64 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLI
     double * out);
 
 /**
+ * @brief How many bytes of the text are its first letter (CSS `::first-letter`): 0 when there is none.
+ *
+ * The match is, from the start of the text: any spaces (U+0009 and the space separators, which a caller that collapses white
+ * space has already removed) and punctuation (every general category P) before the letter; the letter, which is the first
+ * code point that is neither, with the rest of its grapheme cluster, so a combining sequence or an emoji sequence is one
+ * letter; and the punctuation straight after it. Text that ends first, or meets a segment break (U+000A, U+000D, U+0085,
+ * U+2028, U+2029), a control, format, unassigned, private-use or surrogate code point before a letter, has none: a text of
+ * punctuation only is not a first letter. Digits and symbols are letters here, as in the browsers this follows
+ * (measured: Chromium 156). Nothing is tailored to a language, so a digraph such as Dutch `IJ` is two letters.
+ *
+ * @param text The text, UTF-8; NULL only with @p length 0.
+ * @param length Its length in bytes.
+ * @param out Receives the length in bytes, from the start of the text. Written only on success.
+ * @param error Receives the error, or NULL.
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a missing argument, or text that is not valid UTF-8 where the
+ *   scan reads it).
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_first_letter_length(const char * text, size_t length, size_t * out,
+    GLAYINLINE_Error * error);
+
+/** @brief Where an initial letter (CSS `initial-letter`) goes; see ::glayinline_initial_letter_box(). */
+typedef struct GLAYINLINE_InitialLetterBox {
+  double size;     ///< The font size to set the letter at.
+  double baseline; ///< Where its baseline sits, down from the top of the first line box.
+  double extent;   ///< How far down from the top of the first line box the text beside it is kept clear of it.
+} GLAYINLINE_InitialLetterBox;
+
+/**
+ * @brief The size and place of an initial letter (CSS Inline 3 `initial-letter`, alphabetic alignment), in the caller's
+ *   unit.
+ *
+ * The letter is set at the size at which its cap height spans @p lines lines: `(lines - 1) * pitch` plus the body's cap
+ * height, over the letter face's cap height per em (a face without one has its ascent in its place). Its baseline is the
+ * baseline of line @p sink, which is `first_baseline + (sink - 1) * pitch` below the top of the first line box, and the text
+ * beside it is kept clear for `sink * pitch`. The cap heights are OS/2's at each face's location, from the first face of
+ * the style.
+ *
+ * The letter itself is an ordinary paragraph that the caller makes at ::GLAYINLINE_InitialLetterBox::size, lays out as wide
+ * as it is, and puts with its baseline at ::GLAYINLINE_InitialLetterBox::baseline; the caller answers the body's band or
+ * box callback with the letter's width (and its margin) over `[0, extent)`. The body's @p pitch and @p first_baseline are
+ * the distance between the baselines of its lines and the distance from the top of its first line box to the first baseline,
+ * read from a layout of the body itself.
+ *
+ * @param body The style of the body text, with its size and first face.
+ * @param letter The style of the letter, with its first face; its size is not read.
+ * @param pitch The distance between the body's baselines; more than zero.
+ * @param first_baseline The distance from the top of the first line box to its baseline; not negative.
+ * @param lines How many lines the letter spans, at least 1 and at most 1000.
+ * @param sink The line whose baseline the letter sits on, 1 to @p lines; 0 is @p lines.
+ * @param out Receives the result; written only on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, a number that is not finite or is out of range, a
+ *   style with no face or size), or the font's error reading a face.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_TextStyle * body,
+    const GLAYINLINE_TextStyle * letter, double pitch, double first_baseline, size_t lines, size_t sink,
+    GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
+
+/**
  * @brief The width of the widest line when only newline characters break: the
  *   max-content width. A layout to any narrower width is no wider than this.
  */

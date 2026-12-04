@@ -7385,6 +7385,211 @@ TEST(LayoutBoxes, AFirstLineStopMustBeAUnitStartOfTheParagraphItIsResumedIn) {
   }
 }
 
+TEST(InitialLetter, TheLetterSpansTheLinesAndSitsOnTheBaselineOfTheSinkLine) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle body{};
+  body.faces = faces;
+  body.face_count = 1;
+  body.size = kSize;
+  GLAYINLINE_TextStyle letter = body;
+  letter.size = 1;   // not read
+  GLAYINLINE_InitialLetterBox one{}, two{}, three{};
+
+  // One line: the letter is the body's size, whatever the cap height is.
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 1, 0, &one, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(one.size, kSize, 1e-9);
+  EXPECT_EQ(one.baseline, 15);
+  EXPECT_EQ(one.extent, 20);
+  // Each further line adds a pitch to the cap height the letter spans, so to its size by a pitch over the cap height.
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 2, 0, &two, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 3, 0, &three, nullptr), GLAYINLINE_OK);
+  EXPECT_GT(two.size, one.size);
+  EXPECT_NEAR(three.size - one.size, 2 * (two.size - one.size), 1e-9);
+  const double cap = 20 / (two.size - one.size);   // the cap height per em of the face
+  EXPECT_GT(cap, 0.3);
+  EXPECT_LT(cap, 1.2);
+  // The sink line's baseline, and the room the text beside it keeps clear.
+  EXPECT_EQ(two.baseline, 35);
+  EXPECT_EQ(two.extent, 40);
+  EXPECT_EQ(three.baseline, 55);
+  EXPECT_EQ(three.extent, 60);
+  GLAYINLINE_InitialLetterBox sunk{};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 3, 2, &sunk, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(sunk.size, three.size) << "the sink does not change the size";
+  EXPECT_EQ(sunk.baseline, 35);
+  EXPECT_EQ(sunk.extent, 40);
+}
+
+TEST(InitialLetter, AFaceWithAnotherCapHeightGetsAnotherSize) {
+  Fixture other;
+  Font font(latin());
+  const GFNT_Face * a[1] = {font.face};
+  const GFNT_Face * b[1] = {other.face};
+  GLAYINLINE_TextStyle body{}, same{}, different{};
+  body.faces = a;
+  body.face_count = 1;
+  body.size = kSize;
+  same = body;
+  different = body;
+  different.faces = b;
+  GLAYINLINE_InitialLetterBox x{}, y{};
+
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &same, 20, 15, 3, 0, &x, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &different, 20, 15, 3, 0, &y, nullptr), GLAYINLINE_OK);
+  EXPECT_NE(x.size, y.size) << "the size is the target cap height over the letter's own";
+}
+
+TEST(InitialLetter, TheCapHeightIsTheFacesOwnFromItsOs2Table) {
+  FileFont variable("variable-hvar.ttf");
+  const GFNT_Os2 * os2 = nullptr;
+  uint16_t upem = 0;
+  ASSERT_EQ(gfnt_face_os2(variable.face, &os2, nullptr), GFNT_OK);
+  ASSERT_EQ(gfnt_face_units_per_em(variable.face, &upem, nullptr), GFNT_OK);
+  ASSERT_GT(os2->cap_height, 0);
+  ASSERT_NE(os2->cap_height, os2->x_height) << "the cap height must differ from the x-height for this to say anything";
+  const GFNT_Face * faces[1] = {variable.face};
+  GLAYINLINE_TextStyle style{};
+  style.faces = faces;
+  style.face_count = 1;
+  style.size = kSize;
+  GLAYINLINE_InitialLetterBox box{};
+
+  ASSERT_EQ(glayinline_initial_letter_box(&style, &style, 20, 15, 3, 0, &box, nullptr), GLAYINLINE_OK);
+  const double cap = static_cast<double>(os2->cap_height) / upem;
+  EXPECT_NEAR(box.size, kSize + 2 * 20 / cap, 1e-9);
+}
+
+static size_t first_letter_of(const std::string & text) {
+  size_t length = 12345;
+  EXPECT_EQ(glayinline_first_letter_length(text.data(), text.size(), &length, nullptr), GLAYINLINE_OK) << text;
+  return length;
+}
+
+TEST(FirstLetter, TheLetterIsTheFirstCharacterThatIsNotSpaceOrPunctuation) {
+  // Each case was measured in Chromium 156 as the span that `::first-letter` styled.
+  EXPECT_EQ(first_letter_of("hello"), 1u);
+  EXPECT_EQ(first_letter_of("1st"), 1u) << "a digit is a letter";
+  EXPECT_EQ(first_letter_of("$5"), 1u) << "a currency sign is the letter";
+  EXPECT_EQ(first_letter_of("+a"), 1u) << "a math symbol is the letter";
+  EXPECT_EQ(first_letter_of("=a"), 1u);
+  EXPECT_EQ(first_letter_of("a"), 1u);
+  EXPECT_EQ(first_letter_of("\xE4\xB8\xAD\xE6\x96\x87"), 3u) << "an ideograph is three bytes";
+}
+
+TEST(FirstLetter, PunctuationBeforeAndStraightAfterTheLetterGoesWithIt) {
+  EXPECT_EQ(first_letter_of("\"hello"), 2u);
+  EXPECT_EQ(first_letter_of("(\"hi"), 3u);
+  EXPECT_EQ(first_letter_of("...a"), 4u);
+  EXPECT_EQ(first_letter_of("-hello"), 2u) << "a dash is punctuation";
+  EXPECT_EQ(first_letter_of("_a"), 2u) << "so is a connector";
+  EXPECT_EQ(first_letter_of("#a"), 2u);
+  EXPECT_EQ(first_letter_of("a)"), 2u);
+  EXPECT_EQ(first_letter_of("a.\"b"), 3u) << "all the punctuation after it, and not the letter after that";
+  EXPECT_EQ(first_letter_of("1.5"), 2u);
+  EXPECT_EQ(first_letter_of("(1)"), 3u);
+  EXPECT_EQ(first_letter_of("\xE2\x80\x98\xE2\x80\x99" "a"), 7u) << "two curly quotes (three bytes each) and the letter";
+  EXPECT_EQ(first_letter_of("\xC2\xAB" "z\xC2\xBB"), 5u) << "guillemets";
+  EXPECT_EQ(first_letter_of("\xE3\x80\x8C\xE3\x81\x82\xE3\x80\x8D" "x"), 9u) << "corner brackets round a kana";
+}
+
+TEST(FirstLetter, SpacesBetweenGoWithItAndAnythingWithNoLetterHasNone) {
+  EXPECT_EQ(first_letter_of(" hello"), 2u);
+  EXPECT_EQ(first_letter_of("\"  a"), 4u);
+  EXPECT_EQ(first_letter_of("\t\"a"), 3u);
+  EXPECT_EQ(first_letter_of("\xC2\xA0" "a"), 3u) << "a no-break space is a space";
+  EXPECT_EQ(first_letter_of(""), 0u);
+  EXPECT_EQ(first_letter_of("  "), 0u);
+  EXPECT_EQ(first_letter_of("!!"), 0u);
+  EXPECT_EQ(first_letter_of("\""), 0u) << "punctuation alone is not a letter";
+  EXPECT_EQ(first_letter_of("\"\"."), 0u);
+}
+
+TEST(FirstLetter, ASegmentBreakOrAControlEndsTheSearch) {
+  EXPECT_EQ(first_letter_of("\"\na"), 0u);
+  EXPECT_EQ(first_letter_of("\na"), 0u);
+  EXPECT_EQ(first_letter_of("\r\na"), 0u);
+  EXPECT_EQ(first_letter_of("\xE2\x80\xA8" "a"), 0u) << "U+2028";
+  EXPECT_EQ(first_letter_of("\xE2\x80\xA9" "a"), 0u) << "U+2029";
+  EXPECT_EQ(first_letter_of("\xC2\x85" "a"), 0u) << "U+0085";
+  EXPECT_EQ(first_letter_of("\x01" "a"), 0u);
+  EXPECT_EQ(first_letter_of("\xE2\x80\x8B" "a"), 0u) << "a zero-width space is a format character";
+  EXPECT_EQ(first_letter_of("a\nb"), 1u) << "a letter before it is found";
+}
+
+TEST(FirstLetter, TheLetterIsAWholeGraphemeCluster) {
+  EXPECT_EQ(first_letter_of("e\xCC\x81" "x"), 3u) << "e and a combining acute";
+  EXPECT_EQ(first_letter_of("\xC3\xA9" "x"), 2u);
+  EXPECT_EQ(first_letter_of("\"e\xCC\x81" "x"), 4u) << "after punctuation";
+  EXPECT_EQ(first_letter_of("\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "x"), 8u) << "a thumbs up with a skin tone";
+  EXPECT_EQ(first_letter_of("\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7" "x"), 18u)
+      << "a family joined with zero-width joiners is one";
+  EXPECT_EQ(first_letter_of("\xF0\x9F\x87\xAB\xF0\x9F\x87\xB7\xF0\x9F\x87\xA9\xF0\x9F\x87\xAA"), 8u)
+      << "two flags are two regional-indicator pairs; the first is the letter";
+  EXPECT_EQ(first_letter_of("\xEA\xB0\x80" "x"), 3u) << "a Hangul syllable";
+  EXPECT_EQ(first_letter_of("\xE1\x84\x80\xE1\x85\xA1" "x"), 6u) << "a conjoining jamo pair is one syllable";
+}
+
+TEST(FirstLetter, BadInputIsRefusedAndWritesNothing) {
+  size_t out = 77;
+  EXPECT_EQ(glayinline_first_letter_length(nullptr, 1, &out, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_first_letter_length("a", 1, nullptr, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_first_letter_length(nullptr, 0, &out, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(out, 0u);
+  out = 77;
+  for (const std::string & bad : {std::string("\xFF"), std::string("(\xC3"), std::string("a\xFF"), std::string("a(\x80")}) {
+    out = 77;
+    GLAYINLINE_Error error{};
+    EXPECT_EQ(glayinline_first_letter_length(bad.data(), bad.size(), &out, &error), GLAYINLINE_ERR_INVALID) << bad;
+    EXPECT_EQ(out, 77u) << bad;
+  }
+  // Text after what the scan reads is not read: the letter is found, and nothing is said of the rest.
+  const std::string tail = "ab\xFF";
+  EXPECT_EQ(glayinline_first_letter_length(tail.data(), tail.size(), &out, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(out, 1u);
+}
+
+TEST(InitialLetter, WhatItCannotGiveItRefuses) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle body{};
+  body.faces = faces;
+  body.face_count = 1;
+  body.size = kSize;
+  GLAYINLINE_TextStyle none = body;
+  none.face_count = 0;
+  GLAYINLINE_TextStyle nosize = body;
+  nosize.size = 0;
+  GLAYINLINE_InitialLetterBox out{};
+  GLAYINLINE_InitialLetterBox kept{7, 8, 9};
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  auto call = [&](const GLAYINLINE_TextStyle * b, const GLAYINLINE_TextStyle * l, double pitch, double base, size_t lines,
+                  size_t sink) {
+    out = kept;
+    return glayinline_initial_letter_box(b, l, pitch, base, lines, sink, &out, nullptr);
+  };
+  EXPECT_EQ(call(&body, &body, 20, 15, 3, 0), GLAYINLINE_OK);
+  EXPECT_EQ(call(nullptr, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, nullptr, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, &body, 0, 15, 3, 0), GLAYINLINE_ERR_INVALID) << "no pitch";
+  EXPECT_EQ(call(&body, &body, nan, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, &body, 20, -1, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, &body, 20, nan, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, &body, 20, 15, 0, 0), GLAYINLINE_ERR_INVALID) << "no lines";
+  EXPECT_EQ(call(&body, &body, 20, 15, 1001, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, &body, 20, 15, 3, 4), GLAYINLINE_ERR_INVALID) << "a sink past the letter";
+  EXPECT_EQ(call(&none, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&body, &none, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&nosize, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 3, 0, nullptr, nullptr), GLAYINLINE_ERR_INVALID);
+  // A refusal writes nothing.
+  EXPECT_EQ(call(&body, &body, 0, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(out.size, 7);
+  EXPECT_EQ(out.baseline, 8);
+  EXPECT_EQ(out.extent, 9);
+}
+
 TEST(LayoutBoxes, StoppingWithNoRoomAtAllGivesNoLinesAndSaysWhereTheTextIs) {
   Font font(latin());
   Para para("ABC", {font.face});

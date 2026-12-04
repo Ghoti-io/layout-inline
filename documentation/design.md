@@ -981,6 +981,18 @@ case of it. The full contract is in the header; what is decided here:
   - *Not units*: `text-autospace` and `text-spacing-trim` change gaps and trims, not clusters.
   - `text-wrap: balance`, `pretty` and avoid-short-last are not available for a paragraph with a different first-line style:
     they would have to balance with line 0 set in its own style. They are step 1b's, and until they are built the caller refuses.
+- **An initial letter** (CSS `initial-letter`, `::first-letter`) is built the same way, as ordinary paragraphs the caller
+  puts together; the library answers the questions that need a face and the Unicode data.
+  `glayinline_first_letter_length()` says how many bytes of the text are the first letter: spaces and punctuation (every
+  general category P) before it, the letter (the first code point that is neither) with the rest of its grapheme cluster, and
+  the punctuation straight after it; none for text of punctuation only, or when a segment break, control or format code point
+  comes first. Digits and symbols are letters. This is Chromium 156's selection, measured (a dash, a connector and every
+  other P count as punctuation; a currency sign or a math symbol is the letter); no language tailoring is done, so Dutch
+  `IJ` is two letters. `glayinline_initial_letter_box()` gives the size to set the letter at, so its cap height spans `lines`
+  lines, where its baseline sits and how far down the text beside it is kept clear (alphabetic alignment; the cap heights
+  are OS/2's at each face's location, the ascent for a face without one). The caller makes the letter paragraph at that
+  size, answers the body's band or box callback with its width over `[0, extent)`, and places it. Planned, not built, and
+  owned by step 1b: `initial-letter-align` other than alphabetic (`hanging`, `ideographic`), and `initial-letter-wrap`.
 - **The search for room** is for a callback that gives no hints: it goes down by `search_step` (a quarter of the line
   box's height) and then bisects 14 times to the lowest position where the next piece fits, asking at the line's height and
   comparing each segment's room with the piece's width, measured once. A hint ("the answer is the same at this height for
@@ -999,6 +1011,10 @@ case of it. The full contract is in the header; what is decided here:
   lines' widths to be known before the boxes they go in, which a callback that answers per position does not give, so
   it will be built as a search over candidate breaks that asks the boxes of each line, with a budget. A caller that
   cannot have it today must refuse the combination, not approximate it.
+- **`initial-letter-align`** (`hanging`, `ideographic`) and **`initial-letter-wrap`** are not built but are planned, no date:
+  the letter's baseline and size follow another alignment point of the faces (the hanging baseline, the ideographic
+  bottom), and the wrap decides how the text beside a letter that overruns the first lines wraps. Until then a caller
+  refuses them by name.
 - **Ellipsis placement** (`text-overflow: ellipsis`, `line-clamp`) is not built but is planned: the layout will report
   where the last line truncates and the box the ellipsis takes, so a caller draws it without measuring text itself.
 
@@ -1067,7 +1083,7 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   `text-autospace` `punctuation` and `math-auto`;
   `hanging-punctuation` (neither pinned browser accepts it).
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
-  `initial-letter`, and synthetic bold and oblique.
+  `initial-letter` beyond the size and place above, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
 - **A span's own dominant baseline.** A sideways span in a mixed or upright
   vertical paragraph is set on the line's central baseline, as the paragraph's

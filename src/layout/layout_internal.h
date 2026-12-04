@@ -408,6 +408,10 @@ const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style,
 GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
     const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error);
 
+/** A face's x-height (@p ex) or cap height over its em, at its location (documentation/design.md section 2.8). */
+GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const GFNT_Variation * variation, bool ex,
+    size_t offset, double * out, GLAYINLINE_Error * error);
+
 /*
  * A shaped glyph into @p pg: glyph, advance and offsets at @p scale (16.16 pixels per font unit), its synthetic
  * flag, and its ink box, drawn at @p run's synthetic scale when it is synthetic. @p upright takes the vertical

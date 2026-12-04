@@ -103,6 +103,53 @@ static GLAYINLINE_Result character_advance(const LI_Paragraph * p, const GFNT_Fa
   return GLAYINLINE_OK;
 }
 
+/**
+ * A face's x-height (@p ex) or cap height over its em, at its location: OS/2's value, varied by MVAR; without one, 0.5
+ * for the x-height and the ascent for the cap height.
+ */
+GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const GFNT_Variation * variation, bool ex,
+    size_t offset, double * out, GLAYINLINE_Error * error) {
+  GFNT_Error font_error;
+  GFNT_Result got;
+  uint16_t upem = 0;
+  int32_t value = 0;
+  const GFNT_Os2 * os2 = NULL;
+
+  gfnt_error_clear(&font_error);
+  if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's units per em");
+  }
+  if (!upem) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE, "a face has no units per em");
+  }
+  got = gfnt_face_os2(face, &os2, &font_error);
+  if (got != GFNT_OK && got != GFNT_ERR_UNSUPPORTED) {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
+  }
+  value = got == GFNT_OK ? (ex ? os2->x_height : os2->cap_height) : 0;
+  if (value > 0) {
+    got = gfnt_face_mvar_value(face, ex ? GFNT_TAG('x', 'h', 'g', 't') : GFNT_TAG('c', 'p', 'h', 't'), value,
+        variation, &value, &font_error);
+    if (got != GFNT_OK) {
+      return glayinline_lay_error_font(error, got, &font_error, offset, "could not vary a face's OS/2 metric");
+    }
+    *out = (double)value / upem;
+  }
+  else if (ex) {
+    *out = 0.5;
+  }
+  else {
+    GFNT_LineMetrics m;
+
+    got = gfnt_face_line_metrics(face, GFNT_LINE_METRICS_FONT, variation, &m, &font_error);
+    if (got != GFNT_OK) {
+      return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's line metrics");
+    }
+    *out = (double)m.ascent / upem;
+  }
+  return GLAYINLINE_OK;
+}
+
 /*
  * A face's aspect for font-size-adjust: its metric over its em, at its location. Where the face does not have
  * the metric, CSS Values 4's fallback for the matching unit: 0.5 for ex and ch, the ascent for cap, 1 for ic.
@@ -126,33 +173,9 @@ static GLAYINLINE_Result face_aspect(const LI_Paragraph * p, const LI_TextStyle 
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE, "a face has no units per em");
   }
   if (metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT || metric == GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT) {
-    const bool ex = metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT;
-    const GFNT_Os2 * os2 = NULL;
-
-    got = gfnt_face_os2(face, &os2, &font_error);
-    if (got != GFNT_OK && got != GFNT_ERR_UNSUPPORTED) {
-      return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
-    }
-    value = got == GFNT_OK ? (ex ? os2->x_height : os2->cap_height) : 0;
-    if (value > 0) {
-      got = gfnt_face_mvar_value(face, ex ? GFNT_TAG('x', 'h', 'g', 't') : GFNT_TAG('c', 'p', 'h', 't'), value,
-          variation, &value, &font_error);
-      if (got != GFNT_OK) {
-        return glayinline_lay_error_font(error, got, &font_error, offset, "could not vary a face's OS/2 metric");
-      }
-      *out = (double)value / upem;
-    }
-    else if (ex) {
-      *out = 0.5;
-    }
-    else {
-      GFNT_LineMetrics m;
-
-      got = gfnt_face_line_metrics(face, GFNT_LINE_METRICS_FONT, variation, &m, &font_error);
-      if (got != GFNT_OK) {
-        return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's line metrics");
-      }
-      *out = (double)m.ascent / upem;
+    if ((r = glayinline_lay_face_height_ratio(face, variation, metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, offset, out,
+        error)) != GLAYINLINE_OK) {
+      return r;
     }
   }
   else {
