@@ -467,12 +467,30 @@ typedef struct GLAYINLINE_TextStyle {
    * of every element whose content begins there. It sits before that character in the direction the text reads (on the
    * right of right-to-left text), takes room on its line, and keeps a line break from falling between it and the
    * character. A length, finite, and signed (a negative margin takes room back); 0 for none. A span that has no text
-   * (length 0, or whose text is all collapsed away) takes none. The edges are slice edges (`box-decoration-break:
-   * slice`): the start edge is on the line where the span's text begins, the end edge on the line where it ends.
+   * (length 0, or whose text is all collapsed away) takes none. An element's edges are, by default, slice edges
+   * (`box-decoration-break: slice`): the start edge is on the line where the span's text begins, the end edge on the
+   * line where it ends. The four fields below say which are cloned (`box-decoration-break: clone`) instead.
    */
   double edge_start;
   /** As @p edge_start, at the end of the span's last character: after it in reading order. */
   double edge_end;
+  /**
+   * The part of @p edge_start that belongs to elements with `box-decoration-break: clone` (a sum of some of what
+   * makes it up, so the same sign and no more in size). A cloned start edge is repeated at the start of every line
+   * the element's content continues on, so when a line begins inside this span, after its first character, these
+   * take room before its first character on that line.
+   */
+  double clone_edge_start;
+  /** The part of @p edge_end that belongs to cloned elements: repeated at the end of every line the element's content leaves. */
+  double clone_edge_end;
+  /**
+   * The start edges of the cloned elements that contain this span and began before it, summed (not those that begin at
+   * its first character: @p edge_start has them). A line that begins anywhere in this span, its first character
+   * included, takes this room before its first character.
+   */
+  double carry_edge_start;
+  /** The end edges of the cloned elements that contain this span and end after it: taken after the last character on a line that ends anywhere in this span. */
+  double carry_edge_end;
 } GLAYINLINE_TextStyle;
 
 

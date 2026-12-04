@@ -95,6 +95,7 @@ typedef struct {
   GFNT_F26Dot6 width, base_width, ruby_added;
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
+  GFNT_F26Dot6 line_lead, line_trail;   // cloned edges: the room a line that starts, or ends, at this unit takes besides
   bool space;                  // hangs at the end of a line
   bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it

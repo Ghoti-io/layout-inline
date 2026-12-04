@@ -8127,6 +8127,170 @@ TEST(LayoutInlineObject, AnEmptyBoxMakesALineOfItsOwnHeight) {
 }
 
 
+// ---- cloned inline box edges (box-decoration-break: clone)
+
+TEST(LayoutEdges, AClonedBoxRepeatsItsEdgesOnEachLineItIsBrokenOver) {
+  Font font(latin());
+  for (bool cloned : {false, true}) {
+    GLAYINLINE_TextSpan span = plain_span(font, 8);
+    span.style.edge_start = 80;
+    span.style.edge_end = 40;
+    if (cloned) {
+      span.style.clone_edge_start = 80;
+      span.style.clone_edge_end = 40;
+    }
+    Para para("AB CD EF", {span});
+    ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 3u);
+    const GLAYINLINE_Line * lines = para.layout.lines;
+    EXPECT_EQ(lines[0].runs[0].edge_before, 80);
+    EXPECT_EQ(lines[0].runs[0].edge_after, cloned ? 40 : 0);
+    EXPECT_EQ(lines[1].runs[0].edge_before, cloned ? 80 : 0);
+    EXPECT_EQ(lines[1].runs[0].edge_after, cloned ? 40 : 0);
+    EXPECT_EQ(lines[2].runs[0].edge_before, cloned ? 80 : 0);
+    EXPECT_EQ(lines[2].runs[0].edge_after, 40);
+    for (size_t i = 0; i < 3; ++i) {
+      EXPECT_EQ(lines[i].runs[0].glyphs[0].pen_x, lines[i].offset + lines[i].runs[0].edge_before) << i;
+      EXPECT_EQ(lines[i].extent, 2 * kLetter + lines[i].runs[0].edge_before + lines[i].runs[0].edge_after) << i;
+    }
+  }
+}
+
+TEST(LayoutEdges, ACarriedEdgeComesFromTheEnclosingClonedElement) {
+  Font font(latin());
+  // An element O (cloned, 40 each side) holds "AB " and then "CD EF"; the spans are what its content is cut into.
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 5);
+  a.style.edge_start = 40;
+  a.style.clone_edge_start = 40;
+  a.style.carry_edge_end = 40;
+  b.style.carry_edge_start = 40;
+  b.style.edge_end = 40;
+  b.style.clone_edge_end = 40;
+  Para para("AB CD EF", {a, b});
+  ASSERT_EQ(para.lay(740), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 3u);
+  const GLAYINLINE_Line * lines = para.layout.lines;
+  EXPECT_EQ(lines[0].runs[0].edge_before, 40);
+  EXPECT_EQ(lines[0].runs[0].edge_after, 40) << "the line ends in the first span, inside O";
+  EXPECT_EQ(lines[1].runs[0].edge_before, 40) << "the line starts at the second span, inside O";
+  EXPECT_EQ(lines[1].runs[0].edge_after, 40);
+  EXPECT_EQ(lines[2].runs[0].edge_before, 40);
+  EXPECT_EQ(lines[2].runs[0].edge_after, 40);
+}
+
+TEST(LayoutEdges, AClonedEndEdgeCountsInWhatFits) {
+  Font font(latin());
+  for (bool cloned : {false, true}) {
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    if (cloned) span.style.clone_edge_end = span.style.edge_end = 40;
+    Para para("A BC D", {span});
+    // "A BC" is 1120: it fits exactly, unless the end edge is repeated after it too.
+    ASSERT_EQ(para.lay(1120), GLAYINLINE_OK);
+    ASSERT_GE(para.layout.line_count, 2u);
+    EXPECT_EQ(para.layout.lines[0].end, cloned ? 2u : 5u);
+  }
+}
+
+TEST(LayoutEdges, AClonedEdgeCountsInTheMeasures) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 5);
+  span.style.edge_start = 80;
+  span.style.edge_end = 40;
+  span.style.clone_edge_start = 80;
+  span.style.clone_edge_end = 40;
+  Para para("AB CD", {span});
+  double max = 0, min = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+  EXPECT_EQ(max, 80 + 640 + 160 + 640 + 40);
+  EXPECT_EQ(min, 80 + 640 + 40) << "each word with the edges its line repeats";
+}
+
+TEST(LayoutEdges, ARepeatedStartEdgeCountsInWhatFitsOnTheLineItStarts) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 8);
+  span.style.edge_start = 80;
+  span.style.clone_edge_start = 80;
+  Para para("AB CD EF", {span});
+  // "CD EF" is 1440 and would fit in 1480, but the 80 the box repeats at the start of its line make it 1520.
+  ASSERT_EQ(para.lay(1480), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 3u);
+  EXPECT_EQ(para.layout.lines[1].end, 6u) << "CD and the space";
+}
+
+TEST(LayoutEdges, TheMeasuresCountWhatEachLineRepeats) {
+  Font font(latin());
+  double min = 0, max = 0;
+  {
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    span.style.edge_end = 40;
+    span.style.clone_edge_end = 40;
+    Para para("ABC DE", {span});
+    ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+    EXPECT_EQ(min, 3 * kLetter + 40) << "ABC, with the end edge its line repeats";
+  }
+  {
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    span.style.edge_start = 80;
+    span.style.clone_edge_start = 80;
+    Para para("AB CDE", {span});
+    ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+    EXPECT_EQ(min, 80 + 3 * kLetter) << "CDE, with the start edge its line repeats";
+  }
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space = GLAYINLINE_WHITE_SPACE_PRE;
+  {
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    span.style.edge_start = 80;
+    span.style.clone_edge_start = 80;
+    Para para("AB\nCDE", {span}, o);
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+    EXPECT_EQ(max, 80 + 3 * kLetter) << "the second line repeats the start edge";
+  }
+  {
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    span.style.edge_end = 40;
+    span.style.clone_edge_end = 40;
+    Para para("ABC\nDE", {span}, o);
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+    EXPECT_EQ(max, 3 * kLetter + 40) << "the first line ends inside the box, so repeats the end edge";
+  }
+}
+
+TEST(LayoutEdges, AJustifiedLineLeavesRoomForTheEndEdgeItRepeats) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  GLAYINLINE_TextSpan span = plain_span(font, 8);
+  span.style.edge_end = 40;
+  span.style.clone_edge_end = 40;
+  Para para("AB CD EF", {span}, o);
+  // "AB CD" is 1440 and its line repeats 40 more: 1480 of 1500, so justification adds 20, not 60.
+  ASSERT_EQ(para.lay(1500), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  EXPECT_TRUE(para.layout.lines[0].justified);
+  EXPECT_NEAR(para.layout.lines[0].extent, 1500, 0.5);
+}
+
+TEST(LayoutEdges, ALineThatBreaksAtAHyphenPutsTheEndEdgeAfterIt) {
+  Font font(latin_hyphens());
+  GLAYINLINE_ParagraphOptions o{};
+  o.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  GLAYINLINE_TextSpan span = plain_span(font, 8);
+  span.style.edge_end = 40;
+  span.style.clone_edge_end = 40;
+  Para para("AB\xC2\xAD" "CDEF", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_GE(line.run_count, 2u);
+  EXPECT_EQ(line.runs[0].edge_after, 0) << "not between the text and its hyphen";
+  EXPECT_TRUE(line.runs[line.run_count - 1].hyphen);
+  EXPECT_EQ(line.runs[line.run_count - 1].edge_after, 40);
+}
+
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

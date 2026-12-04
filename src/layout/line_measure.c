@@ -257,13 +257,15 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       pos -= trim_previous;
       spacing_trim[j - 1] += (GFNT_F26Dot6)trim_previous;
     }
-    ew[j] = glayinline_lay_eff_width_at(p, unit, pos, tab_origin);
+    /* A line that starts inside a cloned element repeats that element's start edge before its first unit. */
+    ew[j] = glayinline_lay_eff_width_at(p, unit, pos + (j == start ? unit->line_lead : 0), tab_origin);
+    if (j == start) ew[j] += unit->line_lead;
     if (trim_current > ew[j]) trim_current = ew[j] > 0 ? ew[j] : 0;
     ew[j] -= (GFNT_F26Dot6)trim_current;
     spacing_trim[j] += (GFNT_F26Dot6)trim_current;
     pos += ew[j];
     if (unit->tab) {
-      tabadv[unit->g_lo] = ew[j] - unit->edge_before - unit->edge_after;   /* the tab glyph's own distance */
+      tabadv[unit->g_lo] = ew[j] - unit->edge_before - unit->edge_after - (j == start ? unit->line_lead : 0);   /* the tab glyph's own distance */
     }
     if (inline_mode) {
       int64_t a = run->inline_ascent, d = run->inline_descent;
@@ -362,6 +364,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       && state.hang_from > start && p->units[state.hang_from - 1].space) {
     state.hang_from--;
   }
+  /* ... and a cloned end edge after the last unit that does not hang, where the line ends inside its element. */
+  if (state.hang_from > start) ew[state.hang_from - 1] += p->units[state.hang_from - 1].line_trail;
   for (size_t j = start; j < state.hang_from; j++) {
     state.natural += ew[j];
   }

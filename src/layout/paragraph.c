@@ -2127,19 +2127,27 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
  * Give the first unit of each span its start edge and the last its end edge. A span with no unit (no text, or all of it
  * collapsed away) takes none.
  */
+static GFNT_F26Dot6 saturate26(int64_t v) {
+  return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
+}
+
 static void set_edges(LI_Paragraph * p) {
-  size_t previous = SIZE_MAX;
-
-  for (size_t j = 0; j < p->unit_count; j++) {
+  for (size_t j = 0; j < p->unit_count;) {
     const size_t span = p->runs[p->units[j].run].span;
+    const LI_TextStyle * style = &p->styles[span];
+    size_t last = j;
 
-    if (span != previous) {
-      if (previous != SIZE_MAX) p->units[j - 1].edge_after = p->styles[previous].edge_end;
-      p->units[j].edge_before = p->styles[span].edge_start;
-      previous = span;
+    while (last + 1 < p->unit_count && p->runs[p->units[last + 1].run].span == span) last++;
+    p->units[j].edge_before = style->edge_start;
+    p->units[last].edge_after = style->edge_end;
+    /* A line that starts at a unit repeats the cloned edges of the elements that began before it: those of the elements
+     * that contain the span, and for a unit after the span's first, those that began at the span's start. */
+    for (size_t k = j; k <= last; k++) {
+      p->units[k].line_lead = saturate26((int64_t)style->carry_edge_start + (k == j ? 0 : style->clone_edge_start));
+      p->units[k].line_trail = saturate26((int64_t)style->carry_edge_end + (k == last ? 0 : style->clone_edge_end));
     }
+    j = last + 1;
   }
-  if (previous != SIZE_MAX) p->units[p->unit_count - 1].edge_after = p->styles[previous].edge_end;
 }
 
 /** Hyphenation points, annotations, kashida, the tab width and the fallback metrics. */

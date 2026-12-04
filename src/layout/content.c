@@ -45,7 +45,7 @@
 
 GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p,
     GFNT_F26Dot6 * out) {
-  int64_t total = 0, fit = 0, widest = 0;
+  int64_t total = 0, fit = 0, widest = 0, end_extra = 0;
   bool line_start = true;
 
   if (!p || !out) {
@@ -55,6 +55,14 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     const Unit * u = &p->units[j];
     int64_t trim_current = 0, trim_previous = 0;
     int64_t shown;
+    /* Whether a stretch ends at this unit: the room a cloned end edge takes counts where one does. */
+    const bool ends = u->hard || (p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
+        && (u->opportunity
+            || ((p->options.overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
+                 || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
+                && u->emergency)));
+
+    if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */
 
     glayinline_lay_text_spacing_trims(p, j, line_start, j && !p->units[j - 1].hard, &trim_current, &trim_previous);
     if (j && !p->units[j - 1].hard && !p->units[j - 1].opportunity) {
@@ -71,12 +79,13 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     if (!u->hard && (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {
       fit = total;
+      end_extra = u->line_trail;
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
       return GLAYINLINE_ERR_INVALID;
     }
     // A stretch that ends at a hyphenation point ends in the hyphen; the end of the text is not one.
-    shown = fit + (u->hyphen && u->opportunity && j + 1 < p->unit_count
+    shown = fit + (ends ? end_extra : 0) + (u->hyphen && u->opportunity && j + 1 < p->unit_count
                        ? p->hyphen_width[p->runs[u->run].span] : 0);
     if (!u->hard && u->opportunity && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
@@ -87,12 +96,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     if (shown > widest) {
       widest = shown;
     }
-    if (u->hard || (p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
-            && (u->opportunity
-                || ((p->options.overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
-                     || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
-                    && u->emergency)))) {
-      total = fit = 0;
+    if (ends) {
+      total = fit = end_extra = 0;
       line_start = true;
     }
     else line_start = false;
@@ -114,7 +119,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
 
 GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p,
     GFNT_F26Dot6 * out) {
-  int64_t total = 0, fit = 0, widest = 0, end_trim = 0;
+  int64_t total = 0, fit = 0, widest = 0, end_trim = 0, end_extra = 0;
   bool line_start = true;
 
   if (!p || !out) {
@@ -124,6 +129,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     const Unit * u = &p->units[j];
     int64_t trim_current = 0, trim_previous = 0;
 
+    if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a line starts inside its element */
     glayinline_lay_text_spacing_trims(p, j, line_start, j && !p->units[j - 1].hard, &trim_current, &trim_previous);
     if (j && !p->units[j - 1].hard) total += p->units[j - 1].autospace_after;
     if (trim_previous) {
@@ -137,6 +143,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (!u->hard && (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {
       fit = total;
+      end_extra = u->line_trail;
       end_trim = 0;
       // `trim-both` trims a closing mark at the end of every line, so a line that ends at this unit is
       // that much narrower.
@@ -151,8 +158,12 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (fit - end_trim > widest) {
       widest = fit - end_trim;
     }
+    if ((u->hard || j + 1 == p->unit_count) && fit - end_trim + end_extra > widest) {
+      widest = fit - end_trim + end_extra;   /* the line ends here, so a cloned end edge repeats */
+    }
     if (u->hard) {
       end_trim = 0;
+      end_extra = 0;
       total = fit = 0;
       line_start = true;
     }

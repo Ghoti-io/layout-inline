@@ -867,11 +867,22 @@ of the margin, border and padding of every element whose content starts at the s
   the edge follows the space and counts. An end edge after text that a break follows (a hyphen, say) counts. Both are
   what Chromium 156 does, measured with a monospace font by sweeping the container's width across the threshold.
 - **A tab** goes to its stop from where the start edge ends.
-- **Not covered.** `box-decoration-break: clone` (the edges repeating on each line a box is broken over) is planned, and
-  is a second field; for now every box is `slice`. A span with no text, or whose text is all collapsed away, takes no
-  room: the spans tile the text, so an empty box has no place in it. An annotation's own text (ruby) has no edges.
-  A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby whose base spans an edge is
-  placed from the base's glyphs, so it ignores the room between them.
+- **Cloned edges** (`box-decoration-break: clone`: the edges repeat on each line a box is broken over). A cloned element's
+  edges are named by four more span fields, since the spans are its content cut up and the paragraph has no tree:
+  `clone_edge_start` and `clone_edge_end` are the parts of `edge_start` and `edge_end` that belong to cloned elements, and
+  `carry_edge_start` and `carry_edge_end` are the edges of the cloned elements that contain the span and began before it,
+  or end after it. The caller, which has the tree, derives both. Each unit then knows what a line that starts, or ends, at it
+  takes besides: at the start the carry, and for a unit after the span's first also the cloned start edge; at the end the
+  carry, and for a unit before the span's last also the cloned end edge. A line's first unit has that room before it, and
+  its last (that does not hang) has the other after it, in the line's extent, in every width consumer, and as a candidate end
+  in breaking (a break is only taken where the cloned end edge fits too). A line that ends at a hyphen has the end edge after the
+  hyphen. min-content counts what each word's line would repeat; max-content, the one line's.
+- **Not covered.** A span with no text, or whose text is all collapsed away, takes no room: the spans tile the text, so
+  an empty box has no place in it, and a caller makes an empty box an inline object that takes no part in breaking
+  (`GLAYINLINE_InlineObject::break_transparent`) whose advance is the box's edges. An annotation's own text (ruby) has no
+  edges. A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby over a base that spans
+  an edge is placed from the base's glyphs, so it ignores the room between them (not yet pinned by a test). A truncated line's
+  ellipsis does not get the end edge after it.
 
 ### 2.9 Reshaping at a line break
 

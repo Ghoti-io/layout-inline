@@ -154,6 +154,7 @@ typedef struct LI_TextStyle {
   LI_Spacing own;                 ///< Resolved when the paragraph is made: what applies inside the span.
   LI_Spacing edge;                ///< Resolved: what applies at the boundary at the span's start.
   GFNT_F26Dot6 edge_start, edge_end; ///< An inline box's room at the span's first and last character (26.6, signed).
+  GFNT_F26Dot6 clone_edge_start, clone_edge_end, carry_edge_start, carry_edge_end; ///< Cloned edges (see the public header).
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */

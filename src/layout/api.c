@@ -380,6 +380,10 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
       || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
       || (r = to26(s->edge_start, c->scale, true, &o->edge_start)) != GLAYINLINE_OK
       || (r = to26(s->edge_end, c->scale, true, &o->edge_end)) != GLAYINLINE_OK
+      || (r = to26(s->clone_edge_start, c->scale, true, &o->clone_edge_start)) != GLAYINLINE_OK
+      || (r = to26(s->clone_edge_end, c->scale, true, &o->clone_edge_end)) != GLAYINLINE_OK
+      || (r = to26(s->carry_edge_start, c->scale, true, &o->carry_edge_start)) != GLAYINLINE_OK
+      || (r = to26(s->carry_edge_end, c->scale, true, &o->carry_edge_end)) != GLAYINLINE_OK
       || (r = align_in(s->vertical_align, s->vertical_align_value, c->scale, &o->vertical_align_value)) != GLAYINLINE_OK) {
     return r;
   }
@@ -462,6 +466,8 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].children = children;
     /* An annotation's text is not an element's content: it has no box edges. */
     items[i].style.edge_start = items[i].style.edge_end = 0;
+    items[i].style.clone_edge_start = items[i].style.clone_edge_end = 0;
+    items[i].style.carry_edge_start = items[i].style.carry_edge_end = 0;
   }
   *out = items;
   return GLAYINLINE_OK;

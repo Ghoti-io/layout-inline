@@ -104,7 +104,8 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 * cand_fit) {
   BreakResult result = {p->unit_count, false};
   size_t i = start;
-  GFNT_F26Dot6 total = 0, fit = 0;
+  /* A line that starts inside a cloned element repeats that element's start edge. */
+  GFNT_F26Dot6 total = start < p->unit_count ? p->units[start].line_lead : 0, fit = 0;
   size_t emergency_at = 0;
   GFNT_F26Dot6 emergency_fit = 0;
   size_t cands = 0;
@@ -141,14 +142,14 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     }
     if (can_wrap && bounded && u->emergency && j + 1 < p->unit_count && fit <= width) {
       emergency_at = j;
-      emergency_fit = fit;
+      emergency_fit = fit + u->line_trail;   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
     }
     if (can_wrap && bounded && u->opportunity
         && fit > width && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
-      if (trim_end && fit - trim_end <= width) {
+      if (trim_end && fit + u->line_trail - trim_end <= width) {
         result.end = j + 1;
         break;
       }
@@ -159,8 +160,8 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
       while (k > 0) {
         const Unit * c = &p->units[cand_at[k - 1]];
 
-        if (!c->hyphen
-            || cand_fit[k - 1] + p->hyphen_width[p->runs[c->run].span] <= width) {
+        if ((!c->hyphen && !c->line_trail)
+            || cand_fit[k - 1] + (c->hyphen ? p->hyphen_width[p->runs[c->run].span] : 0) <= width) {
           break;
         }
         k--;
@@ -212,7 +213,7 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
         break;
       }
       cand_at[cands] = j;
-      cand_fit[cands++] = fit;
+      cand_fit[cands++] = fit + u->line_trail;
     }
   }
   return result;
@@ -286,6 +287,10 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
       && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
     while (content_end > start && p->units[content_end - 1].space) content_end--;
   }
+  if (content_end > start) {
+    /* The cloned edges that a line repeats where it starts and where it ends inside an element. */
+    width = pos = p->units[start].line_lead;
+  }
   for (size_t i = start; i < content_end; i++) {
     int64_t advance, trim_here, trim_before;
     if (i > start) {
@@ -319,6 +324,7 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
       pos -= refund;
     }
   }
+  if (content_end > start) width += p->units[content_end - 1].line_trail;
   if (hyphenate && content_end > start && p->units[content_end - 1].hyphen) {
     const Unit * unit = &p->units[content_end - 1];
     width += p->hyphen_width[p->runs[unit->run].span];

@@ -307,6 +307,11 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     if (unit->g_lo < slice->g_lo) slice->g_lo = unit->g_lo;
     if (unit->g_hi > slice->g_hi) slice->g_hi = unit->g_hi;
   }
+  /* A line that starts, or ends, inside an element with a cloned edge repeats it there. */
+  if (ns && !state->slices[0].hang && ua < ub) state->slices[0].edge_lead += p->units[ua].line_lead;
+  if (text_slice != SIZE_MAX && state->hang_from > ua) {
+    state->slices[text_slice].edge_trail += p->units[state->hang_from - 1].line_trail;
+  }
   if (state->hyphenated) {
     const size_t at = p->cp_byte[p->units[ub - 1].cp_end];
     Slice * slice = &state->slices[ns++];
@@ -325,6 +330,11 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
     slice->edge_lead = slice->edge_trail = 0;
+    if (text_slice != SIZE_MAX) {
+      /* The hyphen ends the text, so the box's end edge follows it. */
+      slice->edge_trail = state->slices[text_slice].edge_trail;
+      state->slices[text_slice].edge_trail = 0;
+    }
   }
   if (state->truncated) {
     size_t at = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end]
