@@ -943,6 +943,8 @@ case of it. The full contract is in the header; what is decided here:
   lines' widths to be known before the boxes they go in, which a callback that answers per position does not give, so
   it will be built as a search over candidate breaks that asks the boxes of each line, with a budget. A caller that
   cannot have it today must refuse the combination, not approximate it.
+- **Ellipsis placement** (`text-overflow: ellipsis`, `line-clamp`) is not built but is planned: the layout will report
+  where the last line truncates and the box the ellipsis takes, so a caller draws it without measuring text itself.
 
 ### 2.12 The shape cross-section
 
