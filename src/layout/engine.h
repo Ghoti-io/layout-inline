@@ -66,6 +66,7 @@ typedef struct LI_InlineObject {
   GFNT_F26Dot6 descent; ///< Distance below the baseline (or half-thickness in vertical text).
   GLAYINLINE_VerticalAlign align; ///< Baseline alignment, using the same choices as text styles.
   int32_t align_value; ///< Signed 26.6 length or signed 16.16 percentage for align.
+  bool break_transparent; ///< The opportunities are those of the text without the object.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   void * user; ///< Caller-owned object identity, returned on its line run.
@@ -152,6 +153,7 @@ typedef struct LI_TextStyle {
   LI_SpacingGiven start_boundary; ///< The same, for the boundary at the span's start (the containing element's).
   LI_Spacing own;                 ///< Resolved when the paragraph is made: what applies inside the span.
   LI_Spacing edge;                ///< Resolved: what applies at the boundary at the span's start.
+  GFNT_F26Dot6 edge_start, edge_end; ///< An inline box's room at the span's first and last character (26.6, signed).
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -419,6 +421,7 @@ typedef struct LI_LineRun {
    */
   GFNT_F26Dot6 pos;
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
+  GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
   GFNT_F2Dot14 small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0.
   GFNT_F2Dot14 position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0.

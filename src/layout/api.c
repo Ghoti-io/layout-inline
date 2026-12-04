@@ -235,6 +235,7 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
     return r;
   }
   n->align = o->align;
+  n->break_transparent = o->break_transparent;
   n->break_before = o->break_before;
   n->break_after = o->break_after;
   n->user = o->user;
@@ -377,6 +378,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = to26(s->letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
       || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
+      || (r = to26(s->edge_start, c->scale, true, &o->edge_start)) != GLAYINLINE_OK
+      || (r = to26(s->edge_end, c->scale, true, &o->edge_end)) != GLAYINLINE_OK
       || (r = align_in(s->vertical_align, s->vertical_align_value, c->scale, &o->vertical_align_value)) != GLAYINLINE_OK) {
     return r;
   }
@@ -457,6 +460,8 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
       return r;
     }
     items[i].children = children;
+    /* An annotation's text is not an element's content: it has no box edges. */
+    items[i].style.edge_start = items[i].style.edge_end = 0;
   }
   *out = items;
   return GLAYINLINE_OK;
@@ -741,6 +746,8 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->glyph_count = in[i].glyph_count;
     r->pos = from26(in[i].pos, c->scale);
     r->advance = from26(in[i].advance, c->scale);
+    r->edge_before = from26(in[i].edge_before, c->scale);
+    r->edge_after = from26(in[i].edge_after, c->scale);
     r->object = in[i].object;
     r->small_caps_scale = (double)in[i].small_caps_scale / 16384.0;   /* 2.14 to a ratio: exact */
     r->position_scale = (double)in[i].position_scale / 16384.0;

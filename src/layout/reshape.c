@@ -65,6 +65,7 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
 
     if (u->run != p->units[s].run || u->space || u->tab || u->object || u->hard || u->combined
         || u->g_hi <= u->g_lo || u->autospace_after || u->ruby_added || spacing_trim[j]
+        || (j > s && u->edge_before) || (j < e && u->edge_after)
         || (may_justify && glayinline_lay_is_ideographic(p->cps[u->cp_start]))) {
       return false;
     }

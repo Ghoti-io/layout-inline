@@ -848,6 +848,31 @@ text. Each should be added only with named CSS cases and an explicit
 comparison boundary. Optimal (Knuth–Plass) line breaking has no CSS browser
 behavior to match, so it is documented separately from this list.
 
+**Inline box edges.** An inline box (`<span>` with margin, border or padding) takes room at the start and end of its
+content, and the paragraph does not know about elements, only spans; so a span carries `edge_start` and `edge_end`, the sums
+of the margin, border and padding of every element whose content starts at the span's first character or ends at its last
+(the caller flattens the nesting and sums those that coincide). They are inline-axis lengths, signed.
+
+- **What they do.** The first unit of the span is `edge_start` wider before it and the last `edge_end` wider after, in the
+  widths every consumer uses (breaking, balancing, min- and max-content, the line's measure, justification's room), so a
+  break cannot fall between an edge and its text, the start edge goes to the next line with its text, and the end edge stays
+  on the line the text ends on. Nothing else about breaking changes: the opportunities are the text's.
+- **What a run reports.** `edge_before` and `edge_after` are outside `pos` and `advance` (the run is still the glyphs), in
+  visual order, so a right-to-left run has the start edge after it. A decoration therefore covers the text and not the
+  edges, as CSS draws it. `Line::extent` counts them. A caller paints an element's background and border from the
+  runs of its spans: it knows its own nesting, and each run says how much room of the edges there is on each side.
+- **After a space that hangs.** A box's end edge after a collapsible space at a line's end stays against the text before
+  it (the space is removed and the edge is not), and is part of the line's extent, but it does not count in whether the
+  line fits: it hangs as the space does, so the line can be as much wider than the room as the edge. In the middle of a line
+  the edge follows the space and counts. An end edge after text that a break follows (a hyphen, say) counts. Both are
+  what Chromium 156 does, measured with a monospace font by sweeping the container's width across the threshold.
+- **A tab** goes to its stop from where the start edge ends.
+- **Not covered.** `box-decoration-break: clone` (the edges repeating on each line a box is broken over) is planned, and
+  is a second field; for now every box is `slice`. A span with no text, or whose text is all collapsed away, takes no
+  room: the spans tile the text, so an empty box has no place in it. An annotation's own text (ruby) has no edges.
+  A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby whose base spans an edge is
+  placed from the base's glyphs, so it ignores the room between them.
+
 ### 2.9 Reshaping at a line break
 
 `font` flags, per glyph, a cut of the text just before its cluster that would change the shaping (its design, 9.3.1).

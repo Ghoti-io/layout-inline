@@ -71,6 +71,15 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->ascent = pr->ascent;
     run->descent = pr->descent;
     run->glyphs = &state->placed[*state->glyph_used];
+    /* An inline box's edges lie outside the run: its start edge before the first character in reading order, so
+     * on the right of a right-to-left run. */
+    run->edge_before = slice->level & 1 ? slice->edge_trail : slice->edge_lead;
+    run->edge_after = slice->level & 1 ? slice->edge_lead : slice->edge_trail;
+    if ((int64_t)state->cursor + run->edge_before > INT32_MAX || (int64_t)state->cursor + run->edge_before < INT32_MIN) {
+      state->failed = true;
+      return;
+    }
+    state->cursor += run->edge_before;
     run->pos = state->cursor;
     for (size_t g = slice->g_lo; g < slice->g_hi; g++) {
       const PGlyph * glyphs = &slice->src[g];
@@ -204,13 +213,18 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     }
     run->glyph_count = *state->glyph_used - run_first;
     run->advance = state->cursor - run->pos;
+    if ((int64_t)state->cursor + run->edge_after > INT32_MAX || (int64_t)state->cursor + run->edge_after < INT32_MIN) {
+      state->failed = true;
+      return;
+    }
+    state->cursor += run->edge_after;
     run->object = pr->object ? pr->object->user : NULL;
     run->start = slice->b_lo;
     run->end = slice->b_hi;
     if (slice->hang && !state->seen_text) state->lead += run->advance;
     if (!slice->hang) {
       state->seen_text = true;
-      line->extent += run->advance;
+      line->extent += run->advance + run->edge_before + run->edge_after;
     }
   }
   /* Text that negative spacing has taken back past its start measures nothing, and its line is aligned
@@ -335,6 +349,12 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
       LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
       run->pos = bh - (run->pos + run->advance);
+      {
+        const GFNT_F26Dot6 before = run->edge_before;
+
+        run->edge_before = run->edge_after;
+        run->edge_after = before;
+      }
       if (run->orientation == GLAYINLINE_ORIENT_RUN_CW) {
         run->orientation = GLAYINLINE_ORIENT_RUN_CCW;
       }

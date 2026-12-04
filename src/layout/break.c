@@ -50,12 +50,15 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
 /** The width of a unit at @p pos from @p origin: a tab goes to the next stop. */
 int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin) {
+  const int64_t edges = (int64_t)u->edge_before + u->edge_after;
+
   if (!u->tab || p->tab_width <= 0) {
-    return u->width;
+    return u->width + edges;
   }
-  int64_t remainder = (pos + origin) % p->tab_width;
+  /* The tab's glyph starts after its start edge, and goes to the next stop from there. */
+  int64_t remainder = (pos + u->edge_before + origin) % p->tab_width;
   if (remainder < 0) remainder += p->tab_width;
-  return p->tab_width - remainder + u->ruby_added;
+  return p->tab_width - remainder + u->ruby_added + edges;
 }
 
 /** The width of a unit measured from the line start (the legacy tab origin). */

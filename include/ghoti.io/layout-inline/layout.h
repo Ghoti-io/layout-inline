@@ -181,6 +181,14 @@ typedef struct GLAYINLINE_InlineObject {
   double align_value; ///< A signed length, or a signed fraction for a percentage, for align.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
+  /**
+   * The object takes no part in line breaking: the opportunities are those of the text with it left out, as if it
+   * were not between its neighbours (UAX #14 would otherwise make U+FFFC an object, with a break on each side). So
+   * `a<obj>b` has none at the object, and a break there before it (after a space) is still taken, with the object
+   * going to the next line with the text that follows it. For an empty inline box. Added to `break_before` and
+   * `break_after`, which still add their opportunities.
+   */
+  bool break_transparent;
   void * user; ///< Caller-owned object identity, returned on its line run.
 } GLAYINLINE_InlineObject;
 
@@ -454,6 +462,17 @@ typedef struct GLAYINLINE_TextStyle {
    * so it is ignored there.
    */
   GLAYINLINE_TextSpacingValues start_boundary;
+  /**
+   * The room an inline box takes at the start of this span's first character: the margin, border and padding, summed,
+   * of every element whose content begins there. It sits before that character in the direction the text reads (on the
+   * right of right-to-left text), takes room on its line, and keeps a line break from falling between it and the
+   * character. A length, finite, and signed (a negative margin takes room back); 0 for none. A span that has no text
+   * (length 0, or whose text is all collapsed away) takes none. The edges are slice edges (`box-decoration-break:
+   * slice`): the start edge is on the line where the span's text begins, the end edge on the line where it ends.
+   */
+  double edge_start;
+  /** As @p edge_start, at the end of the span's last character: after it in reading order. */
+  double edge_end;
 } GLAYINLINE_TextStyle;
 
 
@@ -937,6 +956,15 @@ typedef struct GLAYINLINE_LineRun {
    */
   double pos;
   double advance;         ///< The run's length along the line: its width, or its height.
+  /**
+   * The room an inline box takes just before this run (toward the line's start side, in visual order) and just
+   * after it: the span's ::GLAYINLINE_TextStyle::edge_start and edge_end where the run holds the span's first or last
+   * character on this line (a right-to-left run has its start edge on the right, so after it). It lies outside
+   * `pos` and `advance`, so the run's own extent is still the glyphs'; a decoration covers the text and not
+   * the edges. The line's `extent` counts them. Both 0 for a run that has none.
+   */
+  double edge_before;
+  double edge_after;
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
   double small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0 when it has none.
   double position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0 when it has none.

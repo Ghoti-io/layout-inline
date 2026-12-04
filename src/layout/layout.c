@@ -247,6 +247,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   size_t ns = 0;
 
   size_t next_window = 0;
+  size_t text_slice = SIZE_MAX;   /* the latest slice that is not hanging: what an end edge after the hang joins */
 
   for (size_t j = ua; j < ub; j++) {
     const Unit * unit = &p->units[j];
@@ -271,6 +272,9 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_lo = p->cp_byte[p->units[w->first].cp_start];
       slice->b_hi = p->cp_byte[p->units[w->last].cp_end];
       slice->advance = 0;
+      slice->edge_lead = p->units[w->first].edge_before;
+      slice->edge_trail = p->units[w->last].edge_after;
+      text_slice = ns - 1;
       j = w->last;
       continue;
     }
@@ -287,6 +291,16 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_lo = p->cp_byte[unit->cp_start];
       slice->b_hi = p->cp_byte[unit->cp_end];
       slice->advance = 0;
+      slice->edge_lead = hang ? 0 : unit->edge_before;
+      slice->edge_trail = 0;
+    }
+    if (!hang) {
+      slice->edge_trail = unit->edge_after;
+      text_slice = ns - 1;
+    }
+    else if (text_slice != SIZE_MAX) {
+      /* A box's end edge after what hangs stays against the text before it. */
+      state->slices[text_slice].edge_trail += unit->edge_after;
     }
     if (p->cp_byte[unit->cp_start] < slice->b_lo) slice->b_lo = p->cp_byte[unit->cp_start];
     if (p->cp_byte[unit->cp_end] > slice->b_hi) slice->b_hi = p->cp_byte[unit->cp_end];
@@ -310,6 +324,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->g_hi = state->hyphen_count;
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
+    slice->edge_lead = slice->edge_trail = 0;
   }
   if (state->truncated) {
     size_t at = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end]
@@ -329,6 +344,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->g_hi = state->ellipsis_count;
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
+    slice->edge_lead = slice->edge_trail = 0;
   }
   for (size_t k = 0; k < ns; k++) state->levels[k] = state->slices[k].level;
   if (ns && guni_bidi_reorder(state->levels, ns, state->order, p->unit_count + 1) != GUNI_OK) {

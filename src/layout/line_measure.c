@@ -263,7 +263,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     spacing_trim[j] += (GFNT_F26Dot6)trim_current;
     pos += ew[j];
     if (unit->tab) {
-      tabadv[unit->g_lo] = ew[j];
+      tabadv[unit->g_lo] = ew[j] - unit->edge_before - unit->edge_after;   /* the tab glyph's own distance */
     }
     if (inline_mode) {
       int64_t a = run->inline_ascent, d = run->inline_descent;
@@ -364,6 +364,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   for (size_t j = start; j < state.hang_from; j++) {
     state.natural += ew[j];
+  }
+  /* What hangs takes no room, but an end edge after it stays against the text before it (placement puts it there). */
+  for (size_t j = state.hang_from; j < end; j++) {
+    if (j > start) state.natural += p->units[j].edge_after;
   }
   if (state.hang_from > start
       && (state.natural > width || glayinline_lay_text_spacing_end_always_trim(p, state.hang_from - 1))

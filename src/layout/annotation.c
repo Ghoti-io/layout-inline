@@ -62,7 +62,8 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->forbid_synthesis == b->forbid_synthesis
       && a->size_adjust.metric == b->size_adjust.metric && a->size_adjust.value == b->size_adjust.value
       && a->size_adjust.from_font == b->size_adjust.from_font
-      && a->text_orientation == b->text_orientation;
+      && a->text_orientation == b->text_orientation
+      && a->edge_start == b->edge_start && a->edge_end == b->edge_end;
 }
 
 static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {

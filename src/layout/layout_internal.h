@@ -94,6 +94,7 @@ typedef struct {
   size_t g_lo, g_hi;           // its glyphs in the paragraph's glyph array
   GFNT_F26Dot6 width, base_width, ruby_added;
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
+  GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   bool space;                  // hangs at the end of a line
   bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it
@@ -232,6 +233,7 @@ typedef struct {
   size_t g_lo, g_hi;
   size_t b_lo, b_hi;   // the bytes of text it stands for
   GFNT_F26Dot6 advance;
+  GFNT_F26Dot6 edge_lead, edge_trail; // an inline box's room before the slice's first unit and after its last, in reading order
 } Slice;
 
 /**

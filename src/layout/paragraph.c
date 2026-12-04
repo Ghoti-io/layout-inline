@@ -1442,25 +1442,84 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         : options->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
         : options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
             ? GUNI_LINE_BREAK_ANYWHERE : GUNI_LINE_BREAK_NORMAL;
-    (void)guni_break_all_codepoints(&bo, cs->cps, cs->n, NULL, 0, &break_count);
+    /* Objects that take no part in breaking are left out of the text the breaks are found in, and each break found is
+     * put back at the boundary before the objects that sat at it. */
+    const uint32_t * bcps = cs->cps;
+    size_t bn = cs->n;
+    uint32_t * reduced = NULL;
+    size_t * to_full = NULL;
+    {
+      size_t skipped = 0;
+      bool * skip = NULL;
+
+      for (size_t s = 0; s < span_count; s++) {
+        if (spans[s].style.inline_object && spans[s].style.inline_object->break_transparent
+            && cs->span_cp[s] < cs->n && cs->span_cp[s + 1] == cs->span_cp[s] + 1) {
+          if (!skip) skip = allocator->calloc_fn(allocator->ctx, cs->n, sizeof *skip);
+          if (!skip) {
+            return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+          }
+          skip[cs->span_cp[s]] = true;
+          skipped++;
+        }
+      }
+      if (skipped) {
+        reduced = allocator->malloc_fn(allocator->ctx, (cs->n - skipped + 1) * sizeof *reduced);
+        to_full = allocator->malloc_fn(allocator->ctx, (cs->n - skipped + 1) * sizeof *to_full);
+        if (!reduced || !to_full) {
+          allocator->free_fn(allocator->ctx, reduced);
+          allocator->free_fn(allocator->ctx, to_full);
+          allocator->free_fn(allocator->ctx, skip);
+          return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+        }
+        bn = 0;
+        for (size_t i = 0; i <= cs->n; i++) {
+          if (i == cs->n || !skip[i]) {
+            to_full[bn] = i;   /* the boundary before this code point, before any object that precedes it */
+            if (i < cs->n) reduced[bn] = cs->cps[i];
+            if (i < cs->n) bn++;
+          }
+        }
+        /* The boundary before the objects that sit before reduced code point b is the one after the code point
+         * before it: to_full[b] above is the boundary of b itself, so walk back over the skipped ones. */
+        for (size_t b = 0; b < bn; b++) {
+          size_t full = to_full[b];
+          while (full > 0 && skip[full - 1]) full--;
+          to_full[b] = full;
+        }
+        {
+          size_t last = cs->n;
+          while (last > 0 && skip[last - 1]) last--;
+          to_full[bn] = last;
+        }
+        bcps = reduced;
+      }
+      allocator->free_fn(allocator->ctx, skip);
+    }
+    (void)guni_break_all_codepoints(&bo, bcps, bn, NULL, 0, &break_count);
     if (break_count) {
       cs->breaks = ALLOC(cs->breaks, break_count);
       if (!cs->breaks) {
+        allocator->free_fn(allocator->ctx, reduced);
+        allocator->free_fn(allocator->ctx, to_full);
         r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
             "no memory for the paragraph");
         return r;
       }
-      if (guni_break_all_codepoints(&bo, cs->cps, cs->n, cs->breaks, break_count,
+      if (guni_break_all_codepoints(&bo, bcps, bn, cs->breaks, break_count,
               &break_count) == GUNI_OK) {
         for (size_t i = 0; i < break_count; i++) {
-          if (cs->breaks[i] <= cs->n
-              && !(cs->breaks[i] > 0 && cs->breaks[i] < cs->n
-                  && p->cp_byte[cs->breaks[i]] == p->cp_byte[cs->breaks[i] - 1])) {
-            cs->opp[cs->breaks[i]] = true;
+          const size_t at = to_full && cs->breaks[i] <= bn ? to_full[cs->breaks[i]] : cs->breaks[i];
+
+          if (at <= cs->n
+              && !(at > 0 && at < cs->n && p->cp_byte[at] == p->cp_byte[at - 1])) {
+            cs->opp[at] = true;
           }
         }
       }
     }
+    allocator->free_fn(allocator->ctx, reduced);
+    allocator->free_fn(allocator->ctx, to_full);
     if (cs->emergency_breaks) {
       bo.kind = GUNI_BREAK_GRAPHEME;
       (void)guni_break_all_codepoints(&bo, cs->cps, cs->n, NULL, 0, &break_count);
@@ -2064,6 +2123,25 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
   return r;
 }
 
+/**
+ * Give the first unit of each span its start edge and the last its end edge. A span with no unit (no text, or all of it
+ * collapsed away) takes none.
+ */
+static void set_edges(LI_Paragraph * p) {
+  size_t previous = SIZE_MAX;
+
+  for (size_t j = 0; j < p->unit_count; j++) {
+    const size_t span = p->runs[p->units[j].run].span;
+
+    if (span != previous) {
+      if (previous != SIZE_MAX) p->units[j - 1].edge_after = p->styles[previous].edge_end;
+      p->units[j].edge_before = p->styles[span].edge_start;
+      previous = span;
+    }
+  }
+  if (previous != SIZE_MAX) p->units[p->unit_count - 1].edge_after = p->styles[previous].edge_end;
+}
+
 /** Hyphenation points, annotations, kashida, the tab width and the fallback metrics. */
 static GLAYINLINE_Result create_finish(CreateState * cs) {
   const char * text = cs->text;
@@ -2073,6 +2151,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
+  set_edges(p);
   r = glayinline_lay_mark_hyphens(p, text, cs->span_cp, error);
   if (r != GLAYINLINE_OK) {
     return r;

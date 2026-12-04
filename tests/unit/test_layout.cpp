@@ -7833,6 +7833,300 @@ TEST(LayoutShape, TextFlowsIntoACircleAndStopsWhereItIsFull) {
 }
 
 
+// ---- inline box edges (TextStyle::edge_start, edge_end)
+
+TEST(LayoutEdges, ASpansEdgesSitOutsideItsRunAndCountInTheLine) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 2);
+  span.style.edge_start = 80;
+  span.style.edge_end = 40;
+  Para para("AB", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 1u);
+  const GLAYINLINE_LineRun & run = line.runs[0];
+  EXPECT_EQ(run.edge_before, 80);
+  EXPECT_EQ(run.edge_after, 40);
+  EXPECT_EQ(run.advance, 2 * kLetter) << "the run is the glyphs";
+  EXPECT_EQ(run.pos, line.offset + 80) << "the start edge is before the first glyph";
+  EXPECT_EQ(run.glyphs[0].pen_x, run.pos);
+  EXPECT_EQ(line.extent, 2 * kLetter + 120);
+}
+
+TEST(LayoutEdges, BetweenTwoSpansTheEndEdgeComesBeforeTheStartEdge) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1);
+  a.style.edge_end = 40;
+  b.style.edge_start = 80;
+  Para para("AB", {a, b});
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[0].edge_after, 40);
+  EXPECT_EQ(line.runs[1].edge_before, 80);
+  EXPECT_EQ(line.runs[1].pos, line.runs[0].pos + kLetter + 40 + 80);
+  EXPECT_EQ(line.extent, 2 * kLetter + 120);
+}
+
+TEST(LayoutEdges, TheyCountInTheLineBreakingAndMeasures) {
+  Font font(latin());
+  GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 2);
+  Para plain("AB CD", {first, second});
+  ASSERT_EQ(plain.lay(1500), GLAYINLINE_OK);
+  EXPECT_EQ(plain.layout.line_count, 1u);
+  second.style.edge_start = 80;
+  Para edged("AB CD", {first, second});
+  ASSERT_EQ(edged.lay(1500), GLAYINLINE_OK);
+  ASSERT_EQ(edged.layout.line_count, 2u) << "1440 and 80 more do not fit in 1500";
+  // The start edge goes with its text to the next line.
+  const GLAYINLINE_Line & line = edged.layout.lines[1];
+  ASSERT_EQ(line.run_count, 1u);
+  EXPECT_EQ(line.runs[0].edge_before, 80);
+  EXPECT_EQ(line.extent, 2 * kLetter + 80);
+  double max = 0, min = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(edged.p, &max), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_min_content(edged.p, &min), GLAYINLINE_OK);
+  EXPECT_EQ(max, 640 + 160 + 80 + 640);
+  EXPECT_EQ(min, 80 + 640) << "CD with its start edge is the widest word";
+}
+
+TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceStaysAgainstTheText) {
+  Font font(latin());
+  GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 2);
+  first.style.edge_end = 40;
+  Para para("AB CD", {first, second});
+  // Mid-line the edge follows the space: 640 + 160 + 40 + 640 = 1480.
+  ASSERT_EQ(para.lay(1480), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  EXPECT_EQ(para.layout.lines[0].extent, 1480);
+  // One short, the line breaks at the space, whose edge then sits against AB: 640 + 40 fits.
+  ASSERT_EQ(para.lay(1479), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.extent, 2 * kLetter + 40);
+  ASSERT_GE(line.run_count, 1u);
+  EXPECT_EQ(line.runs[0].edge_after, 40);
+  for (size_t i = 1; i < line.run_count; ++i) {
+    EXPECT_TRUE(line.runs[i].hanging);
+    EXPECT_EQ(line.runs[i].edge_after, 0) << "the hanging space has none: it moved to the text";
+  }
+}
+
+TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceDoesNotCountInWhatFits) {
+  Font font(latin());
+  GLAYINLINE_TextSpan first = plain_span(font, 5), second = plain_span(font, 1);
+  first.style.edge_end = 40;
+  Para para("A BC D", {first, second});
+  // "A BC" is 1120 wide and fits in 1120; the span's end edge follows the space that hangs, so it hangs too and the line
+  // is 40 wider than the room, as in Chromium 156 (measured: the edge after a collapsible trailing space is not counted
+  // in whether the text fits, though one after text that a break follows is).
+  ASSERT_EQ(para.lay(1120), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 5u) << "A BC and the space";
+  EXPECT_EQ(para.layout.lines[0].extent, 1160);
+  ASSERT_EQ(para.lay(1119), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].end, 2u) << "A BC does not fit";
+}
+
+TEST(LayoutEdges, AnEndEdgeAfterTextThatABreakFollowsCountsInWhatFits) {
+  Font font(latin());
+  GLAYINLINE_TextSpan first = plain_span(font, 4), second = plain_span(font, 2);
+  first.style.edge_end = 40;
+  Para para("A B-CD", {first, second});
+  // "A B-" is 1120 wide, and a break may follow the hyphen; with the edge, 40 more, it does not fit in 1140.
+  ASSERT_EQ(para.lay(1140), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 2u) << "the line ends after the space, before B-";
+  ASSERT_EQ(para.lay(1160), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].end, 4u) << "A B- and its edge fit in 1160";
+}
+
+TEST(LayoutEdges, AnEndEdgeThatHangsStillCountsInJustifyingTheLine) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  GLAYINLINE_TextSpan first = plain_span(font, 6), second = plain_span(font, 5);
+  first.style.edge_end = 40;
+  Para para("AB CD EF GH", {first, second}, o);
+  // "AB CD" is 1440, its trailing space hangs and the span's 40 stay against the D: 1480 to fill 1500.
+  ASSERT_EQ(para.lay(1500), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.end, 6u);
+  EXPECT_TRUE(line.justified);
+  EXPECT_NEAR(line.extent, 1500, 0.5);
+}
+
+TEST(LayoutEdges, ARightToLeftRunHasItsStartEdgeOnTheRight) {
+  Font font(latin_and_hebrew());
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_AUTO;
+  GLAYINLINE_TextSpan span = plain_span(font, 4);
+  span.style.edge_start = 80;
+  span.style.edge_end = 40;
+  Para para("\xD7\x90\xD7\x91", {span}, o);   // alef bet
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 1u);
+  const GLAYINLINE_LineRun & run = line.runs[0];
+  EXPECT_EQ(run.level, 1);
+  EXPECT_EQ(run.edge_before, 40) << "the end edge is on the left";
+  EXPECT_EQ(run.edge_after, 80) << "the start edge is on the right";
+  EXPECT_EQ(line.extent, 2 * kLetter + 120);
+  EXPECT_EQ(run.pos + run.advance + run.edge_after, 1000) << "the right edge of the paragraph";
+}
+
+TEST(LayoutEdges, AJustifiedLineIsStillAsWideAsTheRoom) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 8);
+  second.style.edge_start = 80;
+  second.style.edge_end = 40;
+  Para para("AB CD EF GH", {first, second}, o);
+  ASSERT_EQ(para.lay(1900), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_TRUE(line.justified);
+  EXPECT_NEAR(line.extent, 1900, 0.5);
+  size_t k = line.run_count;
+  while (k > 1 && line.runs[k - 1].hanging) --k;
+  const GLAYINLINE_LineRun & last = line.runs[k - 1];
+  EXPECT_NEAR(last.pos + last.advance + last.edge_after, line.offset + 1900, 0.5);
+}
+
+TEST(LayoutEdges, ATabGoesToItsStopFromAfterTheStartEdge) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.tab_width = 800;
+  GLAYINLINE_TextSpan first = plain_span(font, 1), second = plain_span(font, 2);
+  second.style.edge_start = 80;
+  Para para("A\tB", {first, second}, o);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  // The tab's glyph starts at 320 + 80 and ends at the stop, 800; B follows.
+  ASSERT_GE(line.run_count, 2u);
+  EXPECT_EQ(line.runs[1].edge_before, 80);
+  const GLAYINLINE_LineRun & tab = line.runs[1];
+  ASSERT_EQ(tab.glyph_count, 2u);
+  EXPECT_EQ(tab.glyphs[0].pen_x, line.offset + kLetter + 80);
+  EXPECT_EQ(tab.glyphs[1].pen_x, line.offset + 800) << "B is at the stop";
+}
+
+TEST(LayoutEdges, ANonFiniteOrHugeEdgeIsRefused) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 1);
+  GLAYINLINE_Paragraph * p = nullptr;
+  span.style.edge_start = std::nan("");
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  span.style.edge_start = 0;
+  span.style.edge_end = 1e300;
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_LIMIT);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutEdges, ASpanWithNoTextTakesNone) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), empty = plain_span(font, 0), b = plain_span(font, 1);
+  empty.style.edge_start = 80;
+  empty.style.edge_end = 80;
+  Para para("AB", {a, empty, b});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter);
+}
+
+
+// ---- an empty inline box as an inline object that takes no part in breaking
+
+namespace {
+struct BoxText {
+  Font font;
+  const GFNT_Face * faces[1];
+  GLAYINLINE_InlineObject object{};
+  std::vector<GLAYINLINE_TextSpan> spans;
+  std::string text;
+
+  // pieces: text before, the object, text after; object advance 160 (a padded empty box).
+  BoxText(const std::string & before, const std::string & after, bool transparent) : font(latin()) {
+    faces[0] = font.face;
+    object.advance = 160;
+    object.ascent = 320;
+    object.descent = 160;
+    object.break_transparent = transparent;
+    object.user = this;
+    auto span = [&](size_t length) {
+      GLAYINLINE_TextSpan sp{};
+      sp.length = length;
+      sp.style.faces = faces;
+      sp.style.face_count = 1;
+      sp.style.size = kSize;
+      return sp;
+    };
+    text = before + "\xEF\xBF\xBC" + after;
+    if (!before.empty()) spans.push_back(span(before.size()));
+    GLAYINLINE_TextSpan o = span(3);
+    o.style.inline_object = &object;
+    spans.push_back(o);
+    if (!after.empty()) spans.push_back(span(after.size()));
+  }
+};
+}  // namespace
+
+TEST(LayoutInlineObject, ATransparentObjectAddsNoBreakOpportunity) {
+  for (bool transparent : {false, true}) {
+    BoxText box("AB", "CD", transparent);
+    Para para(box.text, box.spans);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(700), GLAYINLINE_OK);
+    if (transparent) {
+      EXPECT_EQ(para.layout.line_count, 1u) << "a, the box and b are one word";
+      double min = 0;
+      ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+      EXPECT_EQ(min, 4 * kLetter + 160);
+    }
+    else {
+      EXPECT_GE(para.layout.line_count, 2u) << "U+FFFC is an object for UAX #14, with a break on each side";
+    }
+  }
+}
+
+TEST(LayoutInlineObject, ABreakThatWasThereBeforeATransparentObjectIsStillTaken) {
+  BoxText box("AB ", "CD", true);
+  Para para(box.text, box.spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 3u) << "after the space";
+  EXPECT_EQ(para.layout.lines[1].start, 3u) << "the box goes to the next line with the text that follows it";
+  EXPECT_NE(para.layout.lines[1].runs[0].object, nullptr);
+}
+
+TEST(LayoutInlineObject, ATransparentObjectBeforeASpaceBreaksAfterTheSpace) {
+  BoxText box("AB", " CD", true);
+  Para para(box.text, box.spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(900), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 6u) << "AB, the box and the space";
+}
+
+TEST(LayoutInlineObject, AnEmptyBoxMakesALineOfItsOwnHeight) {
+  BoxText box("", "", true);
+  Para para(box.text, box.spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.ascent, 320);
+  EXPECT_EQ(line.descent, 160);
+  EXPECT_EQ(line.extent, 160);
+  ASSERT_EQ(line.run_count, 1u);
+  EXPECT_EQ(line.runs[0].object, &box) << "the object's own run";
+}
+
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
