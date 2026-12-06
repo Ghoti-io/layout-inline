@@ -10627,6 +10627,61 @@ TEST(LayoutHangingPunctuation, AHardBreakAfterTheLastMarkLeavesItTheLast) {
   EXPECT_EQ(last.extent("ab)\ncd", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
 }
 
+TEST(LayoutHangingPunctuation, AMarkAtAMixedDirectionEdgeIsRefusedNotLaidOutOverlapping) {
+  Font font({0x5D0, 0x5D1, 'a', 'b', ' ', '(', ')', '.', 0x202E, 0x202C});
+  GLAYINLINE_ParagraphOptions options{};
+  GLAYINLINE_Error error{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  auto create = [&](const std::string & text, unsigned mode, GFNT_BidiDirection dir) {
+    GLAYINLINE_TextSpan span{};
+    const GFNT_Face * faces[1] = {font.face};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    options.hanging_punctuation = mode;
+    options.direction = dir;
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr, &p, &error);
+    if (r == GLAYINLINE_OK) glayinline_paragraph_free(p);
+    p = nullptr;
+    return r;
+  };
+
+  // A stop between two right-to-left letters is at an odd level in a left-to-right paragraph, and a line can
+  // end after it: refused by name, with every mode that could hang it.
+  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR), GLAYINLINE_ERR_UNSUPPORTED);
+  EXPECT_NE(std::string(error.message).find("hanging-punctuation"), std::string::npos);
+  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_ALLOW_END, GFNT_BIDI_LTR), GLAYINLINE_ERR_UNSUPPORTED);
+  // A stop inside a word, where no line can end, is not a mark that hangs.
+  EXPECT_EQ(create("\u05D0.\u05D1", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR), GLAYINLINE_OK);
+  // The same text with nothing that hangs, or with the mode off, or where the stop is at the paragraph's level.
+  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_FIRST, GFNT_BIDI_LTR), GLAYINLINE_OK);
+  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_NONE, GFNT_BIDI_LTR), GLAYINLINE_OK);
+  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_RTL), GLAYINLINE_OK);
+  EXPECT_EQ(create("ab. ab", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR), GLAYINLINE_OK);
+  // A closing mark that ends the text at an odd level, and an opening mark that starts it, as a span's override puts them.
+  auto overridden = [&](const std::string & text, unsigned mode) {
+    GLAYINLINE_TextSpan span{};
+    const GFNT_Face * faces[1] = {font.face};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+    span.style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
+    options.hanging_punctuation = mode;
+    options.direction = GFNT_BIDI_LTR;
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr, &p, &error);
+    if (r == GLAYINLINE_OK) glayinline_paragraph_free(p);
+    p = nullptr;
+    return r;
+  };
+  EXPECT_EQ(overridden("ab)", GLAYINLINE_HANGING_LAST), GLAYINLINE_ERR_UNSUPPORTED);
+  EXPECT_EQ(overridden("(ab", GLAYINLINE_HANGING_FIRST), GLAYINLINE_ERR_UNSUPPORTED);
+  EXPECT_EQ(overridden("(ab)", GLAYINLINE_HANGING_NONE), GLAYINLINE_OK);
+  EXPECT_EQ(overridden("ab", GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST), GLAYINLINE_OK);
+}
+
 TEST(LayoutHangingPunctuation, ABadSetOfModesIsRefused) {
   Hang bad(GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END), unknown(16);
 

@@ -798,9 +798,13 @@ stops and commas at the end of every line; `allow-end` hangs one only by what do
 hangs at an edge, a mark that is more than one code point does not, and an inline box's edge, or a cloned edge,
 between the glyph and the line edge keeps it in place. Intrinsic sizes leave out what hangs without condition
 (`first`, `last`, `force-end`) and not what hangs only on need (`allow-end`). A hanging glyph is drawn to the left
-of a left-to-right line's start and of a right-to-left line's end. Known limit: a mark whose bidirectional level
-differs from the paragraph's at the edge it hangs at (an opening bracket resolved to the other direction) is not
-moved off the edge it is visually at; it takes no room and may overlap its neighbour. Balance scores the lines with
+of a left-to-right line's start and of a right-to-left line's end. **Refused by name:** a mark that could hang
+and is at a level other than the paragraph's (a stop between two right-to-left letters in a left-to-right paragraph,
+or a span's bidirectional override over the first or last mark) makes the paragraph
+`GLAYINLINE_ERR_UNSUPPORTED` ("hanging-punctuation with a mark at a mixed-direction edge"), because the edge the
+mark is visually at is not the one its level names and where to draw it is not built. The check is by mark, not by
+line (it cannot know where lines will break), so it refuses some text that would have laid out. Building it
+(hang the glyph that is visually last, and test it) is scheduled in step 1b, after ruby `alternate`. Balance scores the lines with
 their hanging glyphs left out, so it agrees with the fit.
 
 **Locations in the design space.** `GLAYINLINE_TextStyle.variation` puts every

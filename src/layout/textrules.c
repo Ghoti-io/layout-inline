@@ -481,3 +481,28 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t eff
   }
   return 0;
 }
+
+bool glayinline_lay_hang_mixed_edge(const LI_Paragraph * p) {
+  const unsigned mode = p->options.hanging_punctuation;
+  size_t last;
+
+  if (!mode) return false;
+  if (glayinline_lay_hang_start(p, 0) && p->runs[p->units[0].run].level != p->para_level) return true;
+  if ((mode & GLAYINLINE_HANGING_LAST) && glayinline_lay_hang_end_unit(p, 0, p->unit_count, &last)
+      && hang_closing(hang_cp(p, &p->units[last])) && p->runs[p->units[last].run].level != p->para_level) {
+    return true;
+  }
+  if (mode & (GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END)) {
+    /* A stop that a line can end after, at a level other than the paragraph's. */
+    for (size_t j = 0; j < p->unit_count; j++) {
+      const Unit * u = &p->units[j];
+
+      if (!u->space && hang_stop(hang_cp(p, u))
+          && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)
+          && p->runs[u->run].level != p->para_level) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
