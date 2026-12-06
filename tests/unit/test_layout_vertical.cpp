@@ -676,6 +676,19 @@ TEST(LayoutVertical, StretchFillsTheColumnLessWhatTheCallerSaysLiesBetweenTheEdg
   }
 }
 
+TEST(LayoutVertical, TextFitMeasuresAColumnAgainstItsLength) {
+  Font font;
+  Para para(font, cjk(1), GLAYINLINE_WRITING_VERTICAL_RL);
+  ASSERT_EQ(para.lay(px(400)), GLAYINLINE_OK);   // three ideographs of 100 down a column of 400
+  double factor = 0;
+  size_t count = 0;
+
+  ASSERT_EQ(glayinline_layout_text_fit(para.p, &para.layout, GLAYINLINE_TEXT_FIT_GROW, GLAYINLINE_TEXT_FIT_CONSISTENT, 0, &factor, 1,
+      &count), GLAYINLINE_OK);
+  EXPECT_EQ(count, 1u);
+  EXPECT_NEAR(factor, 4.0 / 3.0, 1e-3);
+}
+
 TEST(LayoutVertical, AnEmptyColumnStillHasItsThickness) {
   Font font;
   Para para(font, std::string(kJi) + "\n\n" + kHon, GLAYINLINE_WRITING_VERTICAL_RL);

@@ -1836,3 +1836,15 @@ GLAYINLINE_Result glayinline_exclusions_band(void * ctx, double top, double heig
   exclusions_free(a, &e);
   return r;
 }
+
+GLAYINLINE_Result glayinline_layout_text_fit(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    GLAYINLINE_TextFitMode mode, GLAYINLINE_TextFitScope scope, double limit, double * factors, size_t capacity,
+    size_t * count) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+
+  if (!e) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  return glayinline_engine_text_fit(paragraph->engine, e, (unsigned)mode, (unsigned)scope, limit, factors, capacity,
+      count);
+}

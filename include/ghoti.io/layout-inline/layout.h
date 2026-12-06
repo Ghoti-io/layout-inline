@@ -1857,6 +1857,49 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_inline_box_rects(const GLAYIN
     const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_InlineSizing sizing, double over_extent,
     double under_extent, GLAYINLINE_Rect * out, size_t capacity, size_t * count);
 
+/** @brief CSS Text 5's `text-fit` keyword: whether lines are scaled up, down or not. */
+typedef enum GLAYINLINE_TextFitMode {
+  GLAYINLINE_TEXT_FIT_NONE = 0, ///< No line is scaled: every factor is 1.
+  GLAYINLINE_TEXT_FIT_GROW,     ///< Lines are scaled up to the room, never down.
+  GLAYINLINE_TEXT_FIT_SHRINK    ///< Lines are scaled down to the room, never up.
+} GLAYINLINE_TextFitMode;
+
+/** @brief CSS Text 5's `text-fit` scope keyword. */
+typedef enum GLAYINLINE_TextFitScope {
+  GLAYINLINE_TEXT_FIT_CONSISTENT = 0, ///< `consistent`, which is also what an omitted keyword means: one factor for every line.
+  GLAYINLINE_TEXT_FIT_PER_LINE,       ///< Each line has its own, except the last line and a line that ends at a forced break.
+  GLAYINLINE_TEXT_FIT_PER_LINE_ALL    ///< Each line has its own, those two included.
+} GLAYINLINE_TextFitScope;
+
+/**
+ * @brief The factors CSS Text 5's `text-fit` scales each line's text by, from a layout made without scaling.
+ *
+ * A line's factor is the ratio that makes its scalable parts exactly fill its line box's inline size: (A + B) / A, where A
+ * is the inline size of the scalable parts (the text, but not a space that hangs at the line's end and not an inline
+ * object, and the `text-autospace` gaps, which are proportional to the font size; `letter-spacing`, `word-spacing`,
+ * `text-indent`, and an inline box's padding, border and margin are lengths, and are not) and B the room left in the line,
+ * the hanging spaces counted as room, negative where the text overflows. A line with nothing to scale has 1; a line whose
+ * fixed parts overflow by more than the scalable ones is scaled to 0. With `consistent` every line has the smallest of those
+ * (an empty line or one of only objects is 1, so it keeps the others from growing). @p mode then keeps `grow` from
+ * shrinking and `shrink` from growing, and @p limit clamps: `grow` to at most it when it is 1 or more, `shrink` to at least it
+ * when it is between 0 and 1 (any other value is no limit; 0 is an omitted percentage).
+ *
+ * This measures; it does not scale. Text fitting comes after wrapping, so the lines stay where they broke: a caller that
+ * paints scaled text lays each line of the unscaled layout again at the paragraph's sizes times its factor, as a flow of
+ * one line from its start byte to its end byte (::GLAYINLINE_FlowOptions), with `text-align: justify` of that line
+ * applied after. The computed `font-size` and so every length in `em` stay as they were, as the specification says, and
+ * scaling is off where the room depends on the block position (a float, an initial letter), which is the caller's to know.
+ * Measure a layout whose lines are not justified: a justified line has used its room already, and its factor is 1.
+ *
+ * @param factors Receives one factor per line, or is NULL to count only. @param capacity How many @p factors holds.
+ * @param count Receives the number of lines, which may be more than @p capacity.
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a bad mode or scope, a limit negative, not a number or infinite,
+ *   mismatched inputs).
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_text_fit(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, GLAYINLINE_TextFitMode mode, GLAYINLINE_TextFitScope scope, double limit,
+    double * factors, size_t capacity, size_t * count);
+
 #ifdef __cplusplus
 }
 #endif

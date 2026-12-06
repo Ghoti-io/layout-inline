@@ -1,0 +1,103 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io Layout Inline.
+ *
+ * Ghoti.io Layout Inline is free software: you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public License version 3
+ * as published by the Free Software Foundation.
+ *
+ * Ghoti.io Layout Inline is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * The line scaling factors of CSS Text 5's `text-fit`.
+ */
+
+#include "engine.h"
+#include <math.h>
+#include "layout_internal.h"
+
+/** The total inline size of a line's scalable parts: its text (a hanging space and an inline object are not) and the
+ *  spacing that is proportional to the font size (`text-autospace`; letter- and word-spacing are lengths). */
+static int64_t scalable_size(const LI_Paragraph * p, const LI_Line * line) {
+  int64_t total = 0;
+  size_t lo = 0, hi = p->unit_count;
+
+  for (size_t r = 0; r < line->run_count; r++) {
+    const LI_LineRun * run = &line->runs[r];
+
+    if (run->hanging || run->object) continue;
+    for (size_t g = 0; g < run->glyph_count; g++) total += run->glyphs[g].natural_advance;
+  }
+  /* The first unit at or after the line's first byte. */
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+
+    if (p->cp_byte[p->units[mid].cp_start] < line->start) lo = mid + 1;
+    else hi = mid;
+  }
+  for (size_t j = lo; j + 1 < p->unit_count && p->cp_byte[p->units[j + 1].cp_start] < line->end; j++) {
+    /* A gap lies between two units of the line, which is why the last one's is not counted. */
+    if (p->units[j].autospace_after > 0) total += p->units[j].autospace_after;
+  }
+  return total;
+}
+
+/** The ratio that would make a line's scalable parts fill its room exactly: the specification's (A + B) / A. A line with
+ *  nothing to scale has 1; fixed parts that overflow by more than the scalable ones leave 0. */
+static double raw_factor(const LI_Paragraph * p, const LI_Layout * l, const LI_Line * line) {
+  const bool vertical = l->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+  const int64_t room = vertical ? line->box.height : line->box.width;
+  const int64_t scalable = scalable_size(p, line);
+  /* The room left over, counting the spaces that hang: negative where the text overflows. */
+  const double raw = scalable > 0 ? (double)(scalable + room - line->extent) / (double)scalable : 1.0;
+
+  return raw < 0 ? 0 : raw;
+}
+
+GLAYINLINE_Result glayinline_engine_text_fit(const LI_Paragraph * p, const LI_Layout * l, unsigned mode, unsigned scope,
+    double limit, double * out, size_t capacity, size_t * count) {
+  double smallest = 1.0;
+
+  if (mode > 2 || scope > 2 || !count || (capacity && !out) || !(limit >= 0) || isinf(limit)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  *count = l->line_count;
+  if (scope == 0 && mode != 0) {
+    /* One factor for all lines: the smallest. */
+    smallest = INFINITY;
+    for (size_t i = 0; i < l->line_count; i++) {
+      const double raw = raw_factor(p, l, &l->lines[i]);
+
+      if (raw < smallest) smallest = raw;
+    }
+  }
+  for (size_t i = 0; i < l->line_count && i < capacity; i++) {
+    double f = scope == 0 ? smallest : raw_factor(p, l, &l->lines[i]);
+
+    if (mode == 0 || (scope == 1 && l->lines[i].last)) {
+      f = 1.0;
+    }
+    else if (mode == 1) {
+      if (f < 1.0) f = 1.0;
+      if (limit >= 1.0 && f > limit) f = limit;   /* a limit under 100% on `grow` is no limit */
+    }
+    else {
+      if (f > 1.0) f = 1.0;
+      if (limit > 0 && limit <= 1.0 && f < limit) f = limit;   /* and a limit over 100% on `shrink` */
+    }
+    out[i] = f;
+  }
+  return GLAYINLINE_OK;
+}

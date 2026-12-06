@@ -1148,9 +1148,20 @@ case of it. The full contract is in the header; what is decided here:
   the caller says lie between each margin edge and the content area (`over_extent`, `under_extent`; the over side is the
   top of a row, the right of a column, the left of a `sideways-lr` one), clamped to zero thick. The contents and the line
   box are not changed, as the text says. No pinned browser ships `stretch`, so the cases are written from the text.
-- **`text-fit`** (css-text-5: the text is scaled to fit its line) is not built but is planned, step 1b, no date. No pinned
-  browser ships it, so it will be built from the specification's text with cases written from its sections. Until then a
-  caller refuses it by name.
+- **`text-fit`** (css-text-5) is a measurement on a finished layout: `glayinline_layout_text_fit()` gives each line's
+  scaling factor, (A + B) / A, where A is the inline size of the scalable parts (the text, but not a hanging space or an
+  inline object, and the `text-autospace` gaps) and B the room left in the line box with the hanging spaces counted as room.
+  `consistent` takes the smallest factor of every line (a line with nothing to scale is 1, so it holds the rest down:
+  the text says the smallest and gives such a line 1); `per-line` leaves out the last line and any that ends at a forced
+  break, which is the `last` flag; `grow` and `shrink` clamp at 1 on the side they do not move, and the percentage clamps on
+  the side they do (a limit on the other side of 100% is no limit, as the text says). A line whose fixed parts overflow by
+  more than the scalable ones is 0. It measures and does not scale: text fitting comes after wrapping, so the lines keep
+  their breaks, and a caller that paints scaled text lays each line again at the paragraph's sizes times its factor, as a
+  one-line flow from its start byte to its end byte, with justification of that line after. Where the room depends on the
+  block position (a float, an initial letter) scaling is off, which only the caller knows. Linear scaling is what the
+  measurement assumes: the layout has no optical sizing, so a face's advances are proportional to its size, and the
+  note's other case (a face that varies with `font-optical-sizing`) arrives with it. No pinned browser ships `text-fit`,
+  so the cases are written from the text.
 - **`line-clamp`'s block-level form** (clamping by a count of lines across several paragraphs) is the caller's: it passes
   each paragraph its share as `max_lines`. `text-overflow: ellipsis` on every line is built (`overflow_ellipsis`,
   above); `text-overflow` with a custom string is the same option with that string as `ellipsis`.

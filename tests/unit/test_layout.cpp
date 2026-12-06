@@ -11118,3 +11118,115 @@ TEST(LayoutInlineSizing, StretchMakesTheBoxFillItsLineBoxLessTheExtentsOnEachSid
   EXPECT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, (GLAYINLINE_InlineSizing)2, 0, 0, r, 4, &count), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_NORMAL, -1, NAN, r, 4, &count), GLAYINLINE_OK);
 }
+
+namespace {
+// The text-fit factors of `text` laid in `width`, with the given keywords.
+std::vector<double> fit_factors(const std::string & text, double width, GLAYINLINE_TextFitMode mode, GLAYINLINE_TextFitScope scope,
+    double limit = 0, GLAYINLINE_ParagraphOptions options = {}, double letter_spacing = 0) {
+  Font font({'a', 'b', ' '});
+  std::vector<GLAYINLINE_TextSpan> spans(1);
+  const GFNT_Face * faces[1] = {font.face};
+
+  spans[0].length = text.size();
+  spans[0].style.faces = faces;
+  spans[0].style.face_count = 1;
+  spans[0].style.size = kSize;
+  spans[0].style.letter_spacing = letter_spacing;
+  Para para(text, spans, options);
+  size_t count = 0;
+  std::vector<double> out;
+
+  EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, mode, scope, limit, nullptr, 0, &count), GLAYINLINE_OK);
+  out.resize(count);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, mode, scope, limit, out.data(), count, &count), GLAYINLINE_OK);
+  return out;
+}
+using V = std::vector<double>;
+// The factors are of the layout's whole 26.6 units, so they are the ratios to a part in a few hundred.
+void expect_near(const V & actual, const V & expected) {
+  ASSERT_EQ(actual.size(), expected.size());
+  for (size_t i = 0; i < actual.size(); ++i) EXPECT_NEAR(actual[i], expected[i], 1e-2) << i;
+}
+constexpr auto kGrow = GLAYINLINE_TEXT_FIT_GROW;
+constexpr auto kShrink = GLAYINLINE_TEXT_FIT_SHRINK;
+constexpr auto kNone = GLAYINLINE_TEXT_FIT_NONE;
+constexpr auto kConsistent = GLAYINLINE_TEXT_FIT_CONSISTENT;
+constexpr auto kPerLine = GLAYINLINE_TEXT_FIT_PER_LINE;
+constexpr auto kPerLineAll = GLAYINLINE_TEXT_FIT_PER_LINE_ALL;
+}  // namespace
+
+TEST(LayoutTextFit, AFactorIsTheRatioThatMakesTheScalablePartsFillTheRoom) {
+  // "ab" is 2 letters in a room of 4: the text can double. It is 4 in a room of 2: it can halve.
+  EXPECT_EQ(fit_factors("ab", 4 * kLetter, kGrow, kConsistent), (V{2.0}));
+  EXPECT_EQ(fit_factors("abab", 2 * kLetter, kShrink, kConsistent), (V{0.5}));
+  // `grow` does not shrink, `shrink` does not grow, and `none` does neither.
+  EXPECT_EQ(fit_factors("abab", 2 * kLetter, kGrow, kConsistent), (V{1.0}));
+  EXPECT_EQ(fit_factors("ab", 4 * kLetter, kShrink, kConsistent), (V{1.0}));
+  EXPECT_EQ(fit_factors("ab", 4 * kLetter, kNone, kConsistent), (V{1.0}));
+}
+
+TEST(LayoutTextFit, ThePercentageLimitsTheFactorOnTheSideTheKeywordMoves) {
+  EXPECT_EQ(fit_factors("ab", 4 * kLetter, kGrow, kConsistent, 1.5), (V{1.5}));
+  EXPECT_EQ(fit_factors("abab", 2 * kLetter, kShrink, kConsistent, 0.75), (V{0.75}));
+  // A limit on the wrong side of 100% is no limit, as the specification says.
+  EXPECT_EQ(fit_factors("ab", 4 * kLetter, kGrow, kConsistent, 0.5), (V{2.0}));
+  EXPECT_EQ(fit_factors("abab", 2 * kLetter, kShrink, kConsistent, 1.5), (V{0.5}));
+  // A limit the factor does not reach changes nothing.
+  EXPECT_EQ(fit_factors("ab", 4 * kLetter, kGrow, kConsistent, 3.0), (V{2.0}));
+  EXPECT_EQ(fit_factors("abab", 2 * kLetter, kShrink, kConsistent, 0.25), (V{0.5}));
+}
+
+TEST(LayoutTextFit, ConsistentTakesTheSmallestFactorAndPerLineEachLinesOwn) {
+  // "abab" and "ab" in 1500 (a room of 4.6875 letters): the lines have 1280 and 640 of text, so 1.171875 and 2.34375.
+  const double first = (1280.0 + 220) / 1280, second = (640.0 + 860) / 640;
+
+  expect_near(fit_factors("abab ab", 1500, kGrow, kConsistent), V{first, first});
+  expect_near(fit_factors("abab ab", 1500, kGrow, kPerLineAll), V{first, second});
+  // The last line of the block is left alone by `per-line`.
+  expect_near(fit_factors("abab ab", 1500, kGrow, kPerLine), V{first, 1.0});
+  // So is a line that ends at a forced break.
+  GLAYINLINE_ParagraphOptions pre_line{};
+  pre_line.white_space = GLAYINLINE_WHITE_SPACE_PRE_LINE;
+  EXPECT_EQ(fit_factors("ab\nab\nab", 1500, kGrow, kPerLine, 0, pre_line), (V{1.0, 1.0, 1.0}));
+  EXPECT_EQ(fit_factors("ab\nab", 1280, kGrow, kPerLineAll, 0, pre_line), (V{2.0, 2.0}));
+}
+
+TEST(LayoutTextFit, AHangingSpaceCountsAsRoomAndFixedSpacingIsNotScaled) {
+  // "ab ab" in 1000 breaks after the space; the space hangs, so the first line's 640 of text has 360 of room.
+  EXPECT_NEAR(fit_factors("ab ab", 1000, kGrow, kPerLineAll)[0], (640.0 + 360) / 640, 1e-2);
+  // Letter-spacing is a length: of the 680 the line measures, 40 are not scaled, so the room is 1280 - 680 = 600 and
+  // the scalable text is 640.
+  EXPECT_NEAR(fit_factors("ab", 4 * kLetter, kGrow, kConsistent, 0, {}, 20)[0], (640.0 + 600) / 640, 1e-2);
+}
+
+TEST(LayoutTextFit, TheFactorsAreWhatTheyAreWhateverTheCapacity) {
+  Font font({'a', 'b', ' '});
+  Para para("abab ab", {font.face});
+  size_t count = 0;
+  double one = -1;
+
+  ASSERT_EQ(para.lay(1500), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, 0, &one, 1, &count), GLAYINLINE_OK);
+  EXPECT_EQ(count, 2u);
+  EXPECT_NEAR(one, (1280.0 + 220) / 1280, 1e-2);   // the smallest of both lines, though only one is written
+  // Bad arguments.
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, (GLAYINLINE_TextFitMode)3, kConsistent, 0, &one, 1, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, (GLAYINLINE_TextFitScope)3, 0, &one, 1, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, -1, &one, 1, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, NAN, &one, 1, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, 0, nullptr, 1, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, 0, &one, 1, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutTextFit, TheTextAutospaceGapIsScaledWithTheText) {
+  Font font({0x6C34, 0x65E5, 'A', '1'});
+  Para para("日A", {font.face});
+  size_t count = 0;
+  double factor = 0;
+
+  // The text is 640 and the gap an eighth of an em (40) after the ideograph: 680 of scalable parts in a room of 1360.
+  ASSERT_EQ(para.lay(2 * 680), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, 0, &factor, 1, &count), GLAYINLINE_OK);
+  EXPECT_NEAR(factor, 2.0, 1e-2);
+}
