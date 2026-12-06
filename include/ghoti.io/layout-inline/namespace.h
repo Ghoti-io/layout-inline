@@ -161,6 +161,8 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_break_lines_balanced)
 #define glayinline_lay_break_one_line                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_break_one_line)
+#define glayinline_lay_break_one_line_to                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_break_one_line_to)
 #define glayinline_lay_char_orientation                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_char_orientation)
 #define glayinline_lay_create_annotations                                                                \

@@ -119,7 +119,7 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
  * taken to make progress. @p fits says whether anything did.
  */
 static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, const LI_Segment * segments,
-    size_t count, size_t unit, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
+    size_t count, size_t unit, size_t limit, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
     GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
   const bool rtl = (p->para_level & 1) != 0;
   size_t cursor = unit;
@@ -138,9 +138,6 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
     GFNT_F26Dot6 tab_origin;
     bool ok;
 
-    if (cursor >= p->unit_count && n > 0) {
-      break;
-    }
     band.start = segments[i].start;
     band.width = segments[i].width;
     band.next_top = top;
@@ -149,7 +146,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
           "line indentation exceeds the supported coordinate range");
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    br = glayinline_lay_break_one_line(p, cursor, band.width, tab_origin, state->cand_at, state->cand_fit);
+    br = glayinline_lay_break_one_line_to(p, cursor, limit, band.width, tab_origin, state->cand_at, state->cand_fit);
     line.segment = i;
     line.from = cursor;
     line.to = br.end;
@@ -162,7 +159,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "line metrics exceed the supported layout range");
     }
-    if (br.end <= cursor && cursor < p->unit_count) {
+    if (br.end <= cursor && cursor < limit) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
           "line breaker did not advance");
     }
@@ -180,7 +177,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
       *height = line.measured.thickness;
     }
     cursor = br.end;
-    if (cursor >= p->unit_count || (br.end > 0 && p->units[br.end - 1].hard)) {
+    if (cursor >= limit || (br.end > 0 && p->units[br.end - 1].hard)) {
       break;
     }
   }
@@ -200,11 +197,11 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
  * @return OK with *found set, or the position left unset when none lies within the limit or the budget is spent.
  */
 static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state, Meter * meter, LI_Segment * segments,
-    size_t capacity, size_t unit, size_t line_base, GFNT_F26Dot6 top, GFNT_F26Dot6 * found, bool * have,
+    size_t capacity, size_t unit, size_t limit, size_t line_base, GFNT_F26Dot6 top, GFNT_F26Dot6 * found, bool * have,
     GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   const GFNT_F26Dot6 tab_origin = 0;
-  BreakResult br = glayinline_lay_break_one_line(p, unit, 0, tab_origin, state->cand_at, state->cand_fit);
+  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, 0, tab_origin, state->cand_at, state->cand_fit);
   LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, 0, top, tab_origin, state->ew, state->tabadv,
       state->ruby_reclaim, state->spacing_trim);
   GFNT_F26Dot6 step, lo = top, probe;
@@ -357,7 +354,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
           have = false;
           continue;
         }
-        r = fill_box(p, state, raw, raw_count, unit, state->line_count + resumed, top, lines, &filled, &height,
+        r = fill_box(p, state, raw, raw_count, unit, spec->end_unit, state->line_count + resumed, top, lines, &filled, &height,
             &fits, error);
         if (r != GLAYINLINE_OK) {
           goto out;
@@ -407,7 +404,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
         GFNT_F26Dot6 found = top;
         bool got = false;
 
-        r = search_room(p, state, &meter, scratch, capacity, unit, state->line_count + resumed, top, &found, &got,
+        r = search_room(p, state, &meter, scratch, capacity, unit, spec->end_unit, state->line_count + resumed, top, &found, &got,
             error);
         if (r != GLAYINLINE_OK) {
           goto out;
@@ -463,7 +460,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
     if (unit == p->unit_count && p->unit_count && p->units[p->unit_count - 1].hard && !trailing_empty) {
       trailing_empty = true;
     }
-    else if (unit == p->unit_count) {
+    else if (unit >= spec->end_unit) {
       break;
     }
     if (state->line_count >= p->unit_count + 2) {

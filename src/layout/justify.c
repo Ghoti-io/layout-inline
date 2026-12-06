@@ -107,7 +107,8 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
     size_t li, size_t total_lines, bool bounded, bool truncated,
     GFNT_F26Dot6 * extra, GFNT_F26Dot6 * extra_rem, GLAYINLINE_Error * error) {
   const LI_Paragraph * p = state->paragraph;
-  const bool paragraph_last = li + 1 == total_lines;
+  /* The last line laid is the paragraph's last only where the text ended: a flow that stopped goes on elsewhere. */
+  const bool paragraph_last = li + 1 == total_lines && ub >= p->unit_count;
   const bool hard_last = ub > ua && p->units[ub - 1].hard;
   const bool align_last = paragraph_last || hard_last;
   const bool last_justify = p->options.align_last == GLAYINLINE_ALIGN_LAST_JUSTIFY

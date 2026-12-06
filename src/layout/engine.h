@@ -345,6 +345,8 @@ typedef struct LI_FlowSpec {
   GFNT_F26Dot6 top;               ///< The first box's block position.
   size_t start_byte;              ///< The byte the text starts at: 0, the text's length, or the first byte of a unit.
   size_t start_unit;              ///< Resolved from start_byte by the engine.
+  size_t end_byte;                ///< The byte the text stops at, 0 for none: the first byte of a unit after the start.
+  size_t end_unit;                ///< Resolved from end_byte by the engine: the unit the text stops before, or the unit count.
   size_t line_base;               ///< Lines the calls that this one continues have placed.
   bool stop;                      ///< Text that does not fit is not laid out (else one piece overflows to make progress).
   GFNT_F26Dot6 block_limit;       ///< Stop: no box is tried below this; INT32_MAX for none.

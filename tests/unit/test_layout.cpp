@@ -9067,7 +9067,7 @@ TEST(LayoutBoxesWrap, BalanceMakesTheLinesOfAFlowOfBoxesEven) {
 
 /** Boxes of one segment `width` wide laid for a ready paragraph; the layout is the caller's to free. */
 static GLAYINLINE_Layout lay_boxes(Para & para, const std::vector<std::pair<double, double>> & segments,
-    size_t start_byte = 0, size_t line_base = 0) {
+    size_t start_byte = 0, size_t line_base = 0, size_t end_byte = 0) {
   Room room;
   room.answer = [&](double, double, double *) {
     std::vector<GLAYINLINE_Segment> out;
@@ -9077,6 +9077,7 @@ static GLAYINLINE_Layout lay_boxes(Para & para, const std::vector<std::pair<doub
   GLAYINLINE_FlowOptions o = flow_of(room);
   o.start_byte = start_byte;
   o.line_base = line_base;
+  o.end_byte = end_byte;
   GLAYINLINE_Layout layout{};
   EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
   return layout;
@@ -9543,4 +9544,181 @@ TEST(TextBoxTrim, EachEndOfAVerticalBlockIsMeasuredFromItsOwnColumn) {
   // The first column is 1280 thick (half-leading 320), the last 1920 (640): over (ex) 320 + 192, under 640 + 128.
   EXPECT_NEAR(s, 512, 1e-9);
   EXPECT_NEAR(e, 768, 1e-9);
+}
+
+// ---- a flow that stops at a byte of the text (FlowOptions::end_byte) ----
+
+TEST(LayoutBoxesEnd, TheTextStopsAtTheEndByteAndTheFlowSaysSo) {
+  Font font(latin());
+  Para para("AB AB AB AB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 5 * kLetter}}, 0, 0, 9);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 6u);
+  EXPECT_EQ(layout.lines[1].start, 6u);
+  EXPECT_EQ(layout.lines[1].end, 9u) << "the last line ends where the text was stopped, not at the next break";
+  EXPECT_EQ(layout.next_byte, 9u);
+  EXPECT_FALSE(layout.lines[1].last) << "the paragraph does not end there";
+  // What follows is laid from that byte, as the rest of the paragraph.
+  GLAYINLINE_Layout rest = lay_boxes(para, {{0, 5 * kLetter}}, 9, 2);
+  ASSERT_EQ(rest.line_count, 1u);
+  EXPECT_EQ(rest.lines[0].start, 9u);
+  EXPECT_EQ(rest.next_byte, 11u);
+  EXPECT_TRUE(rest.lines[0].last);
+  glayinline_layout_free(&layout);
+  glayinline_layout_free(&rest);
+}
+
+TEST(LayoutBoxesEnd, TheEndOfTheTextIsNoStop) {
+  Font font(latin());
+  Para para("AB AB AB AB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout none = lay_boxes(para, {{0, 5 * kLetter}});
+  GLAYINLINE_Layout whole = lay_boxes(para, {{0, 5 * kLetter}}, 0, 0, 11);
+  ASSERT_EQ(whole.line_count, none.line_count);
+  for (size_t i = 0; i < none.line_count; ++i) {
+    EXPECT_EQ(whole.lines[i].end, none.lines[i].end);
+    EXPECT_EQ(whole.lines[i].last, none.lines[i].last);
+  }
+  EXPECT_EQ(whole.next_byte, none.next_byte);
+  glayinline_layout_free(&none);
+  glayinline_layout_free(&whole);
+}
+
+TEST(LayoutBoxesEnd, AnEndByteInsideACharacterOrNotAfterTheStartIsRefused) {
+  Font font(latin_hyphen_ascii_only());
+  GLAYINLINE_ParagraphOptions po{};
+  po.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  Para para("AB AB\xC2\xAD" "CD", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 50 * kLetter}}; };
+  for (size_t bad : {size_t{6}, size_t{100}}) {
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    GLAYINLINE_Layout layout{};
+    o.end_byte = bad;
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID) << bad;
+  }
+  for (std::pair<size_t, size_t> start_end : {std::pair<size_t, size_t>{3, 3}, {3, 2}, {3, 1}}) {
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    GLAYINLINE_Layout layout{};
+    o.start_byte = start_end.first;
+    o.end_byte = start_end.second;
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID)
+        << start_end.first << ".." << start_end.second;
+  }
+  GLAYINLINE_FlowOptions ok = flow_of(room);
+  GLAYINLINE_Layout layout{};
+  ok.start_byte = 3;
+  ok.end_byte = 5;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &ok, &layout, nullptr), GLAYINLINE_OK);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesEnd, AStopAtAHyphenationPointEndsItsLineWithTheHyphenWhichHasToFit) {
+  Font font(latin_hyphen_ascii_only());
+  GLAYINLINE_ParagraphOptions po{};
+  po.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  Para para("AB ABC\xC2\xAD" "DEF", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  // "AB ABC" is five letters and a space; with the hyphen it is six and a space.
+  GLAYINLINE_Layout wide = lay_boxes(para, {{0, 7 * kLetter}}, 0, 0, 8);
+  ASSERT_EQ(wide.line_count, 1u);
+  EXPECT_EQ(wide.lines[0].end, 8u);
+  EXPECT_EQ(wide.lines[0].extent, 5 * kLetter + kSpace + kLetter) << "the hyphen is drawn";
+  EXPECT_EQ(wide.next_byte, 8u);
+  GLAYINLINE_Layout narrow = lay_boxes(para, {{0, 6 * kLetter}}, 0, 0, 8);
+  ASSERT_EQ(narrow.line_count, 2u) << "the text fits without the hyphen but not with it, so the line breaks earlier";
+  EXPECT_EQ(narrow.lines[0].end, 3u);
+  EXPECT_EQ(narrow.lines[1].end, 8u);
+  EXPECT_EQ(narrow.lines[1].extent, 4 * kLetter) << "ABC and its hyphen";
+  EXPECT_LE(narrow.lines[0].extent, 6 * kLetter);
+  glayinline_layout_free(&wide);
+  glayinline_layout_free(&narrow);
+}
+
+TEST(LayoutBoxesEnd, AForcedBreakAtTheStopLeavesNoEmptyLineAndAnUnforcedLineIsJustified) {
+  Font font(latin());
+  Para forced("AB\nAB", {font.face});
+  ASSERT_EQ(forced.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout layout = lay_boxes(forced, {{0, 20 * kLetter}}, 0, 0, 3);
+  ASSERT_EQ(layout.line_count, 1u) << "no empty line follows the break the text was stopped after";
+  EXPECT_EQ(layout.next_byte, 3u);
+  glayinline_layout_free(&layout);
+  GLAYINLINE_ParagraphOptions po{};
+  po.align = GLAYINLINE_ALIGN_JUSTIFY;
+  Para justified("AB AB AB", {font.face}, po);
+  ASSERT_EQ(justified.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout stopped = lay_boxes(justified, {{0, 10 * kLetter}}, 0, 0, 6);
+  ASSERT_EQ(stopped.line_count, 1u);
+  EXPECT_TRUE(stopped.lines[0].justified) << "a line before the stop is not the paragraph's last";
+  GLAYINLINE_Layout whole = lay_boxes(justified, {{0, 10 * kLetter}});
+  ASSERT_EQ(whole.line_count, 1u);
+  EXPECT_FALSE(whole.lines[0].justified);
+  glayinline_layout_free(&stopped);
+  glayinline_layout_free(&whole);
+}
+
+TEST(LayoutBoxesEnd, ABalancedParagraphStoppedInsideItsGroupKeepsTheGreedyLines) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para balanced("AB AB AB AB AB AB", {font.face}, po);
+  Para plain("AB AB AB AB AB AB", {font.face});
+  ASSERT_EQ(balanced.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout a = lay_boxes(balanced, {{0, 7 * kLetter}}, 0, 0, 12);
+  GLAYINLINE_Layout b = lay_boxes(plain, {{0, 7 * kLetter}}, 0, 0, 12);
+  ASSERT_EQ(a.line_count, b.line_count);
+  for (size_t i = 0; i < a.line_count; ++i) EXPECT_EQ(a.lines[i].end, b.lines[i].end) << i;
+  EXPECT_EQ(a.next_byte, 12u);
+  glayinline_layout_free(&a);
+  glayinline_layout_free(&b);
+}
+
+TEST(LayoutBoxesEnd, TheLastLineOfAFlowThatRanOutOfRoomIsNotTheParagraphsLastEither) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions po{};
+  po.align = GLAYINLINE_ALIGN_JUSTIFY;
+  Para para("AB AB AB AB", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double top, double, double *) {
+    return top < 1 ? std::vector<GLAYINLINE_Segment>{{0, 7.5 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 100;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 1u);
+  EXPECT_LT(layout.next_byte, 11u) << "the text goes on elsewhere";
+  EXPECT_TRUE(layout.lines[0].justified);
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesEnd, EverySegmentOfABoxStopsAtTheEndByteAndTheSearchForRoomMeasuresOnlyTheTextUpToIt) {
+  Font font(latin());
+  Para para("AB AB AB AB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  // Three segments in one box, the text stopped after the second line: the third has nothing to hold.
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 3 * kLetter}, {4 * kLetter, 3 * kLetter}, {8 * kLetter, 3 * kLetter}},
+      0, 0, 6);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.next_byte, 6u);
+  glayinline_layout_free(&layout);
+  // One word of six letters stopped after three: the room that is searched for is the three letters' wide, not the word's.
+  Para word("ABCDEF", {font.face});
+  ASSERT_EQ(word.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double top, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, (top < 1 ? 1 : 4) * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 200;
+  o.end_byte = 3;
+  GLAYINLINE_Layout found{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(word.p, &o, &found, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(found.line_count, 1u);
+  EXPECT_EQ(found.lines[0].end, 3u);
+  EXPECT_EQ(found.next_byte, 3u);
+  glayinline_layout_free(&found);
 }

@@ -364,6 +364,8 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit);
+BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit,
+    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,

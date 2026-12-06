@@ -678,6 +678,23 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
       }
       local.start_unit = u;
     }
+    local.end_unit = p->unit_count;
+    if (spec->end_byte && spec->end_byte != p->cp_byte[p->length]) {
+      size_t u = 0;
+
+      while (u < p->unit_count && p->cp_byte[p->units[u].cp_start] < spec->end_byte) {
+        u++;
+      }
+      if (u >= p->unit_count || p->cp_byte[p->units[u].cp_start] != spec->end_byte) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, spec->end_byte, GFNT_GLYPH_NONE,
+            "the end byte is not the start of a character");
+      }
+      if (u <= local.start_unit) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, spec->end_byte, GFNT_GLYPH_NONE,
+            "the end byte is not after the start byte");
+      }
+      local.end_unit = u;
+    }
     spec = &local;
   }
   para_rtl = (p->para_level & 1) != 0;

@@ -1368,6 +1368,15 @@ typedef struct GLAYINLINE_FlowOptions {
   double top;                 ///< The first box's block position; may be negative.
   size_t start_byte;          ///< Where the text starts: 0, or the first byte of a unit (a cluster), else ::GLAYINLINE_ERR_INVALID.
   /**
+   * Where the text stops: 0 for the text's end, or the first byte of a unit (a cluster) after @p start_byte, else
+   * ::GLAYINLINE_ERR_INVALID; the text's length is the same as 0. The flow lays the text from @p start_byte up to this byte
+   * as if it ended there, except that the paragraph does not end there: the last line is not the paragraph's last (it is
+   * justified, and `text-align-last` does not reach it), no trailing empty line follows a forced break, and
+   * ::GLAYINLINE_Layout::next_byte is this byte. A stop at a hyphenation point ends its line with the hyphen, which has to
+   * fit like any other. It is how a caller lays a part of a paragraph in one style and the rest in another.
+   */
+  size_t end_byte;
+  /**
    * How many lines of the paragraph have already been placed, by calls this one continues (0 for the first). The
    * paragraph does not keep a count between calls, and what depends on a line's number does not know whether this is
    * the first line without it: the first-line `text_indent` (and the hanging one: every line but the first),

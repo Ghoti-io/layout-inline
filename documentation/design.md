@@ -1044,6 +1044,14 @@ case of it. The full contract is in the header; what is decided here:
   hint; the layout goes on by its step, and every call is counted, so it costs time at most.
 - **Limits:** a box has at most `max_segments` segments (64 by default, at most 4096); a callback that has more says so
   with `ERR_LIMIT` and is never cut short. Lines never outnumber units plus two.
+- **A flow that stops at a byte** (`FlowOptions::end_byte`) lays the text from the start byte up to that byte as though the
+  text ended there, and says it did not: the last line is not the paragraph's last (it is justified, as a line before the
+  end is), a forced break at the stop leaves no empty line, and `next_byte` is the stop. It must be the first byte of a
+  unit after the start, else `ERR_INVALID`; the text's length is no stop. A stop at a hyphenation point ends its line with
+  the hyphen, whose width is counted like any other break's, so a line that would overflow with it breaks earlier. The
+  justification rule changed with it: the last line a flow laid was always treated as the paragraph's last, and is now
+  only where the text ended, so a flow that ran out of room justifies its last line too. It is the stop that composes a
+  paragraph from parts in different styles.
 - **Text-wrap optimisation** (`balance`, `pretty`) runs in both flows. In the one-band flow it searches candidate breaks and
   asks the band at each line's own height. In a flow of boxes it searches the same candidates but keeps every line in the
   segment, and every box at the block position and the height, the greedy layout gave it, so the boxes are never asked

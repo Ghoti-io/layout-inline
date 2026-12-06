@@ -99,10 +99,10 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
   }
 }
 
-BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
+BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit) {
-  BreakResult result = {p->unit_count, false};
+  BreakResult result = {limit, false};
   size_t i = start;
   /* A line that starts inside a cloned element repeats that element's start edge. */
   GFNT_F26Dot6 total = start < p->unit_count ? p->units[start].line_lead : 0, fit = 0;
@@ -114,7 +114,7 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
   bool can_wrap = p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
       && p->options.white_space != GLAYINLINE_WHITE_SPACE_NOWRAP;
 
-  for (size_t j = i; j < p->unit_count; j++) {
+  for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
     int64_t trim_current = 0, trim_previous = 0;
 
@@ -136,11 +136,15 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     if (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
       fit = total;
     }
+    if (j + 1 == limit && limit < p->unit_count && u->hyphen) {
+      /* A stop at a hyphenation point ends the line with its hyphen, so the hyphen has to fit as at any other break. */
+      fit += p->hyphen_width[p->runs[u->run].span];
+    }
     if (u->hard) {
       result.end = j + 1;
       break;
     }
-    if (can_wrap && bounded && u->emergency && j + 1 < p->unit_count && fit <= width) {
+    if (can_wrap && bounded && u->emergency && j + 1 < limit && fit <= width) {
       emergency_at = j;
       emergency_fit = fit + u->line_trail;   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
@@ -193,20 +197,20 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
       result.end = emergency_at + 1;
       break;
     }
-    if (can_wrap && bounded && fit > width && !cands && u->emergency && j + 1 < p->unit_count
+    if (can_wrap && bounded && fit > width && !cands && u->emergency && j + 1 < limit
         && (p->options.overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
             || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
       // Not even one cluster fits: it goes on a line of its own, as `overflow-wrap: anywhere` and `break-word`
       // break "at least by a cluster" (Chromium 154 and Firefox 153.4 agree, `repro/layout-trailing`).
       result.end = j + 1;
       // The spaces that follow hang off its end, as after any break.
-      while (result.end < p->unit_count && p->units[result.end].space && !p->units[result.end - 1].hard
+      while (result.end < limit && p->units[result.end].space && !p->units[result.end - 1].hard
           && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
         result.end++;
       }
       break;
     }
-    if (can_wrap && u->opportunity && j + 1 < p->unit_count) {
+    if (can_wrap && u->opportunity && j + 1 < limit) {
       if (bounded && fit > width) {
         result.end = j + 1;
         result.hyphen = u->hyphen;
@@ -216,7 +220,16 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
       cand_fit[cands++] = fit + u->line_trail;
     }
   }
+  if (result.end == limit && limit < p->unit_count && limit > start && p->units[limit - 1].hyphen) {
+    result.hyphen = true;
+  }
   return result;
+}
+
+BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
+    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
+    GFNT_F26Dot6 * cand_fit) {
+  return glayinline_lay_break_one_line_to(p, start, p->unit_count, width, tab_origin, cand_at, cand_fit);
 }
 
 /**
