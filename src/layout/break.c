@@ -447,6 +447,24 @@ static void avoid_short_last_line(const LI_Paragraph * p, size_t line_count,
   }
 }
 
+/** The place of the lines of one group in a paragraph with one measure: its lines start at `first_line` on. */
+typedef struct {
+  const LI_Paragraph * p;
+  size_t first_line;
+  GFNT_F26Dot6 width;
+} GroupPlace;
+
+static BalanceVerdict group_line_fits(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated,
+    int64_t * width) {
+  const GroupPlace * place = ctx;
+  LI_Band band = {0, place->width, 0};
+
+  if (!glayinline_lay_indent_band(place->p, place->first_line + slot, start, &band)) band.width = place->width;
+  *width = balanced_line_width(place->p, start, end, hyphenated,
+      place->p->options.tabs_from_container ? band.start : 0, band.width);
+  return *width <= band.width ? BALANCE_FITS : BALANCE_TOO_WIDE;
+}
+
 /** Balance short forced-break groups by selecting soft-wrap points near their average line width. */
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
@@ -476,7 +494,30 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     if (group_end < p->unit_count) group_end++;
     auto_lines = count_group_lines(p, group_start, group_end, lines, width, starts,
         hyphened, band_starts, band_widths, cand_at, cand_fit);
-    if (auto_lines > 1 && auto_lines <= 10 && auto_lines != SIZE_MAX) {
+    if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && auto_lines > 1 && auto_lines <= 10
+        && auto_lines != SIZE_MAX && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
+      /* The greedy lines are in place; the optimum replaces them, or they stay. */
+      GroupPlace place = {p, group_first_line, width};
+      size_t * group_starts = starts + group_first_line;
+      bool * group_hyphened = hyphened + group_first_line;
+      size_t group_bounds[11];
+      bool group_hyphens[10];
+
+      memcpy(group_bounds, group_starts, auto_lines * sizeof *group_bounds);
+      memcpy(group_hyphens, group_hyphened, auto_lines * sizeof *group_hyphens);
+      if (glayinline_lay_balance_optimum(p, group_start, group_end, auto_lines, group_line_fits, &place,
+              group_bounds, group_hyphens)) {
+        /* The bands stay: a line's band depends on its number and on whether it follows a forced break, and neither moves. */
+        for (size_t l = 0; l < auto_lines; l++) {
+          group_starts[l] = group_bounds[l];
+          group_hyphened[l] = group_hyphens[l];
+        }
+      }
+      lines += auto_lines;
+      group_start = group_end;
+      balanced = true;
+    }
+    else if (auto_lines > 1 && auto_lines <= 10 && auto_lines != SIZE_MAX) {
       const uint64_t auto_variance = balance_variance(p, group_first_line, auto_lines,
           group_end, starts, hyphened, band_starts);
       if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {

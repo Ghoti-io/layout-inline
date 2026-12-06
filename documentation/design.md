@@ -1000,16 +1000,26 @@ case of it. The full contract is in the header; what is decided here:
     greedy layouts themselves overrun is an error. `avoid-short-last-line` needs nothing here: it acts on the ordinary
     paragraph, which is the rest of the text.
   - *Balance against the browsers*, measured 2026-12-06 with the pinned images (Chromium 156.0.8078.47, Firefox 158.0.1), a
-    monospace face, four-letter words, `::first-line { font-size: 2em }` and `text-wrap: balance` over 15 combinations of word
-    count and width: the two browsers agree on all fifteen. This implementation gives their lines for twelve (the unit test holds
-    them). The other three differ because of the ordinary paragraph's own balance, which differs from theirs for the same text
-    with no first-line style as well: the browsers shrink the width as far as the line count allows and break greedily at that
-    width (so equal-width solutions put the longer lines first and a width that cannot shrink keeps the greedy lines), whereas
-    the optimiser here minimises the variance of the lines. For 22 words at 39 letters the browsers give 8/7/7 (Chromium) and
-    this gives 7/7/8; for 26 words at 39, 7/7/6/6 against the unchanged 8/8/8/2. That is the existing balance's declared
-    difference, not the stop's. **The line cap** also differs: the browsers cap the lines they balance, Chromium 156 at six (a
-    paragraph of seven lines keeps its greedy lines; measured over 3 to 12 lines) and Firefox 158.0.1 at ten (eleven keeps
-    greedy), and this implementation caps at ten, as Firefox does.
+    monospace face, four-letter words and `text-wrap: balance`. With `::first-line { font-size: 2em }` over 15 combinations of
+    word count and width the two browsers agree on all fifteen, and this gives their lines for thirteen (the unit test holds
+    them). In the other two (22 words and 26 words at 39 letters) the browsers break what follows the first line at the
+    narrowest measure that keeps its line count (3/7/7/5 and 4/8/8/6); this gives the variance optimum, 3/7/6/6 and 4/8/7/7,
+    as it does for the same text with no first-line style.
+  - *Plain balance against the browsers*, the same measurements without `::first-line`. **The two browsers differ.**
+    Chromium gives the variance optimum, with the earlier lines the longer where breakings are equally even (26 words at 39
+    letters: 7/7/6/6); over 575 random paragraphs of two to six greedy lines it is the optimum in 565, and the narrowest
+    measure that keeps the line count, broken greedily, in 416. Firefox gives that narrowest-measure breaking (7/7/7/5),
+    differing from Chromium in seven of fifteen combinations. This implementation follows Chromium: it is the reading of the
+    specification's "balance the remaining space in each line box" that does not leave a nearly empty last line while the
+    others could give it text. A group of lines is broken by dynamic programming over its break points (`balance.c`), in
+    the one-band flow and in a flow of boxes (where a box must come to the height it had, or the search of the other
+    optimiser takes over), with no node budget to run out of; before this a flow of boxes with 26 words kept its greedy
+    8/8/8/2 because its search spent its budget, and the one-band flow chose its breaks one at a time and got the order of
+    equal lines wrong. `pretty`, a flow with a callback for its bands, and `word-break: auto-phrase` keep the earlier
+    optimiser, whose search still runs out of budget on long paragraphs and then keeps the greedy lines.
+  - **The line cap** also differs: the browsers cap the lines they balance, Chromium 156 at six (a paragraph of seven lines
+    keeps its greedy lines; measured over 3 to 12 lines) and Firefox 158.0.1 at ten (eleven keeps greedy), and this
+    implementation caps at ten, as Firefox does.
 - **An initial letter** (CSS `initial-letter`, `::first-letter`) is built the same way, as ordinary paragraphs the caller
   puts together; the library answers the questions that need a face and the Unicode data.
   `glayinline_first_letter_length()` says how many bytes of the text are the first letter: spaces and punctuation (every

@@ -368,6 +368,12 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
 BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
+/** A candidate line against its place: it fits, it is too wide (so is any longer one), or it is unusable for another reason. */
+typedef enum { BALANCE_FITS = 1, BALANCE_TOO_WIDE = 0, BALANCE_UNUSABLE = -1 } BalanceVerdict;
+/** Judge the line `[start, end)` as line `slot` of a group, and give its width. */
+typedef BalanceVerdict (*BalanceFits)(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated, int64_t * width);
+bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, size_t group_end, size_t line_count,
+    BalanceFits fits, void * ctx, size_t * starts, bool * hyphened);
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);

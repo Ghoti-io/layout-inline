@@ -9207,7 +9207,7 @@ TEST(LayoutBoxesWrap, EachBoxIsAsTallAsItsOwnLinesAndNotTheTallestOfTheGroup) {
   Para para("AB AB AB AB AB AB AB", spans, options);
   GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
   ASSERT_EQ(layout.line_count, 3u);
-  EXPECT_LT(layout.lines[0].end, 9u) << "greedy has three words on the first line; the split of 2/3/2 or 3/2/2 is what balances";
+  EXPECT_EQ(layout.lines[2].start, 15u) << "greedy ends with one word on the last line; 3/2/2, 2/3/2 and 2/2/3 are as even, and the earlier lines are the longer";
   glayinline_layout_free(&layout);
 }
 
@@ -9885,14 +9885,15 @@ static std::vector<size_t> first_line_words(size_t n, double wch, bool balance, 
 }
 
 TEST(FirstLineStop, ABalancedParagraphWithALargerFirstLineBreaksAsTheBrowsersBreakIt) {
-  // Chromium 156.0.8078.47 and Firefox 158.0.1 agree on all fifteen cases of (words, width) tried, a monospace face, `::first-line { font-size: 2em }`
-  // and `text-wrap: balance`: the words on each line. (Greedy is what `wrap` gives.) Twelve are held here. The other three
-  // (14 words at 39 letters, 22 at 39, 26 at 39) differ because the ordinary paragraph's own balance already does for the
-  // same text with no first-line style: see the design notes' text-wrap section.
+  // Chromium 156.0.8078.47 and Firefox 158.0.1 agree on all fifteen cases of (words, width) tried, a monospace face,
+  // `::first-line { font-size: 2em }` and `text-wrap: balance`: the words on each line. (Greedy is what `wrap` gives.)
+  // Thirteen are held here. In the other two (22 words and 26 words at 39 letters) the browsers break what follows the
+  // first line at the narrowest measure that keeps its line count (3/7/7/5 and 4/8/8/6), where the same text with no
+  // first-line style they break as the variance optimum, as this does (8/7/7 for the 22 words; checked below).
   struct Case { size_t n; double w; std::vector<size_t> balanced, greedy; };
   const std::vector<Case> cases = {
     {10, 24, {2, 4, 4}, {2, 5, 3}},        {10, 30, {2, 4, 4}, {3, 6, 1}},        {10, 39, {3, 7}, {4, 6}},
-    {14, 24, {2, 4, 4, 4}, {2, 5, 5, 2}},  {14, 30, {3, 6, 5}, {3, 6, 5}},
+    {14, 24, {2, 4, 4, 4}, {2, 5, 5, 2}},  {14, 30, {3, 6, 5}, {3, 6, 5}},  {14, 39, {3, 6, 5}, {4, 8, 2}},
     {18, 24, {2, 4, 4, 4, 4}, {2, 5, 5, 5, 1}}, {18, 30, {3, 5, 5, 5}, {3, 6, 6, 3}}, {18, 39, {4, 7, 7}, {4, 8, 6}},
     {22, 24, {2, 5, 5, 5, 5}, {2, 5, 5, 5, 5}}, {22, 30, {2, 5, 5, 5, 5}, {3, 6, 6, 6, 1}},
     {26, 24, {2, 5, 5, 5, 5, 4}, {2, 5, 5, 5, 5, 4}}, {26, 30, {3, 6, 6, 6, 5}, {3, 6, 6, 6, 5}},
@@ -9910,6 +9911,8 @@ TEST(FirstLineStop, ABalancedParagraphWithALargerFirstLineBreaksAsTheBrowsersBre
     }
   }
   EXPECT_EQ(agree, cases.size());
+  EXPECT_EQ(first_line_words(22, 39, true), (std::vector<size_t>{3, 7, 6, 6})) << "the browsers: 3/7/7/5";
+  EXPECT_EQ(first_line_words(26, 39, true), (std::vector<size_t>{4, 8, 7, 7})) << "the browsers: 4/8/8/6";
 }
 
 TEST(FirstLineStop, TheGreedyStopIsTheAnswerWhereThereIsNothingToBalance) {
@@ -10136,4 +10139,197 @@ TEST(FirstLineStop, TheStopIsOneTheOrdinaryParagraphCanBeResumedAtAndAForcedBrea
   }
   EXPECT_GT(checked, 0u);
   EXPECT_EQ(forced_kept, checked) << "a first line that ends in a forced break is not moved";
+}
+
+// ---- text-wrap: balance of a plain paragraph, against the pinned browsers ----
+
+/** The words on each line of `n` four-letter words in `wch` letters, laid with `style` in one band or in boxes. */
+static std::vector<size_t> plain_words(size_t n, double wch, GLAYINLINE_TextWrapStyle style, bool boxes) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string text;
+  for (size_t i = 0; i < n; ++i) text += i ? " AAAA" : "AAAA";
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = style;
+  Para para(text, {font.face}, po);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout layout{};
+  if (boxes) layout = lay_boxes(para, {{0, wch * kLetter}});
+  else EXPECT_EQ(glayinline_paragraph_layout(para.p, wch * kLetter, &layout, nullptr), GLAYINLINE_OK);
+  std::vector<size_t> words;
+  for (size_t i = 0; i < layout.line_count; ++i) words.push_back((layout.lines[i].end - layout.lines[i].start + 1) / 5);
+  glayinline_layout_free(&layout);
+  return words;
+}
+
+TEST(TextWrapBalance, AParagraphBreaksAsChromiumBreaksIt) {
+  // Chromium 156.0.8078.47, a monospace face and four-letter words: the words on each line with `text-wrap: balance`.
+  // Firefox 158.0.1 gives the narrowest measure that keeps the greedy line count, broken greedily, and so differs in seven
+  // of these (18/24 gives 5/5/5/3, 22/24 5/5/5/5/2, 22/30 6/6/6/4, 22/39 8/8/6, 26/24 5/5/5/5/5/1, 26/30 6/6/6/6/2 and
+  // 26/39 7/7/7/5). The breaking here is the variance optimum, which is Chromium's in 565 of 575 random paragraphs, and
+  // where equally even the earlier lines are the longer.
+  struct Case { size_t n; double w; std::vector<size_t> words; };
+  const std::vector<Case> cases = {
+    {10, 24, {5, 5}}, {10, 30, {5, 5}}, {10, 39, {5, 5}}, {14, 24, {5, 5, 4}}, {14, 30, {5, 5, 4}}, {14, 39, {7, 7}},
+    {18, 24, {5, 5, 4, 4}}, {18, 30, {6, 6, 6}}, {18, 39, {6, 6, 6}}, {22, 24, {5, 5, 4, 4, 4}}, {22, 30, {6, 6, 5, 5}},
+    {22, 39, {8, 7, 7}}, {26, 24, {5, 5, 4, 4, 4, 4}}, {26, 30, {6, 5, 5, 5, 5}}, {26, 39, {7, 7, 6, 6}},
+  };
+  for (const Case & c : cases) {
+    for (const bool boxes : {false, true}) {
+      EXPECT_EQ(plain_words(c.n, c.w, GLAYINLINE_TEXT_WRAP_BALANCE, boxes), c.words)
+          << "n=" << c.n << " w=" << c.w << (boxes ? " boxes" : " one band");
+    }
+  }
+}
+
+TEST(TextWrapBalance, NeverAddsALineAndNeverOverflowsAndSomeAreMoreEvenThanGreedy) {
+  size_t moved = 0;
+  for (size_t n = 4; n <= 40; n += 3) {
+    for (const double w : {18.0, 24.0, 30.0, 39.0, 51.0}) {
+      for (const bool boxes : {false, true}) {
+        const auto greedy = plain_words(n, w, GLAYINLINE_TEXT_WRAP_AUTO, boxes);
+        const auto balanced = plain_words(n, w, GLAYINLINE_TEXT_WRAP_BALANCE, boxes);
+        ASSERT_EQ(balanced.size(), greedy.size()) << n << "/" << w;
+        size_t total = 0, most = 0, least = SIZE_MAX, gmost = 0;
+        for (size_t k : balanced) { total += k; most = std::max(most, k); least = std::min(least, k); }
+        for (size_t k : greedy) gmost = std::max(gmost, k);
+        EXPECT_EQ(total, n);
+        EXPECT_LE(most, gmost);
+        if (greedy.size() <= 10) {
+          EXPECT_LE(most - least, 1u) << "equal words: no two lines differ by more than a word, n=" << n << " w=" << w;
+        }
+        if (balanced != greedy) ++moved;
+      }
+    }
+  }
+  EXPECT_GT(moved, 20u);
+}
+
+TEST(FirstLineStop, ManyCandidatesOverTenLinesAreNotSearchedAndVerticalTextKeepsTheGreedyStop) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  const GFNT_Face * faces[1] = {font.face};
+  auto stops = [&](size_t words, double letters, GLAYINLINE_WritingMode mode, size_t * greedy, size_t * calls,
+      size_t * greedy_calls) {
+    std::string text;
+    for (size_t i = 0; i < words; ++i) text += i ? " AAAA" : "AAAA";
+    GLAYINLINE_TextSpan plain{}, big{};
+    plain.length = text.size();
+    plain.style.faces = faces;
+    plain.style.face_count = 1;
+    plain.style.size = kSize;
+    big = plain;
+    big.style.size = 2 * kSize;
+    GLAYINLINE_ParagraphOptions balance{};
+    balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    balance.writing_mode = mode;
+    Para first(text, {big}, balance), ordinary(text, {plain}, balance);
+    Room room;
+    room.answer = [letters](double, double, double *) {
+      return std::vector<GLAYINLINE_Segment>{{0, letters * kLetter}};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    size_t stop = 0;
+    EXPECT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+    *calls = room.calls;
+    Room one;
+    one.answer = room.answer;
+    GLAYINLINE_FlowOptions g = flow_of(one);
+    GLAYINLINE_Layout head{};
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(first.p, &g, &head, nullptr), GLAYINLINE_OK);
+    *greedy = head.line_count ? head.lines[0].end : 0;
+    *greedy_calls = one.calls;
+    glayinline_layout_free(&head);
+    return stop;
+  };
+  size_t greedy = 0, calls = 0, greedy_calls = 0;
+  // Three hundred words in a hundred and twenty letters is more than ten lines, and the first line (twice the size) has
+  // eleven places to stop at: a search of them would lay the rest eleven times over.
+  EXPECT_EQ(stops(300, 120, GLAYINLINE_WRITING_HORIZONTAL_TB, &greedy, &calls, &greedy_calls), greedy);
+  EXPECT_LT(calls, 4 * greedy_calls) << "no search: the greedy layouts only";
+  // The same many words in fewer lines are searched, so the bound above is a measurement of something.
+  stops(100, 120, GLAYINLINE_WRITING_HORIZONTAL_TB, &greedy, &calls, &greedy_calls);
+  EXPECT_GT(calls, 4 * greedy_calls);
+  // Vertical text keeps the greedy stop, where the same words laid horizontally move it.
+  const size_t horizontal = stops(10, 30, GLAYINLINE_WRITING_HORIZONTAL_TB, &greedy, &calls, &greedy_calls);
+  EXPECT_LT(horizontal, greedy);
+  const size_t vertical = stops(10, 30, GLAYINLINE_WRITING_VERTICAL_RL, &greedy, &calls, &greedy_calls);
+  EXPECT_EQ(vertical, greedy);
+}
+
+TEST(TextWrapBalance, PrettyAndAutoPhraseKeepTheirOwnSearchAndAnIndentedFirstLineKeepsItsBand) {
+  // `pretty` is the earlier optimiser, unchanged: for the 26 words at 39 letters it gives 7/6/7/6 where balance gives
+  // 7/7/6/6. Balance with `word-break: auto-phrase` keeps that optimiser too, which weighs the phrase breaks.
+  EXPECT_EQ(plain_words(26, 39, GLAYINLINE_TEXT_WRAP_PRETTY, false), (std::vector<size_t>{7, 6, 7, 6}));
+  // In boxes its search spends its node budget on this many words and the greedy lines stay: 8/8/8/2.
+  EXPECT_EQ(plain_words(26, 39, GLAYINLINE_TEXT_WRAP_PRETTY, true), (std::vector<size_t>{8, 8, 8, 2}));
+  {
+    Font font(latin(), false, 0, 0, {{' ', 500}});
+    std::string text;
+    for (int i = 0; i < 26; ++i) text += i ? " AAAA" : "AAAA";
+    GLAYINLINE_ParagraphOptions po{};
+    po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    po.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+    Para para(text, {font.face}, po);
+    ASSERT_EQ(para.lay(39 * kLetter), GLAYINLINE_OK);
+    std::vector<size_t> words;
+    for (size_t i = 0; i < para.layout.line_count; ++i) {
+      words.push_back((para.layout.lines[i].end - para.layout.lines[i].start + 1) / 5);
+    }
+    EXPECT_EQ(words, (std::vector<size_t>{7, 6, 7, 6}));
+  }
+  // The first line of an indented paragraph is a narrower band, and a balanced paragraph keeps each line's band.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string text;
+  for (int i = 0; i < 26; ++i) text += i ? " AAAA" : "AAAA";
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  po.text_indent = 10 * kLetter;
+  Para para(text, {font.face}, po);
+  ASSERT_EQ(para.lay(39 * kLetter), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].box.x, 10 * kLetter);
+  EXPECT_EQ(para.layout.lines[0].box.width, 29 * kLetter);
+  EXPECT_EQ(para.layout.lines[1].box.x, 0);
+  EXPECT_EQ(para.layout.lines[1].box.width, 39 * kLetter);
+  for (size_t i = 0; i < para.layout.line_count; ++i) {
+    EXPECT_LE(para.layout.lines[i].extent, para.layout.lines[i].box.width) << i;
+  }
+}
+
+TEST(TextWrapBalance, EachForcedBreakGroupIsBalancedInItsOwnPlaceAndAutoPhraseInBoxesKeepsTheEarlierSearch) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string group;
+  for (int i = 0; i < 26; ++i) group += i ? " AAAA" : "AAAA";
+  const std::string text = group + "\n" + group;
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  po.text_indent = 10 * kLetter;
+  for (const bool boxes : {false, true}) {
+    Para para(text, {font.face}, po);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    if (boxes) layout = lay_boxes(para, {{0, 39 * kLetter}});
+    else ASSERT_EQ(glayinline_paragraph_layout(para.p, 39 * kLetter, &layout, nullptr), GLAYINLINE_OK);
+    // The first group's first line is the indented one; the second group, after the forced break, is not.
+    std::vector<size_t> second;
+    bool in_second = false;
+    for (size_t i = 0; i < layout.line_count; ++i) {
+      if (layout.lines[i].start == group.size() + 1) in_second = true;
+      if (in_second && layout.lines[i].end > layout.lines[i].start) {
+        second.push_back((layout.lines[i].end - layout.lines[i].start + 1) / 5);
+      }
+    }
+    EXPECT_EQ(second, (std::vector<size_t>{7, 7, 6, 6})) << boxes;
+    glayinline_layout_free(&layout);
+  }
+  std::string words;
+  for (int i = 0; i < 26; ++i) words += i ? " AAAA" : "AAAA";
+  GLAYINLINE_ParagraphOptions phrase{};
+  phrase.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  phrase.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  Para para(words, {font.face}, phrase);
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 39 * kLetter}});
+  std::vector<size_t> counts;
+  for (size_t i = 0; i < layout.line_count; ++i) counts.push_back((layout.lines[i].end - layout.lines[i].start + 1) / 5);
+  EXPECT_EQ(counts, (std::vector<size_t>{8, 8, 8, 2})) << "the earlier search spends its budget on this many words";
+  glayinline_layout_free(&layout);
 }

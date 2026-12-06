@@ -531,6 +531,54 @@ void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
   }
 }
 
+/** The place of a group's lines in a flow of boxes, for the balance optimum. */
+typedef struct {
+  const FlowWrapSearch * search;
+} BoxesPlace;
+
+static BalanceVerdict boxes_line_fits(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated,
+    int64_t * width) {
+  const BoxesPlace * place = ctx;
+  const FlowSlots * slots = place->search->slots;
+  LayoutLineState measured = {0};
+  int64_t advance = -1;
+
+  if (!boxes_wrap_measure(place->search, start, end, hyphenated, slot, &measured, &advance)) {
+    *width = advance;
+    return advance > slots->width[slot] ? BALANCE_TOO_WIDE : BALANCE_UNUSABLE;
+  }
+  *width = advance;
+  /* A line no taller than its box; the box reaches the height it had is checked over the whole group. */
+  return measured.thickness <= slots->box_height[slot] ? BALANCE_FITS : BALANCE_UNUSABLE;
+}
+
+/**
+ * Whether the lines of a group, as chosen, leave every box the height it had: a box must come to the height it had, or
+ * the boxes below it would have to be asked for again.
+ */
+static bool boxes_heights_kept(const FlowWrapSearch * search, const size_t * starts, const bool * hyphened) {
+  const FlowSlots * slots = search->slots;
+  const size_t count = search->target_lines;
+  GFNT_F26Dot6 reached[FLOW_WRAP_LINES_MAX];
+
+  for (size_t i = 0; i < count; i++) {
+    LayoutLineState measured = {0};
+    int64_t advance;
+    const size_t end = i + 1 < count ? starts[i + 1] : search->group_end;
+
+    if (!boxes_wrap_measure(search, starts[i], end, hyphened[i], i, &measured, &advance)) return false;
+    reached[i] = measured.thickness;
+  }
+  for (size_t i = 0; i < count; i++) {
+    GFNT_F26Dot6 box_max = 0;
+    for (size_t j = 0; j < count; j++) {
+      if (slots->box[j] == slots->box[i] && reached[j] > box_max) box_max = reached[j];
+    }
+    if (box_max != slots->box_height[i]) return false;
+  }
+  return true;
+}
+
 /** Balance and pretty-wrap the lines of a flow of boxes, each line staying in the segment it was laid in. */
 void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state) {
   const size_t count = state->line_count;
@@ -583,6 +631,25 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
         if (slots.box[j] == slots.box[i] && measured.thickness > slots.box_height[j]) {
           slots.box_height[j] = measured.thickness;
         }
+      }
+    }
+    if (usable && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
+        && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
+      /* The optimum is found by dynamic programming, with no node budget to spend, unless it breaks a box's height. */
+      BoxesPlace place = {&search};
+      size_t bounds[FLOW_WRAP_LINES_MAX + 1];
+      bool hyphens[FLOW_WRAP_LINES_MAX];
+
+      memcpy(bounds, state->starts + first_line, group_lines * sizeof bounds[0]);
+      memcpy(hyphens, state->hyphened + first_line, group_lines * sizeof hyphens[0]);
+      if (glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines, boxes_line_fits, &place, bounds,
+              hyphens)
+          && boxes_heights_kept(&search, bounds, hyphens)) {
+        for (size_t i = 0; i < group_lines; i++) {
+          state->starts[first_line + i] = bounds[i];
+          state->hyphened[first_line + i] = hyphens[i];
+        }
+        usable = false;  /* done: the search below is for the groups this one could not settle */
       }
     }
     if (usable) {
