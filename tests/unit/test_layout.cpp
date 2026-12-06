@@ -99,7 +99,8 @@ struct Font {
 
   explicit Font(const std::vector<uint32_t> & chars, bool outlines = false,
       int16_t x_height = 0, int16_t line_gap = 0,
-      const std::map<uint32_t, uint16_t> & widths = {}) {
+      const std::map<uint32_t, uint16_t> & widths = {},
+      const std::vector<glayinlinetest::Table> & more = {}) {
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -163,6 +164,7 @@ struct Font {
       tables.push_back({GFNT_TAG('O', 'S', '/', '2'), glayinlinetest::build_os2(os2)});
     }
     tables.insert(tables.end(), extra.begin(), extra.end());
+    tables.insert(tables.end(), more.begin(), more.end());
     bytes = glayinlinetest::build_sfnt(GFNT_FLAVOUR_TRUETYPE, tables);
     GFNT_Error error;
     gfnt_error_clear(&error);
@@ -9333,8 +9335,9 @@ TEST(LayoutBoxes, AFirstLineThatUppercasesASharpSComposesWithTheOrdinaryParagrap
   glayinline_layout_free(&tail);
 }
 
-TEST(TextBoxTrim, TheIdeographicEdgesTrimAsTheTextEdgesDoAsChromiumHasThem) {
-  // Chromium 156, a Latin and a CJK face: `ideographic` and `ideographic-ink` trim the same as `text`.
+TEST(TextBoxTrim, TheIdeographicEdgesWithoutABaseTableAreTheTextEdgesAsCssInline3AllowsAndFirefoxDoes) {
+  // CSS Inline 3 (Appendix A) lets the ascent and descent stand in for the ideographic edges of a face with no BASE
+  // entry for them; Firefox 158.0.1 trims `ideographic` as `text` there and ignores BASE; Chromium 156 rejects the keyword.
   TrimPara p(2);
   double s = 0, e = 0, ts = 0, te = 0;
   ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &ts, &te), GLAYINLINE_OK);
@@ -9350,6 +9353,103 @@ TEST(TextBoxTrim, TheIdeographicEdgesTrimAsTheTextEdgesDoAsChromiumHasThem) {
       << "alphabetic is an under edge only";
   EXPECT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, static_cast<GLAYINLINE_TextEdge>(
                 GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK + 1), &s, &e), GLAYINLINE_ERR_INVALID);
+}
+
+namespace {
+
+/**
+ * A BASE table with a horizontal axis and one script, `hani`, whose baselines are the given tags in the given
+ * (alphabetical) order and coordinates; the table's own bytes, as the OpenType specification lays them out.
+ */
+glayinlinetest::Table base_table(const std::vector<std::pair<const char *, int16_t>> & baselines) {
+  std::vector<uint8_t> t;
+  const size_t n = baselines.size();
+  glayinlinetest::put_u16(t, 1);
+  glayinlinetest::put_u16(t, 0);
+  glayinlinetest::put_u16(t, 8);   // horizontal axis
+  glayinlinetest::put_u16(t, 0);
+  // Axis table at 8: tag list at +4, script list at +4 + 2 + 4n.
+  const uint16_t tag_list = 4;
+  const uint16_t script_list = static_cast<uint16_t>(tag_list + 2 + 4 * n);
+  glayinlinetest::put_u16(t, tag_list);
+  glayinlinetest::put_u16(t, script_list);
+  glayinlinetest::put_u16(t, static_cast<uint16_t>(n));
+  for (const auto & b : baselines) {
+    for (int i = 0; i < 4; ++i) glayinlinetest::put_u8(t, static_cast<uint8_t>(b.first[i]));
+  }
+  // Script list: one record (tag, offset to the BaseScript), the BaseScript, its BaseValues, then the coordinates.
+  glayinlinetest::put_u16(t, 1);
+  for (char c : std::string("hani")) glayinlinetest::put_u8(t, static_cast<uint8_t>(c));
+  glayinlinetest::put_u16(t, 8);                   // BaseScript, from the script list
+  glayinlinetest::put_u16(t, 6);                   // baseValues, from the BaseScript
+  glayinlinetest::put_u16(t, 0);
+  glayinlinetest::put_u16(t, 0);
+  glayinlinetest::put_u16(t, 0);                   // defaultBaselineIndex
+  glayinlinetest::put_u16(t, static_cast<uint16_t>(n));
+  for (size_t i = 0; i < n; ++i) glayinlinetest::put_u16(t, static_cast<uint16_t>(4 + 2 * n + 4 * i));
+  for (const auto & b : baselines) {
+    glayinlinetest::put_u16(t, 1);
+    glayinlinetest::put_s16(t, b.second);
+  }
+  return {GFNT_TAG('B', 'A', 'S', 'E'), t};
+}
+
+/** A face with the given BASE baselines, trimmed as one line "A" of 2.2 em at kSize. */
+struct BasePara {
+  Font font;
+  const GFNT_Face * faces[1];
+  GLAYINLINE_TextSpan span{};
+  std::unique_ptr<Para> para;
+  explicit BasePara(const std::vector<std::pair<const char *, int16_t>> & baselines)
+      : font(latin(), false, 0, 0, {}, {base_table(baselines)}) {
+    faces[0] = font.face;
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1408};
+    para = std::make_unique<Para>("A", std::vector<GLAYINLINE_TextSpan>{span});
+    EXPECT_EQ(para->created, GLAYINLINE_OK);
+    EXPECT_EQ(para->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  }
+  void trim(GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * s, double * e) {
+    ASSERT_EQ(glayinline_text_box_trim(&para->layout, &span.style, over, under, s, e, nullptr), GLAYINLINE_OK);
+  }
+};
+
+}  // namespace
+
+TEST(TextBoxTrim, TheIdeographicEdgesAreTheFacesBaseTableEntries) {
+  // The face ascends 0.8 em and descends 0.2; at 640 the line is 1408 tall, so the text sits 384 below the line's top
+  // (the half-leading, a whole 6 px) with its baseline 512 further down. The BASE table puts idtp at 900, ideo at -100, icft at 750
+  // and icfb at -50 units of a thousand.
+  BasePara p({{"icfb", -50}, {"icft", 750}, {"ideo", -100}, {"idtp", 900}});
+  double s = 0, e = 0;
+  p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, &s, &e);
+  EXPECT_NEAR(s, 896 - 0.9 * kSize, 1e-9) << "from the baseline to idtp, 576 above it";
+  EXPECT_NEAR(e, 512 - 0.1 * kSize, 1e-9) << "from the baseline to ideo, 64 below it";
+  p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, &s, &e);
+  EXPECT_NEAR(s, 896 - 0.75 * kSize, 1e-9) << "icft";
+  EXPECT_NEAR(e, 512 - 0.05 * kSize, 1e-9) << "icfb";
+  p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e);
+  EXPECT_NEAR(s, 384, 1e-9) << "the text edges ignore the table";
+  EXPECT_NEAR(e, 384, 1e-9);
+  p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, GLAYINLINE_TEXT_EDGE_TEXT, &s, &e);
+  EXPECT_NEAR(s, 896 - 0.9 * kSize, 1e-9) << "each side takes its own edge";
+  EXPECT_NEAR(e, 384, 1e-9);
+}
+
+TEST(TextBoxTrim, AnInkEdgeTheTableLacksIsTheIdeographicEmBoxEdge) {
+  BasePara p({{"ideo", -100}, {"idtp", 900}});
+  double s = 0, e = 0;
+  p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, &s, &e);
+  EXPECT_NEAR(s, 896 - 0.9 * kSize, 1e-9);
+  EXPECT_NEAR(e, 512 - 0.1 * kSize, 1e-9);
+  // A table with neither edge leaves the ascent and descent.
+  BasePara none({{"romn", 0}});
+  none.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, &s, &e);
+  EXPECT_NEAR(s, 384, 1e-9);
+  EXPECT_NEAR(e, 384, 1e-9);
 }
 
 TEST(TextBoxTrim, ARootWithFontSizeAdjustIsMeasuredAtItsAdjustedSize) {

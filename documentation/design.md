@@ -1011,8 +1011,19 @@ case of it. The full contract is in the header; what is decided here:
   below the face's own (-2 at 20px), a taller span on the first line trims more (15 where 8, by the 7px it adds above the
   baseline), `auto` is `text`, and `leading` was not accepted at all. The over edge may be `text`, `cap`, `ex` or an ideographic
   edge, the under edge `text`, `alphabetic` or an ideographic edge (the grammar's other combinations are refused); `leading`
-  is accepted and trims nothing, which is what the specification says it is. Chromium 156 trims `ideographic` and
-  `ideographic-ink` exactly as `text` in a Latin and in a CJK face, so they are `text` here and no BASE table is read.
+  is accepted and trims nothing, which is what the specification says it is. The ideographic edges are the face's BASE
+  baselines in the horizontal axis (script `hani`, then the table's default): `idtp` and `ideo` for `ideographic`, `icft` and
+  `icfb` for `ideographic-ink`, which takes the em-box entry where the table lacks its own. Where the face has no entry the
+  ascent and descent stand in, which CSS Inline 3 (Appendix A) permits for a CJK face. **Proposed ruling, awaiting
+  Corey's decision**, with the measurements of the pinned browsers (a face with and without a BASE table carrying idtp
+  900, ideo -100, icft 750, icfb -50, text in a CJK character): Chromium 156.0.8078.47 does not parse `ideographic` or
+  `ideographic-ink` in `text-box-edge` (`CSS.supports` is false; an earlier reading of it as `text` was a dropped
+  declaration). Firefox 158.0.1 implements `text-box-trim`, and trims `ideographic` as `text` with or without BASE, and
+  `ideographic-ink` as an edge box 0.8 times the ascent-plus-descent box about its centre line (a 1.0 em content area trims
+  0.1 em more each side, a 1.2 em one 0.12), also with or without BASE: neither browser reads the BASE table, so the BASE
+  reading here follows the specification alone. Without BASE, `ideographic-ink` here is the ascent and descent, which
+  differs from Firefox's 0.8 box. The Appendix's synthesis from the em box is a heuristic the user agent
+  "may" use and is not done.
   A root style with `font-size-adjust` is measured at its adjusted size (the same factor the layout gives the face).
   **Vertical text** was measured too (Latin and CJK faces, all four modes): the first column's side is the over side
   (the right) in `vertical-rl` and the two `sideways` modes, and the under side in `vertical-lr`, the values are those of

@@ -1578,11 +1578,12 @@ typedef enum GLAYINLINE_TextEdge {
   GLAYINLINE_TEXT_EDGE_EX,         ///< The x-height above the baseline (over only).
   GLAYINLINE_TEXT_EDGE_ALPHABETIC, ///< The baseline (under only).
   /**
-   * The ideographic em box's edge. Chromium 156 trims it exactly as ::GLAYINLINE_TEXT_EDGE_TEXT (measured, in a Latin
-   * and a CJK face), and so does this library: no BASE table is read.
+   * The ideographic em box's edge: the face's BASE `idtp` (over) or `ideo` (under) baseline. A face without one has the
+   * ascent or descent stand in, as CSS Inline 3 (Appendix A) allows and Firefox 158.0.1 does (it ignores BASE).
    */
   GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC,
-  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK ///< As ::GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC; the ink bounds are not read either.
+  /** The ideographic character face's edge: BASE `icft` or `icfb`, else as ::GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC. */
+  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK
 } GLAYINLINE_TextEdge;
 
 /**
