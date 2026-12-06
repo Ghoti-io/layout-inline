@@ -32,6 +32,8 @@
 #include <ghoti.io/font/outline.h>
 #include <ghoti.io/layout-inline/layout.h>
 
+#include "../../src/layout/engine.h"
+
 namespace {
 
 constexpr double kSize = 10 * 64;
@@ -9831,4 +9833,307 @@ TEST(LayoutBoxesCompatible, AHyphenationPointInsideAClusterOfTheOtherParagraphIs
     }
   }
   EXPECT_GT(at_three, 0u) << "unconstrained, some width ends the line at the hyphenation point";
+}
+
+// ---- where a ::first-line stops when the paragraph is balanced (glayinline_first_line_stop) ----
+
+/** The words on each line of a ::first-line (2x) paragraph of `n` four-letter words, `wch` letters wide, composed as the pinned
+ *  browsers do it with `text-wrap: balance` (or `wrap` for @p balance false). */
+static std::vector<size_t> first_line_words(size_t n, double wch, bool balance, size_t * stop_out = nullptr) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string text;
+  for (size_t i = 0; i < n; ++i) text += i ? " AAAA" : "AAAA";
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan plain{}, big{};
+  plain.length = text.size();
+  plain.style.faces = faces;
+  plain.style.face_count = 1;
+  plain.style.size = kSize;
+  big = plain;
+  big.style.size = 2 * kSize;
+  GLAYINLINE_ParagraphOptions po{};
+  if (balance) po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para ordinary(text, {plain}, po);
+  Para first(text, {big}, po);
+  EXPECT_EQ(ordinary.created, GLAYINLINE_OK);
+  EXPECT_EQ(first.created, GLAYINLINE_OK);
+  Room room;
+  const double width = wch * kLetter;
+  room.answer = [width](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, width}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  size_t stop = 0;
+  EXPECT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+  if (stop_out) *stop_out = stop;
+  GLAYINLINE_FlowOptions h = o;
+  h.end_byte = stop;
+  h.stop_compatible = ordinary.p;
+  GLAYINLINE_Layout head{};
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(first.p, &h, &head, nullptr), GLAYINLINE_OK);
+  std::vector<size_t> words;
+  if (head.line_count == 0) return words;
+  words.push_back((head.lines[0].end - head.lines[0].start + 1) / 5);
+  GLAYINLINE_FlowOptions t = o;
+  t.start_byte = stop;
+  t.line_base = 1;
+  t.top = head.lines[0].box.y + head.lines[0].box.height;
+  GLAYINLINE_Layout tail{};
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(ordinary.p, &t, &tail, nullptr), GLAYINLINE_OK);
+  for (size_t i = 0; i < tail.line_count; ++i) words.push_back((tail.lines[i].end - tail.lines[i].start + 1) / 5);
+  glayinline_layout_free(&head);
+  glayinline_layout_free(&tail);
+  return words;
+}
+
+TEST(FirstLineStop, ABalancedParagraphWithALargerFirstLineBreaksAsTheBrowsersBreakIt) {
+  // Chromium 156.0.8078.47 and Firefox 158.0.1 agree on all fifteen cases of (words, width) tried, a monospace face, `::first-line { font-size: 2em }`
+  // and `text-wrap: balance`: the words on each line. (Greedy is what `wrap` gives.) Twelve are held here. The other three
+  // (14 words at 39 letters, 22 at 39, 26 at 39) differ because the ordinary paragraph's own balance already does for the
+  // same text with no first-line style: see the design notes' text-wrap section.
+  struct Case { size_t n; double w; std::vector<size_t> balanced, greedy; };
+  const std::vector<Case> cases = {
+    {10, 24, {2, 4, 4}, {2, 5, 3}},        {10, 30, {2, 4, 4}, {3, 6, 1}},        {10, 39, {3, 7}, {4, 6}},
+    {14, 24, {2, 4, 4, 4}, {2, 5, 5, 2}},  {14, 30, {3, 6, 5}, {3, 6, 5}},
+    {18, 24, {2, 4, 4, 4, 4}, {2, 5, 5, 5, 1}}, {18, 30, {3, 5, 5, 5}, {3, 6, 6, 3}}, {18, 39, {4, 7, 7}, {4, 8, 6}},
+    {22, 24, {2, 5, 5, 5, 5}, {2, 5, 5, 5, 5}}, {22, 30, {2, 5, 5, 5, 5}, {3, 6, 6, 6, 1}},
+    {26, 24, {2, 5, 5, 5, 5, 4}, {2, 5, 5, 5, 5, 4}}, {26, 30, {3, 6, 6, 6, 5}, {3, 6, 6, 6, 5}},
+  };
+  size_t agree = 0;
+  for (const Case & c : cases) {
+    const auto balanced = first_line_words(c.n, c.w, true);
+    const auto greedy = first_line_words(c.n, c.w, false);
+    EXPECT_EQ(greedy, c.greedy) << "greedy n=" << c.n << " w=" << c.w;
+    if (balanced == c.balanced) ++agree;
+    else {
+      std::string got;
+      for (size_t k : balanced) got += std::to_string(k) + "/";
+      ADD_FAILURE() << "balanced n=" << c.n << " w=" << c.w << " got " << got;
+    }
+  }
+  EXPECT_EQ(agree, cases.size());
+}
+
+TEST(FirstLineStop, TheGreedyStopIsTheAnswerWhereThereIsNothingToBalance) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  const std::string text = "AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA";
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan plain{}, big{};
+  plain.length = text.size();
+  plain.style.faces = faces;
+  plain.style.face_count = 1;
+  plain.style.size = kSize;
+  big = plain;
+  big.style.size = 2 * kSize;
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 30 * kLetter}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_ParagraphOptions balance{};
+  balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para first(text, {big}), ordinary_greedy(text, {plain}), ordinary_balanced(text, {plain}, balance);
+  size_t stop = 99, balanced_stop = 99;
+  ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary_greedy.p, &o, &stop, nullptr), GLAYINLINE_OK);
+  GLAYINLINE_FlowOptions g = o;
+  GLAYINLINE_Layout head{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &g, &head, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(stop, head.lines[0].end) << "an ordinary paragraph that is not balanced leaves the greedy stop";
+  ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary_balanced.p, &o, &balanced_stop, nullptr), GLAYINLINE_OK);
+  EXPECT_LT(balanced_stop, stop) << "balanced, the first line gives up a word";
+  glayinline_layout_free(&head);
+  // A forced break ends the first line where it is.
+  const std::string forced_text = "AAAA AAAA\nAAAA AAAA AAAA AAAA";
+  GLAYINLINE_TextSpan fp = plain, fb = big;
+  fp.length = fb.length = forced_text.size();
+  Para forced_first(forced_text, {fb}), forced_ordinary(forced_text, {fp}, balance);
+  size_t forced_stop = 0;
+  ASSERT_EQ(glayinline_first_line_stop(forced_first.p, forced_ordinary.p, &o, &forced_stop, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(forced_stop, 10u);
+  // Text that is not the same text is refused.
+  Para other("AAAA AAAA", {plain}, balance);
+  EXPECT_EQ(glayinline_first_line_stop(first.p, other.p, &o, &stop, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_first_line_stop(nullptr, other.p, &o, &stop, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+TEST(FirstLineStop, MoreThanTenLinesKeepTheirGreedyBreaksAndASpentBudgetKeepsTheGreedyStop) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string text;
+  for (int i = 0; i < 60; ++i) text += i ? " AAAA" : "AAAA";
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan plain{}, big{};
+  plain.length = text.size();
+  plain.style.faces = faces;
+  plain.style.face_count = 1;
+  plain.style.size = kSize;
+  big = plain;
+  big.style.size = 2 * kSize;
+  GLAYINLINE_ParagraphOptions balance{};
+  balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para first(text, {big}, balance), ordinary(text, {plain}, balance);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 24 * kLetter}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout head{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &o, &head, nullptr), GLAYINLINE_OK);
+  size_t stop = 0;
+  ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(stop, head.lines[0].end) << "more than ten lines: the greedy stop";
+  glayinline_layout_free(&head);
+  {
+    // And no search is made for it: only the greedy layouts ask the boxes.
+    Room counted;
+    counted.answer = room.answer;
+    GLAYINLINE_FlowOptions c = flow_of(counted);
+    ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &c, &stop, nullptr), GLAYINLINE_OK);
+    const size_t long_calls = counted.calls;
+    Room one_run;
+    one_run.answer = room.answer;
+    GLAYINLINE_FlowOptions g = flow_of(one_run);
+    GLAYINLINE_Layout all{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &g, &all, nullptr), GLAYINLINE_OK);
+    glayinline_layout_free(&all);
+    EXPECT_LT(long_calls, 4 * one_run.calls) << "greedy layouts of both paragraphs, not a search of candidates";
+  }
+  // Few words: unconstrained the search moves the stop, and a budget the search would spend leaves the greedy one.
+  const std::string few = "AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA AAAA";
+  GLAYINLINE_TextSpan fp = plain, fb = big;
+  fp.length = fb.length = few.size();
+  Para few_first(few, {fb}), few_ordinary(few, {fp}, balance);
+  size_t free_stop = 0;
+  Room thirty;
+  thirty.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 30 * kLetter}}; };
+  o = flow_of(thirty);
+  ASSERT_EQ(glayinline_first_line_stop(few_first.p, few_ordinary.p, &o, &free_stop, nullptr), GLAYINLINE_OK);
+  GLAYINLINE_Layout greedy_head{};
+  GLAYINLINE_FlowOptions greedy_run = o;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(few_first.p, &greedy_run, &greedy_head, nullptr), GLAYINLINE_OK);
+  const size_t greedy_stop = greedy_head.lines[0].end;
+  glayinline_layout_free(&greedy_head);
+  EXPECT_LT(free_stop, greedy_stop);
+  size_t seen_greedy = 0, seen_limit = 0, seen_other = 0;
+  for (size_t calls_allowed = 0; calls_allowed <= 80; ++calls_allowed) {
+    Room failing;
+    failing.answer = [&failing, calls_allowed](double, double, double *) {
+      if (failing.calls > calls_allowed) failing.fail = GLAYINLINE_ERR_LIMIT;
+      return std::vector<GLAYINLINE_Segment>{{0, 30 * kLetter}};
+    };
+    GLAYINLINE_FlowOptions f = flow_of(failing);
+    size_t capped = 0;
+    const GLAYINLINE_Result r = glayinline_first_line_stop(few_first.p, few_ordinary.p, &f, &capped, nullptr);
+    if (r == GLAYINLINE_ERR_LIMIT) {
+      ++seen_limit;
+      EXPECT_EQ(seen_greedy + seen_other, 0u) << "once the greedy layouts fit, the search never turns into an error";
+    }
+    else if (r == GLAYINLINE_OK && capped == greedy_stop) ++seen_greedy;
+    else if (r == GLAYINLINE_OK && capped == free_stop) ++seen_other;
+    else ADD_FAILURE() << "after " << calls_allowed << " calls: " << r << " stop " << capped;
+  }
+  EXPECT_GT(seen_greedy, 0u) << "a callback that gives out inside the search leaves the greedy stop";
+  EXPECT_GT(seen_other, 0u) << "one that does not finds the better stop";
+  EXPECT_GT(seen_limit, 0u) << "one that gives out in the greedy layouts is an error, not a stop";
+}
+
+TEST(FirstLineStop, TheStopIsOneTheOrdinaryParagraphCanBeResumedAtAndAForcedBreakKeepsTheGreedyStop) {
+  Fixture font;
+  static const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_ParagraphOptions balance{};
+  balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  balance.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  size_t resumed = 0, moved = 0;
+  for (size_t words = 3; words <= 9; ++words) {
+    std::string text;
+    for (size_t i = 0; i < words; ++i) text += i ? " f\xC2\xAD" "ifi" : "f\xC2\xAD" "ifi";
+    GLAYINLINE_TextSpan plain{}, apart{};
+    plain.length = text.size();
+    plain.style.faces = faces;
+    plain.style.face_count = 1;
+    plain.style.size = kSize;
+    apart = plain;
+    apart.style.features = &liga;
+    apart.style.feature_count = 1;
+    apart.style.size = 2 * kSize;
+    Para ordinary(text, {plain}, balance), first(text, {apart}, balance);
+    ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+    for (double w = 4 * kLetter; w <= 14 * kLetter; w += 0.5 * kLetter) {
+      Room room;
+      room.answer = [w](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, w}}; };
+      GLAYINLINE_FlowOptions o = flow_of(room);
+      size_t stop = 0;
+      ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+      GLAYINLINE_FlowOptions t = o;
+      t.start_byte = stop;
+      t.line_base = 1;
+      GLAYINLINE_Layout rest{};
+      EXPECT_EQ(glayinline_paragraph_layout_boxes(ordinary.p, &t, &rest, nullptr), GLAYINLINE_OK)
+          << "words " << words << " width " << w << " stop " << stop;
+      glayinline_layout_free(&rest);
+      GLAYINLINE_Layout greedy{};
+      GLAYINLINE_FlowOptions g = o;
+      g.stop_compatible = ordinary.p;
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &g, &greedy, nullptr), GLAYINLINE_OK);
+      if (greedy.line_count && stop != greedy.lines[0].end) ++moved;
+      glayinline_layout_free(&greedy);
+      ++resumed;
+    }
+  }
+  EXPECT_GT(resumed, 50u);
+  (void)moved;
+  {
+    // What the search may choose from: the break opportunities of the first line's paragraph that the ordinary one can be resumed at.
+    std::string text = "f\xC2\xAD" "ifi f\xC2\xAD" "ifi f\xC2\xAD" "ifi f\xC2\xAD" "ifi";
+    GLAYINLINE_TextSpan plain{}, apart{};
+    plain.length = text.size();
+    plain.style.faces = faces;
+    plain.style.face_count = 1;
+    plain.style.size = kSize;
+    apart = plain;
+    apart.style.features = &liga;
+    apart.style.feature_count = 1;
+    Para ordinary(text, {plain}, balance), first(text, {apart}, balance);
+    ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+    double scale = 0;
+    size_t out[64], count = 0;
+    bool decided = true;
+    ASSERT_EQ(glayinline_engine_first_line_candidates(glayinline_engine_of(first.p, &scale),
+                  glayinline_engine_of(ordinary.p, &scale), text.size() - 1, out, 64, &count, &decided, nullptr),
+        GLAYINLINE_OK);
+    EXPECT_FALSE(decided);
+    EXPECT_EQ(count, 3u) << "the three spaces; the soft hyphens lie inside the ordinary paragraph's ligature clusters";
+    for (size_t i = 0; i < count; ++i) EXPECT_EQ(text[out[i] - 1], ' ') << out[i];
+  }
+  // A forced break after the first line: the stop is the break, wherever balancing would put it.
+  Font mono(latin(), false, 0, 0, {{' ', 500}});
+  const GFNT_Face * mf[1] = {mono.face};
+  size_t forced_kept = 0, checked = 0;
+  for (size_t n = 2; n <= 6; ++n) {
+    std::string text;
+    for (size_t i = 0; i < n; ++i) text += i ? " AAAA" : "AAAA";
+    text += "\nAAAA AAAA AAAA AAAA AAAA AAAA";
+    GLAYINLINE_TextSpan plain{}, big{};
+    plain.length = text.size();
+    plain.style.faces = mf;
+    plain.style.face_count = 1;
+    plain.style.size = kSize;
+    big = plain;
+    big.style.size = 2 * kSize;
+    GLAYINLINE_ParagraphOptions po{};
+    po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    Para first(text, {big}), ordinary(text, {plain}, po);
+    for (double w = 20; w <= 40; w += 2) {
+      Room room;
+      room.answer = [w](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, w * kLetter}}; };
+      GLAYINLINE_FlowOptions o = flow_of(room);
+      size_t stop = 0;
+      ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+      GLAYINLINE_Layout head{};
+      GLAYINLINE_FlowOptions g = o;
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &g, &head, nullptr), GLAYINLINE_OK);
+      const size_t hard_end = text.find('\n') + 1;
+      if (head.lines[0].end == hard_end) {
+        ++checked;
+        forced_kept += stop == hard_end;
+      }
+      glayinline_layout_free(&head);
+    }
+  }
+  EXPECT_GT(checked, 0u);
+  EXPECT_EQ(forced_kept, checked) << "a first line that ends in a forced break is not moved";
 }

@@ -796,6 +796,15 @@ GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_range_rects(c
  */
 GLAYINLINE_INTERNAL_API const LI_Paragraph * glayinline_engine_of(const GLAYINLINE_Paragraph * paragraph,
     double * scale);
+/**
+ * The bytes a first line may stop at when the text is balanced: the break opportunities of @p first up to @p greedy_stop
+ * that @p ordinary starts a unit at, the @p capacity nearest to it, ascending. *decided is true when there is no
+ * choice to make (the ordinary paragraph is not balanced, the greedy stop ends the text, or only
+ * one byte is possible).
+ */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_first_line_candidates(const LI_Paragraph * first,
+    const LI_Paragraph * ordinary, size_t greedy_stop, size_t * out, size_t capacity, size_t * count, bool * decided,
+    GLAYINLINE_Error * error);
 
 #ifdef __cplusplus
 }

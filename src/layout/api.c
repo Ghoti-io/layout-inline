@@ -1560,6 +1560,124 @@ GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph *
   return layout_out(paragraph, &engine, out, error);
 }
 
+/** How many break opportunities before the greedy stop a first-line stop is searched among. */
+#define FIRST_LINE_CANDIDATES 64
+
+/** How even a composition's lines are: the variance of their extents, times their count squared. Smaller is better. */
+typedef struct FirstLineScore {
+  double spread;
+} FirstLineScore;
+
+static FirstLineScore first_line_score(const GLAYINLINE_Layout * head, const GLAYINLINE_Layout * rest) {
+  const size_t n = 1 + rest->line_count;
+  double sum = head->lines[0].extent, squares = head->lines[0].extent * head->lines[0].extent;
+  FirstLineScore score;
+
+  for (size_t i = 0; i < rest->line_count; i++) {
+    const double e = rest->lines[i].extent;
+
+    sum += e;
+    squares += e * e;
+  }
+  score.spread = (double)n * squares - sum * sum;
+  return score;
+}
+
+static bool first_line_better(FirstLineScore a, FirstLineScore b) {
+  return a.spread < b.spread;
+}
+
+GLAYINLINE_Result glayinline_first_line_stop(const GLAYINLINE_Paragraph * first, const GLAYINLINE_Paragraph * ordinary,
+    const GLAYINLINE_FlowOptions * boxes, size_t * stop_byte, GLAYINLINE_Error * error) {
+  GLAYINLINE_FlowOptions o;
+  GLAYINLINE_Layout greedy_first = {0}, greedy_rest = {0};
+  size_t candidates[FIRST_LINE_CANDIDATES], count = 0, greedy_stop, best;
+  size_t greedy_lines = 0;
+  double scale = 0;
+  FirstLineScore best_score = {0};
+  bool decided = false;
+  GLAYINLINE_Result r;
+
+  if (!first || !ordinary || !boxes || !boxes->boxes || !stop_byte) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "two paragraphs, boxes options and an output are required");
+  }
+  o = *boxes;
+  o.end_byte = 0;
+  o.stop_compatible = ordinary;
+  r = glayinline_paragraph_layout_boxes(first, &o, &greedy_first, error);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  if (!greedy_first.line_count) {
+    glayinline_layout_free(&greedy_first);
+    *stop_byte = 0;
+    return GLAYINLINE_OK;
+  }
+  greedy_stop = greedy_first.lines[0].end;
+  best = greedy_stop;
+  r = glayinline_engine_first_line_candidates(glayinline_engine_of(first, &scale),
+      glayinline_engine_of(ordinary, &scale), greedy_stop, candidates, FIRST_LINE_CANDIDATES, &count, &decided, error);
+  if (r != GLAYINLINE_OK || decided || greedy_first.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB) {
+    glayinline_layout_free(&greedy_first);
+    if (r == GLAYINLINE_OK) *stop_byte = greedy_stop;
+    return r;
+  }
+  {
+    // The greedy composition: its line count is what no candidate may exceed, and above ten lines it is kept.
+    GLAYINLINE_FlowOptions rest = o;
+
+    rest.start_byte = greedy_stop;
+    rest.line_base = 1;
+    rest.stop_compatible = NULL;
+    rest.top = greedy_first.lines[0].box.y + greedy_first.lines[0].box.height;
+    r = glayinline_paragraph_layout_boxes(ordinary, &rest, &greedy_rest, error);
+    if (r == GLAYINLINE_ERR_LIMIT) r = GLAYINLINE_OK, count = 0;
+    if (r != GLAYINLINE_OK) {
+      glayinline_layout_free(&greedy_first);
+      return r;
+    }
+    greedy_lines = 1 + greedy_rest.line_count;
+    best_score = first_line_score(&greedy_first, &greedy_rest);
+    glayinline_layout_free(&greedy_rest);
+  }
+  if (greedy_lines > 10) count = 0;
+  for (size_t i = count; i > 0; i--) {
+    const size_t c = candidates[i - 1];
+    GLAYINLINE_Layout head = {0}, tail = {0};
+    GLAYINLINE_FlowOptions h = o, t = o;
+
+    h.end_byte = c;
+    r = glayinline_paragraph_layout_boxes(first, &h, &head, error);
+    if (r == GLAYINLINE_ERR_LIMIT) { r = GLAYINLINE_OK; glayinline_layout_free(&head); break; }
+    if (r != GLAYINLINE_OK) break;
+    if (head.line_count == 1 && head.lines[0].end == c) {
+      t.start_byte = c;
+      t.line_base = 1;
+      t.end_byte = 0;
+      t.stop_compatible = NULL;
+      t.top = head.lines[0].box.y + head.lines[0].box.height;
+      r = glayinline_paragraph_layout_boxes(ordinary, &t, &tail, error);
+      if (r == GLAYINLINE_ERR_LIMIT) { r = GLAYINLINE_OK; glayinline_layout_free(&head); glayinline_layout_free(&tail); break; }
+      if (r == GLAYINLINE_OK && 1 + tail.line_count <= greedy_lines) {
+        const FirstLineScore score = first_line_score(&head, &tail);
+
+        if (first_line_better(score, best_score)) {
+          best_score = score;
+          best = c;
+        }
+      }
+    }
+    glayinline_layout_free(&head);
+    glayinline_layout_free(&tail);
+    if (r != GLAYINLINE_OK) break;
+  }
+  glayinline_layout_free(&greedy_first);
+  if (r != GLAYINLINE_OK) return r;
+  *stop_byte = best;
+  return GLAYINLINE_OK;
+}
+
 GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   Bridge b;

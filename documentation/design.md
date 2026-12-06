@@ -988,8 +988,28 @@ case of it. The full contract is in the header; what is decided here:
     it (pinned: a first line in uppercase stops after the sharp s, and the ordinary paragraph resumes there).
     `text-combine-upright` (vertical text) makes a composition one unit.
   - *Not units*: `text-autospace` and `text-spacing-trim` change gaps and trims, not clusters.
-  - `text-wrap: balance`, `pretty` and avoid-short-last are not available for a paragraph with a different first-line style:
-    they would have to balance with line 0 set in its own style. They are step 1b's, and until they are built the caller refuses.
+  - *The ordinary paragraph's `text-wrap`*: `glayinline_first_line_stop()` chooses the first line's stop when the ordinary
+    paragraph is `balance` or `pretty`, so that the lines are even with line 0 counted in its own style. It lays the first
+    line to the greedy stop and to each earlier break opportunity (the sixty-four nearest) that the ordinary paragraph can be
+    resumed at, lays the rest of the ordinary paragraph from there, and keeps the stop whose lines, the first line's included, have the
+    least variance of their extents, among those with no more lines than the greedy composition (equal scores keep the later
+    stop; the browsers' own criterion, the narrowest widest line, gave the same stops over 207 combinations tried). **The fallback is always the greedy stop**, which is the answer when the ordinary paragraph is not balanced, when the
+    greedy stop ends the text, when the greedy composition is more than ten lines (the optimiser keeps
+    greedy lines beyond that), for vertical text, and when a layout in the search runs out of the callback's budget or room
+    (`ERR_LIMIT`: the best stop found so far is kept, which is the greedy one until a better is found). Only a budget that the
+    greedy layouts themselves overrun is an error. `avoid-short-last-line` needs nothing here: it acts on the ordinary
+    paragraph, which is the rest of the text.
+  - *Balance against the browsers*, measured 2026-12-06 with the pinned images (Chromium 156.0.8078.47, Firefox 158.0.1), a
+    monospace face, four-letter words, `::first-line { font-size: 2em }` and `text-wrap: balance` over 15 combinations of word
+    count and width: the two browsers agree on all fifteen. This implementation gives their lines for twelve (the unit test holds
+    them). The other three differ because of the ordinary paragraph's own balance, which differs from theirs for the same text
+    with no first-line style as well: the browsers shrink the width as far as the line count allows and break greedily at that
+    width (so equal-width solutions put the longer lines first and a width that cannot shrink keeps the greedy lines), whereas
+    the optimiser here minimises the variance of the lines. For 22 words at 39 letters the browsers give 8/7/7 (Chromium) and
+    this gives 7/7/8; for 26 words at 39, 7/7/6/6 against the unchanged 8/8/8/2. That is the existing balance's declared
+    difference, not the stop's. **The line cap** also differs: the browsers cap the lines they balance, Chromium 156 at six (a
+    paragraph of seven lines keeps its greedy lines; measured over 3 to 12 lines) and Firefox 158.0.1 at ten (eleven keeps
+    greedy), and this implementation caps at ten, as Firefox does.
 - **An initial letter** (CSS `initial-letter`, `::first-letter`) is built the same way, as ordinary paragraphs the caller
   puts together; the library answers the questions that need a face and the Unicode data.
   `glayinline_first_letter_length()` says how many bytes of the text are the first letter: spaces and punctuation (every

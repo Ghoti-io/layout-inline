@@ -326,6 +326,8 @@
 #define glayinline_paragraph_resolution \
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_resolution)
 #define glayinline_engine_of GHOTIIO_LAYOUT_INLINE(glayinline_engine_of)
+#define glayinline_engine_first_line_candidates GHOTIIO_LAYOUT_INLINE(glayinline_engine_first_line_candidates)
+#define glayinline_first_line_stop GHOTIIO_LAYOUT_INLINE(glayinline_first_line_stop)
 /// @endcond
 
 #endif // GHOTI_IO_GLAYINLINE_NAMESPACE_H

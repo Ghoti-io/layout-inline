@@ -1448,6 +1448,37 @@ typedef struct GLAYINLINE_FlowOptions {
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
 
+/**
+ * @brief Where the first line of a paragraph whose first line is set in another style should stop.
+ *
+ * A `::first-line` is two paragraphs of the same text: @p first, in the first line's style, laid for one line, and
+ * @p ordinary, resumed where the first stopped (::GLAYINLINE_FlowOptions::start_byte and ::GLAYINLINE_FlowOptions::line_base
+ * of 1). The first stops where its greedy line does, and that is right until `text-wrap` is `balance` or `pretty`
+ * on @p ordinary: the lines are then to be even across both. This function chooses the stop.
+ *
+ * It lays @p first with @p boxes (with ::GLAYINLINE_FlowOptions::stop_compatible set to @p ordinary) for the greedy stop,
+ * then, for each break opportunity before it that @p ordinary can be resumed at (the sixty-four nearest), lays the first line
+ * to that stop and the rest of @p ordinary from there, in the same boxes, and keeps the stop whose lines, the first
+ * line's included, are the most even (the least variance of their extents) without being more in number than the
+ * greedy ones; equal scores keep the later stop. The greedy stop is the answer, and *stop_byte is it, when
+ * @p ordinary is not balanced, when the greedy stop ends the text, when the lines of the
+ * greedy layout are more than ten (the wrap optimisation keeps greedy lines beyond that), when the text is vertical,
+ * when the callback's budget is spent (::GLAYINLINE_ERR_LIMIT from a layout), and when no candidate does better.
+ * It is the same stop, with the same inputs, each time.
+ *
+ * @param first The paragraph in the first line's style.
+ * @param ordinary A paragraph of the same text in the ordinary style, whose `text_wrap_style` decides whether to balance.
+ * @param boxes The boxes of the flow, as for ::glayinline_paragraph_layout_boxes(); `start_byte` is the text's start,
+ *   `end_byte` and `stop_compatible` are ignored, and `top` is where the first line's box is asked for.
+ * @param stop_byte Receives the byte the first line stops at: the `end_byte` for @p first and the `start_byte` for
+ *   @p ordinary. Written only on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument or paragraphs of different text), or what a layout
+ *   returned other than ::GLAYINLINE_ERR_LIMIT.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_first_line_stop(const GLAYINLINE_Paragraph * first,
+    const GLAYINLINE_Paragraph * ordinary, const GLAYINLINE_FlowOptions * boxes, size_t * stop_byte,
+    GLAYINLINE_Error * error);
+
 /** @brief A shape that text flows into, made by ::glayinline_shape_create(). Opaque. */
 typedef struct GLAYINLINE_Shape GLAYINLINE_Shape;
 
