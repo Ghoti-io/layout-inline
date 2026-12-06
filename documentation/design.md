@@ -1071,8 +1071,8 @@ case of it. The full contract is in the header; what is decided here:
   `IJ` is two letters. `glayinline_initial_letter_box()` gives the size to set the letter at, so its cap height spans `lines`
   lines, where its baseline sits and how far down the text beside it is kept clear (alphabetic alignment; the cap heights
   are OS/2's at each face's location, the ascent for a face without one). The caller makes the letter paragraph at that
-  size, answers the body's band or box callback with its width over `[0, extent)`, and places it. Planned, not built, and
-  owned by step 1b: `initial-letter-align` other than alphabetic (`hanging`, `ideographic`), and `initial-letter-wrap`.
+  size, answers the body's band or box callback with its width over `[0, extent)`, and places it. Other alignments are
+  `glayinline_initial_letter_box_aligned()`, and `initial-letter-wrap` is `glayinline_initial_letter_exclusion()` (both below).
 - **`text-box-trim`** is a measurement on a finished layout: `glayinline_text_box_trim()` gives the amount to take from the
   first line box's over side and the last line box's under side. At the start it is the distance from the top of the first
   line box to its baseline, less the distance from the baseline to the over edge of the root inline box's font; at the end
@@ -1137,10 +1137,27 @@ case of it. The full contract is in the header; what is decided here:
   lies) and each box comes to the height it had. A call resumed at a unit balances the rest of that group of lines, a
   group of more than ten lines or one the flow stopped inside keeps its greedy lines, and equal scores keep the greedy
   lines. A paragraph whose first line is in another style is not covered, as above.
-- **`initial-letter-align`** (`hanging`, `ideographic`) and **`initial-letter-wrap`** are not built but are planned, no date:
-  the letter's baseline and size follow another alignment point of the faces (the hanging baseline, the ideographic
-  bottom), and the wrap decides how the text beside a letter that overruns the first lines wraps. Until then a caller
-  refuses them by name.
+- **`initial-letter-align`** (`ideographic`, `hanging`, `leading`) is `glayinline_initial_letter_box_aligned()`: the letter's over
+  and under points are put on the body's, so the size is `((lines - 1) * pitch + the body's over-to-under distance) / the letter's
+  distance per em` and the baseline is where the letter's under point meets the body's on the sink line. The points are, per
+  face: `alphabetic` the cap height and the baseline; `ideographic` the ideographic character face's edges (BASE `icft` and
+  `icfb`; the ascent and descent without them, as CSS Inline 3's Appendix A allows and as `text-box-trim` does); `hanging` the
+  BASE `hang` baseline (read for the Indic scripts' entries, .6 em without one, as the Appendix suggests) and the alphabetic
+  baseline; `leading` the letter's ascent and descent against the body's half-leading edges. The specification's own formula is
+  marked as not yet generic across writing systems (its ISSUE); this is its generalisation, and the Appendix's fallback
+  values are used where a face has no table. `border-box` is not built: it takes the letter box's border edges, which the
+  caller owns. No pinned browser ships these, so the cases are written from the text. Which alignment a script wants is the
+  UA stylesheet's (`ideographic` for zh, ja, ko; `hanging` for the Indic languages), and so the caller's.
+- **`initial-letter-wrap`** is `glayinline_initial_letter_exclusion()`, from the letter's own layout: how wide the exclusion
+  is beside a band of the body. `none` is the margin box's width; `grid` that width up to a multiple of the caller's
+  `1ic + letter-spacing`; `length` the width plus an explicit adjustment on the first line; `all`, and `first` on the first
+  line unless a space (Zs) follows the letter, the start-most place clear of the letter's outline: the rightmost reach of
+  the face's outline into the band (flattened in sixteen steps a curve and sampled in sixteen along a segment, so a margin's kink where an edge enters the band is found to a sixteenth of the segment), `shape-margin` added round it as a disc, the
+  letter's start margin before it, clipped by the margin box. A band the outline does not touch is 0, so the caller asks of
+  every band the glyphs reach, past the sink included (the descender case the text gives). It is built for horizontal text
+  and refuses a vertical layout, or a vertical, combined or synthetic run, by name (`GLAYINLINE_ERR_UNSUPPORTED`); `shape-outside`
+  in place of the outline is the caller's (it passes its own widths to the band callback), and the kerned inset is passed in
+  as the start margin. The property is at risk in the specification.
 - **`inline-sizing`** (css-inline-3) is a measurement on a finished layout, as `text-box-trim` is:
   `glayinline_layout_inline_box_rects()` gives the content-area rectangles of an inline box over a byte range. `normal`
   is what a selection covers (`glayinline_layout_range_rects()`). `stretch` makes the box's over and under margin edges

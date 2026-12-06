@@ -441,6 +441,13 @@ GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator *
     const GFNT_Variation * first_variation, const GFNT_Face * face, const GFNT_Variation * variation, size_t offset,
     double * out, GLAYINLINE_Error * error);
 
+/**
+ * An ideographic baseline from the face's BASE table, in font units above the alphabetic baseline: `idtp` or `ideo` for
+ * @p edge IDEOGRAPHIC, and `icft` or `icfb` first for IDEOGRAPHIC_INK. False where the face has none.
+ */
+bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Variation * variation, GLAYINLINE_TextEdge edge,
+    bool over, double * out);
+
 /** A face's x-height (@p ex) or cap height over its em, at its location (documentation/design.md section 2.8). */
 GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const GFNT_Variation * variation, bool ex,
     size_t offset, double * out, GLAYINLINE_Error * error);

@@ -1739,6 +1739,74 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_
     const GLAYINLINE_TextStyle * letter, double pitch, double first_baseline, size_t lines, size_t sink,
     GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
 
+/** @brief CSS Inline 3's `initial-letter-align` (the keywords without `border-box`): the alignment points of the letter and the body. */
+typedef enum GLAYINLINE_InitialLetterAlign {
+  GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC = 0, ///< The cap height and the alphabetic baseline.
+  GLAYINLINE_INITIAL_LETTER_ALIGN_IDEOGRAPHIC,    ///< The ideographic character face's edges (BASE `icft` and `icfb`, else the ascent and descent).
+  GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING,        ///< The hanging baseline (BASE `hang`, else .6em) and the alphabetic baseline.
+  GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING         ///< The letter's ascent and descent, against the body's half-leading edges.
+} GLAYINLINE_InitialLetterAlign;
+
+/**
+ * @brief As ::glayinline_initial_letter_box() with an alignment: the letter's over and under alignment points are put on the
+ *   body's, over the span of @p lines lines.
+ *
+ * The size is `((lines - 1) * pitch + the body's over-to-under distance) / the letter's over-to-under distance per em`, and
+ * the letter's baseline is where its under point meets the body's on line @p sink. The points are those of
+ * ::GLAYINLINE_InitialLetterAlign. For `leading` the body's are its ascent and descent each widened by half the pitch's
+ * excess over them. `border-box` is not built: it takes the letter's box edges, which are the caller's.
+ *
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID as for ::glayinline_initial_letter_box() (also an unknown
+ *   @p align, or a face with no distance between its points), or the font's error.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
+    const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
+    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
+
+/** @brief CSS Inline 3's `initial-letter-wrap`. */
+typedef enum GLAYINLINE_InitialLetterWrap {
+  GLAYINLINE_INITIAL_LETTER_WRAP_NONE = 0, ///< The margin box's whole width beside every line.
+  GLAYINLINE_INITIAL_LETTER_WRAP_FIRST,    ///< The outline's contour on the first line, unless a space follows the letter; the box on the rest.
+  GLAYINLINE_INITIAL_LETTER_WRAP_ALL,      ///< The outline's contour (and its `shape-margin`) beside every line it touches.
+  GLAYINLINE_INITIAL_LETTER_WRAP_GRID,     ///< The box's width up to a multiple of the character grid.
+  GLAYINLINE_INITIAL_LETTER_WRAP_LENGTH    ///< The first line's start moved by an explicit length, as `first` does by the outline.
+} GLAYINLINE_InitialLetterWrap;
+
+/** @brief What ::glayinline_initial_letter_exclusion() needs besides the letter's layout. */
+typedef struct GLAYINLINE_InitialLetterWrapOptions {
+  GLAYINLINE_InitialLetterWrap wrap;
+  /** Where the letter's baseline is, down from the top of the body's first line box: ::GLAYINLINE_InitialLetterBox::baseline. */
+  double letter_baseline;
+  double margin_start;   ///< The letter's inline margin before it and after it (the exclusion is the margin box's).
+  double margin_end;
+  double shape_margin;   ///< `shape-margin`, which expands the outline for FIRST and ALL; not negative.
+  double grid;           ///< For GRID: `1ic` plus the `letter-spacing` of the containing block, more than zero.
+  double adjust;         ///< For LENGTH: how far the first line moves; negative pulls it in under the letter.
+  bool followed_by_space; ///< For FIRST: the first typographic character unit after the letter has general category Zs.
+} GLAYINLINE_InitialLetterWrapOptions;
+
+/**
+ * @brief How wide an initial letter's exclusion is beside a band of the body's lines, from the letter's own layout.
+ *
+ * The letter is an ordinary one-line paragraph laid out as wide as it is, whose baseline is put at
+ * @p options->letter_baseline; the body's band is [@p top, @p top + @p height) below the top of the body's first line box.
+ * `none` is the margin box's width, `grid` that width up to a multiple of @p options->grid, and `length` the width plus
+ * @p options->adjust on the first line. `all` (and `first` on the first line, unless a space follows the letter) is the
+ * start-most place that does not overlap the letter's outline: the rightmost reach of the outline into the band, with
+ * @p options->shape_margin added round it as a disc and @p options->margin_start before it, clipped to the margin box; a band
+ * the outline does not touch has 0, so a caller asks of every band the glyphs can reach, including those past the letter's
+ * sink (a descender). It is built for horizontal text and refuses a vertical layout, a vertical, combined or synthetic run
+ * with ::GLAYINLINE_ERR_UNSUPPORTED. Outlines are the face's own, flattened in sixteen steps a curve. The kerned inset of CSS
+ * Inline 3 is not taken: pass it in @p options->margin_start.
+ *
+ * @param first_line True for the body's first line, which `first` and `length` change.
+ * @param width Receives the width, from the start edge of the line.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID, ::GLAYINLINE_ERR_UNSUPPORTED, ::GLAYINLINE_ERR_OOM or the font's error.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_exclusion(const GLAYINLINE_Layout * layout,
+    const GLAYINLINE_InitialLetterWrapOptions * options, double top, double height, bool first_line, double * width,
+    GLAYINLINE_Error * error);
+
 /**
  * @brief The width of the widest line when only newline characters break: the
  *   max-content width. A layout to any narrower width is no wider than this.

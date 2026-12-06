@@ -35,7 +35,7 @@
  * `ideographic` edges from the ideographic em box's `idtp` and `ideo` and the `ideographic-ink` ones from the character
  * face's `icft` and `icfb`). The table's own entry for the script that CJK text is set in, or its default script's.
  */
-static bool ideographic_baseline(const GFNT_Face * face, const GFNT_Variation * variation, GLAYINLINE_TextEdge edge,
+bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Variation * variation, GLAYINLINE_TextEdge edge,
     bool over, double * out) {
   int32_t value;
 
@@ -128,14 +128,14 @@ GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layout * layout, con
   if (over == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || over == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) {
     double coordinate;
 
-    if (ideographic_baseline(root->faces[0], variation, over, true, &coordinate)) {
+    if (glayinline_lay_ideographic_baseline(root->faces[0], variation, over, true, &coordinate)) {
       over_height = coordinate * size / upem;
     }
   }
   if (under == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || under == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) {
     double coordinate;
 
-    if (ideographic_baseline(root->faces[0], variation, under, false, &coordinate)) {
+    if (glayinline_lay_ideographic_baseline(root->faces[0], variation, under, false, &coordinate)) {
       under_depth = -coordinate * size / upem;
     }
   }

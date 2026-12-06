@@ -9366,7 +9366,7 @@ namespace {
  * A BASE table with a horizontal axis and one script, `hani`, whose baselines are the given tags in the given
  * (alphabetical) order and coordinates; the table's own bytes, as the OpenType specification lays them out.
  */
-glayinlinetest::Table base_table(const std::vector<std::pair<const char *, int16_t>> & baselines) {
+glayinlinetest::Table base_table(const std::vector<std::pair<const char *, int16_t>> & baselines, const char * script = "hani") {
   std::vector<uint8_t> t;
   const size_t n = baselines.size();
   glayinlinetest::put_u16(t, 1);
@@ -9384,7 +9384,7 @@ glayinlinetest::Table base_table(const std::vector<std::pair<const char *, int16
   }
   // Script list: one record (tag, offset to the BaseScript), the BaseScript, its BaseValues, then the coordinates.
   glayinlinetest::put_u16(t, 1);
-  for (char c : std::string("hani")) glayinlinetest::put_u8(t, static_cast<uint8_t>(c));
+  for (char c : std::string(script)) glayinlinetest::put_u8(t, static_cast<uint8_t>(c));
   glayinlinetest::put_u16(t, 8);                   // BaseScript, from the script list
   glayinlinetest::put_u16(t, 6);                   // baseValues, from the BaseScript
   glayinlinetest::put_u16(t, 0);
@@ -11229,4 +11229,196 @@ TEST(LayoutTextFit, TheTextAutospaceGapIsScaledWithTheText) {
   ASSERT_EQ(para.lay(2 * 680), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_layout_text_fit(para.p, &para.layout, kGrow, kConsistent, 0, &factor, 1, &count), GLAYINLINE_OK);
   EXPECT_NEAR(factor, 2.0, 1e-2);
+}
+
+namespace {
+struct AlignedLetter {
+  Font body_font, letter_font;
+  const GFNT_Face * body_faces[1], * letter_faces[1];
+  GLAYINLINE_TextStyle body{}, letter{};
+  AlignedLetter(const std::vector<std::pair<const char *, int16_t>> & body_base, const std::vector<std::pair<const char *, int16_t>> & letter_base,
+      const char * script)
+      : body_font(latin(), false, 0, 0, {}, body_base.empty() ? std::vector<glayinlinetest::Table>{} : std::vector<glayinlinetest::Table>{base_table(body_base, script)}),
+        letter_font(latin(), false, 0, 0, {}, letter_base.empty() ? std::vector<glayinlinetest::Table>{} : std::vector<glayinlinetest::Table>{base_table(letter_base, script)}) {
+    body_faces[0] = body_font.face;
+    letter_faces[0] = letter_font.face;
+    body.faces = body_faces;
+    body.face_count = 1;
+    body.size = kSize;
+    letter = body;
+    letter.faces = letter_faces;
+  }
+  GLAYINLINE_InitialLetterBox box(GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, size_t sink = 0) {
+    GLAYINLINE_InitialLetterBox out{};
+    EXPECT_EQ(glayinline_initial_letter_box_aligned(&body, &letter, align, pitch, first_baseline, lines, sink, &out, nullptr), GLAYINLINE_OK);
+    return out;
+  }
+};
+}  // namespace
+
+TEST(InitialLetterAlign, AlphabeticIsWhatTheOriginalFunctionDoes) {
+  AlignedLetter a({}, {}, "hani");
+  GLAYINLINE_InitialLetterBox plain{};
+
+  ASSERT_EQ(glayinline_initial_letter_box(&a.body, &a.letter, 20, 15, 3, 2, &plain, nullptr), GLAYINLINE_OK);
+  const auto aligned = a.box(GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, 20, 15, 3, 2);
+  EXPECT_EQ(aligned.size, plain.size);
+  EXPECT_EQ(aligned.baseline, plain.baseline);
+  EXPECT_EQ(aligned.extent, plain.extent);
+}
+
+TEST(InitialLetterAlign, IdeographicUsesTheCharacterFaceEdgesOfEachFaceAndTheAscentAndDescentWithout) {
+  // No BASE table: the ascent (0.8 em) and descent (0.2 em) stand in, so the span is a whole em in both.
+  AlignedLetter plain({}, {}, "hani");
+  auto b = plain.box(GLAYINLINE_INITIAL_LETTER_ALIGN_IDEOGRAPHIC, 20, 15, 2);
+  EXPECT_NEAR(b.size, kSize + 20, 1e-9);
+  EXPECT_NEAR(b.baseline, 15 + 20 + 0.2 * kSize - 0.2 * b.size, 1e-9);
+  // The body's own icft/icfb (0.88 and -0.12 em) and a letter face with others (0.9 and -0.3 em, 1.2 em between them).
+  AlignedLetter based({{"icfb", -120}, {"icft", 880}}, {{"icfb", -300}, {"icft", 900}}, "hani");
+  b = based.box(GLAYINLINE_INITIAL_LETTER_ALIGN_IDEOGRAPHIC, 20, 15, 2);
+  EXPECT_NEAR(b.size, (20 + kSize) / 1.2, 1e-9);
+  EXPECT_NEAR(b.baseline, 15 + 20 + 0.12 * kSize - 0.3 * b.size, 1e-9);
+  EXPECT_EQ(b.extent, 40);
+}
+
+TEST(InitialLetterAlign, HangingHangsFromTheHangingBaselineOrASixthTenthsEmWithoutOne) {
+  AlignedLetter fallback({}, {}, "deva");
+  auto b = fallback.box(GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 20, 15, 2);
+  EXPECT_NEAR(b.size, (20 + 0.6 * kSize) / 0.6, 1e-9);
+  EXPECT_NEAR(b.baseline, 15 + 20, 1e-9);   // the alphabetic baseline is the under point
+  AlignedLetter based({{"hang", 700}}, {{"hang", 750}}, "deva");
+  b = based.box(GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 20, 15, 2);
+  EXPECT_NEAR(b.size, (20 + 0.7 * kSize) / 0.75, 1e-9);
+  EXPECT_NEAR(b.baseline, 15 + 20, 1e-9);
+}
+
+TEST(InitialLetterAlign, LeadingMeetsTheLetterEdgesToTheBodysHalfLeadingEdges) {
+  AlignedLetter a({}, {}, "hani");
+  // The body's ascent 0.8 em and descent 0.2 em in a pitch of 1000 have 1000 - 640 = 360 of leading, half on each side.
+  const auto b = a.box(GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING, 1000, 100, 2);
+  EXPECT_NEAR(b.size, (1000 + 0.8 * kSize + 180 + 0.2 * kSize + 180) / 1.0, 1e-9);
+  EXPECT_NEAR(b.baseline, 100 + 1000 + 0.2 * kSize + 180 - 0.2 * b.size, 1e-9);
+}
+
+TEST(InitialLetterAlign, ABadAlignmentOrAFaceWithoutAHeightIsRefused) {
+  AlignedLetter a({}, {}, "hani");
+  GLAYINLINE_InitialLetterBox out{};
+
+  EXPECT_EQ(glayinline_initial_letter_box_aligned(&a.body, &a.letter, (GLAYINLINE_InitialLetterAlign)4, 20, 15, 2, 0, &out, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_initial_letter_box_aligned(&a.body, nullptr, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 20, 15, 2, 0, &out, nullptr), GLAYINLINE_ERR_INVALID);
+  // A hanging baseline at the baseline itself leaves the letter no height between its points.
+  AlignedLetter flat({{"hang", 700}}, {{"hang", 0}}, "deva");
+  EXPECT_EQ(glayinline_initial_letter_box_aligned(&flat.body, &flat.letter, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 20, 15, 2, 0, &out, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+namespace {
+// The exclusion of one letter "A", a square of ink 32 to 288 across and 0 to 448 up at the size kSize, its baseline at 500.
+struct WrapLetter {
+  Font font{{'A'}, true};
+  Para para{"A", {font.face}};
+  GLAYINLINE_InitialLetterWrapOptions o{};
+  WrapLetter() {
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    o.letter_baseline = 500;
+  }
+  double width(double top, double height, bool first = true, GLAYINLINE_Result expect = GLAYINLINE_OK) {
+    double w = -1;
+    EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &o, top, height, first, &w, nullptr), expect);
+    return w;
+  }
+};
+}  // namespace
+
+TEST(InitialLetterWrap, NoneIsTheMarginBoxAndGridRoundsItUpToTheCharacterGrid) {
+  WrapLetter w;
+  w.o.margin_start = 10;
+  w.o.margin_end = 10;
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_NONE;
+  EXPECT_EQ(w.width(100, 50), 340);
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_GRID;
+  w.o.grid = 100;
+  EXPECT_EQ(w.width(100, 50), 400);
+  w.o.grid = 340;
+  EXPECT_EQ(w.width(100, 50), 340) << "a width that is a whole number of cells is not rounded up a cell";
+  w.o.grid = 0;
+  w.width(100, 50, true, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(InitialLetterWrap, LengthMovesTheFirstLineByTheExplicitAdjustmentAndNotTheRest) {
+  WrapLetter w;
+  w.o.margin_start = 10;
+  w.o.margin_end = 10;
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_LENGTH;
+  w.o.adjust = -100;
+  EXPECT_EQ(w.width(100, 50, true), 240);
+  EXPECT_EQ(w.width(100, 50, false), 340);
+  w.o.adjust = -1000;
+  EXPECT_EQ(w.width(100, 50, true), 0) << "a line cannot start before its own start";
+}
+
+TEST(InitialLetterWrap, AllFollowsTheOutlinePlusTheShapeMarginClippedToTheMarginBox) {
+  WrapLetter w;
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
+  w.o.margin_end = 5;
+  EXPECT_NEAR(w.width(100, 50), 288, 1e-6) << "the ink's right edge inside the band";
+  w.o.margin_start = 10;
+  EXPECT_NEAR(w.width(100, 50), 298, 1e-6);
+  w.o.margin_start = 0;
+  w.o.shape_margin = 16;
+  EXPECT_NEAR(w.width(100, 50), 304, 1e-6) << "the margin expands the outline";
+  w.o.shape_margin = 100;
+  EXPECT_EQ(w.width(100, 50), 325) << "clipped by the margin box (320 and 5)";
+  // A band below the baseline is clear, until the margin reaches up to it: 20 below with a margin of 32 takes a chord.
+  w.o.shape_margin = 0;
+  EXPECT_EQ(w.width(520, 50), 0);
+  w.o.shape_margin = 16;
+  EXPECT_EQ(w.width(520, 50), 0) << "a margin shorter than the distance does not reach it";
+  w.o.shape_margin = 32;
+  EXPECT_NEAR(w.width(520, 50), 0.64 * (450 + std::sqrt(50.0 * 50 - 31.25 * 31.25)), 0.5);
+  // A band above the ink is clear.
+  w.o.shape_margin = 0;
+  EXPECT_EQ(w.width(0, 40), 0);
+  // A letter with no outline draws nothing to follow.
+  Font bare({'A'});
+  Para para("A", {bare.face});
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  double none = -1;
+  ASSERT_EQ(glayinline_initial_letter_exclusion(&para.layout, &w.o, 100, 50, true, &none, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(none, 0);
+}
+
+TEST(InitialLetterWrap, FirstFollowsTheOutlineOnTheFirstLineUnlessASpaceFollowsTheLetter) {
+  WrapLetter w;
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_FIRST;
+  w.o.margin_end = 5;
+  EXPECT_NEAR(w.width(100, 50, true), 288, 1e-6);
+  EXPECT_EQ(w.width(100, 50, false), 325) << "the box on the lines after the first";
+  w.o.followed_by_space = true;
+  EXPECT_EQ(w.width(100, 50, true), 325) << "a space after the letter gives the gap the word separation needs";
+}
+
+TEST(InitialLetterWrap, BadArgumentsAndAVerticalLayoutAreNamedRefusals) {
+  WrapLetter w;
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
+  w.width(100, 0, true, GLAYINLINE_ERR_INVALID);
+  w.o.shape_margin = -1;
+  w.width(100, 50, true, GLAYINLINE_ERR_INVALID);
+  w.o.shape_margin = 0;
+  w.o.wrap = (GLAYINLINE_InitialLetterWrap)5;
+  w.width(100, 50, true, GLAYINLINE_ERR_INVALID);
+  double out;
+  EXPECT_EQ(glayinline_initial_letter_exclusion(nullptr, &w.o, 100, 50, true, &out, nullptr), GLAYINLINE_ERR_INVALID);
+
+  GLAYINLINE_ParagraphOptions vertical{};
+  vertical.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  Font font({'A'}, true);
+  Para para("A", {font.face}, vertical);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
+  GLAYINLINE_Error error{};
+  EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &w.o, 100, 50, true, &out, &error), GLAYINLINE_ERR_UNSUPPORTED);
+  EXPECT_NE(std::string(error.message).find("horizontal"), std::string::npos);
+  // None, grid and length need no outline, so they are measured in any mode.
+  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_NONE;
+  EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &w.o, 100, 50, true, &out, nullptr), GLAYINLINE_OK);
 }

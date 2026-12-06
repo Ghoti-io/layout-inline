@@ -261,6 +261,9 @@
 #define glayinline_layout_free GHOTIIO_LAYOUT_INLINE(glayinline_layout_free)
 #define glayinline_layout_hit_test                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_layout_hit_test)
+#define glayinline_initial_letter_box_aligned GHOTIIO_LAYOUT_INLINE(glayinline_initial_letter_box_aligned)
+#define glayinline_lay_ideographic_baseline GHOTIIO_LAYOUT_INLINE(glayinline_lay_ideographic_baseline)
+#define glayinline_initial_letter_exclusion GHOTIIO_LAYOUT_INLINE(glayinline_initial_letter_exclusion)
 #define glayinline_layout_text_fit GHOTIIO_LAYOUT_INLINE(glayinline_layout_text_fit)
 #define glayinline_engine_text_fit GHOTIIO_LAYOUT_INLINE(glayinline_engine_text_fit)
 #define glayinline_layout_inline_box_rects \
