@@ -510,7 +510,16 @@ typedef enum GLAYINLINE_AnnotationKind {
 typedef enum GLAYINLINE_AnnotationPosition {
   GLAYINLINE_ANNOTATION_OVER = 0,
   GLAYINLINE_ANNOTATION_UNDER,
-  GLAYINLINE_ANNOTATION_INTER_CHARACTER
+  GLAYINLINE_ANNOTATION_INTER_CHARACTER,
+  /**
+   * CSS `ruby-position: alternate` (alone, or with `over`): the levels of ruby on one base (siblings with the same
+   * base range, in order) alternate between over and under. The first interlinear level, or one after only
+   * inter-character levels, is over; a later one is the other side from the previous interlinear level, whatever that
+   * level's own position was. Only for ruby.
+   */
+  GLAYINLINE_ANNOTATION_ALTERNATE,
+  /** `ruby-position: alternate under`: as ::GLAYINLINE_ANNOTATION_ALTERNATE, but the first interlinear level is under. */
+  GLAYINLINE_ANNOTATION_ALTERNATE_UNDER
 } GLAYINLINE_AnnotationPosition;
 
 /** @brief How annotation advance is aligned to the base units. */
@@ -575,7 +584,13 @@ typedef struct GLAYINLINE_Annotation {
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
   size_t text_length; ///< Explicit UTF-8 byte length; required for ruby and STRING marks.
   GLAYINLINE_AnnotationAlign align;
-  bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children).
+  bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children): `ruby-merge: merge`.
+  /**
+   * `ruby-merge: auto` for compatible adjacent ruby siblings (as for @p merge, with @p merge_auto set on each): they
+   * are laid out as separate, each in the columns of its own base, when every annotation fits within the advance of
+   * its base, and as merged when any is wider (the specification's simplest conforming rule). Not with @p merge.
+   */
+  bool merge_auto;
   bool group_break;   ///< Make the ruby base indivisible; false leaves its normal break points.
   GLAYINLINE_RubyOverhang overhang; ///< Whether ruby may hang over plain neighbors; zero disables it.
   const struct GLAYINLINE_Annotation * children;

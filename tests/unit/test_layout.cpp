@@ -10688,3 +10688,142 @@ TEST(LayoutHangingPunctuation, ABadSetOfModesIsRefused) {
   EXPECT_NE(Para("ab", {bad.font.face}, bad.options).created, GLAYINLINE_OK);
   EXPECT_NE(Para("ab", {unknown.font.face}, unknown.options).created, GLAYINLINE_OK);
 }
+
+namespace {
+struct RubyRows {
+  Font font{latin()};
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_Annotation> items;
+  void add(size_t start, size_t end, const char * text, GLAYINLINE_AnnotationPosition position) {
+    GLAYINLINE_Annotation a{};
+    a.base_start = start;
+    a.base_end = end;
+    a.kind = GLAYINLINE_ANNOTATION_RUBY;
+    a.position = position;
+    a.style.faces = faces;
+    a.style.face_count = 1;
+    a.style.size = kSize;
+    a.text = text;
+    a.text_length = strlen(text);
+    a.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+    a.group_break = true;
+    items.push_back(a);
+  }
+};
+}  // namespace
+
+// CSS Ruby 1, `ruby-position: alternate`: the levels on one base alternate between over and under.
+TEST(LayoutRubyAlternate, LevelsOnOneBaseAlternateStartingOverOrUnder) {
+  using P = GLAYINLINE_AnnotationPosition;
+  auto positions = [](const std::vector<P> & asked) {
+    RubyRows rows;
+    for (P p : asked) rows.add(0, 2, "x", p);
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = rows.items.data();
+    options.annotation_count = rows.items.size();
+    Para para("AB", {rows.font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    std::vector<P> got;
+    for (size_t i = 0; i < para.layout.lines[0].annotation_count; ++i) got.push_back(para.layout.lines[0].annotations[i].position);
+    return got;
+  };
+  const P O = GLAYINLINE_ANNOTATION_OVER, U = GLAYINLINE_ANNOTATION_UNDER;
+  const P A = GLAYINLINE_ANNOTATION_ALTERNATE, AU = GLAYINLINE_ANNOTATION_ALTERNATE_UNDER;
+
+  EXPECT_EQ(positions({A}), (std::vector<P>{O}));
+  EXPECT_EQ(positions({AU}), (std::vector<P>{U}));
+  EXPECT_EQ(positions({A, A, A}), (std::vector<P>{O, U, O}));
+  EXPECT_EQ(positions({AU, AU, AU}), (std::vector<P>{U, O, U}));
+  // After the first level `over` and `under` make no difference: it follows the level before it.
+  EXPECT_EQ(positions({A, AU}), (std::vector<P>{O, U}));
+  EXPECT_EQ(positions({AU, A}), (std::vector<P>{U, O}));
+  // An explicit level is the one the next alternates from.
+  EXPECT_EQ(positions({U, A, A}), (std::vector<P>{U, O, U}));
+  EXPECT_EQ(positions({O, A}), (std::vector<P>{O, U}));
+  // Other bases start again.
+  RubyRows rows;
+  rows.add(0, 1, "x", A);
+  rows.add(1, 2, "y", A);
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = rows.items.data();
+  options.annotation_count = 2;
+  Para para("AB", {rows.font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].annotations[0].position, O);
+  EXPECT_EQ(para.layout.lines[0].annotations[1].position, O);
+}
+
+TEST(LayoutRubyAlternate, AnEmphasisMarkOrAValueBeyondTheEnumIsRefused) {
+  RubyRows rows;
+  rows.add(0, 1, "x", GLAYINLINE_ANNOTATION_ALTERNATE);
+  rows.items[0].kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  rows.items[0].text = nullptr;
+  rows.items[0].text_length = 0;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = rows.items.data();
+  options.annotation_count = 1;
+  EXPECT_NE(Para("AB", {rows.font.face}, options).created, GLAYINLINE_OK);
+  rows.items[0].kind = GLAYINLINE_ANNOTATION_RUBY;
+  rows.items[0].text = "x";
+  rows.items[0].text_length = 1;
+  rows.items[0].position = static_cast<GLAYINLINE_AnnotationPosition>(GLAYINLINE_ANNOTATION_ALTERNATE_UNDER + 1);
+  EXPECT_NE(Para("AB", {rows.font.face}, options).created, GLAYINLINE_OK);
+}
+
+// CSS Ruby 1, `ruby-merge: auto`: the same as separate when every annotation fits over its base, merged otherwise.
+TEST(LayoutRubyMerge, AutoIsSeparateWhileEveryAnnotationFitsItsBaseAndMergedWhenOneIsWider) {
+  auto count = [](const char * first, const char * second, bool autoed, bool merged = false) {
+    RubyRows rows;
+    rows.add(0, 1, first, GLAYINLINE_ANNOTATION_OVER);
+    rows.add(1, 2, second, GLAYINLINE_ANNOTATION_OVER);
+    for (auto & a : rows.items) {
+      a.merge_auto = autoed;
+      a.merge = merged;
+    }
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = rows.items.data();
+    options.annotation_count = 2;
+    Para para("AB", {rows.font.face}, options);
+    if (para.created != GLAYINLINE_OK) return size_t(99);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    return para.layout.lines[0].annotation_count;
+  };
+
+  EXPECT_EQ(count("x", "y", true), 2u);     // each fits its base: as separate
+  EXPECT_EQ(count("xx", "y", true), 1u);    // the first is wider than its base: merged
+  EXPECT_EQ(count("x", "yy", true), 1u);    // the second is
+  EXPECT_EQ(count("xx", "yy", false), 2u);  // not asked: always separate
+  EXPECT_EQ(count("x", "y", false, true), 1u);   // merge: merged whatever the widths
+  EXPECT_EQ(count("x", "y", true, true), 99u);   // merge and auto together are refused
+}
+
+TEST(LayoutRubyMerge, AutoIsForRubyOnly) {
+  RubyRows rows;
+  rows.add(0, 1, "x", GLAYINLINE_ANNOTATION_OVER);
+  rows.items[0].kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  rows.items[0].text = nullptr;
+  rows.items[0].text_length = 0;
+  rows.items[0].mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = rows.items.data();
+  options.annotation_count = 1;
+  EXPECT_EQ(Para("AB", {rows.font.face}, options).created, GLAYINLINE_OK);
+  rows.items[0].merge_auto = true;
+  EXPECT_NE(Para("AB", {rows.font.face}, options).created, GLAYINLINE_OK);
+}
+
+TEST(LayoutRubyMerge, AutoLeavesAnAnnotationWithNothingToMergeWithAndOneTheMergeDoesNotReach) {
+  RubyRows rows;
+  rows.add(0, 1, "xx", GLAYINLINE_ANNOTATION_OVER);   // wider than its base, but alone
+  rows.add(1, 2, "y", GLAYINLINE_ANNOTATION_OVER);    // not auto
+  rows.items[0].merge_auto = true;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = rows.items.data();
+  options.annotation_count = 2;
+  Para para("AB", {rows.font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].annotation_count, 2u);
+}

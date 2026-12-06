@@ -452,6 +452,7 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].text_length = in[i].text_length;
     items[i].align = in[i].align;
     items[i].merge = in[i].merge;
+    items[i].merge_auto = in[i].merge_auto;
     items[i].group_break = in[i].group_break;
     items[i].overhang = in[i].overhang;
     items[i].mark_kind = in[i].mark_kind;
@@ -468,6 +469,27 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].style.edge_start = items[i].style.edge_end = 0;
     items[i].style.clone_edge_start = items[i].style.clone_edge_end = 0;
     items[i].style.carry_edge_start = items[i].style.carry_edge_end = 0;
+  }
+  /* `ruby-position: alternate` (CSS Ruby 1): a level of ruby on one base (a sibling with the same range) is on the
+   * side opposite to the previous interlinear level; the first one is over, or under for `alternate under`.
+   * Resolved here, so everything after sees over or under. */
+  for (size_t i = 0; i < count; i++) {
+    const bool under_first = items[i].position == GLAYINLINE_ANNOTATION_ALTERNATE_UNDER;
+    bool have_previous = false, previous_under = false;
+
+    if (items[i].kind != GLAYINLINE_ANNOTATION_RUBY
+        || (items[i].position != GLAYINLINE_ANNOTATION_ALTERNATE && !under_first)) continue;
+    for (size_t j = i; j-- > 0;) {
+      /* Siblings are disjoint or coincide, so one that ends where this one does is on the same base. */
+      if (items[j].kind == GLAYINLINE_ANNOTATION_RUBY
+          && items[j].base_end == items[i].base_end && items[j].position != GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
+        have_previous = true;
+        previous_under = items[j].position == GLAYINLINE_ANNOTATION_UNDER;
+        break;
+      }
+    }
+    items[i].position = (have_previous ? !previous_under : under_first) ? GLAYINLINE_ANNOTATION_UNDER
+                                                                          : GLAYINLINE_ANNOTATION_OVER;
   }
   *out = items;
   return GLAYINLINE_OK;

@@ -221,6 +221,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
     copy->base_start = start - byte_start;
     copy->base_end = end - byte_start;
     copy->merge = false;
+    copy->merge_auto = false;
     copy->style = source->shaped->styles[0];
     copy->children = NULL;
     copy->child_count = 0;

@@ -201,6 +201,7 @@ typedef struct LI_Annotation {
   size_t text_length; ///< Explicit UTF-8 byte length; required for ruby and STRING marks.
   GLAYINLINE_AnnotationAlign align;
   bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children).
+  bool merge_auto;    ///< `ruby-merge: auto`; see the public descriptor.
   bool group_break;   ///< Make the ruby base indivisible; false leaves its normal break points.
   GLAYINLINE_RubyOverhang overhang; ///< Whether ruby may hang over plain neighbors; zero disables it.
   const struct LI_Annotation * children;

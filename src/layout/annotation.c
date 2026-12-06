@@ -68,13 +68,18 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->carry_edge_start == b->carry_edge_start && a->carry_edge_end == b->carry_edge_end;
 }
 
-static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {
-  return a->merge && b->merge && a->kind == GLAYINLINE_ANNOTATION_RUBY
+/** Whether two adjacent ruby siblings could be one merged annotation, whichever way `ruby-merge` is set. */
+static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * b) {
+  return a->kind == GLAYINLINE_ANNOTATION_RUBY
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && a->base_end == b->base_start
       && a->position == b->position && a->align == b->align
       && a->group_break == b->group_break && a->overhang == b->overhang
       && !a->child_count && !b->child_count
       && annotation_style_equal(&a->style, &b->style);
+}
+
+static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {
+  return a->merge && b->merge && annotation_mergeable(a, b);
 }
 
 bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
@@ -94,6 +99,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_AUTO
         || !a->style.faces || !a->style.face_count || a->style.size <= 0
         || (a->merge && a->kind != GLAYINLINE_ANNOTATION_RUBY)
+        || (a->merge_auto && (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->merge))
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY && a->mark_kind != GLAYINLINE_EMPHASIS_MARK_DEFAULT)
         || (a->kind == GLAYINLINE_ANNOTATION_EMPHASIS && a->child_count)
         || (text_mark ? (!a->text || !a->text_length) : (a->text || a->text_length))
@@ -126,7 +132,89 @@ bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size
 
 
 
+/** The width of one annotation's text on one line, for `ruby-merge: auto` to compare with its base. */
+static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation * a, GFNT_F26Dot6 * out) {
+  LI_TextSpan span;
+  LI_ParagraphOptions options = p->options;
+  LI_Paragraph * shaped = NULL;
+  GLAYINLINE_Error error;
+  bool ok;
+
+  memset(&span, 0, sizeof span);
+  span.length = a->text_length;
+  span.style = a->style;
+  options.direction = GFNT_BIDI_AUTO;
+  options.align = GLAYINLINE_ALIGN_START;
+  options.max_lines = 0;
+  options.ellipsis = NULL;
+  options.text_indent = 0;
+  options.hanging_indent = false;
+  options.annotations = NULL;
+  options.annotation_count = 0;
+  if (glayinline_engine_paragraph_create(a->text, a->text_length, &span, 1, &options, p->allocator, &shaped,
+          &error) != GLAYINLINE_OK) return false;
+  ok = glayinline_engine_paragraph_max_content(shaped, out) == GLAYINLINE_OK;
+  glayinline_engine_paragraph_free(shaped);
+  return ok;
+}
+
+/** The advance of the units a ruby's base range covers, or false when the range does not fall on units. */
+static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * a, int64_t * out) {
+  size_t cp_start, cp_end;
+
+  *out = 0;
+  if (!glayinline_lay_annotation_byte_cp(p, a->base_start, &cp_start)
+      || !glayinline_lay_annotation_byte_cp(p, a->base_end, &cp_end)) return false;
+  for (size_t u = 0; u < p->unit_count; u++) {
+    if (p->units[u].cp_start >= cp_start && p->units[u].cp_end <= cp_end) *out += p->units[u].width;
+  }
+  return true;
+}
+
+static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_Annotation * items,
+    size_t count, GLAYINLINE_Error * error);
+
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const LI_Annotation * items,
+    size_t count, GLAYINLINE_Error * error) {
+  LI_Annotation * work = NULL;
+  GLAYINLINE_Result r;
+  bool any_auto = false;
+
+  for (size_t i = 0; i < count; i++) any_auto = any_auto || items[i].merge_auto;
+  if (!any_auto) return create_annotations_resolved(p, items, count, error);
+  /* `ruby-merge: auto` (CSS Ruby 1, the specification's simplest rule): a run of compatible siblings is laid out
+   * as separate when every annotation fits within the advance of its base, which is what `separate` gives, and as
+   * merged when any is wider. The run is decided here; what follows sees `merge` or not. */
+  work = p->allocator->malloc_fn(p->allocator->ctx, count * sizeof *work);
+  if (!work) return GLAYINLINE_ERR_OOM;
+  memcpy(work, items, count * sizeof *work);
+  for (size_t i = 0; i < count;) {
+    size_t end = i + 1;
+    bool wide = false;
+
+    while (work[i].merge_auto && end < count && work[end].merge_auto && annotation_mergeable(&work[end - 1], &work[end])) end++;
+    /* A run of one has nothing to merge with, so nothing is shaped for it (the result would be the same). */
+    for (size_t k = i; end > i + 1 && k < end; k++) {
+      GFNT_F26Dot6 advance = 0;
+      int64_t base = 0;
+
+      if (!annotation_text_advance(p, &work[k], &advance) || !annotation_base_width(p, &work[k], &base)
+          || advance > base) {
+        wide = true;
+        break;
+      }
+    }
+    if (wide) {
+      for (size_t k = i; k < end; k++) work[k].merge = true;
+    }
+    i = end;
+  }
+  r = create_annotations_resolved(p, work, count, error);
+  p->allocator->free_fn(p->allocator->ctx, work);
+  return r;
+}
+
+static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   if (!count) return GLAYINLINE_OK;

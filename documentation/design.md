@@ -343,7 +343,14 @@ not punctuation that does not NFKD-normalize to one of the symbols the section
 lists, not a control, format or unassigned character.
 `merge=true` concatenates consecutive adjacent ruby siblings when both records
 request merging, have no children, and have identical style, position, alignment,
-overhang, and group-breaking descriptors. Inter-character positioning is supported only for
+overhang, and group-breaking descriptors. `merge_auto` is `ruby-merge: auto`, by the specification's simplest
+conforming rule: a run of such siblings is laid out as separate (identical to `separate`, as the specification
+requires) when every annotation's text fits within the advance of its base, and as merged when any is wider; the
+choice is made once at creation, from the annotation's advance on one line. `ruby-position: alternate`
+(`GLAYINLINE_ANNOTATION_ALTERNATE`, `_ALTERNATE_UNDER`) is resolved at creation for each level, the siblings with one
+base range in order: the first interlinear level is over (under for `alternate under`), a later one is the opposite
+of the interlinear level before it, and inter-character levels are skipped; after that everything sees over or
+under. Neither is for emphasis marks. Inter-character positioning is supported only for
 vertical writing, on the right side of the base. AUTO overhang placement uses
 only adjacent plain units that remain on the rendered line. It is clamped to
 the line box when the track fits; an over-wide track stays attached to its
@@ -1182,9 +1189,8 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   (§2.11) but have no browser oracle, since no browser does it. Not built: the `GLAYINLINE_Exclusions` helper
   in vertical writing modes (a vertical paragraph takes a custom
   `GLAYINLINE_LineBandFn`); exclusions that leave text on both sides.
-- **Ruby.** The subset `GLAYINLINE_Annotation` documents. Not built: `ruby-position:
-  alternate`; `ruby-merge: auto` beyond the boolean `merge`; and no browser
-  oracle for `ruby-merge`, for `inter-character`, or for the exact amount of
+- **Ruby.** The subset `GLAYINLINE_Annotation` documents. There is no browser
+  oracle for `ruby-merge`, `ruby-position: alternate`, `inter-character`, or for the exact amount of
   `ruby-overhang: auto` (§2.8). The library takes ruby as data and parses no
   `<ruby>` markup.
 - **Decorations.** The caller supplies the offset and thickness; deriving them from

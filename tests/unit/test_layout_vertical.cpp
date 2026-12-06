@@ -1550,3 +1550,43 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+// `ruby-position: alternate` skips inter-character levels: a level after only those is the first interlinear one.
+TEST(LayoutVertical, AlternateRubyAfterAnInterCharacterLevelStartsOver) {
+  Font font;
+  const GFNT_Face * faces[] = {font.face};
+  const std::string text = std::string(kJi) + kHon;
+  GLAYINLINE_Annotation annotations[3]{};
+  annotations[0].base_start = 0;
+  annotations[0].base_end = text.size();
+  annotations[0].kind = GLAYINLINE_ANNOTATION_RUBY;
+  annotations[0].position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+  annotations[0].style.faces = faces;
+  annotations[0].style.face_count = 1;
+  annotations[0].style.size = px(40);
+  annotations[0].text = "R";
+  annotations[0].text_length = 1;
+  annotations[1] = annotations[0];
+  annotations[1].position = GLAYINLINE_ANNOTATION_ALTERNATE;
+  annotations[2] = annotations[1];
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_ParagraphOptions options{};
+  options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  options.annotations = annotations;
+  options.annotation_count = 3;
+  GLAYINLINE_Paragraph * paragraph = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
+      &paragraph, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.lines[0].annotation_count, 3u);
+  EXPECT_EQ(layout.lines[0].annotations[0].position, GLAYINLINE_ANNOTATION_INTER_CHARACTER);
+  EXPECT_EQ(layout.lines[0].annotations[1].position, GLAYINLINE_ANNOTATION_OVER);
+  EXPECT_EQ(layout.lines[0].annotations[2].position, GLAYINLINE_ANNOTATION_UNDER);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(paragraph);
+}
