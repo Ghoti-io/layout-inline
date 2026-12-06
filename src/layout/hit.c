@@ -472,9 +472,9 @@ GLAYINLINE_Result glayinline_engine_layout_caret(const LI_Paragraph * p, const L
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
-    const LI_Layout * l, size_t start, size_t end, LI_Rect * out,
-    size_t capacity, size_t * count) {
+GLAYINLINE_Result glayinline_engine_layout_box_rects(const LI_Paragraph * p,
+    const LI_Layout * l, size_t start, size_t end, bool stretch, GFNT_F26Dot6 over, GFNT_F26Dot6 under,
+    LI_Rect * out, size_t capacity, size_t * count) {
   size_t total = 0;
 
   if (!valid(p, l) || !count) {
@@ -519,10 +519,24 @@ GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
           rect.y = is_flipped(l) ? l->height - (cur.x + cur.width) : cur.x;
           rect.width = cross_extent;
           rect.height = cur.width;
+          if (stretch) {
+            /* The line's over side is the right of a column, the left for sideways-lr. */
+            const GFNT_F26Dot6 left = is_flipped(l) ? over : under;
+            const GFNT_F26Dot6 right = is_flipped(l) ? under : over;
+
+            rect.x = line->box.x + left;
+            rect.width = line->box.width - left - right;
+            if (rect.width < 0) rect.width = 0;
+          }
         }
         else {
           rect.y = line->baseline - base_ascent;
           rect.height = base_ascent + base_descent;
+          if (stretch) {
+            rect.y = line->box.y + over;
+            rect.height = line->box.height - over - under;
+            if (rect.height < 0) rect.height = 0;
+          }
         }
         if (out && total < capacity) {
           out[total] = rect;
@@ -540,4 +554,10 @@ GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
   }
   *count = total;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * p,
+    const LI_Layout * l, size_t start, size_t end, LI_Rect * out,
+    size_t capacity, size_t * count) {
+  return glayinline_engine_layout_box_rects(p, l, start, end, false, 0, 0, out, capacity, count);
 }

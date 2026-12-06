@@ -261,6 +261,8 @@
 #define glayinline_layout_free GHOTIIO_LAYOUT_INLINE(glayinline_layout_free)
 #define glayinline_layout_hit_test                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_layout_hit_test)
+#define glayinline_layout_inline_box_rects \
+  GHOTIIO_LAYOUT_INLINE(glayinline_layout_inline_box_rects)
 #define glayinline_layout_range_rects                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_layout_range_rects)
 #define glayinline_paragraph_create                                                                \
@@ -305,6 +307,8 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_free)
 #define glayinline_engine_layout_hit_test \
   GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_hit_test)
+#define glayinline_engine_layout_box_rects \
+  GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_box_rects)
 #define glayinline_engine_layout_range_rects \
   GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_range_rects)
 #define glayinline_engine_paragraph_create \

@@ -1830,6 +1830,33 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_
     const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_Rect * out,
     size_t capacity, size_t * count);
 
+/** @brief CSS Inline 3's `inline-sizing`: how the content area of an inline box is sized. */
+typedef enum GLAYINLINE_InlineSizing {
+  GLAYINLINE_INLINE_SIZING_NORMAL = 0, ///< The text's own ascent and descent, as ::glayinline_layout_range_rects().
+  GLAYINLINE_INLINE_SIZING_STRETCH     ///< The box's outer height fills its line box.
+} GLAYINLINE_InlineSizing;
+
+/**
+ * @brief The content-area rectangles of an inline box over a range of the text, as `inline-sizing` sizes them.
+ *
+ * With ::GLAYINLINE_INLINE_SIZING_NORMAL this is ::glayinline_layout_range_rects(). With STRETCH the box's over and
+ * under margin edges coincide with its line box's, so its content area is the line box less what the caller says lies
+ * between each margin edge and the content area (the block-axis margin, border and padding on that side, which the
+ * caller owns): @p over_extent on the line-over side (the top of a row; the right of a column, the left for
+ * ::GLAYINLINE_WRITING_SIDEWAYS_LR) and @p under_extent on the other. The contents and the line box are not affected. One
+ * rectangle per piece on a line, as for a selection; a content area that the extents leave nothing of is zero thick.
+ * The extents are ignored for NORMAL, and must be finite and not negative for STRETCH.
+ *
+ * @param start The first byte of the range. @param end One past the last; not after @p start is empty.
+ * @param out Receives the rectangles, or is NULL to count only. @param capacity How many @p out holds.
+ * @param count Receives how many there are, which may be more than @p capacity.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a bad sizing, an extent not finite or negative, mismatched
+ *   inputs) or ::GLAYINLINE_ERR_LIMIT.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_inline_box_rects(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_InlineSizing sizing, double over_extent,
+    double under_extent, GLAYINLINE_Rect * out, size_t capacity, size_t * count);
+
 #ifdef __cplusplus
 }
 #endif

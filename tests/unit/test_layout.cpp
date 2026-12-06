@@ -11066,3 +11066,55 @@ TEST(TextWrapBudget, ATallWordKeepsItsBoxAHeightItHadWhenTheSearchThatDoesNotRun
     }
   }
 }
+
+TEST(LayoutInlineSizing, StretchMakesTheBoxFillItsLineBoxLessTheExtentsOnEachSide) {
+  Font font({'a', 'b', ' '});
+  std::vector<GLAYINLINE_TextSpan> spans(1);
+  const GFNT_Face * faces[1] = {font.face};
+
+  spans[0].length = 5;
+  spans[0].style.faces = faces;
+  spans[0].style.face_count = 1;
+  spans[0].style.size = kSize;
+  spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 3 * kSize};   // taller than the text: the line box is the larger
+  Para para("ab ab", spans);
+  GLAYINLINE_Rect r[4], normal;
+  size_t count = 0;
+
+  ASSERT_EQ(para.lay(2 * kLetter + 1), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Rect box0 = para.layout.lines[0].box, box1 = para.layout.lines[1].box;
+
+  // Normal is what a selection covers.
+  ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_NORMAL, 9, 9, r, 4, &count), GLAYINLINE_OK);
+  ASSERT_EQ(count, 2u);
+  ASSERT_EQ(glayinline_layout_range_rects(para.p, &para.layout, 0, 5, &normal, 1, &count), GLAYINLINE_OK);
+  EXPECT_EQ(r[0].y, normal.y);
+  EXPECT_EQ(r[0].height, normal.height);
+  // Stretch is the line box, on each line.
+  ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_STRETCH, 0, 0, r, 4, &count), GLAYINLINE_OK);
+  ASSERT_EQ(count, 2u);
+  EXPECT_EQ(r[0].y, box0.y);
+  EXPECT_EQ(r[0].height, box0.height);
+  EXPECT_EQ(r[1].y, box1.y);
+  EXPECT_EQ(r[1].height, box1.height);
+  EXPECT_EQ(r[0].width, 2 * kLetter + kSpace);   // the pieces along the line are what the text covers
+  // What lies between the margin edge and the content area comes off each side.
+  ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_STRETCH, 100, 30, r, 4, &count), GLAYINLINE_OK);
+  EXPECT_NEAR(r[0].y, box0.y + 100, 0.5);
+  EXPECT_NEAR(r[0].height, box0.height - 130, 1);
+  // More than the line box leaves a zero-thick area, not a negative one.
+  ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_STRETCH, box0.height, box0.height, r, 4, &count), GLAYINLINE_OK);
+  EXPECT_EQ(r[0].height, 0);
+  // A range on the second line only, and an empty range.
+  ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 3, 5, GLAYINLINE_INLINE_SIZING_STRETCH, 0, 0, r, 4, &count), GLAYINLINE_OK);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(r[0].y, box1.y);
+  ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 3, 3, GLAYINLINE_INLINE_SIZING_STRETCH, 0, 0, r, 4, &count), GLAYINLINE_OK);
+  EXPECT_EQ(count, 0u);
+  // Bad arguments.
+  EXPECT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_STRETCH, -1, 0, r, 4, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_STRETCH, 0, NAN, r, 4, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, (GLAYINLINE_InlineSizing)2, 0, 0, r, 4, &count), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 5, GLAYINLINE_INLINE_SIZING_NORMAL, -1, NAN, r, 4, &count), GLAYINLINE_OK);
+}

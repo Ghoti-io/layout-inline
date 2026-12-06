@@ -646,6 +646,36 @@ TEST(LayoutVertical, SelectionRectanglesInSidewaysLrAreMeasuredFromTheBottom) {
   EXPECT_EQ(r.height, px(100));
 }
 
+TEST(LayoutVertical, StretchFillsTheColumnLessWhatTheCallerSaysLiesBetweenTheEdges) {
+  Font font;
+  GLAYINLINE_Rect r, normal;
+  size_t count = 0;
+
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_WRITING_SIDEWAYS_RL,
+                                      GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    Para para(font, cjk(1), mode);
+    ASSERT_EQ(para.lay(px(400)), GLAYINLINE_OK);
+    const GLAYINLINE_Rect box = para.layout.lines[0].box;
+    // The line's over side is the right of a column, and the left of a sideways-lr one.
+    const bool over_left = mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+    ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 3, GLAYINLINE_INLINE_SIZING_STRETCH, 0, 0, &r, 1, &count),
+        GLAYINLINE_OK);
+    ASSERT_EQ(count, 1u);
+    EXPECT_EQ(r.x, box.x) << mode;
+    EXPECT_EQ(r.width, box.width) << mode;
+    EXPECT_EQ(r.y, px(300 * (mode == GLAYINLINE_WRITING_SIDEWAYS_LR))) << mode;   // along the column: as a selection
+    ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 3, GLAYINLINE_INLINE_SIZING_STRETCH, 20, 60, &r, 1, &count),
+        GLAYINLINE_OK);
+    EXPECT_NEAR(r.x, box.x + (over_left ? 20 : 60), 2) << mode;
+    EXPECT_NEAR(r.width, box.width - 80, 2) << mode;
+    ASSERT_EQ(glayinline_layout_inline_box_rects(para.p, &para.layout, 0, 3, GLAYINLINE_INLINE_SIZING_NORMAL, 5, 7, &r, 1, &count),
+        GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_layout_range_rects(para.p, &para.layout, 0, 3, &normal, 1, &count), GLAYINLINE_OK);
+    EXPECT_EQ(r.x, normal.x) << mode;
+    EXPECT_EQ(r.width, normal.width) << mode;
+  }
+}
+
 TEST(LayoutVertical, AnEmptyColumnStillHasItsThickness) {
   Font font;
   Para para(font, std::string(kJi) + "\n\n" + kHon, GLAYINLINE_WRITING_VERTICAL_RL);

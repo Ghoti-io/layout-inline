@@ -1141,10 +1141,16 @@ case of it. The full contract is in the header; what is decided here:
   the letter's baseline and size follow another alignment point of the faces (the hanging baseline, the ideographic
   bottom), and the wrap decides how the text beside a letter that overruns the first lines wraps. Until then a caller
   refuses them by name.
-- **`inline-sizing`** (`stretch`, css-inline: an inline-level box fills the space left in its line) and **`text-fit`**
-  (css-text-5: the text is scaled to fit its line) are not built but are planned, step 1b, no date. No pinned browser ships
-  either, so each will be built from the specification's text with cases written from its sections. Until then a caller
-  refuses them by name.
+- **`inline-sizing`** (css-inline-3) is a measurement on a finished layout, as `text-box-trim` is:
+  `glayinline_layout_inline_box_rects()` gives the content-area rectangles of an inline box over a byte range. `normal`
+  is what a selection covers (`glayinline_layout_range_rects()`). `stretch` makes the box's over and under margin edges
+  coincide with its line box's, so the content area is the line box less the block-axis margin, border and padding
+  the caller says lie between each margin edge and the content area (`over_extent`, `under_extent`; the over side is the
+  top of a row, the right of a column, the left of a `sideways-lr` one), clamped to zero thick. The contents and the line
+  box are not changed, as the text says. No pinned browser ships `stretch`, so the cases are written from the text.
+- **`text-fit`** (css-text-5: the text is scaled to fit its line) is not built but is planned, step 1b, no date. No pinned
+  browser ships it, so it will be built from the specification's text with cases written from its sections. Until then a
+  caller refuses it by name.
 - **`line-clamp`'s block-level form** (clamping by a count of lines across several paragraphs) is the caller's: it passes
   each paragraph its share as `max_lines`. `text-overflow: ellipsis` on every line is built (`overflow_ellipsis`,
   above); `text-overflow` with a custom string is the same option with that string as `ellipsis`.

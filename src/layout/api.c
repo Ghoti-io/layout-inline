@@ -1202,6 +1202,42 @@ GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_Paragraph * par
   return r;
 }
 
+GLAYINLINE_Result glayinline_layout_inline_box_rects(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    size_t start, size_t end, GLAYINLINE_InlineSizing sizing, double over_extent, double under_extent,
+    GLAYINLINE_Rect * out, size_t capacity, size_t * count) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  LI_Rect * rects = NULL;
+  GLAYINLINE_Result r;
+  GFNT_F26Dot6 over = 0, under = 0;
+
+  if (!e || !count || (capacity && !out)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((unsigned)sizing > GLAYINLINE_INLINE_SIZING_STRETCH) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if (sizing == GLAYINLINE_INLINE_SIZING_STRETCH
+      && ((r = to26(over_extent, paragraph->scale, false, &over)) != GLAYINLINE_OK
+          || (r = to26(under_extent, paragraph->scale, false, &under)) != GLAYINLINE_OK)) {
+    return r;
+  }
+  if (capacity) {
+    rects = paragraph->allocator->malloc_fn(paragraph->allocator->ctx, capacity * sizeof *rects);
+    if (!rects) {
+      return GLAYINLINE_ERR_OOM;
+    }
+  }
+  r = glayinline_engine_layout_box_rects(paragraph->engine, e, start, end,
+      sizing == GLAYINLINE_INLINE_SIZING_STRETCH, over, under, rects, capacity, count);
+  for (size_t i = 0; rects && i < capacity && i < *count; i++) {
+    out[i] = rect_out(rects[i], paragraph->scale);
+  }
+  if (rects) {
+    paragraph->allocator->free_fn(paragraph->allocator->ctx, rects);
+  }
+  return r;
+}
+
 /* ------------------------------------------------------------------------------------ decorations */
 
 typedef struct {

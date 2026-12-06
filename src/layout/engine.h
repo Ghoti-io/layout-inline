@@ -790,6 +790,9 @@ GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_caret(const L
  * @param capacity How many @p out holds.
  * @param count Receives how many there are, which may be more than @p capacity.
  */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_box_rects(const LI_Paragraph * paragraph,
+    const LI_Layout * layout, size_t start, size_t end, bool stretch, GFNT_F26Dot6 over, GFNT_F26Dot6 under,
+    LI_Rect * out, size_t capacity, size_t * count);
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_range_rects(const LI_Paragraph * paragraph,
     const LI_Layout * layout, size_t start, size_t end, LI_Rect * out,
     size_t capacity, size_t * count);
