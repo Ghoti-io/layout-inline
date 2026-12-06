@@ -974,8 +974,8 @@ before it was written down; where they differ the specification, or one browser'
   still breaks from the next letter; **`keep-all`** keeps letters, numerals, ideographs and Hangul syllables and
   jamo together, so Hangul next to Latin is not broken. Held to the 36 texts of `repro/layout-trailing/g22.json`
   on which the two browsers agree (the ones where they differ, such as break-all between punctuation, are left out
-  of the test). Thai under `keep-all` is not: the browsers break between its words and the layout has no dictionary
-  word breaking.
+  of the test). Thai under `keep-all` is not: the browsers break between its words, and the layout has a dictionary only when
+  the caller gives one (`sa_break_provider`).
 - **Justification widens every word separator**, no-break space included (both browsers); a space and the
   ideographic space (Chromium widens U+3000, Firefox does not) as before. **Ideographs:** Chromium widens after each
   ideograph, Firefox none at all under `text-justify: auto`, so there is no common behaviour; the layout keeps
@@ -1230,8 +1230,8 @@ so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flo
 
 ### 2.7 Deliberately not here
 
-Hyphenation data (the seam and the pattern engine are built; the files are the caller's), dictionary word breaking
-for the `SA` scripts (a caller-supplied `unicode` break provider is supported),
+Hyphenation data (the seam and the pattern engine are built; the files are the caller's), the dictionary itself for word breaking in the `SA` scripts (the caller's `sa_break_provider`
+is built and reaches `unicode`'s line breaker; no dictionary is carried),
 Knuth-Plass optimal breaking, and the behaviours below are not built. Inline
 objects, columns, ruby, emphasis marks, decoration geometry and vertical
 writing modes are built and described in §2.8; flow, with lines split into

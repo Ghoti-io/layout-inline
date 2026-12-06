@@ -1484,6 +1484,9 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         : options->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
         : options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
             ? GUNI_LINE_BREAK_ANYWHERE : GUNI_LINE_BREAK_NORMAL;
+    if (options->sa_break_provider.sa_break_at) {
+      bo.provider = &options->sa_break_provider;
+    }
     /* Objects that take no part in breaking are left out of the text the breaks are found in, and each break found is
      * put back at the boundary before the objects that sat at it. */
     const uint32_t * bcps = cs->cps;

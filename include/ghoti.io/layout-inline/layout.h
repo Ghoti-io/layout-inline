@@ -75,6 +75,7 @@
 #include <ghoti.io/font/metrics.h>
 #include <ghoti.io/font/shape.h>
 #include <ghoti.io/font/variation.h>
+#include <ghoti.io/unicode/break.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <math.h>
@@ -840,6 +841,15 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   double tab_width;
   GFNT_FontProvider font_provider; ///< Or zeroed for none.
+  /**
+   * Where a line may break inside a run of the scripts UAX #14 cannot segment (Thai, Lao, Khmer, Myanmar: the `SA`
+   * class), which only a dictionary can say. Or zeroed for none, under which such a run breaks only at the places the
+   * standard gives it (none inside the run). The callback is `unicode`'s: asked about one position strictly inside one
+   * run, it answers whether a break is allowed there, and offsets are codepoints of the paragraph's text. It is read
+   * while the paragraph is created and not after, so it need not outlive the call. The library carries no
+   * dictionary: ICU's, `libthai`, or a word list are the caller's to supply.
+   */
+  GUNI_BreakProvider sa_break_provider;
   GLAYINLINE_Hyphens hyphens;            ///< What hyphenation is done.
   GLAYINLINE_Hyphenator hyphenator;      ///< Or zeroed for none; read only for ::GLAYINLINE_HYPHENS_AUTO.
   /**

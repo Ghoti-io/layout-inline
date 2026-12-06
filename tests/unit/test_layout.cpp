@@ -11515,3 +11515,36 @@ TEST(PatternHyphenator, ParagraphsBreakWordsAtItsPoints) {
   EXPECT_TRUE(l.lines[0].runs[l.lines[0].run_count - 1].hyphen);
   glayinline_pattern_hyphenator_free(h);
 }
+
+namespace {
+
+bool break_after_two(void * ctx, const GUNI_BreakText * text, size_t start, size_t end, size_t position) {
+  size_t * calls = static_cast<size_t *>(ctx);
+  ++*calls;
+  EXPECT_LT(start, position);
+  EXPECT_LT(position, end);
+  EXPECT_EQ(guni_break_text_length(text), 4u);
+  return position == start + 2;
+}
+
+}  // namespace
+
+TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
+  // Four Thai letters, with no dictionary one run; the provider says a word ends after the second.
+  Font font({0xE01, 0xE02, 0xE03, 0xE04});
+  const std::string text = "\xE0\xB8\x81\xE0\xB8\x82\xE0\xB8\x83\xE0\xB8\x84";
+  Para without(text, {font.face});
+  ASSERT_EQ(without.created, GLAYINLINE_OK);
+  ASSERT_EQ(without.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(without.layout.line_count, 1u) << "no dictionary: the run does not break";
+  size_t calls = 0;
+  GLAYINLINE_ParagraphOptions o{};
+  o.sa_break_provider.ctx = &calls;
+  o.sa_break_provider.sa_break_at = break_after_two;
+  Para with(text, {font.face}, o);
+  ASSERT_EQ(with.created, GLAYINLINE_OK);
+  EXPECT_GT(calls, 0u);
+  ASSERT_EQ(with.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(with.layout.line_count, 2u);
+  EXPECT_EQ(with.layout.lines[0].end, 6u) << "bytes: two three-byte letters";
+}

@@ -602,6 +602,7 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     o.ellipsis = options->ellipsis;
     o.overflow_ellipsis = options->overflow_ellipsis;
     o.font_provider = options->font_provider;
+    o.sa_break_provider = options->sa_break_provider;
     o.hyphens = options->hyphens;
     o.hyphenator = options->hyphenator;
     o.hyphenate_limit_word = options->hyphenate_limit_word;

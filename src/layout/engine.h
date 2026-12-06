@@ -238,6 +238,7 @@ typedef struct LI_ParagraphOptions {
    */
   GFNT_F26Dot6 tab_width;
   GFNT_FontProvider font_provider; ///< Or zeroed for none.
+  GUNI_BreakProvider sa_break_provider;  ///< Or zeroed for none.
   GLAYINLINE_Hyphens hyphens;            ///< What hyphenation is done.
   GLAYINLINE_Hyphenator hyphenator;      ///< Or zeroed for none; read only for ::GLAYINLINE_HYPHENS_AUTO.
   /**
