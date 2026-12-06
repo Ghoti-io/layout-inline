@@ -10257,8 +10257,9 @@ TEST(TextWrapBalance, PrettyAndAutoPhraseKeepTheirOwnSearchAndAnIndentedFirstLin
   // `pretty` is the earlier optimiser, unchanged: for the 26 words at 39 letters it gives 7/6/7/6 where balance gives
   // 7/7/6/6. Balance with `word-break: auto-phrase` keeps that optimiser too, which weighs the phrase breaks.
   EXPECT_EQ(plain_words(26, 39, GLAYINLINE_TEXT_WRAP_PRETTY, false), (std::vector<size_t>{7, 6, 7, 6}));
-  // In boxes its search spends its node budget on this many words and the greedy lines stay: 8/8/8/2.
-  EXPECT_EQ(plain_words(26, 39, GLAYINLINE_TEXT_WRAP_PRETTY, true), (std::vector<size_t>{8, 8, 8, 2}));
+  // In boxes the exact search spends its node budget on this many words, and the search that does not run out takes
+  // over: the same variance of the line widths, with the earlier lines the shorter on a tie, 6/6/7/7, not the greedy 8/8/8/2.
+  EXPECT_EQ(plain_words(26, 39, GLAYINLINE_TEXT_WRAP_PRETTY, true), (std::vector<size_t>{6, 6, 7, 7}));
   {
     Font font(latin(), false, 0, 0, {{' ', 500}});
     std::string text;
@@ -10328,7 +10329,7 @@ TEST(TextWrapBalance, EachForcedBreakGroupIsBalancedInItsOwnPlaceAndAutoPhraseIn
   GLAYINLINE_Layout layout = lay_boxes(para, {{0, 39 * kLetter}});
   std::vector<size_t> counts;
   for (size_t i = 0; i < layout.line_count; ++i) counts.push_back((layout.lines[i].end - layout.lines[i].start + 1) / 5);
-  EXPECT_EQ(counts, (std::vector<size_t>{8, 8, 8, 2})) << "the earlier search spends its budget on this many words";
+  EXPECT_EQ(counts, (std::vector<size_t>{7, 7, 6, 6})) << "the exact search spends its budget on this many words; the other does not";
   glayinline_layout_free(&layout);
 }
 
@@ -10713,6 +10714,8 @@ struct RubyRows {
 }  // namespace
 
 // CSS Ruby 1, `ruby-position: alternate`: the levels on one base alternate between over and under.
+// Firefox 158.0.1 lays these out the same way (Chromium 156 drops the declaration): three `alternate` levels are over, under,
+// over; `alternate under` is under, over, under; `alternate` after an `under` level is over.
 TEST(LayoutRubyAlternate, LevelsOnOneBaseAlternateStartingOverOrUnder) {
   using P = GLAYINLINE_AnnotationPosition;
   auto positions = [](const std::vector<P> & asked) {
@@ -10826,4 +10829,254 @@ TEST(LayoutRubyMerge, AutoLeavesAnAnnotationWithNothingToMergeWithAndOneTheMerge
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.lines[0].annotation_count, 2u);
+}
+
+// The search that does not run out: a paragraph too long for the exact search is optimised too, in a flow with a
+// callback for its bands and in a flow of boxes, and a word wider than the line or a line narrower than any letter
+// is laid as the greedy breaking lays it.
+namespace {
+std::vector<size_t> callback_words(const std::string & text, double width, GLAYINLINE_TextWrapStyle style, bool * ok) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = style;
+  Para para(text, {font.face}, options);
+  GLAYINLINE_Layout flow{};
+  FlowBands context;
+  context.offset = false;
+  context.width = width;
+  GLAYINLINE_LineConstraint constraint{&context, flow_band};
+  std::vector<size_t> words;
+
+  *ok = para.created == GLAYINLINE_OK
+      && glayinline_paragraph_layout_flow(para.p, &constraint, &flow, nullptr) == GLAYINLINE_OK;
+  for (size_t i = 0; *ok && i < flow.line_count; ++i) {
+    size_t n = 0;
+    for (size_t b = flow.lines[i].start; b < flow.lines[i].end; ++b) n += text[b] == ' ';
+    words.push_back(n + (flow.lines[i].end == text.size() || text[flow.lines[i].end - 1] != ' ' ? 1 : 0));
+  }
+  glayinline_layout_free(&flow);
+  return words;
+}
+
+std::string many_words(size_t count, size_t length) {
+  std::string text;
+  for (size_t i = 0; i < count; ++i) text += (i ? " " : "") + std::string(length, 'A');
+  return text;
+}
+}  // namespace
+
+TEST(TextWrapBudget, ALongParagraphInACallbackFlowIsBalancedAndPrettyWrappedNotLeftGreedy) {
+  bool ok = false;
+  // 26 words at 39 letters are 8/8/8/2 greedily. Balance gives the browsers' 7/7/6/6; pretty the same widths with the
+  // earlier lines the shorter.
+  EXPECT_EQ(callback_words(many_words(26, 4), 39 * kLetter, GLAYINLINE_TEXT_WRAP_AUTO, &ok), (std::vector<size_t>{8, 8, 8, 2}));
+  ASSERT_TRUE(ok);
+  EXPECT_EQ(callback_words(many_words(26, 4), 39 * kLetter, GLAYINLINE_TEXT_WRAP_BALANCE, &ok), (std::vector<size_t>{7, 7, 6, 6}));
+  ASSERT_TRUE(ok);
+  EXPECT_EQ(callback_words(many_words(26, 4), 39 * kLetter, GLAYINLINE_TEXT_WRAP_PRETTY, &ok), (std::vector<size_t>{6, 6, 7, 7}));
+  ASSERT_TRUE(ok);
+}
+
+TEST(TextWrapBudget, AWordWiderThanTheLineAndALineNarrowerThanALetterAreLaidAsTheGreedyBreakingLaysThem) {
+  bool ok = false;
+  // A word of 50 letters among 4-letter ones, in 39: it overflows on a line of its own, and what is around it is still
+  // searched, with no crash and no more lines than the greedy breaking makes.
+  std::string text = many_words(13, 4) + " " + std::string(50, 'A') + " " + many_words(13, 4);
+  const auto greedy = callback_words(text, 39 * kLetter, GLAYINLINE_TEXT_WRAP_AUTO, &ok);
+  ASSERT_TRUE(ok);
+  for (auto style : {GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    const auto words = callback_words(text, 39 * kLetter, style, &ok);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(words.size(), greedy.size());
+    EXPECT_NE(std::find(words.begin(), words.end(), size_t(1)), words.end()) << "the long word is alone on its line";
+  }
+  // Narrower than any letter: every word on its own line, however many there are.
+  const std::string narrow = many_words(40, 4);
+  for (auto style : {GLAYINLINE_TEXT_WRAP_AUTO, GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    const auto words = callback_words(narrow, kLetter / 2, style, &ok);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(words.size(), 40u);
+  }
+}
+
+TEST(TextWrapBudget, BoxesTooLongForTheExactSearchAreSearchedToo) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  const std::string text = many_words(42, 4);
+  auto lines = [&](GLAYINLINE_TextWrapStyle style, double width, bool phrase) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.text_wrap_style = style;
+    if (phrase) options.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+    Para para(text, {font.face}, options);
+    GLAYINLINE_Layout layout = lay_boxes(para, {{0, width}});
+    std::vector<size_t> words;
+    for (size_t i = 0; i < layout.line_count; ++i) words.push_back((layout.lines[i].end - layout.lines[i].start + 1) / 5);
+    glayinline_layout_free(&layout);
+    return words;
+  };
+  const auto greedy = lines(GLAYINLINE_TEXT_WRAP_AUTO, 39 * kLetter, false);
+  const auto pretty = lines(GLAYINLINE_TEXT_WRAP_PRETTY, 39 * kLetter, false);
+
+  ASSERT_EQ(greedy.size(), pretty.size());
+  EXPECT_NE(greedy, pretty);
+  EXPECT_LT(*std::max_element(pretty.begin(), pretty.end()) - *std::min_element(pretty.begin(), pretty.end()),
+      *std::max_element(greedy.begin(), greedy.end()) - *std::min_element(greedy.begin(), greedy.end()));
+  // A line narrower than any letter: one word on each line, searched or not.
+  EXPECT_EQ(lines(GLAYINLINE_TEXT_WRAP_PRETTY, kLetter / 2, false).size(), 42u);
+  EXPECT_EQ(lines(GLAYINLINE_TEXT_WRAP_BALANCE, kLetter / 2, true).size(), 42u);
+}
+
+namespace {
+/** Every line a letter or two narrower than the one before it, by the line's block position. */
+struct Narrowing {
+  double line_height = 1;
+  double wide = 40 * kLetter;
+  double step = 2 * kLetter;
+  double room_at(double top) const {
+    const double index = std::floor(top / line_height + 0.5);
+    return wide - index * step;
+  }
+};
+
+GLAYINLINE_Result narrowing_band(void * context, double top, double, GLAYINLINE_Band * out) {
+  const auto & n = *static_cast<Narrowing *>(context);
+  out->start = 0;
+  out->width = n.room_at(top);
+  out->next_top = 0;
+  return GLAYINLINE_OK;
+}
+
+struct Evenness {
+  std::vector<double> slack, advance;
+  size_t lines = 0;
+  bool ok = false;
+  std::vector<bool> hyphen_ok;   ///< For each line that ends after a soft hyphen: whether its last run says so.
+  double slack_spread() const { return *std::max_element(slack.begin(), slack.end()) - *std::min_element(slack.begin(), slack.end()); }
+  double advance_spread() const { return *std::max_element(advance.begin(), advance.end()) - *std::min_element(advance.begin(), advance.end()); }
+};
+
+Evenness narrowing_lines(const std::string & text, GLAYINLINE_TextWrapStyle style, bool boxes) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = style;
+  Para para(text, {font.face}, options);
+  Narrowing narrowing;
+  Evenness result;
+  GLAYINLINE_Layout layout{};
+
+  {
+    Para probe(text, {font.face});
+    if (probe.lay(40 * kLetter) != GLAYINLINE_OK) return result;
+    narrowing.line_height = probe.layout.lines[0].box.height;
+  }
+  if (boxes) {
+    Room room;
+    room.answer = [&](double top, double, double *) {
+      return std::vector<GLAYINLINE_Segment>{{0, narrowing.room_at(top)}};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    if (glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr) != GLAYINLINE_OK) return result;
+  }
+  else {
+    GLAYINLINE_LineConstraint constraint{&narrowing, narrowing_band};
+    if (glayinline_paragraph_layout_flow(para.p, &constraint, &layout, nullptr) != GLAYINLINE_OK) return result;
+  }
+  result.lines = layout.line_count;
+  for (size_t i = 0; i < layout.line_count; ++i) {
+    const auto & line = layout.lines[i];
+    result.advance.push_back(line.extent);
+    result.slack.push_back(narrowing.room_at(line.box.y) - line.extent);
+    if (line.end >= 2 && (unsigned char)text[line.end - 2] == 0xC2 && (unsigned char)text[line.end - 1] == 0xAD) {
+      result.hyphen_ok.push_back(line.run_count && line.runs[line.run_count - 1].hyphen);
+    }
+  }
+  glayinline_layout_free(&layout);
+  result.ok = true;
+  return result;
+}
+}  // namespace
+
+// Where the lines have unequal room, balance evens what is left in each line and pretty the width of each; the search
+// that does not run out does the same as the exact one, in a flow with a callback and in a flow of boxes.
+TEST(TextWrapBudget, LinesOfUnequalRoomAreBalancedByTheSpaceLeftAndPrettyWrappedByTheirWidth) {
+  const std::string text = many_words(42, 4);
+
+  for (const bool boxes : {false, true}) {
+    const Evenness greedy = narrowing_lines(text, GLAYINLINE_TEXT_WRAP_AUTO, boxes);
+    const Evenness balance = narrowing_lines(text, GLAYINLINE_TEXT_WRAP_BALANCE, boxes);
+    const Evenness pretty = narrowing_lines(text, GLAYINLINE_TEXT_WRAP_PRETTY, boxes);
+
+    ASSERT_TRUE(greedy.ok && balance.ok && pretty.ok) << boxes;
+    EXPECT_EQ(balance.lines, greedy.lines) << boxes;
+    EXPECT_EQ(pretty.lines, greedy.lines) << boxes;
+    EXPECT_GT(greedy.slack_spread(), 20 * kLetter) << "greedy leaves the last line nearly empty";
+    EXPECT_LE(balance.slack_spread(), 5 * kLetter) << boxes;   // a word is five letters: as even as the words allow
+    EXPECT_LE(pretty.advance_spread(), 10 * kLetter) << boxes;
+    // Pretty is not balance: where the room differs, the widths that are even leave the space left uneven.
+    EXPECT_GT(pretty.slack_spread(), balance.slack_spread()) << boxes;
+  }
+}
+
+TEST(TextWrapBudget, ALineThatEndsAtAHyphenationPointInTheSearchThatDoesNotRunOutKeepsItsHyphen) {
+  std::string text;
+  for (int i = 0; i < 42; ++i) text += std::string(i ? " " : "") + "AAA\xC2\xAD" "AAA";
+  for (const bool boxes : {false, true}) {
+    const Evenness balance = narrowing_lines(text, GLAYINLINE_TEXT_WRAP_BALANCE, boxes);
+
+    ASSERT_TRUE(balance.ok);
+    ASSERT_FALSE(balance.hyphen_ok.empty()) << "no line breaks inside a word, so this tests nothing";
+    for (const bool hyphen : balance.hyphen_ok) EXPECT_TRUE(hyphen) << boxes;
+  }
+}
+
+TEST(TextWrapBudget, ATallWordKeepsItsBoxAHeightItHadWhenTheSearchThatDoesNotRunOutMovesWords) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  const std::string text = many_words(42, 4);
+  const GFNT_Face * faces[1] = {font.face};
+
+  // The tall word is every few words in turn and the lines are a few widths: wherever the even breaking would put it
+  // on a line whose box is shorter than it, the greedy lines are kept, and no line runs into the next.
+  for (size_t word = 1; word < 42; word += 4) {
+    for (const double letters : {37.0, 39.0, 41.0}) {
+      const size_t at = word * 5;
+      std::vector<GLAYINLINE_TextSpan> spans(3);
+      const size_t lengths[3] = {at, 4, text.size() - at - 4};
+
+      for (int i = 0; i < 3; ++i) {
+        spans[i].length = lengths[i];
+        spans[i].style.faces = faces;
+        spans[i].style.face_count = 1;
+        spans[i].style.size = i == 1 ? 2 * kSize : kSize;
+      }
+      size_t asked[2] = {0, 0};
+      GLAYINLINE_Layout layout{};
+      for (int pass = 0; pass < 2; ++pass) {
+        GLAYINLINE_ParagraphOptions options{};
+        options.text_wrap_style = pass ? GLAYINLINE_TEXT_WRAP_PRETTY : GLAYINLINE_TEXT_WRAP_AUTO;
+        Para para(text, spans, options);
+        ASSERT_EQ(para.created, GLAYINLINE_OK);
+        Room room;
+        std::map<double, double> last_height;
+        room.answer = [&](double top, double height, double *) {
+          ++asked[pass];
+          last_height[top] = height;
+          return std::vector<GLAYINLINE_Segment>{{0, letters * kLetter}};
+        };
+        GLAYINLINE_FlowOptions o = flow_of(room);
+        glayinline_layout_free(&layout);
+        layout = {};
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+        for (size_t i = 0; i < layout.line_count; ++i) {
+          EXPECT_NEAR(last_height[layout.lines[i].box.y], layout.lines[i].box.height, 1e-6)
+              << "word " << word << " in " << letters << " letters, line " << i << ": its box was last asked for another height";
+        }
+      }
+      // A box that came out taller than it was asked for would be asked for again.
+      EXPECT_EQ(asked[1], asked[0]) << "word " << word << " in " << letters << " letters";
+      for (size_t i = 0; i + 1 < layout.line_count; ++i) {
+        EXPECT_LE(layout.lines[i].box.y + layout.lines[i].box.height, layout.lines[i + 1].box.y + 1e-6)
+            << "word " << word << " in " << letters << " letters: line " << i << " runs into the next";
+      }
+      glayinline_layout_free(&layout);
+    }
+  }
 }

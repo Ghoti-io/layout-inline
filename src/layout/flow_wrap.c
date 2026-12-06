@@ -76,6 +76,7 @@ typedef struct {
   uint64_t best_score;
   GFNT_F26Dot6 best_end_top;
   bool found, exhausted;
+  bool wide;        ///< Set by flow_wrap_measure() when a candidate failed for being too wide.
 } FlowWrapSearch;
 
 static bool flow_band_valid(const LI_Band * band) {
@@ -157,7 +158,10 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
       }
       if (advance > band.width) {
         for (size_t i = start; i + 1 < end; i++) {
-          if (p->units[i].opportunity) return false;
+          if (p->units[i].opportunity) {
+            search->wide = true;
+            return false;
+          }
         }
       }
       *out_top = top;
@@ -319,6 +323,239 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
   }
 }
 
+/* ---- The search that does not run out ---- */
+
+/*
+ * The depth-first search above is exact, and its budget ends it on a long paragraph, which then keeps its greedy
+ * lines. This one is the same search made a dynamic program: what is best from a place does not depend on how the
+ * lines before it got there, only on the place: the line's start, which line it is and how far down the flow it is
+ * (what the callback's bands depend on). That each box of a flow of boxes comes to the height it had is not in it: it
+ * is checked over the chosen lines, which are kept only if it holds. Each is solved once, so the work
+ * grows with the paragraph and not with the number of ways to break it. A line is scored by the square of its measure
+ * (the space left, or the width), which orders the breakings as their variance does while the lines' total is constant,
+ * and the result is compared with the greedy lines at their exact variance before it is taken.
+ */
+
+#define DP_NONE UINT64_MAX
+
+typedef struct {
+  size_t start, slot;
+  GFNT_F26Dot6 top;
+  uint64_t cost;
+  size_t end;
+  bool used;
+} DpEntry;
+
+typedef struct {
+  DpEntry * entries;
+  size_t capacity, used;
+  size_t measures;
+} DpTable;
+
+static size_t dp_hash(size_t start, size_t slot, GFNT_F26Dot6 top) {
+  uint64_t h = (uint64_t)start * 0x9E3779B97F4A7C15ull;
+  h ^= ((uint64_t)slot << 32) ^ (uint64_t)(uint32_t)top * 0xC2B2AE3D27D4EB4Full;
+  h ^= h >> 29;
+  return (size_t)(h * 0xBF58476D1CE4E5B9ull >> 11);
+}
+
+static DpEntry * dp_find(DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top) {
+  for (size_t i = dp_hash(start, slot, top) & (table->capacity - 1);; i = (i + 1) & (table->capacity - 1)) {
+    DpEntry * e = &table->entries[i];
+    if (!e->used || (e->start == start && e->slot == slot && e->top == top)) return e;
+  }
+}
+
+/** Room for one more entry; false on no memory. */
+static bool dp_reserve(const LI_Paragraph * p, DpTable * table) {
+  if (table->capacity && (table->used + 1) * 2 <= table->capacity) return true;
+  const size_t capacity = table->capacity ? table->capacity * 2 : 1024;
+  DpEntry * entries = p->allocator->calloc_fn(p->allocator->ctx, capacity, sizeof *entries);
+  DpTable grown = {entries, capacity, 0, table->measures};
+
+  if (!entries) return false;
+  for (size_t i = 0; i < table->capacity; i++) {
+    const DpEntry * e = &table->entries[i];
+    if (e->used) {
+      *dp_find(&grown, e->start, e->slot, e->top) = *e;
+      grown.used++;
+    }
+  }
+  p->allocator->free_fn(p->allocator->ctx, table->entries);
+  *table = grown;
+  return true;
+}
+
+/** One line of the search: what laying [start, end) in a place gives, and where the next line is. */
+typedef struct {
+  int64_t advance, room;
+  GFNT_F26Dot6 x, top_used, next_top;
+  bool hyphenated;
+} DpStep;
+
+/**
+ * Measures the candidate line [start, end) at @p slot, as the depth-first search does. Returns false when it cannot
+ * be laid there; @p wide then says it failed for being too wide, so that no longer candidate can fit either.
+ */
+static bool dp_step(FlowWrapSearch * search, size_t start, size_t end, size_t slot, GFNT_F26Dot6 top,
+    bool left_more, DpStep * out, bool * wide) {
+  const LI_Paragraph * p = search->paragraph;
+  LayoutLineState measured = {0};
+  int64_t advance = -1;
+
+  *wide = false;
+  out->hyphenated = left_more && p->units[end - 1].hyphen;
+  if (search->slots) {
+    const FlowSlots * slots = search->slots;
+
+    if (!boxes_wrap_measure(search, start, end, out->hyphenated, slot, &measured, &advance)) {
+      *wide = advance > slots->width[slot];
+      return false;
+    }
+    /* That each box reaches the height it had is checked over the whole group, by the caller. */
+    out->x = slots->x[slot];
+    out->room = slots->width[slot];
+    out->top_used = slots->top[slot];
+    out->next_top = top;
+  }
+  else {
+    LI_Band band = {0};
+
+    search->wide = false;
+    if (!flow_wrap_measure(search, start, end, out->hyphenated, search->first_line + slot, top, &out->top_used,
+            &band, &measured, &advance)) {
+      *wide = search->wide;
+      return false;
+    }
+    /* A defence against a callback's block position near the end of the range; no ordinary flow reaches it. */
+    if (out->top_used > INT32_MAX - measured.thickness) return false;
+    out->x = band.start;
+    out->room = band.width;
+    out->next_top = (GFNT_F26Dot6)(out->top_used + measured.thickness);
+  }
+  out->advance = advance;
+  return true;
+}
+
+static uint64_t dp_term(const FlowWrapSearch * search, const DpStep * step) {
+  const int64_t scaled = search->paragraph->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
+      ? step->room - step->advance : step->advance;
+  /* The sum of squares: the lines' total is the group's nearly whatever the breaks, so it has the minimum the variance
+   * has. Scaled down so that ten of them stay inside uint64_t. */
+  int64_t delta = scaled >> 2;
+
+  if (delta < 0) delta = -delta;
+  return (uint64_t)delta * (uint64_t)delta;
+}
+
+/** The least cost of laying the rest of the group from here, or DP_NONE; also records the end of the best line. */
+static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top) {
+  const LI_Paragraph * p = search->paragraph;
+  const size_t left = search->target_lines - slot;
+  const bool balance = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
+  DpEntry * entry;
+  uint64_t best = DP_NONE;
+  size_t best_end = 0, last_end;
+  bool has_preferred = false;
+
+  if (slot == search->target_lines) return start == search->group_end ? 0 : DP_NONE;
+  if (start >= search->group_end || search->group_end - start < left) return DP_NONE;
+  entry = dp_find(table, start, slot, top);
+  if (entry->used) return entry->cost;
+  last_end = left == 1 ? search->group_end : search->group_end - (left - 1);
+  if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE && left > 1) {
+    for (size_t i = start; i + 1 < search->group_end; i++) {
+      if (p->units[i].opportunity && glayinline_lay_phrase_score_at(p, start, i + 1, last_end, 0) > 0) {
+        has_preferred = true;
+        break;
+      }
+    }
+  }
+  for (size_t end = left == 1 ? search->group_end : start + 1; end <= last_end && !search->exhausted; end++) {
+    DpStep step;
+    bool wide;
+    uint64_t rest, here;
+
+    if (left > 1) {
+      const Unit * boundary = &p->units[end - 1];
+      if (boundary->hard) break;
+      if (!boundary->opportunity
+          || (has_preferred && glayinline_lay_phrase_score_at(p, start, end, last_end, 0) <= 0)) continue;
+    }
+    if (++table->measures > search->node_limit) {
+      search->exhausted = true;
+      break;
+    }
+    if (!dp_step(search, start, end, slot, top, left > 1, &step, &wide)) {
+      if (wide) break;  /* A longer line only has more in it. */
+      continue;
+    }
+    rest = dp_solve(search, table, end, slot + 1, step.next_top);
+    if (rest == DP_NONE) continue;
+    here = dp_term(search, &step) + rest;
+    /* Equally even: for balance the later end, which has the earlier lines the longer. */
+    if (best == DP_NONE || here < best || (balance && here == best)) {
+      best = here;
+      best_end = end;
+    }
+  }
+  if (search->exhausted || !dp_reserve(p, table)) {
+    search->exhausted = true;
+    return DP_NONE;
+  }
+  entry = dp_find(table, start, slot, top);
+  entry->used = true;
+  entry->start = start;
+  entry->slot = slot;
+  entry->top = top;
+  entry->cost = best;
+  entry->end = best_end;
+  table->used++;
+  return best;
+}
+
+/**
+ * Fills the search's best lines as the depth-first search does, by dynamic programming. The search is exhausted only
+ * when it costs more than its budget, which grows with the paragraph, or on no memory.
+ */
+static void flow_wrap_search_dp(FlowWrapSearch * search, size_t first, GFNT_F26Dot6 top) {
+  const LI_Paragraph * p = search->paragraph;
+  DpTable table = {0};
+  size_t start = first;
+  int64_t advances[FLOW_WRAP_LINES_MAX], room[FLOW_WRAP_LINES_MAX];
+
+  search->exhausted = false;
+  search->found = false;
+  search->node_limit = (p->unit_count + 1) * search->target_lines * 8 + 1024;
+  /* The bound on a paragraph's cost, as the balance optimum's: one that costs more keeps its greedy lines. */
+  if (search->node_limit > 400000) search->node_limit = 400000;
+  search->callback_calls = 0;
+  search->callback_limit = search->node_limit * 4;
+  if (!dp_reserve(p, &table) || dp_solve(search, &table, start, 0, top) == DP_NONE || search->exhausted) goto done;
+  for (size_t slot = 0; slot < search->target_lines; slot++) {
+    const DpEntry * entry = dp_find(&table, start, slot, top);
+    DpStep step;
+    bool wide;
+
+    if (!entry->used || !dp_step(search, start, entry->end, slot, top, slot + 1 < search->target_lines, &step, &wide)) goto done;
+    search->best_starts[slot] = start;
+    search->best_hyphened[slot] = step.hyphenated;
+    search->best_starts_x[slot] = step.x;
+    search->best_widths[slot] = (GFNT_F26Dot6)step.room;
+    search->best_tops[slot] = step.top_used;
+    advances[slot] = step.advance;
+    room[slot] = step.room;
+    start = entry->end;
+    top = step.next_top;
+  }
+  search->best_starts[search->target_lines] = start;
+  search->best_end_top = top;
+  search->best_score = flow_wrap_score(p, advances, room, search->target_lines);
+  search->found = start == search->group_end;
+done:
+  p->allocator->free_fn(p->allocator->ctx, table.entries);
+}
+
 /** Optimize stable flow groups without changing their greedy line count or forced breaks. */
 void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state) {
@@ -400,7 +637,11 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     }
     if (old_measurable) {
       flow_wrap_search_lines(&search, group_start, 0, group_top);
-      /* If the bounded search did not finish, keep the stable greedy result. */
+      /* A paragraph too long for that exact search is searched by the one that does not run out. */
+      if (search.exhausted) {
+        flow_wrap_search_dp(&search, group_start, group_top);
+      }
+      /* If even that did not finish, keep the stable greedy result. */
       if (search.exhausted) search.found = false;
     }
     if (search.found) {
@@ -712,6 +953,10 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     }
     if (usable) {
       flow_wrap_search_lines(&search, state->starts[first_line], 0, 0);
+      if (search.exhausted) {
+        flow_wrap_search_dp(&search, state->starts[first_line], 0);
+        if (search.found && !boxes_heights_kept(&search, search.best_starts, search.best_hyphened)) search.found = false;
+      }
       if (!search.exhausted && search.found && search.best_score < flow_wrap_score(p, old_advances, slots_room, group_lines)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];

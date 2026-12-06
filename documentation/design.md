@@ -350,7 +350,10 @@ choice is made once at creation, from the annotation's advance on one line. `rub
 (`GLAYINLINE_ANNOTATION_ALTERNATE`, `_ALTERNATE_UNDER`) is resolved at creation for each level, the siblings with one
 base range in order: the first interlinear level is over (under for `alternate under`), a later one is the opposite
 of the interlinear level before it, and inter-character levels are skipped; after that everything sees over or
-under. Neither is for emphasis marks. Inter-character positioning is supported only for
+under. Neither is for emphasis marks. `ruby-position: alternate` has an oracle in Firefox 158.0.1 and none in Chromium
+156 (it drops the declaration: `CSS.supports` is false and the computed value stays `over`). Firefox lays out
+`alternate` as over, under, over for three levels; `alternate under` as under, over, under; and an `alternate` level
+after an `under` one as over. The library gives the same sides for those cases, which its tests hold. That inter-character levels are skipped has no oracle: Firefox 158.0.1 rejects `inter-character` too (in a vertical paragraph `CSS.supports('ruby-position','inter-character')` is false and the computed value stays `alternate`), so the case rests on the specification's sentence alone. Inter-character positioning is supported only for
 vertical writing, on the right side of the base. AUTO overhang placement uses
 only adjacent plain units that remain on the rendered line. It is clamped to
 the line box when the track fits; an over-wide track stays attached to its
@@ -1044,7 +1047,16 @@ case of it. The full contract is in the header; what is decided here:
     optimiser takes over), with no node budget to run out of; before this a flow of boxes with 26 words kept its greedy
     8/8/8/2 because its search spent its budget, and the one-band flow chose its breaks one at a time and got the order of
     equal lines wrong. `pretty`, a flow with a callback for its bands, and `word-break: auto-phrase` keep the earlier
-    optimiser, whose search still runs out of budget on long paragraphs and then keeps the greedy lines (`pretty` in boxes keeps 8/8/8/2 for 26 words; it is scheduled in step 1b, after `text-fit` and before the initial-letter work, as the same optimum under `pretty`'s objective or a budget that scales). That one item covers every path that still uses the earlier search: `pretty` in boxes, `balance` and `pretty` in the callback-band flow (per-line bands), and `auto-phrase`; its tests include a word wider than the line (the overflow and narrow-width cases), which must keep its own line without exhausting the search).
+    optimiser: an exact depth-first search over the breakings, scored by the variance of the line widths (of the space left,
+    for balance). It has a node budget, and a paragraph that spends it is searched again by a dynamic program over the same
+    objective instead of keeping its greedy lines: each place (a line's start, which line it is, how far down the flow it is,
+    which is what a callback's bands depend on) is solved once, a line is scored by the square of its measure (the same order
+    as the variance while the lines' total is constant), and the result is taken only if its exact variance beats the greedy
+    lines'. Its own budget grows with the paragraph (eight measures per unit and line, at most 400000, then the greedy lines
+    stay); in a flow of boxes the chosen lines are kept only if every box comes to the height it had. The 26 words in 39
+    letters that the exact search left at 8/8/8/2 in boxes are 6/6/7/7 under `pretty` (the earlier lines the shorter on a
+    tie) and 7/7/6/6 in a callback flow under `balance`. A word wider than the line keeps its own line, and a line narrower than
+    any letter takes one word each, as the greedy breaking makes them; tests hold both.
   - **The line cap** also differs: the browsers cap the lines they balance, Chromium 156 at six (a paragraph of seven lines
     keeps its greedy lines; measured over 3 to 12 lines) and Firefox 158.0.1 at ten (eleven keeps greedy), and this
     implementation caps at ten, as Firefox does.
@@ -1190,7 +1202,7 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   in vertical writing modes (a vertical paragraph takes a custom
   `GLAYINLINE_LineBandFn`); exclusions that leave text on both sides.
 - **Ruby.** The subset `GLAYINLINE_Annotation` documents. There is no browser
-  oracle for `ruby-merge`, `ruby-position: alternate`, `inter-character`, or for the exact amount of
+  oracle for `ruby-merge` or `inter-character` (both pinned browsers reject them), or for the exact amount of
   `ruby-overhang: auto` (§2.8). The library takes ruby as data and parses no
   `<ruby>` markup.
 - **Decorations.** The caller supplies the offset and thickness; deriving them from
