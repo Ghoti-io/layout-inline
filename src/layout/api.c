@@ -1563,23 +1563,20 @@ GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph *
 /** How many break opportunities before the greedy stop a first-line stop is searched among. */
 #define FIRST_LINE_CANDIDATES 64
 
-/** How even a composition's lines are: the variance of their extents, times their count squared. Smaller is better. */
+/**
+ * How even a composition's lines are, as the browsers say it: the widest of them, the narrowest measure the composition
+ * could be broken at. Smaller is better. (The variance of the extents gave other stops in 22 words at 39 letters.)
+ */
 typedef struct FirstLineScore {
   double spread;
 } FirstLineScore;
 
 static FirstLineScore first_line_score(const GLAYINLINE_Layout * head, const GLAYINLINE_Layout * rest) {
-  const size_t n = 1 + rest->line_count;
-  double sum = head->lines[0].extent, squares = head->lines[0].extent * head->lines[0].extent;
-  FirstLineScore score;
+  FirstLineScore score = {head->lines[0].extent};
 
   for (size_t i = 0; i < rest->line_count; i++) {
-    const double e = rest->lines[i].extent;
-
-    sum += e;
-    squares += e * e;
+    if (rest->lines[i].extent > score.spread) score.spread = rest->lines[i].extent;
   }
-  score.spread = (double)n * squares - sum * sum;
   return score;
 }
 

@@ -191,12 +191,17 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
   return advance <= slots->width[slot];
 }
 
-static uint64_t flow_wrap_score(const int64_t * advances, size_t count) {
+/**
+ * How uneven a group's lines are: the variance of their advances, or for `balance` that of the space left in each line
+ * (its room less its advance), which differs where the lines have unequal room (an indent, boxes of other widths).
+ */
+static uint64_t flow_wrap_score(const LI_Paragraph * p, const int64_t * advances, const int64_t * room, size_t count) {
   int64_t scaled[FLOW_WRAP_LINES_MAX], total = 0, largest = 0;
   uint64_t score = 0;
+  const bool space_left = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
 
   for (size_t i = 0; i < count; i++) {
-    scaled[i] = advances[i];
+    scaled[i] = space_left ? room[i] - advances[i] : advances[i];
     if (scaled[i] > largest) largest = scaled[i];
   }
   while (largest > INT64_C(900000000)) {
@@ -224,8 +229,12 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
   }
   if (slot == search->target_lines) {
     if (start != search->group_end) return;
-    uint64_t score = flow_wrap_score(search->path_advances, search->target_lines);
-    if (!search->found || score < search->best_score) {
+    int64_t room[FLOW_WRAP_LINES_MAX];
+    for (size_t i = 0; i < search->target_lines; i++) room[i] = search->path_widths[i];
+    uint64_t score = flow_wrap_score(p, search->path_advances, room, search->target_lines);
+    /* Equally even: for balance the later, which has the earlier lines the longer. */
+    if (!search->found || score < search->best_score
+        || (score == search->best_score && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE)) {
       search->found = true;
       search->best_score = score;
       search->best_end_top = top;
@@ -370,7 +379,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     if (search.node_limit > 20000) search.node_limit = 20000;
     search.callback_limit = search.node_limit > SIZE_MAX / 16
         ? SIZE_MAX : search.node_limit * 16;
-    int64_t old_advances[FLOW_WRAP_LINES_MAX];
+    int64_t old_advances[FLOW_WRAP_LINES_MAX], old_room[FLOW_WRAP_LINES_MAX];
     bool old_measurable = true;
     for (size_t i = 0; i < group_lines; i++) {
       LI_Band band = {0};
@@ -383,6 +392,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
         old_measurable = false;
         break;
       }
+      old_room[i] = band.width;
       if (measured_old_top != old_tops[first_line + i]) {
         old_measurable = false;
         break;
@@ -395,7 +405,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     }
     if (search.found) {
       bool applied = false;
-      uint64_t old_score = flow_wrap_score(old_advances, group_lines);
+      uint64_t old_score = flow_wrap_score(p, old_advances, old_room, group_lines);
       if (search.best_score < old_score) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];
@@ -534,6 +544,7 @@ void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
 /** The place of a group's lines in a flow of boxes, for the balance optimum. */
 typedef struct {
   const FlowWrapSearch * search;
+  GFNT_F26Dot6 widest;  ///< The widest slot of the group.
 } BoxesPlace;
 
 static BalanceVerdict boxes_line_fits(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated,
@@ -544,12 +555,55 @@ static BalanceVerdict boxes_line_fits(void * ctx, size_t slot, size_t start, siz
   int64_t advance = -1;
 
   if (!boxes_wrap_measure(place->search, start, end, hyphenated, slot, &measured, &advance)) {
-    *width = advance;
+    *width = advance + ((int64_t)place->widest - slots->width[slot]);
     return advance > slots->width[slot] ? BALANCE_TOO_WIDE : BALANCE_UNUSABLE;
   }
-  *width = advance;
-  /* A line no taller than its box; the box reaches the height it had is checked over the whole group. */
-  return measured.thickness <= slots->box_height[slot] ? BALANCE_FITS : BALANCE_UNUSABLE;
+  /* The space left in the line is what is balanced; a narrower slot is reported as wider by what it lacks. */
+  *width = advance + ((int64_t)place->widest - slots->width[slot]);
+  /* That each box reaches the height it had is checked over the whole group, by boxes_heights_kept(). */
+  return BALANCE_FITS;
+}
+
+/** The lines the greedy breaking makes of the group at the slots' widths less `narrow`; SIZE_MAX when it needs more than the slots. */
+static size_t boxes_greedy_count(const FlowWrapSearch * search, size_t start, int64_t narrow, size_t * bounds,
+    bool * hyphens) {
+  const LI_Paragraph * p = search->paragraph;
+  const FlowSlots * slots = search->slots;
+  size_t cursor = start;
+
+  for (size_t slot = 0; slot < search->target_lines; slot++) {
+    BreakResult line;
+    const int64_t width = (int64_t)slots->width[slot] - narrow;
+
+    if (cursor >= search->group_end) return SIZE_MAX;  /* A narrower measure never makes fewer lines. */
+    if (width < 0) return SIZE_MAX;  /* Not a width to ask the breaker for (it would say the same, by overflowing). */
+    line = glayinline_lay_break_one_line(p, cursor, (GFNT_F26Dot6)width,
+        p->options.tabs_from_container ? slots->x[slot] : 0, search->state->cand_at, search->state->cand_fit);
+    if (line.end <= cursor || line.end > search->group_end) return SIZE_MAX;
+    bounds[slot] = cursor;
+    hyphens[slot] = line.hyphen;
+    cursor = line.end;
+  }
+  return cursor == search->group_end ? search->target_lines : SIZE_MAX;
+}
+
+/**
+ * The lines of a group at the narrowest measure that keeps its line count, broken greedily there. Both pinned browsers
+ * break what is left of a paragraph this way once a first line has been taken from it (a `::first-line` of another size:
+ * 22 words at 39 letters under it are 3/7/7/5, where the paragraph by itself is 8/7/7), so a flow resumed inside a group
+ * is broken so, and the same flow from the group's start is broken as Chromium breaks a paragraph by itself.
+ */
+static bool boxes_narrowest_measure(const FlowWrapSearch * search, size_t start, size_t * bounds, bool * hyphens) {
+  const FlowSlots * slots = search->slots;
+  /* A measure that leaves a slot no room is one no line fits, and the count there is not the group's. */
+  int64_t low = 0, high = slots->width[0];
+
+  while (low < high) {
+    const int64_t middle = low + (high - low + 1) / 2;
+    if (boxes_greedy_count(search, start, middle, bounds, hyphens) == search->target_lines) low = middle;
+    else high = middle - 1;
+  }
+  return boxes_greedy_count(search, start, low, bounds, hyphens) == search->target_lines;
 }
 
 /**
@@ -591,7 +645,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     size_t group_end = group_start, after_group = first_line, group_lines;
     FlowWrapSearch search = {0};
     FlowSlots slots = {0};
-    int64_t old_advances[FLOW_WRAP_LINES_MAX];
+    int64_t old_advances[FLOW_WRAP_LINES_MAX], slots_room[FLOW_WRAP_LINES_MAX];
     bool usable = true;
 
     while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
@@ -617,6 +671,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
       slots.width[i] = state->band_widths[first_line + i];
       slots.top[i] = state->line_tops[first_line + i];
       slots.box[i] = state->box_of[first_line + i];
+      slots_room[i] = slots.width[i];
     }
     for (size_t i = 0; i < group_lines && usable; i++) {
       LayoutLineState measured = {0};
@@ -636,14 +691,17 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     if (usable && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
         && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
       /* The optimum is found by dynamic programming, with no node budget to spend, unless it breaks a box's height. */
-      BoxesPlace place = {&search};
+      BoxesPlace place = {&search, 0};
       size_t bounds[FLOW_WRAP_LINES_MAX + 1];
       bool hyphens[FLOW_WRAP_LINES_MAX];
 
       memcpy(bounds, state->starts + first_line, group_lines * sizeof bounds[0]);
       memcpy(hyphens, state->hyphened + first_line, group_lines * sizeof hyphens[0]);
-      if (glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines, boxes_line_fits, &place, bounds,
-              hyphens)
+      for (size_t i = 0; i < group_lines; i++) if (slots.width[i] > place.widest) place.widest = slots.width[i];
+      const bool resumed = state->starts[first_line] > group_start;
+      if ((resumed ? boxes_narrowest_measure(&search, state->starts[first_line], bounds, hyphens)
+                   : glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines,
+                         boxes_line_fits, &place, bounds, hyphens))
           && boxes_heights_kept(&search, bounds, hyphens)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = bounds[i];
@@ -654,7 +712,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     }
     if (usable) {
       flow_wrap_search_lines(&search, state->starts[first_line], 0, 0);
-      if (!search.exhausted && search.found && search.best_score < flow_wrap_score(old_advances, group_lines)) {
+      if (!search.exhausted && search.found && search.best_score < flow_wrap_score(p, old_advances, slots_room, group_lines)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];
           state->hyphened[first_line + i] = search.best_hyphened[i];

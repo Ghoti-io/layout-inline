@@ -992,8 +992,8 @@ case of it. The full contract is in the header; what is decided here:
     paragraph is `balance` or `pretty`, so that the lines are even with line 0 counted in its own style. It lays the first
     line to the greedy stop and to each earlier break opportunity (the sixty-four nearest) that the ordinary paragraph can be
     resumed at, lays the rest of the ordinary paragraph from there, and keeps the stop whose lines, the first line's included, have the
-    least variance of their extents, among those with no more lines than the greedy composition (equal scores keep the later
-    stop; the browsers' own criterion, the narrowest widest line, gave the same stops over 207 combinations tried). **The fallback is always the greedy stop**, which is the answer when the ordinary paragraph is not balanced, when the
+    narrowest widest line, among those with no more lines than the greedy composition (equal scores keep the later
+    stop). **The fallback is always the greedy stop**, which is the answer when the ordinary paragraph is not balanced, when the
     greedy stop ends the text, when the greedy composition is more than ten lines (the optimiser keeps
     greedy lines beyond that), for vertical text, and when a layout in the search runs out of the callback's budget or room
     (`ERR_LIMIT`: the best stop found so far is kept, which is the greedy one until a better is found). Only a budget that the
@@ -1001,10 +1001,10 @@ case of it. The full contract is in the header; what is decided here:
     paragraph, which is the rest of the text.
   - *Balance against the browsers*, measured 2026-12-06 with the pinned images (Chromium 156.0.8078.47, Firefox 158.0.1), a
     monospace face, four-letter words and `text-wrap: balance`. With `::first-line { font-size: 2em }` over 15 combinations of
-    word count and width the two browsers agree on all fifteen, and this gives their lines for thirteen (the unit test holds
-    them). In the other two (22 words and 26 words at 39 letters) the browsers break what follows the first line at the
-    narrowest measure that keeps its line count (3/7/7/5 and 4/8/8/6); this gives the variance optimum, 3/7/6/6 and 4/8/7/7,
-    as it does for the same text with no first-line style.
+    word count and width the two browsers agree on all fifteen, and this gives their lines for all fifteen (the unit test
+    holds them). Both browsers break what follows the first line at the narrowest measure that keeps its line count, then
+    greedily (22 words at 39 letters: 3/7/7/5, where the same paragraph with no first-line style is 8/7/7), so a flow resumed
+    inside a forced-break group is broken so here, and the stop is the one whose composition has the narrowest widest line.
   - *Plain balance against the browsers*, the same measurements without `::first-line`. **The two browsers differ.**
     Chromium gives the variance optimum, with the earlier lines the longer where breakings are equally even (26 words at 39
     letters: 7/7/6/6); over 575 random paragraphs of two to six greedy lines it is the optimum in 565, and the narrowest
@@ -1016,7 +1016,7 @@ case of it. The full contract is in the header; what is decided here:
     optimiser takes over), with no node budget to run out of; before this a flow of boxes with 26 words kept its greedy
     8/8/8/2 because its search spent its budget, and the one-band flow chose its breaks one at a time and got the order of
     equal lines wrong. `pretty`, a flow with a callback for its bands, and `word-break: auto-phrase` keep the earlier
-    optimiser, whose search still runs out of budget on long paragraphs and then keeps the greedy lines.
+    optimiser, whose search still runs out of budget on long paragraphs and then keeps the greedy lines (`pretty` in boxes keeps 8/8/8/2 for 26 words; it is scheduled in step 1b, after `text-fit` and before the initial-letter work, as the same optimum under `pretty`'s objective or a budget that scales).
   - **The line cap** also differs: the browsers cap the lines they balance, Chromium 156 at six (a paragraph of seven lines
     keeps its greedy lines; measured over 3 to 12 lines) and Firefox 158.0.1 at ten (eleven keeps greedy), and this
     implementation caps at ten, as Firefox does.

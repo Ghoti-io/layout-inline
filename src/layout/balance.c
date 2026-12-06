@@ -97,7 +97,9 @@ bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, 
           int64_t width;
           const bool last = l == 1;
           BalanceVerdict verdict;
-          /* Only the last line reaches the end of the group, and it must. */
+          /* Only the last line reaches the end of the group, and it must. The cost table says the same (no cost from
+           * a middle line to the end, none from the last line to anywhere else); this skips the measuring of such lines,
+           * and removing it changes no result. */
           if (last != (point[j] == group_end)) continue;
           if (++measures > BALANCE_MEASURE_LIMIT) goto done;
           verdict = fits(ctx, slot, point[i], point[j], !last && p->units[point[j] - 1].hyphen, &width);

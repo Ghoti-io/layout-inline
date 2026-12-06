@@ -9887,9 +9887,8 @@ static std::vector<size_t> first_line_words(size_t n, double wch, bool balance, 
 TEST(FirstLineStop, ABalancedParagraphWithALargerFirstLineBreaksAsTheBrowsersBreakIt) {
   // Chromium 156.0.8078.47 and Firefox 158.0.1 agree on all fifteen cases of (words, width) tried, a monospace face,
   // `::first-line { font-size: 2em }` and `text-wrap: balance`: the words on each line. (Greedy is what `wrap` gives.)
-  // Thirteen are held here. In the other two (22 words and 26 words at 39 letters) the browsers break what follows the
-  // first line at the narrowest measure that keeps its line count (3/7/7/5 and 4/8/8/6), where the same text with no
-  // first-line style they break as the variance optimum, as this does (8/7/7 for the 22 words; checked below).
+  // What follows the first line is broken at the narrowest measure that keeps its line count, then greedily (22 words at 39
+  // letters: 3/7/7/5, where the paragraph with no first-line style is the variance optimum 8/7/7), as both browsers do.
   struct Case { size_t n; double w; std::vector<size_t> balanced, greedy; };
   const std::vector<Case> cases = {
     {10, 24, {2, 4, 4}, {2, 5, 3}},        {10, 30, {2, 4, 4}, {3, 6, 1}},        {10, 39, {3, 7}, {4, 6}},
@@ -9897,6 +9896,7 @@ TEST(FirstLineStop, ABalancedParagraphWithALargerFirstLineBreaksAsTheBrowsersBre
     {18, 24, {2, 4, 4, 4, 4}, {2, 5, 5, 5, 1}}, {18, 30, {3, 5, 5, 5}, {3, 6, 6, 3}}, {18, 39, {4, 7, 7}, {4, 8, 6}},
     {22, 24, {2, 5, 5, 5, 5}, {2, 5, 5, 5, 5}}, {22, 30, {2, 5, 5, 5, 5}, {3, 6, 6, 6, 1}},
     {26, 24, {2, 5, 5, 5, 5, 4}, {2, 5, 5, 5, 5, 4}}, {26, 30, {3, 6, 6, 6, 5}, {3, 6, 6, 6, 5}},
+    {22, 39, {3, 7, 7, 5}, {4, 8, 8, 2}}, {26, 39, {4, 8, 8, 6}, {4, 8, 8, 6}},
   };
   size_t agree = 0;
   for (const Case & c : cases) {
@@ -9911,8 +9911,6 @@ TEST(FirstLineStop, ABalancedParagraphWithALargerFirstLineBreaksAsTheBrowsersBre
     }
   }
   EXPECT_EQ(agree, cases.size());
-  EXPECT_EQ(first_line_words(22, 39, true), (std::vector<size_t>{3, 7, 6, 6})) << "the browsers: 3/7/7/5";
-  EXPECT_EQ(first_line_words(26, 39, true), (std::vector<size_t>{4, 8, 7, 7})) << "the browsers: 4/8/8/6";
 }
 
 TEST(FirstLineStop, TheGreedyStopIsTheAnswerWhereThereIsNothingToBalance) {
@@ -10331,5 +10329,104 @@ TEST(TextWrapBalance, EachForcedBreakGroupIsBalancedInItsOwnPlaceAndAutoPhraseIn
   std::vector<size_t> counts;
   for (size_t i = 0; i < layout.line_count; ++i) counts.push_back((layout.lines[i].end - layout.lines[i].start + 1) / 5);
   EXPECT_EQ(counts, (std::vector<size_t>{8, 8, 8, 2})) << "the earlier search spends its budget on this many words";
+  glayinline_layout_free(&layout);
+}
+
+/** The words on each line of `lengths`-letter words, in `wch` letters with `indent` letters of text-indent. */
+static std::vector<size_t> words_of_lengths(const std::vector<size_t> & lengths, double wch, double indent,
+    GLAYINLINE_TextWrapStyle style, bool boxes) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string text;
+  for (size_t i = 0; i < lengths.size(); ++i) text += (i ? " " : "") + std::string(lengths[i], 'A');
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = style;
+  po.text_indent = indent * kLetter;
+  Para para(text, {font.face}, po);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout layout{};
+  if (boxes) layout = lay_boxes(para, {{0, wch * kLetter}});
+  else EXPECT_EQ(glayinline_paragraph_layout(para.p, wch * kLetter, &layout, nullptr), GLAYINLINE_OK);
+  std::vector<size_t> words;
+  for (size_t i = 0; i < layout.line_count; ++i) {
+    size_t n = 0;
+    bool in_word = false;
+    for (size_t b = layout.lines[i].start; b < layout.lines[i].end && b < text.size(); ++b) {
+      if (text[b] == ' ') in_word = false;
+      else if (!in_word) { in_word = true; ++n; }
+    }
+    words.push_back(n);
+  }
+  glayinline_layout_free(&layout);
+  return words;
+}
+
+TEST(TextWrapBalance, WordsOfDifferentLengthsAndAnIndentBreakAsChromiumBreaksThem) {
+  // Cases of the WPT text-wrap-balance pages (-002, -003, -text-indent-001), in Chromium 156.0.8078.47 with a monospace
+  // face (the words are the pages' own, as letter counts). The indent case shows the objective: the variance of the remaining space (a line's
+  // room less its width), which is the variance of the widths only where every line has the same room.
+  struct Case { std::vector<size_t> lengths; double w, indent; std::vector<size_t> words; };
+  const std::vector<Case> cases = {
+    {{3, 3, 3, 3, 3, 3}, 20, 0, {3, 3}},                              // 123 567 901 / 345 789 123
+    {{3, 8, 5, 3, 6, 4, 3, 4, 3}, 35, 0, {4, 5}},                     // The quickest brown fox / jumped over the lazy dog
+    {{2, 2, 1, 2, 2, 1, 2}, 10, 5, {1, 3, 3}},                        // 01 / 34 6 89 / 12 3 56
+  };
+  for (const Case & c : cases) {
+    for (const bool boxes : {false, true}) {
+      EXPECT_EQ(words_of_lengths(c.lengths, c.w, c.indent, GLAYINLINE_TEXT_WRAP_BALANCE, boxes), c.words)
+          << "w=" << c.w << " indent=" << c.indent << (boxes ? " boxes" : " one band");
+    }
+  }
+}
+
+TEST(TextWrapBalance, AResumedFlowKeepsTheHyphensOfItsNarrowestMeasureBreaking) {
+  Font font(latin_hyphen_ascii_only());
+  std::string text;
+  for (int i = 0; i < 24; ++i) text += "A\xC2\xAD";
+  GLAYINLINE_ParagraphOptions po = {};
+  po.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para(text, {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  // Resumed after two letters, 22 left, in nine letters of room: greedy is 8/8/6 (a hyphen ends each of the first two). The
+  // narrowest measure that keeps three lines is eight wide, 7/7/8: a hyphen ends the first two and the last needs none.
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 9 * kLetter}}, 6);
+  ASSERT_EQ(layout.line_count, 3u);
+  size_t hyphens = 0;
+  std::vector<size_t> letters;
+  for (size_t i = 0; i < layout.line_count; ++i) {
+    letters.push_back((layout.lines[i].end - layout.lines[i].start) / 3);
+    for (size_t k = 0; k < layout.lines[i].run_count; ++k) {
+      hyphens += layout.lines[i].runs[k].hyphen ? layout.lines[i].runs[k].glyph_count : 0u;
+    }
+  }
+  EXPECT_EQ(letters, (std::vector<size_t>{7, 7, 8}));
+  EXPECT_EQ(hyphens, 2u);
+  glayinline_layout_free(&layout);
+}
+
+TEST(TextWrapBalance, AResumedFlowWithBoxesOfDifferentWidthsFitsEveryLineItsBox) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  std::string text;
+  for (int i = 0; i < 26; ++i) text += i ? " AAAA" : "AAAA";
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para(text, {font.face}, po);
+  Room room;
+  // The first box is wide and the later ones narrow, so the narrowest measure is limited by the narrow ones.
+  room.answer = [](double top, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, (top < 1 ? 39 : 30) * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  o.start_byte = 10;
+  o.line_base = 1;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_GE(layout.line_count, 3u);
+  size_t words = 0;
+  for (size_t i = 0; i < layout.line_count; ++i) {
+    EXPECT_LE(layout.lines[i].extent, layout.lines[i].box.width) << i;
+    words += (layout.lines[i].end - layout.lines[i].start + 1) / 5;
+  }
+  EXPECT_EQ(words, 24u);
   glayinline_layout_free(&layout);
 }

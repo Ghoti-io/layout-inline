@@ -1459,7 +1459,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINL
  * It lays @p first with @p boxes (with ::GLAYINLINE_FlowOptions::stop_compatible set to @p ordinary) for the greedy stop,
  * then, for each break opportunity before it that @p ordinary can be resumed at (the sixty-four nearest), lays the first line
  * to that stop and the rest of @p ordinary from there, in the same boxes, and keeps the stop whose lines, the first
- * line's included, are the most even (the least variance of their extents) without being more in number than the
+ * line's included, are the most even (the narrowest widest line, as the browsers choose) without being more in number than the
  * greedy ones; equal scores keep the later stop. The greedy stop is the answer, and *stop_byte is it, when
  * @p ordinary is not balanced, when the greedy stop ends the text, when the lines of the
  * greedy layout are more than ten (the wrap optimisation keeps greedy lines beyond that), when the text is vertical,

@@ -460,9 +460,12 @@ static BalanceVerdict group_line_fits(void * ctx, size_t slot, size_t start, siz
   LI_Band band = {0, place->width, 0};
 
   if (!glayinline_lay_indent_band(place->p, place->first_line + slot, start, &band)) band.width = place->width;
-  *width = balanced_line_width(place->p, start, end, hyphenated,
+  const int64_t used = balanced_line_width(place->p, start, end, hyphenated,
       place->p->options.tabs_from_container ? band.start : 0, band.width);
-  return *width <= band.width ? BALANCE_FITS : BALANCE_TOO_WIDE;
+  /* The space left in the line is what is balanced, and a line with the indent has less room: its width is reported
+   * as the width plus the room it lacks against the full measure, which differs from the space left by a constant. */
+  *width = used + ((int64_t)place->width - band.width);
+  return used <= band.width ? BALANCE_FITS : BALANCE_TOO_WIDE;
 }
 
 /** Balance short forced-break groups by selecting soft-wrap points near their average line width. */
