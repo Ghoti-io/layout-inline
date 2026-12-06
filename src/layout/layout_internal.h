@@ -356,8 +356,6 @@ GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit
 /** Whether unit @p j, the first of the paragraph, is an opening mark that `hanging-punctuation: first` hangs. */
 /** What a trim reports for a glyph that hangs whole; the callers clamp a trim to the width of the unit. */
 #define GLAYINLINE_HANG_ALL ((int64_t)1 << 40)
-/** True when a mark that `hanging-punctuation` could hang is at a level other than the paragraph's: not built, and refused. */
-bool glayinline_lay_hang_mixed_edge(const LI_Paragraph * p);
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j);
 /** The last unit of a line [start, end) that is not a hanging space or a forced break; false when there is none. */
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last);

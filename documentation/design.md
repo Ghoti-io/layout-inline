@@ -808,13 +808,14 @@ stops and commas at the end of every line; `allow-end` hangs one only by what do
 hangs at an edge, a mark that is more than one code point does not, and an inline box's edge, or a cloned edge,
 between the glyph and the line edge keeps it in place. Intrinsic sizes leave out what hangs without condition
 (`first`, `last`, `force-end`) and not what hangs only on need (`allow-end`). A hanging glyph is drawn to the left
-of a left-to-right line's start and of a right-to-left line's end. **Refused by name:** a mark that could hang
-and is at a level other than the paragraph's (a stop between two right-to-left letters in a left-to-right paragraph,
-or a span's bidirectional override over the first or last mark) makes the paragraph
-`GLAYINLINE_ERR_UNSUPPORTED` ("hanging-punctuation with a mark at a mixed-direction edge"), because the edge the
-mark is visually at is not the one its level names and where to draw it is not built. The check is by mark, not by
-line (it cannot know where lines will break), so it refuses some text that would have laid out. Building it
-(hang the glyph that is visually last, and test it) is scheduled in step 1b, after ruby `alternate`. Balance scores the lines with
+of a left-to-right line's start and of a right-to-left line's end. **A mark in a run of another direction does not hang.** A mark whose run is at a level other than the paragraph's
+(a stop between two right-to-left letters in a left-to-right paragraph, or a span's bidirectional override or
+embedding over the first or last mark, which is a level above the paragraph's even in the same direction) stays in
+the line. That run is placed by its reordering, which is not in general the edge the property names, and hanging a
+glyph out of the middle of a line would draw it over its neighbour; a neutral at a line's end resolves to the
+paragraph's direction, so this is only ever a mark under an explicit control. It is decided by the mark's own run
+and not by the line, which is what the break scan can know before it has chosen where lines end. Hanging the
+glyph that is visually at the edge, whatever its level, is not built. Balance scores the lines with
 their hanging glyphs left out, so it agrees with the fit.
 
 **Locations in the design space.** `GLAYINLINE_TextStyle.variation` puts every

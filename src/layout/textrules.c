@@ -428,6 +428,16 @@ static bool hang_closing(uint32_t cp) {
           | GUNI_GC_MASK(GUNI_GC_FINAL_PUNCTUATION) | GUNI_GC_MASK(GUNI_GC_INITIAL_PUNCTUATION)));
 }
 
+/**
+ * Whether a mark is at the edge its line puts it at: a mark in a run whose direction is not the paragraph's
+ * (an explicit embedding, override or isolate) is placed by that run's reordering, which is not in general the
+ * edge the property names, so it stays in the line. Resolved neutrals take the paragraph's direction at a
+ * line's ends, so this is only ever a mark under an explicit control.
+ */
+static bool hang_in_paragraph_direction(const LI_Paragraph * p, const Unit * unit) {
+  return p->runs[unit->run].level == p->para_level;
+}
+
 /** The stops and commas of the specification's table, which `force-end` and `allow-end` hang. */
 static bool hang_stop(uint32_t cp) {
   switch (cp) {
@@ -445,7 +455,8 @@ bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   if (!(p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST) || j != 0 || j >= p->unit_count) return false;
   unit = &p->units[j];
   /* Room between the glyph and the edge (an inline box's padding or border, a cloned edge) keeps it where it is. */
-  return unit->edge_before == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit));
+  return unit->edge_before == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit))
+      && hang_in_paragraph_direction(p, unit);
 }
 
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last) {
@@ -465,7 +476,8 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t eff
   bool final_line = true;
 
   if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
-      || !cp || effective <= 0 || unit->edge_after != 0 || unit->line_trail != 0) return 0;
+      || !cp || effective <= 0 || unit->edge_after != 0 || unit->line_trail != 0
+      || !hang_in_paragraph_direction(p, unit)) return 0;
   if (hang_stop(cp)) {
     if (mode & GLAYINLINE_HANGING_FORCE_END) return effective;
     if ((mode & GLAYINLINE_HANGING_ALLOW_END) && width != LI_LAYOUT_UNBOUNDED && fit > width) {
@@ -480,29 +492,4 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t eff
     if (final_line) return effective;
   }
   return 0;
-}
-
-bool glayinline_lay_hang_mixed_edge(const LI_Paragraph * p) {
-  const unsigned mode = p->options.hanging_punctuation;
-  size_t last;
-
-  if (!mode) return false;
-  if (glayinline_lay_hang_start(p, 0) && p->runs[p->units[0].run].level != p->para_level) return true;
-  if ((mode & GLAYINLINE_HANGING_LAST) && glayinline_lay_hang_end_unit(p, 0, p->unit_count, &last)
-      && hang_closing(hang_cp(p, &p->units[last])) && p->runs[p->units[last].run].level != p->para_level) {
-    return true;
-  }
-  if (mode & (GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END)) {
-    /* A stop that a line can end after, at a level other than the paragraph's. */
-    for (size_t j = 0; j < p->unit_count; j++) {
-      const Unit * u = &p->units[j];
-
-      if (!u->space && hang_stop(hang_cp(p, u))
-          && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)
-          && p->runs[u->run].level != p->para_level) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
