@@ -1161,8 +1161,10 @@ case of it. The full contract is in the header; what is decided here:
   line unless a space (Zs) follows the letter, the start-most place clear of the letter's outline: the rightmost reach of
   the face's outline into the band (flattened in sixteen steps a curve and sampled in sixteen along a segment, so a margin's kink where an edge enters the band is found to a sixteenth of the segment), `shape-margin` added round it as a disc, the
   letter's start margin before it, clipped by the margin box. A band the outline does not touch is 0, so the caller asks of
-  every band the glyphs reach, past the sink included (the descender case the text gives). It is built for horizontal text
-  and refuses a vertical layout, or a vertical, combined or synthetic run, by name (`GLAYINLINE_ERR_UNSUPPORTED`); `shape-outside`
+  every band the glyphs reach, past the sink included (the descender case the text gives). It follows a letter in a row or a column: each
+  glyph's outline is put in layout space as its ink is (turned a quarter either way in a column, upright, narrowed by a
+  composition's squeeze, or at a synthetic small capital's or superscript's scale), the band is measured in the body's
+  block direction (leftward across a column in the right-to-left modes) and the reach is along the line; `shape-outside`
   in place of the outline is the caller's (it passes its own widths to the band callback), and the kerned inset is passed in
   as the start margin. The property is at risk in the specification.
 - **`inline-sizing`** (css-inline-3) is a measurement on a finished layout, as `text-box-trim` is:

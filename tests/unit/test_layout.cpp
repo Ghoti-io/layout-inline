@@ -11487,7 +11487,7 @@ TEST(InitialLetterWrap, FirstFollowsTheOutlineOnTheFirstLineUnlessASpaceFollowsT
   EXPECT_EQ(w.width(100, 50, true), 325) << "a space after the letter gives the gap the word separation needs";
 }
 
-TEST(InitialLetterWrap, BadArgumentsAndAVerticalLayoutAreNamedRefusals) {
+TEST(InitialLetterWrap, BadArgumentsAreNamedRefusals) {
   WrapLetter w;
   w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
   w.width(100, 0, true, GLAYINLINE_ERR_INVALID);
@@ -11498,19 +11498,85 @@ TEST(InitialLetterWrap, BadArgumentsAndAVerticalLayoutAreNamedRefusals) {
   w.width(100, 50, true, GLAYINLINE_ERR_INVALID);
   double out;
   EXPECT_EQ(glayinline_initial_letter_exclusion(nullptr, &w.o, 100, 50, true, &out, nullptr), GLAYINLINE_ERR_INVALID);
+}
 
-  GLAYINLINE_ParagraphOptions vertical{};
-  vertical.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
-  Font font({'A'}, true);
-  Para para("A", {font.face}, vertical);
-  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
-  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
-  GLAYINLINE_Error error{};
-  EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &w.o, 100, 50, true, &out, &error), GLAYINLINE_ERR_UNSUPPORTED);
-  EXPECT_NE(std::string(error.message).find("horizontal"), std::string::npos);
-  // None, grid and length need no outline, so they are measured in any mode.
-  w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_NONE;
-  EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &w.o, 100, 50, true, &out, nullptr), GLAYINLINE_OK);
+namespace {
+// The letter "A" of WrapLetter laid out in a column, and what its outline reaches: font x runs down the column when it is
+// turned and font y across it; upright, font x runs across and font y up.
+struct ColumnLetter {
+  Font font{{'A'}, true};
+  GLAYINLINE_ParagraphOptions options{};
+  std::unique_ptr<Para> para;
+  GLAYINLINE_InitialLetterWrapOptions o{};
+  double gx = 0, gy = 0, base = 0;
+  ColumnLetter(GLAYINLINE_WritingMode mode, GLAYINLINE_TextOrientation orientation = GLAYINLINE_ORIENT_MIXED) {
+    options.writing_mode = mode;
+    options.text_orientation = orientation;
+    para = std::make_unique<Para>("A", std::vector<const GFNT_Face *>{font.face}, options);
+    EXPECT_EQ(para->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para->layout.lines[0];
+    gx = line.runs[0].glyphs[0].x;
+    gy = line.runs[0].glyphs[0].y;
+    base = line.baseline;
+    o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
+    o.margin_end = 1000;
+    o.letter_baseline = 500;
+  }
+  double width(double top, double height) {
+    double w = -1;
+    EXPECT_EQ(glayinline_initial_letter_exclusion(&para->layout, &o, top, height, true, &w, nullptr), GLAYINLINE_OK);
+    return w;
+  }
+};
+}  // namespace
+
+TEST(InitialLetterWrap, AColumnsOutlineIsFollowedAcrossTheColumnAndDownIt) {
+  // vertical-rl: the letter is turned clockwise; font x (32 to 288) runs down the column from the glyph's origin and font y
+  // (0 to 448) to the right across it, which is toward the body's block start.
+  ColumnLetter rl(GLAYINLINE_WRITING_VERTICAL_RL);
+  ASSERT_EQ(rl.para->layout.lines[0].runs[0].orientation, GLAYINLINE_ORIENT_RUN_CW);
+  double edge = 500 - (rl.gx - rl.base);   // across the body: the glyph's baseline
+  EXPECT_NEAR(rl.width(edge - 100, 50), rl.gy + 288, 1e-6) << "inside the ink";
+  EXPECT_EQ(rl.width(edge + 10, 50), 0) << "past the baseline, the descent side";
+  EXPECT_EQ(rl.width(edge - 448 - 60, 50), 0) << "past the top of the ink";
+  rl.o.shape_margin = 16;
+  EXPECT_NEAR(rl.width(edge - 100, 50), rl.gy + 304, 1e-6);
+
+  // sideways-lr: turned the other way and the whole line mirrored: font x runs up the column and font y to the left, and the
+  // body's block direction is to the right.
+  ColumnLetter lr(GLAYINLINE_WRITING_SIDEWAYS_LR);
+  ASSERT_EQ(lr.para->layout.lines[0].runs[0].orientation, GLAYINLINE_ORIENT_RUN_CCW);
+  edge = 500 + (lr.gx - lr.base);
+  EXPECT_NEAR(lr.width(edge - 100, 50), lr.gy - 32, 1e-6);
+  EXPECT_EQ(lr.width(edge + 10, 50), 0);
+  EXPECT_EQ(lr.width(edge - 448 - 60, 50), 0);
+
+  // An upright letter: font x across the column, to the right and so away from the block start in vertical-rl, and font y
+  // up the column.
+  ColumnLetter up(GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_UPRIGHT);
+  ASSERT_EQ(up.para->layout.lines[0].runs[0].orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT);
+  edge = 500 - (up.gx - up.base);
+  EXPECT_NEAR(up.width(edge - 150, 20), up.gy, 1e-6) << "inside the ink, which is 32 to 288 toward the block start";
+  EXPECT_EQ(up.width(edge - 20, 10), 0) << "less than 32 from the baseline, the ink is not there";
+  EXPECT_EQ(up.width(edge - 300, 10), 0) << "past the ink's far side";
+}
+
+TEST(InitialLetterWrap, ASyntheticSmallCapitalIsFollowedAtItsScale) {
+  Font font({'a', 'A', ' '}, true);
+  GLAYINLINE_TextSpan one = plain_span(font, 1);
+  one.style.caps = GFNT_CAPS_SMALL;
+  Para synthetic("a", {one});
+  ASSERT_EQ(synthetic.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = synthetic.layout.lines[0];
+  ASSERT_GT(line.runs[0].small_caps_scale, 0);
+  GLAYINLINE_InitialLetterWrapOptions o{};
+  o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
+  o.margin_end = 1000;
+  o.letter_baseline = line.baseline;
+  double w = -1;
+  // The band is all of the line's height: the outline's far edge is the ink box's, which is drawn at the scale.
+  ASSERT_EQ(glayinline_initial_letter_exclusion(&synthetic.layout, &o, 0, 2 * line.baseline, true, &w, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(w, line.ink.x + line.ink.width, 0.05);
 }
 
 namespace {

@@ -1845,8 +1845,9 @@ typedef struct GLAYINLINE_InitialLetterWrapOptions {
  * start-most place that does not overlap the letter's outline: the rightmost reach of the outline into the band, with
  * @p options->shape_margin added round it as a disc and @p options->margin_start before it, clipped to the margin box; a band
  * the outline does not touch has 0, so a caller asks of every band the glyphs can reach, including those past the letter's
- * sink (a descender). It is built for horizontal text and refuses a vertical layout, a vertical, combined or synthetic run
- * with ::GLAYINLINE_ERR_UNSUPPORTED. Outlines are the face's own, flattened in sixteen steps a curve. The kerned inset of CSS
+ * sink (a descender). It follows a letter in a row or in a column (a turned, upright, combined or synthetic glyph is
+ * put where its ink is); in a column the band is measured from the body's block start, which is the right for the
+ * right-to-left modes and the left for the others, and the width is along the column. Outlines are the face's own, flattened in sixteen steps a curve. The kerned inset of CSS
  * Inline 3 is not taken: pass it in @p options->margin_start.
  *
  * @param first_line True for the body's first line, which `first` and `length` change.

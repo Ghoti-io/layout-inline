@@ -34,35 +34,41 @@
 #define SEGMENT_SAMPLES 16
 #define CURVE_STEPS 16
 
-/** The rightmost reach of an outline into a band, as the walk of its path finds it, in font units. */
+/**
+ * How far along the letter's line an outline reaches into a band, as the walk of its path finds it. The outline's points
+ * are put in layout space by an affine map of the font's units, and the band is measured across the line, in the body's
+ * block direction, so the same walk serves a row and a column.
+ */
 typedef struct {
-  double ylo, yhi;   /* the band, y up */
+  double lo, hi;     /* the band, across the line, in increasing order */
   double margin;     /* the shape-margin, which expands the outline by a disc of this radius */
-  double reach;      /* the greatest x of the expanded outline inside the band; -INFINITY for none */
-  double x0, y0;     /* the current point */
+  double reach;      /* the greatest position along the line of the expanded outline inside the band; -INFINITY for none */
+  double x0, y0;     /* the current point: along, across */
   double sx, sy;     /* where the contour began */
+  double aa[3];      /* along = aa[0] * font x + aa[1] * font y + aa[2] */
+  double ca[3];      /* across = ca[0] * font x + ca[1] * font y + ca[2] */
 } Reach;
 
-/** One point of the outline: its x pushed out by the disc's chord at its distance from the band, if within the margin. */
-static void reach_point(Reach * r, double x, double y) {
-  const double dy = y > r->yhi ? y - r->yhi : (y < r->ylo ? r->ylo - y : 0);
+/** One point of the outline: its position along pushed out by the disc's chord at its distance from the band, if within the margin. */
+static void reach_point(Reach * r, double along, double across) {
+  const double dy = across > r->hi ? across - r->hi : (across < r->lo ? r->lo - across : 0);
   double v;
 
   if (dy > r->margin) return;
-  v = x + sqrt(r->margin * r->margin - dy * dy);
+  v = along + sqrt(r->margin * r->margin - dy * dy);
   if (v > r->reach) r->reach = v;
 }
 
 /** A straight piece of outline, sampled between where it enters and leaves the band widened by the margin. */
 static void reach_segment(Reach * r, double xa, double ya, double xb, double yb) {
   double lo = 0, hi = 1;
-  const double top = r->yhi + r->margin, bottom = r->ylo - r->margin;
+  const double top = r->hi + r->margin, bottom = r->lo - r->margin;
 
   if (ya == yb) {
     if (ya > top || ya < bottom) return;
   }
   else {
-    /* The parameters at which y is at the widened band's edges. */
+    /* The parameters at which the position across is at the widened band's edges. */
     double t1 = (bottom - ya) / (yb - ya), t2 = (top - ya) / (yb - ya);
 
     if (t1 > t2) {
@@ -82,22 +88,28 @@ static void reach_segment(Reach * r, double xa, double ya, double xb, double yb)
   }
 }
 
-static double coord(GFNT_F26Dot6 v) {
-  return (double)v / 64.0;
+/** A point of the outline, in 26.6 font units, in layout space. */
+static void place(const Reach * r, GFNT_Point p, double * along, double * across) {
+  const double fx = (double)p.x / 64.0, fy = (double)p.y / 64.0;
+
+  *along = r->aa[0] * fx + r->aa[1] * fy + r->aa[2];
+  *across = r->ca[0] * fx + r->ca[1] * fy + r->ca[2];
 }
 
 static GFNT_Result sink_move(void * user, GFNT_Point to) {
   Reach * r = user;
 
-  r->x0 = r->sx = coord(to.x);
-  r->y0 = r->sy = coord(to.y);
+  place(r, to, &r->x0, &r->y0);
+  r->sx = r->x0;
+  r->sy = r->y0;
   return GFNT_OK;
 }
 
 static GFNT_Result sink_line(void * user, GFNT_Point to) {
   Reach * r = user;
-  const double x = coord(to.x), y = coord(to.y);
+  double x, y;
 
+  place(r, to, &x, &y);
   reach_segment(r, r->x0, r->y0, x, y);
   r->x0 = x;
   r->y0 = y;
@@ -106,9 +118,10 @@ static GFNT_Result sink_line(void * user, GFNT_Point to) {
 
 static GFNT_Result sink_quad(void * user, GFNT_Point control, GFNT_Point to) {
   Reach * r = user;
-  const double cx = coord(control.x), cy = coord(control.y), x = coord(to.x), y = coord(to.y);
-  double px = r->x0, py = r->y0;
+  double cx, cy, x, y, px = r->x0, py = r->y0;
 
+  place(r, control, &cx, &cy);
+  place(r, to, &x, &y);
   for (int i = 1; i <= CURVE_STEPS; i++) {
     const double t = (double)i / CURVE_STEPS, u = 1 - t;
     const double nx = u * u * r->x0 + 2 * u * t * cx + t * t * x, ny = u * u * r->y0 + 2 * u * t * cy + t * t * y;
@@ -124,9 +137,11 @@ static GFNT_Result sink_quad(void * user, GFNT_Point control, GFNT_Point to) {
 
 static GFNT_Result sink_cubic(void * user, GFNT_Point c1, GFNT_Point c2, GFNT_Point to) {
   Reach * r = user;
-  const double ax = coord(c1.x), ay = coord(c1.y), bx = coord(c2.x), by = coord(c2.y), x = coord(to.x), y = coord(to.y);
-  double px = r->x0, py = r->y0;
+  double ax, ay, bx, by, x, y, px = r->x0, py = r->y0;
 
+  place(r, c1, &ax, &ay);
+  place(r, c2, &bx, &by);
+  place(r, to, &x, &y);
   for (int i = 1; i <= CURVE_STEPS; i++) {
     const double t = (double)i / CURVE_STEPS, u = 1 - t;
     const double nx = u * u * u * r->x0 + 3 * u * u * t * ax + 3 * u * t * t * bx + t * t * t * x;
@@ -151,53 +166,78 @@ static GFNT_Result sink_close(void * user) {
 }
 
 /**
- * The greatest x, along the letter's line from its start, that the letter's outlines (expanded by the margin) reach inside
- * the band [top, top + height) of the body; -INFINITY if they reach none of it.
+ * The greatest position along the letter's line, from its start, that the letter's outlines (expanded by the margin) reach
+ * inside the band [top, top + height) of the body; -INFINITY if they reach none of it.
  */
 static GLAYINLINE_Result contour_reach(const GLAYINLINE_Layout * layout, const GLAYINLINE_InitialLetterWrapOptions * o,
     double top, double height, double * out, GLAYINLINE_Error * error) {
   static const GFNT_OutlineSink sink = {sink_move, sink_line, sink_quad, sink_cubic, sink_close};
   const GLAYINLINE_Line * line = &layout->lines[0];
+  const bool vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+  /* Across a column the body's block direction is leftward for the right-to-left modes and rightward for the others. */
+  const double block = layout->writing_mode == GLAYINLINE_WRITING_VERTICAL_RL
+      || layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_RL ? -1 : 1;
   double best = -INFINITY;
 
   for (size_t ri = 0; ri < line->run_count; ri++) {
     const GLAYINLINE_LineRun * run = &line->runs[ri];
     uint16_t upem = 0;
-    double scale;
     GFNT_Error font_error;
     GFNT_Result got;
 
     if (run->object || !run->glyph_count) continue;
-    if (run->orientation != GLAYINLINE_ORIENT_RUN_HORIZONTAL || run->combined || run->small_caps_scale || run->position_scale) {
-      return glayinline_error_set(error, GLAYINLINE_ERR_UNSUPPORTED, 0, GFNT_GLYPH_NONE,
-          "initial-letter-wrap's outline is not built for a vertical, combined or synthetic run");
-    }
     gfnt_error_clear(&font_error);
     if ((got = gfnt_face_units_per_em(run->face, &upem, &font_error)) != GFNT_OK) {
       return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
     }
     if (!upem || !(run->size > 0)) continue;
-    scale = run->size / upem;   /* pixels per font unit */
     for (size_t g = 0; g < run->glyph_count; g++) {
       const GLAYINLINE_PlacedGlyph * pg = &run->glyphs[g];
       GFNT_Outline * outline = NULL;
       Reach reach;
+      double s = run->size / upem;   /* pixels per font unit, for this glyph: a synthetic form is drawn smaller */
+      double sx;
+      double ox, oy;   /* the glyph's origin across the body and along the line, as the orientation reads it */
 
+      if ((pg->synthetic & GFNT_SYNTHETIC_SMALL_CAP) && run->small_caps_scale > 0) s *= run->small_caps_scale;
+      if ((pg->synthetic & GFNT_SYNTHETIC_POSITION) && run->position_scale > 0) s *= run->position_scale;
+      sx = run->combined && run->combine_scale > 0 ? s * run->combine_scale : s;   /* a composition is narrowed across the column */
       got = gfnt_face_glyph_outline(run->face, pg->glyph, run->variation, NULL, &outline, &font_error);
       if (got == GFNT_ERR_OOM) {
         return GLAYINLINE_ERR_OOM;
       }
       if (got != GFNT_OK) continue;   /* a glyph with no outline draws nothing */
-      /* The band in this glyph's own units: up from its baseline, where the letter's baseline is the origin. */
-      reach.ylo = (o->letter_baseline - (top + height)) / scale;
-      reach.yhi = (o->letter_baseline - top) / scale;
-      reach.margin = o->shape_margin / scale;
+      reach.lo = top;
+      reach.hi = top + height;
+      reach.margin = o->shape_margin;
       reach.reach = -INFINITY;
       reach.x0 = reach.y0 = reach.sx = reach.sy = 0;
-      if (gfnt_outline_decompose(outline, &sink, &reach, &font_error) == GFNT_OK && reach.reach > -INFINITY) {
-        const double x = pg->x + reach.reach * scale;
+      /* A glyph's outline is drawn as the glyph's ink is placed: as it is (font x along the line in a row, font y up),
+       * or in a column turned a quarter, which sends font x down the column and font y across it. */
+      if (run->orientation == GLAYINLINE_ORIENT_RUN_HORIZONTAL || run->orientation == GLAYINLINE_ORIENT_RUN_UPRIGHT) {
+        const double along_x = pg->x, across_y = pg->y;
 
-        if (x > best) best = x;
+        if (!vertical) {
+          reach.aa[0] = sx; reach.aa[1] = 0; reach.aa[2] = along_x;
+          reach.ca[0] = 0; reach.ca[1] = -s; reach.ca[2] = o->letter_baseline + (across_y - line->baseline);
+        }
+        else {
+          /* Upright in a column: font x across it, font y up it, so a point is at y - font y down the column. */
+          reach.aa[0] = 0; reach.aa[1] = -s; reach.aa[2] = across_y;
+          reach.ca[0] = block * sx; reach.ca[1] = 0; reach.ca[2] = o->letter_baseline + block * (along_x - line->baseline);
+        }
+      }
+      else {
+        const double turn = run->orientation == GLAYINLINE_ORIENT_RUN_CW ? 1 : -1;   /* a quarter either way */
+
+        ox = pg->x;
+        oy = pg->y;
+        /* Turned clockwise, font x goes down the column and font y to the right across it; counterclockwise, the reverse. */
+        reach.aa[0] = turn * s; reach.aa[1] = 0; reach.aa[2] = oy;
+        reach.ca[0] = 0; reach.ca[1] = block * turn * s; reach.ca[2] = o->letter_baseline + block * (ox - line->baseline);
+      }
+      if (gfnt_outline_decompose(outline, &sink, &reach, &font_error) == GFNT_OK && reach.reach > best) {
+        best = reach.reach;
       }
       gfnt_outline_destroy(outline);
     }
@@ -259,10 +299,6 @@ GLAYINLINE_Result glayinline_initial_letter_exclusion(const GLAYINLINE_Layout * 
       break;
   }
   /* The contour: the start-most point that does not overlap the letter's outline, within the margin box. */
-  if (layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB) {
-    return glayinline_error_set(error, GLAYINLINE_ERR_UNSUPPORTED, 0, GFNT_GLYPH_NONE,
-        "initial-letter-wrap's outline is built for horizontal text only");
-  }
   if ((r = contour_reach(layout, options, top, height, &reach, error)) != GLAYINLINE_OK) {
     return r;
   }

@@ -1223,6 +1223,36 @@ const GLAYINLINE_LineRun * composition(const GLAYINLINE_Layout & layout, size_t 
   return nullptr;
 }
 
+TEST(LayoutCombine, AnInitialLetterFollowsACompositionsOutlineAtItsSqueeze) {
+  Font font;
+  CombinePara para(font, "AB", {2}, 0, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  const GLAYINLINE_LineRun * run = composition(para.layout);
+  ASSERT_NE(run, nullptr);
+  ASSERT_GT(run->combine_scale, 0);
+  ASSERT_LT(run->combine_scale, 1);
+  GLAYINLINE_InitialLetterWrapOptions o{};
+  o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_ALL;
+  o.margin_end = px(1000);
+  o.letter_baseline = px(50);
+  // vertical-rl: across the column the body's block direction is leftward, so the body position of a point at x is the
+  // baseline's less its distance to the right of the column's axis. The squeezed ink is the line's ink box, to within
+  // the rounding of a glyph's box to 1/64, so the probes are a few units either side of it.
+  const double right = line.ink.x + line.ink.width, left = line.ink.x;
+  auto across = [&](double x) { return o.letter_baseline - (x - line.baseline); };
+  auto reach = [&](double top, double height) {
+    double w = -1;
+    EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &o, top, height, true, &w, nullptr), GLAYINLINE_OK);
+    return w;
+  };
+  EXPECT_GT(reach(across(right) + 20, 1), 0) << "the ink's right edge, as drawn squeezed";
+  EXPECT_GT(reach(across(left) - 21, 1), 0) << "and its left edge";
+  EXPECT_EQ(reach(across(right) - 60, 10), 0) << "past the squeezed ink; unsqueezed the outline would be there";
+  EXPECT_EQ(reach(across(left) + 50, 10), 0);
+}
+
 TEST(LayoutCombine, AllComposesTheSpanIntoOneEmSqueezedAcrossTheColumn) {
   Font font;
   const std::string text = std::string(kJi) + "AB" + kHon;
