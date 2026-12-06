@@ -7818,8 +7818,9 @@ TEST(TextBoxTrim, AnEdgeThatSideCannotHaveOrASceneItCannotDoIsRefused) {
   no_size.size = 0;
   EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &no_size, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_TextStyle adjusted = p.span.style;
-  adjusted.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.5, false};
-  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &adjusted, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
+  adjusted.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false};
+  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &adjusted, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID)
+      << "font-size-adjust: 0 sets the text at size 0";
   GLAYINLINE_Layout empty{};
   EXPECT_EQ(glayinline_text_box_trim(&empty, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_Layout no_lines = p.para->layout;
@@ -7828,9 +7829,6 @@ TEST(TextBoxTrim, AnEdgeThatSideCannotHaveOrASceneItCannotDoIsRefused) {
   GLAYINLINE_Layout no_array = p.para->layout;
   no_array.lines = nullptr;
   EXPECT_EQ(glayinline_text_box_trim(&no_array, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
-  GLAYINLINE_Layout vertical = p.para->layout;
-  vertical.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
-  EXPECT_EQ(glayinline_text_box_trim(&vertical, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_UNSUPPORTED);
   EXPECT_EQ(s, 7);
   EXPECT_EQ(e, 8) << "a refusal writes nothing";
 }
@@ -9333,4 +9331,116 @@ TEST(LayoutBoxes, AFirstLineThatUppercasesASharpSComposesWithTheOrdinaryParagrap
   EXPECT_EQ(tail.lines[0].end, 10u);
   glayinline_layout_free(&head);
   glayinline_layout_free(&tail);
+}
+
+TEST(TextBoxTrim, TheIdeographicEdgesTrimAsTheTextEdgesDoAsChromiumHasThem) {
+  // Chromium 156, a Latin and a CJK face: `ideographic` and `ideographic-ink` trim the same as `text`.
+  TrimPara p(2);
+  double s = 0, e = 0, ts = 0, te = 0;
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &ts, &te), GLAYINLINE_OK);
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, &s, &e), GLAYINLINE_OK);
+  EXPECT_EQ(s, ts);
+  EXPECT_EQ(e, te);
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, &s, &e), GLAYINLINE_OK);
+  EXPECT_EQ(s, ts);
+  EXPECT_EQ(e, te);
+  ASSERT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, GLAYINLINE_TEXT_EDGE_ALPHABETIC, &s, &e), GLAYINLINE_OK);
+  EXPECT_NEAR(e, 0.7 * kSize, 1e-9) << "an ideographic edge on one side leaves the other side its own";
+  EXPECT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_ALPHABETIC, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC, &s, &e), GLAYINLINE_ERR_INVALID)
+      << "alphabetic is an under edge only";
+  EXPECT_EQ(p.trim(GLAYINLINE_TEXT_EDGE_TEXT, static_cast<GLAYINLINE_TextEdge>(
+                GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK + 1), &s, &e), GLAYINLINE_ERR_INVALID);
+}
+
+TEST(TextBoxTrim, ARootWithFontSizeAdjustIsMeasuredAtItsAdjustedSize) {
+  // The test face has no OS/2, so its x-height is half an em; wanting 0.25 of the size puts the text at half of it. The
+  // engine rounds a half-leading to whole pixels, so the line heights are chosen to leave whole ones.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 1;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1344};
+  span.style.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25, false};
+  Para para("A", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  double s = 0, e = 0;
+  ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_ALPHABETIC,
+                &s, &e, nullptr), GLAYINLINE_OK);
+  // At half of kSize the ascent is 256 and the descent 64 in a line of 1344: a half-leading of 512 and the descent below it.
+  EXPECT_NEAR(s, 512, 1e-9);
+  EXPECT_NEAR(e, 512 + 64, 1e-9);
+  // `from-font` takes the first face's own aspect, which is the span's size.
+  span.style.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, true};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1408};
+  Para own("A", {span});
+  ASSERT_EQ(own.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_text_box_trim(&own.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT,
+                &s, &e, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(s, 384, 1e-9) << "(1408 - 640) / 2";
+}
+
+TEST(TextBoxTrim, InVerticalTextTheFirstColumnsOverSideIsTheRightAndTheLeftForVerticalLr) {
+  // Chromium 156, Latin and CJK: trim-start/trim-end take the edges of the side the first and last column lie on, with
+  // the values of horizontal text, and a larger span on the line changes nothing.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  for (const auto mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_WRITING_SIDEWAYS_RL,
+           GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2 * kSize};
+    GLAYINLINE_ParagraphOptions options{};
+    options.writing_mode = mode;
+    Para para("A\nB", {span}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    double s = 0, e = 0;
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_ALPHABETIC,
+                  &s, &e, nullptr), GLAYINLINE_OK);
+    const bool right_first = mode != GLAYINLINE_WRITING_VERTICAL_LR;
+    EXPECT_NEAR(right_first ? s : e, 0.8 * kSize, 1e-9) << "the over edge: half-leading, and the ascent less the x-height";
+    EXPECT_NEAR(right_first ? e : s, 0.7 * kSize, 1e-9) << "the under edge: half-leading and the descent";
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_LEADING, GLAYINLINE_TEXT_EDGE_TEXT,
+                  &s, &e, nullptr), GLAYINLINE_OK);
+    EXPECT_NEAR(right_first ? s : e, 0, 1e-12) << "leading is the box's own edge";
+    EXPECT_NEAR(right_first ? e : s, 0.5 * kSize, 1e-9);
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_LEADING,
+                  &s, &e, nullptr), GLAYINLINE_OK);
+    EXPECT_NEAR(right_first ? e : s, 0, 1e-12) << "leading on the under side";
+    EXPECT_NEAR(right_first ? s : e, 0.5 * kSize, 1e-9);
+  }
+}
+
+TEST(TextBoxTrim, EachEndOfAVerticalBlockIsMeasuredFromItsOwnColumn) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  const size_t lengths[2] = {2, 1};   // "A\n" and "B"
+  const double heights[2] = {2 * kSize, 3 * kSize};
+  for (size_t i = 0; i < 2; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+    spans[i].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, heights[i]};
+  }
+  GLAYINLINE_ParagraphOptions options{};
+  options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  Para para("A\nB", spans, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  double s = 0, e = 0;
+  ASSERT_EQ(glayinline_text_box_trim(&para.layout, &spans[0].style, GLAYINLINE_TEXT_EDGE_EX,
+                GLAYINLINE_TEXT_EDGE_ALPHABETIC, &s, &e, nullptr), GLAYINLINE_OK);
+  // The first column is 1280 thick (half-leading 320), the last 1920 (640): over (ex) 320 + 192, under 640 + 128.
+  EXPECT_NEAR(s, 512, 1e-9);
+  EXPECT_NEAR(e, 768, 1e-9);
 }

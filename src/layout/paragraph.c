@@ -79,7 +79,7 @@ const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style,
 }
 
 /** The advance of one character, along the line or (@p vertical) down it, in font units; false without a glyph. */
-static GLAYINLINE_Result character_advance(const LI_Paragraph * p, const GFNT_Face * face,
+static GLAYINLINE_Result character_advance(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
     const GFNT_Variation * variation, uint32_t cp, bool vertical, size_t offset, int32_t * out, bool * found,
     GLAYINLINE_Error * error) {
   GFNT_ShapeOptions so;
@@ -92,7 +92,7 @@ static GLAYINLINE_Result character_advance(const LI_Paragraph * p, const GFNT_Fa
   gfnt_error_clear(&font_error);
   so.variation = variation;
   so.direction = vertical ? GFNT_DIRECTION_TTB : GFNT_DIRECTION_LTR;
-  got = gfnt_face_shape(face, &cp, 1, &so, p->allocator, &run, &font_error);
+  got = gfnt_face_shape(face, &cp, 1, &so, allocator, &run, &font_error);
   if (got != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, offset,
         "could not shape a character to measure a face for font-size-adjust");
@@ -154,10 +154,8 @@ GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const
  * A face's aspect for font-size-adjust: its metric over its em, at its location. Where the face does not have
  * the metric, CSS Values 4's fallback for the matching unit: 0.5 for ex and ch, the ascent for cap, 1 for ic.
  */
-static GLAYINLINE_Result face_aspect(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
-    const GFNT_Face * face, size_t offset, double * out, GLAYINLINE_Error * error) {
-  const GFNT_Variation * variation = glayinline_lay_face_variation(style, face_index);
-  const GLAYINLINE_SizeAdjustMetric metric = style->size_adjust.metric;
+static GLAYINLINE_Result face_aspect(const GLAYINLINE_Allocator * allocator, GLAYINLINE_SizeAdjustMetric metric,
+    const GFNT_Variation * variation, const GFNT_Face * face, size_t offset, double * out, GLAYINLINE_Error * error) {
   GFNT_Error font_error;
   GFNT_Result got;
   GLAYINLINE_Result r;
@@ -181,7 +179,7 @@ static GLAYINLINE_Result face_aspect(const LI_Paragraph * p, const LI_TextStyle 
   else {
     const bool ch = metric == GLAYINLINE_SIZE_ADJUST_CH_WIDTH;
 
-    r = character_advance(p, face, variation, ch ? 0x30 : 0x6C34, metric == GLAYINLINE_SIZE_ADJUST_IC_HEIGHT,
+    r = character_advance(allocator, face, variation, ch ? 0x30 : 0x6C34, metric == GLAYINLINE_SIZE_ADJUST_IC_HEIGHT,
         offset, &value, &found, error);
     if (r != GLAYINLINE_OK) {
       return r;
@@ -195,31 +193,52 @@ static GLAYINLINE_Result face_aspect(const LI_Paragraph * p, const LI_TextStyle 
   return GLAYINLINE_OK;
 }
 
+GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator * allocator,
+    GLAYINLINE_SizeAdjustMetric metric, bool from_font, double wanted, const GFNT_Face * first_face,
+    const GFNT_Variation * first_variation, const GFNT_Face * face, const GFNT_Variation * variation, size_t offset,
+    double * out, GLAYINLINE_Error * error) {
+  double own;
+  GLAYINLINE_Result r;
+
+  if (metric == GLAYINLINE_SIZE_ADJUST_NONE) {
+    *out = 1.0;
+    return GLAYINLINE_OK;
+  }
+  if (from_font) {
+    if ((r = face_aspect(allocator, metric, first_variation, first_face, offset, &wanted, error)) != GLAYINLINE_OK) {
+      return r;
+    }
+  }
+  else if (wanted == 0) {
+    *out = 0;   /* `font-size-adjust: 0` sets the text at size 0 (CSS Fonts 5) */
+    return GLAYINLINE_OK;
+  }
+  if ((r = face_aspect(allocator, metric, variation, face, offset, &own, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *out = wanted / own;
+  return GLAYINLINE_OK;
+}
+
 GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
     const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error) {
-  double wanted, own, used;
+  double factor, used;
   GLAYINLINE_Result r;
 
   if (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE || style->size == 0) {
     *out = style->size;
     return GLAYINLINE_OK;
   }
-  if (style->size_adjust.from_font) {
-    if ((r = face_aspect(p, style, 0, style->faces[0], offset, &wanted, error)) != GLAYINLINE_OK) {
-      return r;
-    }
-  }
-  else {
-    wanted = (double)style->size_adjust.value / 65536.0;
-    if (wanted == 0) {
-      *out = 0;   /* `font-size-adjust: 0` sets the text at size 0 (CSS Fonts 5) */
-      return GLAYINLINE_OK;
-    }
-  }
-  if ((r = face_aspect(p, style, face_index, face, offset, &own, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_lay_size_adjust_factor(p->allocator, style->size_adjust.metric, style->size_adjust.from_font,
+          (double)style->size_adjust.value / 65536.0, style->faces[0], glayinline_lay_face_variation(style, 0), face,
+          glayinline_lay_face_variation(style, face_index), offset, &factor, error)) != GLAYINLINE_OK) {
     return r;
   }
-  used = (double)style->size * wanted / own;
+  if (factor == 0) {
+    *out = 0;
+    return GLAYINLINE_OK;
+  }
+  used = (double)style->size * factor;
   if (!(used >= 1.0 && used <= (double)(INT32_MAX / 4))) {
     return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, offset, GFNT_GLYPH_NONE,
         "font-size-adjust gives a face a size the layout cannot hold");

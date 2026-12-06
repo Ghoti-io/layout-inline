@@ -1009,12 +1009,17 @@ case of it. The full contract is in the header; what is decided here:
   (8 for a 20px face of ascent 19 and descent 5 at line height 40), `cap` and `ex` add the ascent less the cap height or
   x-height on the over side, `alphabetic` adds the descent on the under side, the trim is negative when the line height is
   below the face's own (-2 at 20px), a taller span on the first line trims more (15 where 8, by the 7px it adds above the
-  baseline), `auto` is `text`, and `leading` was not accepted at all. The over edge may be `text`, `cap` or `ex`, the under
-  edge `text` or `alphabetic` (the grammar's other combinations are refused); `leading` is accepted and trims nothing,
-  which is what the specification says it is. The edge distances are the face's own in the caller's unit, not rounded to the
-  paragraph's grid. Not built: the `ideographic` edges, vertical text and a root style with `font-size-adjust`; the first
-  and last lines are the layout's, so a flow of boxes that is laid out in pieces needs the caller to pass the piece that
-  holds the line.
+  baseline), `auto` is `text`, and `leading` was not accepted at all. The over edge may be `text`, `cap`, `ex` or an ideographic
+  edge, the under edge `text`, `alphabetic` or an ideographic edge (the grammar's other combinations are refused); `leading`
+  is accepted and trims nothing, which is what the specification says it is. Chromium 156 trims `ideographic` and
+  `ideographic-ink` exactly as `text` in a Latin and in a CJK face, so they are `text` here and no BASE table is read.
+  A root style with `font-size-adjust` is measured at its adjusted size (the same factor the layout gives the face).
+  **Vertical text** was measured too (Latin and CJK faces, all four modes): the first column's side is the over side
+  (the right) in `vertical-rl` and the two `sideways` modes, and the under side in `vertical-lr`, the values are those of
+  horizontal text, and a larger span on the line changes nothing, so the trim there is computed from the column's thickness
+  with the root's content area centred in it (a column's baseline is its central axis, which cannot say more). The edge
+  distances are the face's own in the caller's unit, not rounded to the paragraph's grid. The first and last lines are the
+  layout's, so a flow of boxes that is laid out in pieces needs the caller to pass the piece that holds the line.
 - **The search for room** is for a callback that gives no hints: it goes down by `search_step` (a quarter of the line
   box's height) and then bisects 14 times to the lowest position where the next piece fits, asking at the line's height and
   comparing each segment's room with the piece's width, measured once. A hint ("the answer is the same at this height for

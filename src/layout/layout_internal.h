@@ -408,6 +408,16 @@ const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style,
 GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
     const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error);
 
+/*
+ * What a span's size is multiplied by for @p face under font-size-adjust: the aspect @p wanted (or, with @p from_font,
+ * the first face's own) over the face's own, 1 for none, 0 for `font-size-adjust: 0`. Needs no paragraph, only an
+ * allocator for the shaping it measures with.
+ */
+GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator * allocator,
+    GLAYINLINE_SizeAdjustMetric metric, bool from_font, double wanted, const GFNT_Face * first_face,
+    const GFNT_Variation * first_variation, const GFNT_Face * face, const GFNT_Variation * variation, size_t offset,
+    double * out, GLAYINLINE_Error * error);
+
 /** A face's x-height (@p ex) or cap height over its em, at its location (documentation/design.md section 2.8). */
 GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const GFNT_Variation * variation, bool ex,
     size_t offset, double * out, GLAYINLINE_Error * error);

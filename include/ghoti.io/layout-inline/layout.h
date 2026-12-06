@@ -1566,7 +1566,8 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_first_letter_length(const char * tex
 /**
  * @brief An edge of the text box for CSS `text-box-edge`, which `text-box-trim` trims the first and last line boxes to.
  *
- * The over edge may be ::GLAYINLINE_TEXT_EDGE_TEXT, CAP, EX or LEADING; the under edge TEXT, ALPHABETIC or LEADING.
+ * The over edge may be ::GLAYINLINE_TEXT_EDGE_TEXT, CAP, EX, IDEOGRAPHIC, IDEOGRAPHIC_INK or LEADING; the under edge TEXT,
+ * ALPHABETIC, IDEOGRAPHIC, IDEOGRAPHIC_INK or LEADING.
  * ::GLAYINLINE_TEXT_EDGE_AUTO is `auto`, which Chromium 156 treats as `text`.
  */
 typedef enum GLAYINLINE_TextEdge {
@@ -1575,7 +1576,13 @@ typedef enum GLAYINLINE_TextEdge {
   GLAYINLINE_TEXT_EDGE_TEXT,       ///< The font's ascent (over) or descent (under), by the style's `line_metrics`.
   GLAYINLINE_TEXT_EDGE_CAP,        ///< The cap height above the baseline (over only).
   GLAYINLINE_TEXT_EDGE_EX,         ///< The x-height above the baseline (over only).
-  GLAYINLINE_TEXT_EDGE_ALPHABETIC  ///< The baseline (under only).
+  GLAYINLINE_TEXT_EDGE_ALPHABETIC, ///< The baseline (under only).
+  /**
+   * The ideographic em box's edge. Chromium 156 trims it exactly as ::GLAYINLINE_TEXT_EDGE_TEXT (measured, in a Latin
+   * and a CJK face), and so does this library: no BASE table is read.
+   */
+  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC,
+  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK ///< As ::GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC; the ink bounds are not read either.
 } GLAYINLINE_TextEdge;
 
 /**
@@ -1590,7 +1597,9 @@ typedef enum GLAYINLINE_TextEdge {
  * are measured from the face's OS/2 cap height and x-height, with the fallbacks of ::GLAYINLINE_SizeAdjust (the ascent for
  * the cap height, half an em for the x-height).
  *
- * Not built: `ideographic` edges, vertical text (::GLAYINLINE_ERR_UNSUPPORTED), and a root style with `size_adjust`.
+ * In vertical text the layout's lines are columns and the trim is the width taken from the first and the last, on the side
+ * of the block the first column is on: the over side (the right) for `vertical-rl` and the two `sideways` modes, with the
+ * under side for the first column of `vertical-lr`. A root style with `size_adjust` is measured at its adjusted size.
  *
  * @param layout The layout of the block's text: its first line is the first formatted line, its last the last.
  * @param root The style of the block's root inline box: its first face, size, variation and `line_metrics`.
