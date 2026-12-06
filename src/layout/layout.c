@@ -624,6 +624,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     placement.spacing_trim = state->spacing_trim;
     placement.unit_start = ua;
     placement.unit_end = ub;
+    placement.end_hang = line_state.end_hang;
     placement.extra = extra;
     placement.extra_rem = extra_rem;
     placement.vertical = vertical;

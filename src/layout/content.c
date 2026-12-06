@@ -80,6 +80,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {
       fit = total;
       end_extra = u->line_trail;
+      if (!u->hard && !u->space && p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
+          && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
+        /* What hangs without condition takes no room where a stretch ends after it. */
+        fit -= glayinline_lay_hang_end(p, j, unit_width - trim_current, total, LI_LAYOUT_UNBOUNDED);
+      }
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
       return GLAYINLINE_ERR_INVALID;
@@ -154,6 +159,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
       return GLAYINLINE_ERR_INVALID;
+    }
+    if (!u->hard && !u->space && (j + 1 == p->unit_count || p->units[j + 1].hard)) {
+      end_trim += glayinline_lay_hang_end(p, j, unit_width - trim_current, fit, LI_LAYOUT_UNBOUNDED);
     }
     if (fit - end_trim > widest) {
       widest = fit - end_trim;

@@ -137,6 +137,11 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     total -= glayinline_lay_ruby_right_refund(p, start, j, NULL, NULL);
     if (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
       fit = total;
+      if (bounded && can_wrap && !u->space
+          && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
+        /* A closing mark or a stop that hangs off the end edge takes no room where the line ends after it. */
+        fit -= glayinline_lay_hang_end(p, j, unit_width - trim_current, total, width);
+      }
     }
     if (j + 1 == limit && limit < p->unit_count && u->hyphen) {
       /* A stop at a hyphenation point ends the line with its hyphen, so the hyphen has to fit as at any other break. */
@@ -343,6 +348,13 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
   if (hyphenate && content_end > start && p->units[content_end - 1].hyphen) {
     const Unit * unit = &p->units[content_end - 1];
     width += p->hyphen_width[p->runs[unit->run].span];
+  }
+  if (!hyphenate) {
+    size_t last;
+
+    if (glayinline_lay_hang_end_unit(p, start, end, &last)) {
+      width -= glayinline_lay_hang_end(p, last, p->units[last].width, width, available);
+    }
   }
   /* Match glayinline_lay_measure_line's end punctuation trim: when it is needed to fit, or always. */
   if (content_end > start

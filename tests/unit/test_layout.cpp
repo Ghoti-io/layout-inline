@@ -10430,3 +10430,206 @@ TEST(TextWrapBalance, AResumedFlowWithBoxesOfDifferentWidthsFitsEveryLineItsBox)
   EXPECT_EQ(words, 24u);
   glayinline_layout_free(&layout);
 }
+
+// CSS Text 4, hanging-punctuation: a hanging glyph's advance is a negative margin, so it takes no room in
+// the fit, the line's extent or its alignment, and is ink overflow. Neither pinned browser has the property,
+// so the specification's text and its WPT pages are the oracle (`css-text/hanging-punctuation/`).
+namespace {
+struct Hang {
+  Font font{{'a', 'b', ' ', '"', '(', ')', ',', '.', 0x300C, 0x300D, 0x65E5}, false, 0, 0, {{' ', 250}}};
+  GLAYINLINE_ParagraphOptions options{};
+  explicit Hang(unsigned mode) { options.hanging_punctuation = mode; }
+  double extent(const std::string & text, double width, size_t line = 0) {
+    Para para(text, {font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    EXPECT_GT(para.layout.line_count, line);
+    return para.layout.line_count > line ? para.layout.lines[line].extent : -1;
+  }
+  size_t lines(const std::string & text, double width) {
+    Para para(text, {font.face}, options);
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    return para.layout.line_count;
+  }
+  double first_x(const std::string & text, double width) {
+    Para para(text, {font.face}, options);
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    return para.layout.lines[0].runs[0].glyphs[0].x;
+  }
+};
+}  // namespace
+
+TEST(LayoutHangingPunctuation, FirstHangsAnOpeningMarkOffTheStartEdgeOfTheFirstLineOnly) {
+  Hang off(GLAYINLINE_HANGING_NONE), first(GLAYINLINE_HANGING_FIRST);
+
+  EXPECT_EQ(off.extent("(ab", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  EXPECT_EQ(first.extent("(ab", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(off.first_x("(ab", GLAYINLINE_UNBOUNDED), 0);
+  EXPECT_EQ(first.first_x("(ab", GLAYINLINE_UNBOUNDED), -kLetter);   // ink overflow, before the edge
+  EXPECT_EQ(first.first_x("(ab", GLAYINLINE_UNBOUNDED) + kLetter, 0);
+  // It is what lets the line fit; the mark is not counted.
+  EXPECT_EQ(off.lines("(a b", 2 * kLetter + kSpace), 2u);
+  EXPECT_EQ(first.lines("(a b", 2 * kLetter + kSpace), 1u);
+  // A quote and an ideographic bracket hang as well; a letter and a closing mark do not.
+  EXPECT_EQ(first.extent("\"ab", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(first.extent("「" "ab", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(first.extent("ab", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(first.extent(")ab", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  // Only the first line of the block starts with a hanging glyph: a mark that starts a later line is kept.
+  EXPECT_EQ(first.extent("ab\n(ab", GLAYINLINE_UNBOUNDED, 1), 3 * kLetter);
+  // At most one character hangs at an edge.
+  EXPECT_EQ(first.extent("((ab", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+}
+
+TEST(LayoutHangingPunctuation, LastHangsAClosingMarkOffTheEndOfTheLastLineOnly) {
+  Hang last(GLAYINLINE_HANGING_LAST);
+
+  EXPECT_EQ(last.extent("ab)", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(last.extent("ab\"", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(last.extent("ab」", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  // An opening mark and a stop are not what `last` hangs.
+  EXPECT_EQ(last.extent("ab(", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  EXPECT_EQ(last.extent("ab.", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  // A line that is not the last keeps its mark; spaces and a forced break at the end of the last do not move it.
+  EXPECT_EQ(last.extent("ab) \nab", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
+  EXPECT_EQ(last.extent("ab)  ", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(last.extent("ab)\n", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  // It lets the last line fit.
+  EXPECT_EQ(last.lines("a b)", 2 * kLetter + kSpace), 1u);
+  EXPECT_EQ(Hang(GLAYINLINE_HANGING_NONE).lines("a b)", 2 * kLetter + kSpace), 2u);
+}
+
+TEST(LayoutHangingPunctuation, ForceEndHangsAStopOrCommaAtTheEndOfEveryLineAndAllowEndOnlyWhatDoesNotFit) {
+  Hang force(GLAYINLINE_HANGING_FORCE_END), allow(GLAYINLINE_HANGING_ALLOW_END);
+
+  EXPECT_EQ(force.extent("ab.", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(force.extent("ab,", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(force.extent("ab) ", GLAYINLINE_UNBOUNDED), 3 * kLetter);   // not a stop
+  // Every line, not only the last.
+  EXPECT_EQ(force.extent("ab.\nab", GLAYINLINE_UNBOUNDED, 0), 2 * kLetter);
+  EXPECT_EQ(force.extent("ab. ab", 3 * kLetter, 0), 2 * kLetter);
+  EXPECT_EQ(force.lines("ab.", 2 * kLetter), 1u);
+  // allow-end: it hangs when it would not fit, and only by what does not fit.
+  EXPECT_EQ(allow.extent("ab.", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  EXPECT_EQ(allow.extent("ab.", 3 * kLetter), 3 * kLetter);
+  EXPECT_EQ(allow.lines("ab.", 2 * kLetter), 1u);
+  EXPECT_EQ(allow.extent("ab.", 2 * kLetter), 2 * kLetter);
+  EXPECT_EQ(allow.extent("ab.", 2 * kLetter + kLetter / 2), 2 * kLetter + kLetter / 2);   // only the part that does not fit hangs
+  // The mode that is not set hangs nothing.
+  EXPECT_EQ(Hang(GLAYINLINE_HANGING_FIRST).extent("ab.", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+}
+
+TEST(LayoutHangingPunctuation, BothEdgesAndTheIntrinsicSizesFollowTheHangingGlyphs) {
+  Hang both(GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END);
+  Para para("(ab)", {both.font.face}, both.options);
+  double width = -1;
+
+  EXPECT_EQ(both.extent("(ab)", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter);
+  Para stop("ab.", {both.font.face}, both.options);
+  ASSERT_EQ(glayinline_paragraph_max_content(stop.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter);
+  ASSERT_EQ(glayinline_paragraph_min_content(stop.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter);
+  Para words("ab. ab", {both.font.face}, both.options);
+  ASSERT_EQ(glayinline_paragraph_min_content(words.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter);
+  Para allow("ab.", {Hang(0).font.face}, Hang(GLAYINLINE_HANGING_ALLOW_END).options);
+  ASSERT_EQ(glayinline_paragraph_max_content(allow.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 3 * kLetter);   // a conditional hang does not shrink an intrinsic size
+}
+
+TEST(LayoutHangingPunctuation, ARightToLeftLineHangsOffTheSidesTheTextStartsAndEndsAt) {
+  Font font({0x5D0, 0x5D1, '(', ')'});
+  GLAYINLINE_ParagraphOptions options{};
+  options.direction = GFNT_BIDI_RTL;
+  double first_x = 0;
+  auto edges = [&](const std::string & text, unsigned mode, double * lo, double * hi, double * extent) {
+    options.hanging_punctuation = mode;
+    Para para(text, {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(10 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    *lo = 1e9;
+    *hi = -1e9;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; ++r) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; ++g) {
+        *lo = std::min<double>(*lo, run.glyphs[g].x);
+        *hi = std::max<double>(*hi, run.glyphs[g].x + run.glyphs[g].advance);
+      }
+    }
+    *extent = para.layout.lines[0].extent;
+    {
+      const GLAYINLINE_LineRun & tail = para.layout.lines[0].runs[para.layout.lines[0].run_count - 1];
+      first_x = tail.glyphs[tail.glyph_count - 1].x;
+    }
+  };
+  double lo, hi, extent;
+
+  // The first character of a right-to-left line is at its right edge: the mark hangs past it.
+  edges("\u05D0\u05D1(", GLAYINLINE_HANGING_NONE, &lo, &hi, &extent);
+  EXPECT_EQ(extent, 3 * kLetter);
+  edges("(\u05D0\u05D1", GLAYINLINE_HANGING_FIRST, &lo, &hi, &extent);
+  EXPECT_EQ(extent, 2 * kLetter);
+  EXPECT_EQ(lo, 8 * kLetter);    // the two letters fill the right end of the line; the mark is placed at its edge, past it
+  EXPECT_EQ(hi, 10 * kLetter);
+  EXPECT_EQ(first_x, 10 * kLetter);   // the hanging mark is not moved: it starts at the edge and overflows it
+  // The last character is at the left edge: the mark hangs before it.
+  edges("\u05D0\u05D1)", GLAYINLINE_HANGING_LAST, &lo, &hi, &extent);
+  EXPECT_EQ(extent, 2 * kLetter);
+  EXPECT_EQ(lo, 7 * kLetter);    // before the left end of the text, which starts at 8 letters
+}
+
+TEST(LayoutHangingPunctuation, RoomBetweenTheGlyphAndTheEdgeKeepsItWhereItIs) {
+  Hang first(GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST);
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  const GFNT_Face * faces[1] = {first.font.face};
+
+  spans[0].length = 1;                 // "(" with padding before it, in its own box
+  spans[0].style.faces = faces;
+  spans[0].style.face_count = 1;
+  spans[0].style.size = kSize;
+  spans[0].style.edge_start = kLetter;
+  spans[1].length = 2;
+  spans[1].style.faces = faces;
+  spans[1].style.face_count = 1;
+  spans[1].style.size = kSize;
+  Para padded("(ab", spans, first.options);
+  ASSERT_EQ(padded.created, GLAYINLINE_OK);
+  ASSERT_EQ(padded.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(padded.layout.lines[0].extent, 4 * kLetter);
+}
+
+TEST(LayoutHangingPunctuation, BalanceScoresTheLinesWithTheirHangingGlyphsLeftOut) {
+  Hang off(GLAYINLINE_HANGING_NONE), force(GLAYINLINE_HANGING_FORCE_END);
+  auto starts = [&](Hang & h) {
+    h.options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    Para para("aaa. aaa. a aa", {h.font.face}, h.options);
+    EXPECT_EQ(para.lay(11 * kLetter), GLAYINLINE_OK);
+    std::vector<std::pair<size_t, double>> lines;
+    for (size_t i = 0; i < para.layout.line_count; ++i) lines.push_back({para.layout.lines[i].start, para.layout.lines[i].extent});
+    return lines;
+  };
+  using L = std::vector<std::pair<size_t, double>>;
+
+  // Without hanging the lines are 4 and 8 letters wide; with it the stops take no room, so 7.5 and 3.5 is the
+  // more even split of the same text.
+  EXPECT_EQ(starts(off), (L{{0, 4 * kLetter}, {5, 8 * kLetter}}));
+  EXPECT_EQ(starts(force), (L{{0, 7.5 * kLetter}, {10, 3.5 * kLetter}}));
+}
+
+TEST(LayoutHangingPunctuation, AHardBreakAfterTheLastMarkLeavesItTheLast) {
+  Hang last(GLAYINLINE_HANGING_LAST);
+  last.options.white_space = GLAYINLINE_WHITE_SPACE_PRE_LINE;
+  EXPECT_EQ(last.extent("ab)\n", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  EXPECT_EQ(last.extent("ab)\ncd", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
+}
+
+TEST(LayoutHangingPunctuation, ABadSetOfModesIsRefused) {
+  Hang bad(GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END), unknown(16);
+
+  EXPECT_NE(Para("ab", {bad.font.face}, bad.options).created, GLAYINLINE_OK);
+  EXPECT_NE(Para("ab", {unknown.font.face}, unknown.options).created, GLAYINLINE_OK);
+}

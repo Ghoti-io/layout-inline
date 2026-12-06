@@ -782,9 +782,26 @@ cover those lines, vertical writing, multiple decorated inline boxes, or
 line-edge behavior. Those remain explicit oracle coverage gaps.
 
 Chromium and Firefox 153.4 reject the tested `hanging-punctuation` values, so
-those behaviors currently lack a pinned browser oracle. Shaping-facing CSS such as
+that behavior has no pinned browser oracle; CSS Text 4's text and its tests are the oracle
+(see **Hanging punctuation**, below). Shaping-facing CSS such as
 `font-optical-sizing`, plus `initial-letter`, also remains outside the current
 oracle matrix. `text-combine-upright` is held to both browsers by probe (below) and to unit tests.
+
+**Hanging punctuation.** `GLAYINLINE_ParagraphOptions.hanging_punctuation` is CSS Text 4's `hanging-punctuation`. A
+glyph that hangs has its advance taken as a negative margin: it takes no room in the fit, the line's extent,
+alignment or justification, and is drawn outside the edge (ink overflow). At the start it is a trim of the whole
+unit, so it rides on the text-spacing trim and is clamped like it; at the end it is taken off the last non-space unit
+of the line, ahead of any text-spacing end trim, which it replaces. `first` hangs an opening bracket or quote (Ps, Pf,
+Pi, the ASCII quotes) or U+3000 at the start of the first line; `last` hangs a closing one (Pe, Pf, Pi, the ASCII
+quotes) at the end of the last line (one that only spaces and forced breaks follow); `force-end` hangs the table's
+stops and commas at the end of every line; `allow-end` hangs one only by what does not fit. At most one character
+hangs at an edge, a mark that is more than one code point does not, and an inline box's edge, or a cloned edge,
+between the glyph and the line edge keeps it in place. Intrinsic sizes leave out what hangs without condition
+(`first`, `last`, `force-end`) and not what hangs only on need (`allow-end`). A hanging glyph is drawn to the left
+of a left-to-right line's start and of a right-to-left line's end. Known limit: a mark whose bidirectional level
+differs from the paragraph's at the edge it hangs at (an opening bracket resolved to the other direction) is not
+moved off the edge it is visually at; it takes no room and may overlap its neighbour. Balance scores the lines with
+their hanging glyphs left out, so it agrees with the fit.
 
 **Locations in the design space.** `GLAYINLINE_TextStyle.variation` puts every
 face of the span's list at one location, and `face_variations` puts each at its
@@ -1016,7 +1033,7 @@ case of it. The full contract is in the header; what is decided here:
     optimiser takes over), with no node budget to run out of; before this a flow of boxes with 26 words kept its greedy
     8/8/8/2 because its search spent its budget, and the one-band flow chose its breaks one at a time and got the order of
     equal lines wrong. `pretty`, a flow with a callback for its bands, and `word-break: auto-phrase` keep the earlier
-    optimiser, whose search still runs out of budget on long paragraphs and then keeps the greedy lines (`pretty` in boxes keeps 8/8/8/2 for 26 words; it is scheduled in step 1b, after `text-fit` and before the initial-letter work, as the same optimum under `pretty`'s objective or a budget that scales).
+    optimiser, whose search still runs out of budget on long paragraphs and then keeps the greedy lines (`pretty` in boxes keeps 8/8/8/2 for 26 words; it is scheduled in step 1b, after `text-fit` and before the initial-letter work, as the same optimum under `pretty`'s objective or a budget that scales). That one item covers every path that still uses the earlier search: `pretty` in boxes, `balance` and `pretty` in the callback-band flow (per-line bands), and `auto-phrase`; its tests include a word wider than the line (the overflow and narrow-width cases), which must keep its own line without exhausting the search).
   - **The line cap** also differs: the browsers cap the lines they balance, Chromium 156 at six (a paragraph of seven lines
     keeps its greedy lines; measured over 3 to 12 lines) and Firefox 158.0.1 at ten (eleven keeps greedy), and this
     implementation caps at ten, as Firefox does.
@@ -1170,8 +1187,7 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   the face (`post` underline position, `OS/2` strikeout) is not done, nor are
   decoration style, colour or propagation across inline boxes.
 - **Line breaking and spacing.** An optimal (Knuth–Plass) `text-wrap-style`;
-  `text-autospace` `punctuation` and `math-auto`;
-  `hanging-punctuation` (neither pinned browser accepts it).
+  `text-autospace` `punctuation` and `math-auto`.
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
   `initial-letter` beyond the size and place above, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.

@@ -682,6 +682,26 @@ typedef enum GLAYINLINE_WhiteSpace {
   GLAYINLINE_WHITE_SPACE_PRE_LINE        ///< Collapse spaces; preserve segment breaks.
 } GLAYINLINE_WhiteSpace;
 
+/**
+ * @brief Which punctuation hangs at the edges of a line, after CSS `hanging-punctuation` (CSS Text 4): a bit set.
+ *
+ * A glyph that hangs is not counted in measuring the line for fit, alignment or justification and is drawn outside
+ * the line's edge, as if its advance were a negative margin; it is ink overflow. At most one character hangs at each edge. Padding or a
+ * border between the glyph and the edge keeps it from hanging, and a mark that is not a single code point does not hang.
+ * ::GLAYINLINE_HANGING_FORCE_END and ::GLAYINLINE_HANGING_ALLOW_END are alternatives. The default, zero, is `none`.
+ */
+typedef enum GLAYINLINE_HangingPunctuation {
+  GLAYINLINE_HANGING_NONE = 0,
+  /** An opening bracket or quote (Ps, Pf, Pi, the ASCII quotes) or an ideographic space at the start of the paragraph's first line. */
+  GLAYINLINE_HANGING_FIRST = 1,
+  /** A closing bracket or quote (Pe, Pf, Pi, the ASCII quotes) at the end of the paragraph's last line. */
+  GLAYINLINE_HANGING_LAST = 2,
+  /** A stop or comma (the table of the specification) at the end of every line hangs. */
+  GLAYINLINE_HANGING_FORCE_END = 4,
+  /** A stop or comma at the end of a line hangs only as far as it does not fit, so one that fits is justified with the line. */
+  GLAYINLINE_HANGING_ALLOW_END = 8
+} GLAYINLINE_HangingPunctuation;
+
 /** @brief How soft wrap opportunities are selected, after CSS `text-wrap-style`. */
 typedef enum GLAYINLINE_TextWrapStyle {
   GLAYINLINE_TEXT_WRAP_AUTO = 0, ///< Use the ordinary greedy line breaker.
@@ -813,6 +833,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * break (a newline), not only the first. With @p hanging_indent, it is the other lines that are indented.
    */
   bool indent_each_line;
+  /** CSS `hanging-punctuation`: a ::GLAYINLINE_HangingPunctuation bit set; anything else is ::GLAYINLINE_ERR_INVALID. */
+  unsigned hanging_punctuation;
   /** Measure tab stops from the paragraph origin instead of each line's start. */
   bool tabs_from_container;
   const GLAYINLINE_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.

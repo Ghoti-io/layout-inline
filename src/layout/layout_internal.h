@@ -255,6 +255,7 @@ typedef struct {
 /** Per-line measurements and inputs shared by placement and alignment. */
 typedef struct {
   size_t unit_start, unit_end, hang_from;
+  size_t end_hang;   /* 1 + the unit whose glyph hangs off the end edge; 0 when none */
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
   bool invalid;
@@ -277,6 +278,7 @@ typedef struct {
   GFNT_F26Dot6 * spacing_trim;
   GFNT_F26Dot6 extra, extra_rem, cursor, lead;
   size_t unit_start, unit_end;
+  size_t end_hang;   /* as in LayoutLineState */
   size_t expanded;
   bool vertical, seen_text, ink_set;
   bool failed;
@@ -351,6 +353,18 @@ bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t l
 bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right);
 GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit * left, const Unit * space,
     const Unit * right);
+/** Whether unit @p j, the first of the paragraph, is an opening mark that `hanging-punctuation: first` hangs. */
+/** What a trim reports for a glyph that hangs whole; the callers clamp a trim to the width of the unit. */
+#define GLAYINLINE_HANG_ALL ((int64_t)1 << 40)
+bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j);
+/** The last unit of a line [start, end) that is not a hanging space or a forced break; false when there is none. */
+bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last);
+/**
+ * How much of unit @p last's advance (@p effective) hangs at the end of its line, whose width through that unit is
+ * @p fit in a room of @p width: all of it for `force-end` and for `last` on the last line, as much as does not fit for
+ * `allow-end`, and none where padding or a border follows it.
+ */
+int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t effective, int64_t fit, int64_t width);
 bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p, size_t last);
 bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t last);
 void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,

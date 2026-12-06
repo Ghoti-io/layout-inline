@@ -596,6 +596,12 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     }
     o.hanging_indent = options->hanging_indent;
     o.indent_each_line = options->indent_each_line;
+    o.hanging_punctuation = options->hanging_punctuation;
+    if ((options->hanging_punctuation & ~15u)
+        || ((options->hanging_punctuation & GLAYINLINE_HANGING_FORCE_END)
+            && (options->hanging_punctuation & GLAYINLINE_HANGING_ALLOW_END))) {
+      r = GLAYINLINE_ERR_INVALID;
+    }
     o.tabs_from_container = options->tabs_from_container;
     o.annotation_count = options->annotation_count;
     o.align_last = options->align_last;

@@ -387,7 +387,11 @@ void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool li
     int64_t * current, int64_t * previous) {
   *current = 0;
   *previous = 0;
-  if (spacing_of(p, &p->units[j])->trim_all) {
+  if (line_start && glayinline_lay_hang_start(p, j)) {
+    /* The callers clamp this to what the unit occupies: the whole glyph hangs off the start edge. */
+    *current = GLAYINLINE_HANG_ALL;
+  }
+  else if (spacing_of(p, &p->units[j])->trim_all) {
     *current = glayinline_lay_text_spacing_half_ic(p, j);
   }
   else if (line_start && glayinline_lay_text_spacing_open_at_start(p, j)) {
@@ -401,4 +405,79 @@ void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool li
       *previous = glayinline_lay_text_spacing_half_ic(p, j - 1);
     }
   }
+}
+
+/* ---- hanging-punctuation (CSS Text 4) ---- */
+
+/** The one code point of a unit that is exactly one, else 0: a mark that is a cluster of several does not hang. */
+static uint32_t hang_cp(const LI_Paragraph * p, const Unit * unit) {
+  return unit->cp_end == unit->cp_start + 1 && !unit->object && !unit->tab ? p->cps[unit->cp_start] : 0;
+}
+
+/** Opening bracket or quote (Ps, Pf, Pi), the ASCII quotes and the ideographic space: what `first` hangs. */
+static bool hang_opening(uint32_t cp) {
+  return cp == 0x27 || cp == 0x22 || cp == 0x3000
+      || (guni_general_category_mask(cp) & (GUNI_GC_MASK(GUNI_GC_OPEN_PUNCTUATION)
+          | GUNI_GC_MASK(GUNI_GC_FINAL_PUNCTUATION) | GUNI_GC_MASK(GUNI_GC_INITIAL_PUNCTUATION)));
+}
+
+/** Closing bracket or quote (Pe, Pf, Pi) and the ASCII quotes: what `last` hangs. */
+static bool hang_closing(uint32_t cp) {
+  return cp == 0x27 || cp == 0x22
+      || (guni_general_category_mask(cp) & (GUNI_GC_MASK(GUNI_GC_CLOSE_PUNCTUATION)
+          | GUNI_GC_MASK(GUNI_GC_FINAL_PUNCTUATION) | GUNI_GC_MASK(GUNI_GC_INITIAL_PUNCTUATION)));
+}
+
+/** The stops and commas of the specification's table, which `force-end` and `allow-end` hang. */
+static bool hang_stop(uint32_t cp) {
+  switch (cp) {
+    case 0x002C: case 0x002E: case 0x060C: case 0x06D4: case 0x3001: case 0x3002: case 0xFF0C: case 0xFF0E:
+    case 0xFE50: case 0xFE51: case 0xFE52: case 0xFF61: case 0xFF64:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
+  const Unit * unit;
+
+  if (!(p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST) || j != 0 || j >= p->unit_count) return false;
+  unit = &p->units[j];
+  /* Room between the glyph and the edge (an inline box's padding or border, a cloned edge) keeps it where it is. */
+  return unit->edge_before == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit));
+}
+
+bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last) {
+  const bool spaces_hang = p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
+      && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES;
+
+  while (end > start && (p->units[end - 1].hard || (spaces_hang && p->units[end - 1].space))) end--;
+  if (end <= start) return false;
+  *last = end - 1;
+  return true;
+}
+
+int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t effective, int64_t fit, int64_t width) {
+  const Unit * unit = &p->units[last];
+  const uint32_t cp = hang_cp(p, unit);
+  const unsigned mode = p->options.hanging_punctuation;
+  bool final_line = true;
+
+  if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
+      || !cp || effective <= 0 || unit->edge_after != 0 || unit->line_trail != 0) return 0;
+  if (hang_stop(cp)) {
+    if (mode & GLAYINLINE_HANGING_FORCE_END) return effective;
+    if ((mode & GLAYINLINE_HANGING_ALLOW_END) && width != LI_LAYOUT_UNBOUNDED && fit > width) {
+      return fit - width < effective ? fit - width : effective;   /* what does not fit hangs, and no more */
+    }
+    return 0;
+  }
+  if ((mode & GLAYINLINE_HANGING_LAST) && hang_closing(cp)) {
+    for (size_t k = last + 1; k < p->unit_count; k++) {
+      if (!p->units[k].space) final_line = false;   /* a forced break is a space unit too */
+    }
+    if (final_line) return effective;
+  }
+  return 0;
 }

@@ -373,7 +373,20 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = state.hang_from; j < end; j++) {
     if (j > start) state.natural += p->units[j].edge_after;
   }
-  if (state.hang_from > start
+  if (state.hang_from > start) {
+    /* A closing mark or a stop that hangs takes no room, and the line is that much narrower. */
+    const size_t last = state.hang_from - 1;
+    const int64_t hung = ew[last] > 0
+        ? glayinline_lay_hang_end(p, last, ew[last], state.natural, width) : 0;
+
+    if (hung > 0) {
+      ew[last] -= (GFNT_F26Dot6)hung;
+      state.natural -= (GFNT_F26Dot6)hung;
+      spacing_trim[last] += (GFNT_F26Dot6)hung;
+      state.end_hang = last + 1;
+    }
+  }
+  if (state.hang_from > start && !state.end_hang
       && (state.natural > width || glayinline_lay_text_spacing_end_always_trim(p, state.hang_from - 1))
       && glayinline_lay_text_spacing_end_fit_trim(p, state.hang_from - 1)) {
     size_t last = state.hang_from - 1;
