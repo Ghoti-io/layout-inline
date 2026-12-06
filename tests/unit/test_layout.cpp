@@ -9285,3 +9285,52 @@ TEST(LayoutBoxesWrap, ATabStopIsMeasuredFromTheContainerWhereTheSegmentLies) {
   glayinline_layout_free(&at_edge);
   glayinline_layout_free(&along);
 }
+
+TEST(LayoutBoxes, AFirstLineThatUppercasesASharpSComposesWithTheOrdinaryParagraph) {
+  // Positions are bytes of the source, which both paragraphs share, so a first line whose text-transform makes the text
+  // longer (a sharp s becomes SS) stops at a byte the ordinary paragraph has as a unit start.
+  Font font({'A', 'B', 'S', 0xDF, ' '});
+  const char * text = "AB\xC3\x9F AB AB";
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  GLAYINLINE_TextSpan span{};
+  span.length = strlen(text);
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_TextSpan upper = span;
+  upper.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE;
+  Para first(text, {upper});
+  Para rest(text, {span});
+  ASSERT_EQ(first.created, GLAYINLINE_OK);
+  ASSERT_EQ(rest.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double top, double, double * next) {
+    *next = top;
+    // "ABSS AB" is 6.5 letters; "AB<sharp s> AB" read as it is written would be 5.5 and fit.
+    return top < 1 ? std::vector<GLAYINLINE_Segment>{{0, 5.6 * kLetter}} : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 5000;
+  GLAYINLINE_Layout head{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &o, &head, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(head.line_count, 1u);
+  EXPECT_EQ(head.lines[0].start, 0u);
+  EXPECT_EQ(head.lines[0].end, 5u) << "AB, the sharp s (two bytes) and the space";
+  EXPECT_EQ(head.next_byte, 5u);
+  Room room2;
+  room2.answer = [](double top, double, double * next) {
+    *next = top;
+    return std::vector<GLAYINLINE_Segment>{{0, 1e6}};
+  };
+  GLAYINLINE_FlowOptions o2 = flow_of(room2);
+  o2.start_byte = head.next_byte;
+  o2.line_base = 1;
+  GLAYINLINE_Layout tail{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(rest.p, &o2, &tail, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(tail.line_count, 1u);
+  EXPECT_EQ(tail.lines[0].start, 5u);
+  EXPECT_EQ(tail.lines[0].end, 10u);
+  glayinline_layout_free(&head);
+  glayinline_layout_free(&tail);
+}

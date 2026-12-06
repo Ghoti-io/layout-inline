@@ -983,8 +983,10 @@ case of it. The full contract is in the header; what is decided here:
     one paragraph and not the other), and the language where it selects features. It matters only when the first line ends
     inside such a cluster, which only an emergency break (`overflow-wrap`, `word-break: break-all`) can do. Pinned with
     ligatures: a stop inside `fi` is `ERR_INVALID`, a stop after it is fine.
-  - *Changes the text*: `text-transform` with a case mapping that changes the length (a sharp s), so the two paragraphs are not the same
-    text and no byte of one means the other. `text-combine-upright` (vertical text) makes a composition one unit.
+  - *Changes the text*: `text-transform` with a case mapping that changes the length (a sharp s) composes: lines report
+    bytes of the source text, which both paragraphs share, and the expansion is one source character, so no stop falls inside
+    it (pinned: a first line in uppercase stops after the sharp s, and the ordinary paragraph resumes there).
+    `text-combine-upright` (vertical text) makes a composition one unit.
   - *Not units*: `text-autospace` and `text-spacing-trim` change gaps and trims, not clusters.
   - `text-wrap: balance`, `pretty` and avoid-short-last are not available for a paragraph with a different first-line style:
     they would have to balance with line 0 set in its own style. They are step 1b's, and until they are built the caller refuses.
