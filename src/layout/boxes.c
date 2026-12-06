@@ -146,7 +146,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
           "line indentation exceeds the supported coordinate range");
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    br = glayinline_lay_break_one_line_to(p, cursor, limit, band.width, tab_origin, state->cand_at, state->cand_fit);
+    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed, band.width, tab_origin, state->cand_at, state->cand_fit);
     line.segment = i;
     line.from = cursor;
     line.to = br.end;
@@ -201,7 +201,7 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
     GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   const GFNT_F26Dot6 tab_origin = 0;
-  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, 0, tab_origin, state->cand_at, state->cand_fit);
+  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, 0, tab_origin, state->cand_at, state->cand_fit);
   LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, 0, top, tab_origin, state->ew, state->tabadv,
       state->ruby_reclaim, state->spacing_trim);
   GFNT_F26Dot6 step, lo = top, probe;

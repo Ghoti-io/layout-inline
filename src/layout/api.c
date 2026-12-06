@@ -1524,6 +1524,11 @@ GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph *
   spec.stop = b.stop;
   spec.start_byte = options->start_byte;
   spec.end_byte = options->end_byte;
+  if (options->stop_compatible) {
+    double other_scale = 0;
+
+    spec.compatible = glayinline_engine_of(options->stop_compatible, &other_scale);
+  }
   spec.line_base = options->line_base;
   spec.max_queries = options->max_queries;
   spec.max_segments = max_segments;

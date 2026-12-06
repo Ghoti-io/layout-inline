@@ -7436,7 +7436,8 @@ TEST(LayoutBoxes, TheFirstLineInAnotherStyleIsTwoCallsOnTwoParagraphsOfTheSameTe
 }
 
 /** One line of "fifi" from the ligature fixture, set with ligatures on or off, @p width wide; where it stops. */
-static size_t first_line_stops_at(Fixture & font, bool ligatures_on, double width) {
+static size_t first_line_stops_at(Fixture & font, bool ligatures_on, double width,
+    const GLAYINLINE_Paragraph * compatible = nullptr, GLAYINLINE_Result expect = GLAYINLINE_OK) {
   static const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
   const GFNT_Face * faces[1] = {font.face};
   GLAYINLINE_TextSpan span{};
@@ -7459,8 +7460,9 @@ static size_t first_line_stops_at(Fixture & font, bool ligatures_on, double widt
   };
   GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
   o.block_limit = 5000;
+  o.stop_compatible = compatible;
   GLAYINLINE_Layout layout{};
-  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), expect);
   const size_t stop = layout.next_byte;
   glayinline_layout_free(&layout);
   return stop;
@@ -9721,4 +9723,112 @@ TEST(LayoutBoxesEnd, EverySegmentOfABoxStopsAtTheEndByteAndTheSearchForRoomMeasu
   EXPECT_EQ(found.lines[0].end, 3u);
   EXPECT_EQ(found.next_byte, 3u);
   glayinline_layout_free(&found);
+}
+
+TEST(LayoutBoxesCompatible, ALineEndsOnlyWhereTheOtherParagraphHasAUnitStartToo) {
+  Fixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 4;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  Para ordinary("fifi", {span});   // its units are the clusters `fi` and `fi`
+  ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+  GLAYINLINE_TextSpan one = span;
+  one.length = 1;
+  Para f_alone("f", {one});
+  Para i_alone("i", {one});
+  double f_width = 0, i_width = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(f_alone.p, &f_width), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(i_alone.p, &i_width), GLAYINLINE_OK);
+  // Room for f, i and f set apart, as a first-line style without ligatures would set them.
+  const double room_for_three = 2 * f_width + i_width + 1;
+  EXPECT_EQ(first_line_stops_at(font, false, room_for_three), 3u) << "unconstrained, the stop is inside the second `fi`";
+  const size_t stop = first_line_stops_at(font, false, room_for_three, ordinary.p);
+  EXPECT_EQ(stop, 2u) << "constrained, the line ends at the last byte the ordinary paragraph starts a unit at";
+  EXPECT_EQ(first_line_stops_at(font, false, f_width, ordinary.p), 0u)
+      << "no allowed end fits in one f: a stopping flow places nothing, as for any text that does not fit";
+  // The ordinary paragraph can be resumed there.
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 100 * kLetter}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 5000;
+  o.start_byte = stop;
+  o.line_base = 1;
+  GLAYINLINE_Layout layout{};
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(ordinary.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  glayinline_layout_free(&layout);
+  // A paragraph of other text is not one to be compatible with.
+  GLAYINLINE_TextSpan three = span;
+  three.length = 3;
+  Para other("fif", {three});
+  ASSERT_EQ(other.created, GLAYINLINE_OK);
+  first_line_stops_at(font, false, room_for_three, other.p, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutBoxesCompatible, TheWrapOptimisationLeavesTheLinesOfAConstrainedFlowAlone) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para balanced("AB AB AB AB", {font.face}, po);
+  Para same("AB AB AB AB", {font.face});
+  ASSERT_EQ(balanced.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 6 * kLetter + 2 * kSpace}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout free_lines{}, held{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(balanced.p, &o, &free_lines, nullptr), GLAYINLINE_OK);
+  o.stop_compatible = same.p;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(balanced.p, &o, &held, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(held.line_count, 2u);
+  EXPECT_EQ(held.lines[0].end, 9u) << "greedy: three words on the first line";
+  EXPECT_EQ(free_lines.lines[0].end, 6u) << "balanced when nothing constrains it";
+  glayinline_layout_free(&free_lines);
+  glayinline_layout_free(&held);
+}
+
+TEST(LayoutBoxesCompatible, AHyphenationPointInsideAClusterOfTheOtherParagraphIsNoPlaceToEndALine) {
+  // The soft hyphen lies inside the ordinary paragraph's `f<SHY>i` ligature cluster (it can be resumed at 0, 4 and 6
+  // only) and is a hyphenation point of a first line that sets the letters apart.
+  Fixture font;
+  static const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 6;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_ParagraphOptions po{};
+  po.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  Para ordinary("f\xC2\xAD" "ifi", {span}, po);
+  ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+  GLAYINLINE_TextSpan apart = span;
+  apart.style.features = &liga;
+  apart.style.feature_count = 1;
+  Para first("f\xC2\xAD" "ifi", {apart}, po);
+  ASSERT_EQ(first.created, GLAYINLINE_OK);
+  size_t at_three = 0;
+  for (double w = 0.5 * kLetter; w <= 6 * kLetter; w += 0.25 * kLetter) {
+    const GLAYINLINE_Paragraph * const compats[2] = {nullptr, ordinary.p};
+    for (const GLAYINLINE_Paragraph * compat : compats) {
+      Room room;
+      room.answer = [w](double top, double, double *) {
+        return top < 1 ? std::vector<GLAYINLINE_Segment>{{0, w}} : std::vector<GLAYINLINE_Segment>{};
+      };
+      GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+      o.block_limit = 5000;
+      o.stop_compatible = compat;
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(first.p, &o, &layout, nullptr), GLAYINLINE_OK);
+      const size_t stop = layout.next_byte;
+      glayinline_layout_free(&layout);
+      if (!compat) {
+        at_three += stop == 3;
+      } else {
+        EXPECT_TRUE(stop == 0 || stop == 4 || stop == 6) << "width " << w << " stopped at " << stop;
+      }
+    }
+  }
+  EXPECT_GT(at_three, 0u) << "unconstrained, some width ends the line at the hyphenation point";
 }

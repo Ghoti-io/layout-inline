@@ -1377,6 +1377,17 @@ typedef struct GLAYINLINE_FlowOptions {
    */
   size_t end_byte;
   /**
+   * Or NULL: a paragraph of the same text (its source bytes, so it may be set in other styles), whose units the lines
+   * of this one have to respect: a line ends only at a byte where a unit of that paragraph starts too. The ordinary
+   * paragraph of a `::first-line` is resumed at this paragraph's `next_byte`, and a first-line style that changes how the
+   * text divides into units (a different font, a ligature, a script run) would put that byte inside one of the ordinary
+   * paragraph's units, which refuses the resume with ::GLAYINLINE_ERR_INVALID. With this, no line ends where the other
+   * would be cut open. A line that cannot end anywhere else runs on to the next allowed byte, as an unbreakable word
+   * does. The text-wrap optimisation (`balance`, `pretty`) is not done for such a flow. A paragraph of other text is
+   * ::GLAYINLINE_ERR_INVALID.
+   */
+  const GLAYINLINE_Paragraph * stop_compatible;
+  /**
    * How many lines of the paragraph have already been placed, by calls this one continues (0 for the first). The
    * paragraph does not keep a count between calls, and what depends on a line's number does not know whether this is
    * the first line without it: the first-line `text_indent` (and the hanging one: every line but the first),

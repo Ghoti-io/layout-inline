@@ -301,6 +301,7 @@ typedef struct {
   size_t * starts, * order, * cand_at;
   size_t * box_of, * seg_of;         // per line: its line box and its segment's index in it (a flow's)
   size_t next_unit;                   // where the text goes on after the lines
+  bool * allowed;                     // a flow's: per unit boundary 0..unit_count, whether a line may end there; or NULL (any)
   bool stopped_by_budget;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
   Slice * slices;
@@ -364,7 +365,7 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit);
-BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit,
+BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,

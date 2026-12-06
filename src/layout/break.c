@@ -99,7 +99,7 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
   }
 }
 
-BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit,
+BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit) {
   BreakResult result = {limit, false};
@@ -116,6 +116,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
 
   for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
+    /* Where the line may end after this unit: anywhere, unless the caller named the boundaries that are allowed. */
+    const bool ok = !allowed || allowed[j + 1];
     int64_t trim_current = 0, trim_previous = 0;
 
     if (j > start) total += p->units[j - 1].autospace_after;
@@ -144,12 +146,12 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = j + 1;
       break;
     }
-    if (can_wrap && bounded && u->emergency && j + 1 < limit && fit <= width) {
+    if (ok && can_wrap && bounded && u->emergency && j + 1 < limit && fit <= width) {
       emergency_at = j;
       emergency_fit = fit + u->line_trail;   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
     }
-    if (can_wrap && bounded && u->opportunity
+    if (ok && can_wrap && bounded && u->opportunity
         && fit > width && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
@@ -197,7 +199,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = emergency_at + 1;
       break;
     }
-    if (can_wrap && bounded && fit > width && !cands && u->emergency && j + 1 < limit
+    if (ok && can_wrap && bounded && fit > width && !cands && u->emergency && j + 1 < limit
         && (p->options.overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
             || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
       // Not even one cluster fits: it goes on a line of its own, as `overflow-wrap: anywhere` and `break-word`
@@ -210,7 +212,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       }
       break;
     }
-    if (can_wrap && u->opportunity && j + 1 < limit) {
+    if (ok && can_wrap && u->opportunity && j + 1 < limit) {
       if (bounded && fit > width) {
         result.end = j + 1;
         result.hyphen = u->hyphen;
@@ -229,7 +231,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit) {
-  return glayinline_lay_break_one_line_to(p, start, p->unit_count, width, tab_origin, cand_at, cand_fit);
+  return glayinline_lay_break_one_line_to(p, start, p->unit_count, NULL, width, tab_origin, cand_at, cand_fit);
 }
 
 /**

@@ -85,6 +85,28 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
         "paragraph content width exceeds the 26.6 coordinate range");
   }
 
+  if (spec && spec->compatible) {
+    const LI_Paragraph * q = spec->compatible;
+    size_t k = 0;
+
+    if (q->length == 0 && p->length != 0) q = NULL;
+    if (!q || q->cp_byte[q->length] != p->cp_byte[p->length]) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "the compatible paragraph is not the same text");
+    }
+    state->allowed = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, sizeof *state->allowed);
+    if (!state->allowed) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
+    }
+    // A boundary is allowed where the other paragraph has a unit of its own start at the same byte.
+    for (size_t u = 0; u <= p->unit_count; u++) {
+      const size_t byte = u < p->unit_count ? p->cp_byte[p->units[u].cp_start] : p->cp_byte[p->length];
+
+      while (k < q->unit_count && q->cp_byte[q->units[k].cp_start] < byte) k++;
+      state->allowed[u] = k >= q->unit_count ? byte == q->cp_byte[q->length]
+                                             : q->cp_byte[q->units[k].cp_start] == byte;
+    }
+  }
   state->starts = allocator->calloc_fn(allocator->ctx, p->unit_count + 2,
       sizeof *state->starts);
   state->slices = allocator->calloc_fn(allocator->ctx, p->unit_count + 1,
@@ -195,6 +217,7 @@ static void layout_state_free(LayoutState * state) {
         (LI_LineAnnotation *)line->annotations, line->annotation_count);
   }
 
+  allocator->free_fn(allocator->ctx, state->allowed);
   allocator->free_fn(allocator->ctx, state->starts);
   allocator->free_fn(allocator->ctx, state->band_starts);
   allocator->free_fn(allocator->ctx, state->band_widths);
@@ -706,7 +729,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
     glayinline_lay_flow_wrap_optimize(p, constraint, &state);
     glayinline_lay_flow_avoid_short_last_line(p, constraint, &state);
   }
-  else if (spec && !state.more && !state.stopped_by_budget) {
+  else if (spec && !state.allowed && !state.more && !state.stopped_by_budget) {
     glayinline_lay_boxes_wrap_optimize(p, &state);
   }
   if (!flow) {

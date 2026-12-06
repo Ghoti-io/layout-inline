@@ -1052,6 +1052,13 @@ case of it. The full contract is in the header; what is decided here:
   justification rule changed with it: the last line a flow laid was always treated as the paragraph's last, and is now
   only where the text ended, so a flow that ran out of room justifies its last line too. It is the stop that composes a
   paragraph from parts in different styles.
+- **A flow that respects another paragraph's units** (`FlowOptions::stop_compatible`): a paragraph of the same source text,
+  set in other styles, whose unit starts the lines of this one may end at, and only those. It is what lets a `::first-line`
+  style that changes how the text divides (ligatures off, another font) stop where the ordinary paragraph can be resumed:
+  that paragraph's units are its shaping clusters, and a resume inside one is `ERR_INVALID`. A line that has no allowed end
+  within the room runs on to the next allowed byte, so a stopping flow places nothing where that does not fit, as for any
+  text that does not fit. The text-wrap optimisation is not done for such a flow, whose candidate breaks are the allowed
+  ones only.
 - **Text-wrap optimisation** (`balance`, `pretty`) runs in both flows. In the one-band flow it searches candidate breaks and
   asks the band at each line's own height. In a flow of boxes it searches the same candidates but keeps every line in the
   segment, and every box at the block position and the height, the greedy layout gave it, so the boxes are never asked
