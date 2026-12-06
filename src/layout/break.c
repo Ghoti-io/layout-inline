@@ -132,7 +132,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     }
     int64_t unit_width = glayinline_lay_eff_width_at(p, u, total, tab_origin);
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
-    if (trim_current > unit_width) trim_current = unit_width > 0 ? unit_width : 0;
+    trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     total -= glayinline_lay_ruby_right_refund(p, start, j, NULL, NULL);
     if (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
@@ -140,7 +140,9 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       if (bounded && can_wrap && !u->space
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* A closing mark or a stop that hangs off the end edge takes no room where the line ends after it. */
-        fit -= glayinline_lay_hang_end(p, j, unit_width - trim_current, total, width);
+        fit -= p->hang_mixed
+            ? glayinline_lay_hang_line(p, start, j + 1, total, width, NULL, NULL, NULL, NULL, NULL)
+            : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, total, width);
       }
     }
     if (j + 1 == limit && limit < p->unit_count && u->hyphen) {
@@ -327,7 +329,7 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
     if (trim_here) {
       int64_t trim = trim_here;
       advance = glayinline_lay_eff_width_at(p, &p->units[i], pos, tab_origin);
-      if (trim > advance) trim = advance;
+      trim = glayinline_lay_trim_clamp(p, i, trim, advance);
       advance -= trim;
     }
     else {
@@ -352,8 +354,11 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
   if (!hyphenate) {
     size_t last;
 
-    if (glayinline_lay_hang_end_unit(p, start, end, &last)) {
-      width -= glayinline_lay_hang_end(p, last, p->units[last].width, width, available);
+    if (p->hang_mixed) {
+      width -= glayinline_lay_hang_line(p, start, end, width, available, NULL, NULL, NULL, NULL, NULL);
+    }
+    else if (glayinline_lay_hang_end_unit(p, start, end, &last)) {
+      width -= glayinline_lay_hang_end(p, last, last + 1, p->units[last].width, width, available);
     }
   }
   /* Match glayinline_lay_measure_line's end punctuation trim: when it is needed to fit, or always. */

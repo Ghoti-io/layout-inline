@@ -10629,59 +10629,134 @@ TEST(LayoutHangingPunctuation, AHardBreakAfterTheLastMarkLeavesItTheLast) {
   EXPECT_EQ(last.extent("ab)\ncd", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
 }
 
-TEST(LayoutHangingPunctuation, AMarkAtAMixedDirectionEdgeIsRefusedNotLaidOutOverlapping) {
-  Font font({0x5D0, 0x5D1, 'a', 'b', ' ', '(', ')', '.', 0x202E, 0x202C});
-  GLAYINLINE_ParagraphOptions options{};
-  GLAYINLINE_Error error{};
-  GLAYINLINE_Paragraph * p = nullptr;
-  auto create = [&](const std::string & text, unsigned mode, GFNT_BidiDirection dir) {
+namespace {
+
+// A paragraph of one span laid out unbounded, with the span's direction override as given: the first line's extent and
+// the x of its first glyph in visual order.
+struct MixedHang {
+  Font font{{0x5D0, 0x5D1, 'a', 'b', ' ', '(', ')', '.', ','}};
+  double extent = -1, first_x = 0, last_x = 0;
+  size_t lines = 0;
+
+  MixedHang(const std::string & text, unsigned mode, GFNT_BidiDirection dir, GLAYINLINE_SpanDirection override_dir,
+      double width = GLAYINLINE_UNBOUNDED) {
+    GLAYINLINE_ParagraphOptions options{};
     GLAYINLINE_TextSpan span{};
     const GFNT_Face * faces[1] = {font.face};
+
     span.length = text.size();
     span.style.faces = faces;
     span.style.face_count = 1;
     span.style.size = kSize;
+    if (override_dir != GLAYINLINE_SPAN_DIRECTION_PARAGRAPH) {
+      span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+      span.style.direction = override_dir;
+    }
     options.hanging_punctuation = mode;
     options.direction = dir;
-    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr, &p, &error);
-    if (r == GLAYINLINE_OK) glayinline_paragraph_free(p);
-    p = nullptr;
-    return r;
-  };
+    Para para(text, std::vector<GLAYINLINE_TextSpan>{span}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    lines = para.layout.line_count;
+    if (lines) {
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      extent = line.extent;
+      first_x = line.runs[0].glyphs[0].x;
+      const GLAYINLINE_LineRun & run = line.runs[line.run_count - 1];
+      last_x = run.glyphs[run.glyph_count - 1].x;
+    }
+  }
+};
 
-  // A stop between two right-to-left letters is at an odd level in a left-to-right paragraph, and a line can
-  // end after it: refused by name, with every mode that could hang it.
-  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR), GLAYINLINE_ERR_UNSUPPORTED);
-  EXPECT_NE(std::string(error.message).find("hanging-punctuation"), std::string::npos);
-  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_ALLOW_END, GFNT_BIDI_LTR), GLAYINLINE_ERR_UNSUPPORTED);
-  // A stop inside a word, where no line can end, is not a mark that hangs.
-  EXPECT_EQ(create("\u05D0.\u05D1", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR), GLAYINLINE_OK);
-  // The same text with nothing that hangs, or with the mode off, or where the stop is at the paragraph's level.
-  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_FIRST, GFNT_BIDI_LTR), GLAYINLINE_OK);
-  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_NONE, GFNT_BIDI_LTR), GLAYINLINE_OK);
-  EXPECT_EQ(create("\u05D0\u05D1. \u05D0\u05D1", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_RTL), GLAYINLINE_OK);
-  EXPECT_EQ(create("ab. ab", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR), GLAYINLINE_OK);
-  // A closing mark that ends the text at an odd level, and an opening mark that starts it, as a span's override puts them.
-  auto overridden = [&](const std::string & text, unsigned mode) {
-    GLAYINLINE_TextSpan span{};
-    const GFNT_Face * faces[1] = {font.face};
-    span.length = text.size();
+}  // namespace
+
+TEST(LayoutHangingPunctuation, TheMarkAtTheVisualEdgeHangsWhateverItsDirection) {
+  const GLAYINLINE_SpanDirection rtl = GLAYINLINE_SPAN_DIRECTION_RTL, ltr = GLAYINLINE_SPAN_DIRECTION_LTR;
+  const unsigned both = GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST;
+
+  // ")ab(" under a right-to-left override in a left-to-right paragraph is drawn "(ba)": the opening mark is at the
+  // start edge and the closing one at the end edge, though each is the other end of the text.
+  MixedHang both_edges(")ab(", both, GFNT_BIDI_LTR, rtl);
+  EXPECT_EQ(both_edges.extent, 2 * kLetter);
+  EXPECT_EQ(both_edges.first_x, -kLetter);
+  EXPECT_EQ(both_edges.last_x, 2 * kLetter);   // the closing mark, past the line's end
+  // Where the marks are at the wrong edges for what they are, nothing hangs: "(ab" is drawn "ba(", "ab)" ")ba".
+  EXPECT_EQ(MixedHang("(ab", both, GFNT_BIDI_LTR, rtl).extent, 3 * kLetter);
+  EXPECT_EQ(MixedHang("ab)", both, GFNT_BIDI_LTR, rtl).extent, 3 * kLetter);
+  // And with the mode that names an edge, only that edge: first alone leaves the closing mark in the line.
+  EXPECT_EQ(MixedHang(")ab(", GLAYINLINE_HANGING_FIRST, GFNT_BIDI_LTR, rtl).extent, 3 * kLetter);
+  EXPECT_EQ(MixedHang(")ab(", GLAYINLINE_HANGING_LAST, GFNT_BIDI_LTR, rtl).extent, 3 * kLetter);
+  // A right-to-left paragraph with a left-to-right override: the start edge is on the right.
+  MixedHang rtl_paragraph(")ab(", both, GFNT_BIDI_RTL, ltr);
+  EXPECT_EQ(rtl_paragraph.extent, 2 * kLetter);
+  // A stop after right-to-left text in a left-to-right paragraph is at a level of its own and drawn at the end edge.
+  EXPECT_EQ(MixedHang("אב.", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR, GLAYINLINE_SPAN_DIRECTION_PARAGRAPH).extent,
+      2 * kLetter);
+  // Under an override the same stop's end of the text is the start edge, and the one before the letters the end edge.
+  EXPECT_EQ(MixedHang("אב,", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR, rtl).extent, 3 * kLetter);
+  EXPECT_EQ(MixedHang(".אב", GLAYINLINE_HANGING_FORCE_END, GFNT_BIDI_LTR, rtl).extent, 2 * kLetter);
+}
+
+TEST(LayoutHangingPunctuation, PaddingBetweenAMarkAndTheVisualEdgeKeepsItInTheLine) {
+  Font font({0x5D0, 0x5D1, 'a', 'b', ' ', '(', ')', '.', ','});
+  const std::string text = ")ab(";
+  const GFNT_Face * faces[1] = {font.face};
+  // Drawn "(ba)" under the override: the padding is after the opening mark in the text, which is before it on the
+  // screen, between it and the start edge, so it does not hang; the closing mark at the other edge still does.
+  for (int side = 0; side < 2; ++side) {
+    GLAYINLINE_TextSpan spans[2]{};
+    GLAYINLINE_ParagraphOptions options{};
+
+    for (auto & span : spans) {
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+      span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+      span.style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
+    }
+    spans[0].length = 3;
+    spans[1].length = 1;
+    // side 0: padding after the "(" in the text (screen left of it); side 1: before it (between it and the "b").
+    if (side == 0) spans[1].style.edge_end = kLetter;
+    else spans[1].style.edge_start = kLetter;
+    options.hanging_punctuation = GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST;
+    Para para(text, std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    // Four letters and a letter's padding, less what hangs: the closing mark always, the opening one only when the
+    // padding is not between it and the edge.
+    EXPECT_NEAR(para.layout.lines[0].extent, side == 0 ? 4 * kLetter : 3 * kLetter, 1e-6) << side;
+  }
+}
+
+TEST(LayoutHangingPunctuation, PaddingOnTheFarSideOfAHangingMarkStaysInTheLine) {
+  Hang first(GLAYINLINE_HANGING_FIRST);
+  GLAYINLINE_TextSpan spans[2]{};
+  const GFNT_Face * faces[1] = {first.font.face};
+
+  for (auto & span : spans) {
     span.style.faces = faces;
     span.style.face_count = 1;
     span.style.size = kSize;
-    span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
-    span.style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
-    options.hanging_punctuation = mode;
-    options.direction = GFNT_BIDI_LTR;
-    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr, &p, &error);
-    if (r == GLAYINLINE_OK) glayinline_paragraph_free(p);
-    p = nullptr;
-    return r;
-  };
-  EXPECT_EQ(overridden("ab)", GLAYINLINE_HANGING_LAST), GLAYINLINE_ERR_UNSUPPORTED);
-  EXPECT_EQ(overridden("(ab", GLAYINLINE_HANGING_FIRST), GLAYINLINE_ERR_UNSUPPORTED);
-  EXPECT_EQ(overridden("(ab)", GLAYINLINE_HANGING_NONE), GLAYINLINE_OK);
-  EXPECT_EQ(overridden("ab", GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST), GLAYINLINE_OK);
+  }
+  spans[0].length = 1;                 // "(" with padding after it, in its own box
+  spans[0].style.edge_end = kLetter;
+  spans[1].length = 2;
+  Para para("(ab", std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, first.options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  // The mark hangs and the padding after it does not: a letter, the padding and two more, less the mark.
+  EXPECT_EQ(para.layout.lines[0].extent, 3 * kLetter);
+  // The same at the end edge: a closing mark with padding before it.
+  Hang last(GLAYINLINE_HANGING_LAST);
+  spans[0].length = 2;
+  spans[0].style.edge_end = 0;
+  spans[1].length = 1;
+  spans[1].style.edge_start = kLetter;
+  Para tail("ab)", std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, last.options);
+  ASSERT_EQ(tail.created, GLAYINLINE_OK);
+  ASSERT_EQ(tail.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(tail.layout.lines[0].extent, 3 * kLetter);
 }
 
 TEST(LayoutHangingPunctuation, ABadSetOfModesIsRefused) {

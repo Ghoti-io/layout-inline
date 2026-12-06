@@ -813,13 +813,15 @@ stops and commas at the end of every line; `allow-end` hangs one only by what do
 hangs at an edge, a mark that is more than one code point does not, and an inline box's edge, or a cloned edge,
 between the glyph and the line edge keeps it in place. Intrinsic sizes leave out what hangs without condition
 (`first`, `last`, `force-end`) and not what hangs only on need (`allow-end`). A hanging glyph is drawn to the left
-of a left-to-right line's start and of a right-to-left line's end. **Refused by name:** a mark that could hang
-and is at a level other than the paragraph's (a stop between two right-to-left letters in a left-to-right paragraph,
-or a span's bidirectional override over the first or last mark) makes the paragraph
-`GLAYINLINE_ERR_UNSUPPORTED` ("hanging-punctuation with a mark at a mixed-direction edge"), because the edge the
-mark is visually at is not the one its level names and where to draw it is not built. The check is by mark, not by
-line (it cannot know where lines will break), so it refuses some text that would have laid out. Building it
-(hang the glyph that is visually last, and test it) is scheduled in step 1b, after ruby `alternate`. Balance scores the lines with
+of a left-to-right line's start and of a right-to-left line's end. **The edge is the visual one.** The mark that hangs is the one the line's visual order puts at the start or end
+edge, whatever level it is at: a stop after right-to-left text in a left-to-right paragraph, or a span's override
+over the first or last mark, hangs where it is drawn (the start edge is the left in a left-to-right paragraph, the
+right in a right-to-left one). A paragraph whose units are all at the paragraph's level takes the logical first and
+last unit, as before; one with units at other levels finds the edges for each candidate line by UAX #9 L2, without
+allocating (reversal happens at each level from the lowest odd one on the line up). Padding or a border between the
+mark and the edge keeps it in place, the one on its far side does not: a box's far-side edge stays in the line. A
+line's advances come from the units' own widths in the break scan and from the measured ones in placement, which
+differ only where `text-spacing-trim` has also trimmed that mark. Balance scores the lines with
 their hanging glyphs left out, so it agrees with the fit.
 
 **Locations in the design space.** `GLAYINLINE_TextStyle.variation` puts every
@@ -1045,9 +1047,10 @@ case of it. The full contract is in the header; what is decided here:
     Chromium gives the variance optimum, with the earlier lines the longer where breakings are equally even (26 words at 39
     letters: 7/7/6/6); over 575 random paragraphs of two to six greedy lines it is the optimum in 565, and the narrowest
     measure that keeps the line count, broken greedily, in 416. Firefox gives that narrowest-measure breaking (7/7/7/5),
-    differing from Chromium in seven of fifteen combinations. This implementation follows Chromium: it is the reading of the
+    differing from Chromium in seven of fifteen combinations. **Ruling: Chromium's.** Firefox's narrowest-measure-then-greedy
+    breaking is a declared difference, not a defect (26 words at 39 letters: Chromium 7/7/6/6, Firefox 7/7/7/5). The reading of the
     specification's "balance the remaining space in each line box" that does not leave a nearly empty last line while the
-    others could give it text. A group of lines is broken by dynamic programming over its break points (`balance.c`), in
+    others could give it text is the one this implementation takes. A group of lines is broken by dynamic programming over its break points (`balance.c`), in
     the one-band flow and in a flow of boxes (where a box must come to the height it had, or the search of the other
     optimiser takes over), with no node budget to run out of; before this a flow of boxes with 26 words kept its greedy
     8/8/8/2 because its search spent its budget, and the one-band flow chose its breaks one at a time and got the order of

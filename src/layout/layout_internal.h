@@ -148,6 +148,7 @@ struct LI_Paragraph {
   size_t * span_cp;            // span_count + 1: the code point each span starts at
   size_t span_count;
   uint8_t para_level;
+  bool hang_mixed;             // hanging-punctuation is on and some unit is at a level other than the paragraph's
   GLAYINLINE_WritingMode mode;
   bool vertical;               // lines are columns
   uint32_t ell[8];             // the truncation mark
@@ -256,6 +257,7 @@ typedef struct {
 typedef struct {
   size_t unit_start, unit_end, hang_from;
   size_t end_hang;   /* 1 + the unit whose glyph hangs off the end edge; 0 when none */
+  size_t start_hang; /* 1 + the unit whose glyph hangs off the start edge; 0 when none */
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
   bool invalid;
@@ -279,6 +281,7 @@ typedef struct {
   GFNT_F26Dot6 extra, extra_rem, cursor, lead;
   size_t unit_start, unit_end;
   size_t end_hang;   /* as in LayoutLineState */
+  size_t start_hang;
   size_t expanded;
   bool vertical, seen_text, ink_set;
   bool failed;
@@ -356,17 +359,36 @@ GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit
 /** Whether unit @p j, the first of the paragraph, is an opening mark that `hanging-punctuation: first` hangs. */
 /** What a trim reports for a glyph that hangs whole; the callers clamp a trim to the width of the unit. */
 #define GLAYINLINE_HANG_ALL ((int64_t)1 << 40)
-/** True when a mark that `hanging-punctuation` could hang is at a level other than the paragraph's: not built, and refused. */
-bool glayinline_lay_hang_mixed_edge(const LI_Paragraph * p);
+/**
+ * True when `hanging-punctuation` is on and some unit is at a level other than the paragraph's, so that the unit at a
+ * line's visual edge is found from the line's visual order and not from the logical order. Set once, at creation.
+ */
+bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p);
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j);
+/**
+ * A trim of unit @p j, as ::glayinline_lay_text_spacing_trims() reports it, held to what the unit can give up: at most
+ * @p width, and a mark that hangs whole (::GLAYINLINE_HANG_ALL) gives up all but the padding and border on its far side.
+ */
+int64_t glayinline_lay_trim_clamp(const LI_Paragraph * p, size_t j, int64_t trim, int64_t width);
 /** The last unit of a line [start, end) that is not a hanging space or a forced break; false when there is none. */
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last);
 /**
- * How much of unit @p last's advance (@p effective) hangs at the end of its line, whose width through that unit is
- * @p fit in a room of @p width: all of it for `force-end` and for `last` on the last line, as much as does not fit for
- * `allow-end`, and none where padding or a border follows it.
+ * How much of unit @p last's advance (@p effective) hangs at the end of its line, which ends before unit @p line_end
+ * and whose width is @p fit in a room of @p width: all of it for `force-end` and for `last` on the last line, as much as
+ * does not fit for `allow-end`, and none where padding or a border is between it and the edge.
  */
-int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t effective, int64_t fit, int64_t width);
+int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line_end, int64_t effective, int64_t fit,
+    int64_t width);
+/**
+ * What hangs at both edges of the line [@p start, @p end) of a paragraph with units at several levels, and the sum:
+ * the unit at the visual start edge for `first` on the first line, and the one at the visual end edge, whichever
+ * units those are once the line is reordered. @p effective, indexed by unit, gives the advances a measurement has
+ * already adjusted; NULL uses the units' own. The out parameters, any of which may be NULL, give the unit (SIZE_MAX
+ * for none) and the amount at each edge.
+ */
+int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t end, int64_t fit, int64_t width,
+    const GFNT_F26Dot6 * effective, size_t * start_unit, int64_t * start_amount, size_t * end_unit,
+    int64_t * end_amount);
 bool glayinline_lay_text_spacing_end_fit_trim(const LI_Paragraph * p, size_t last);
 bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t last);
 void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,

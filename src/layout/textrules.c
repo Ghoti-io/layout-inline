@@ -439,10 +439,53 @@ static bool hang_stop(uint32_t cp) {
   }
 }
 
+/** The bidirectional level of unit @p k. */
+static unsigned hang_level(const LI_Paragraph * p, size_t k) {
+  return p->runs[p->units[k].run].level;
+}
+
+/**
+ * The unit at one visual end of the units [a, b), all at @p level or above, once the line is put in visual order
+ * (UAX #9, L2: from the highest level down to the lowest odd one, every sequence at that level or higher is reversed).
+ * Each level from @p odd_floor (the lowest odd level on the line) up reverses what it holds, so the sequence of items
+ * at @p level, an item being a unit at exactly that level or a block of higher ones, is reversed when
+ * `level >= odd_floor`; the left end of a reversed sequence is the right end of its last item, and the right end of
+ * the first item is the left end of a reversed sequence's.
+ */
+static size_t hang_visual_end(const LI_Paragraph * p, size_t a, size_t b, unsigned odd_floor, unsigned level,
+    bool right) {
+  const bool last_item = right != (level >= odd_floor);
+
+  if (!last_item) {
+    size_t e = a;
+
+    if (hang_level(p, a) == level) return a;
+    while (e < b && hang_level(p, e) > level) e++;
+    return hang_visual_end(p, a, e, odd_floor, level + 1, false);
+  }
+  else {
+    size_t s = b;
+
+    if (hang_level(p, b - 1) == level) return b - 1;
+    while (s > a && hang_level(p, s - 1) > level) s--;
+    return hang_visual_end(p, s, b, odd_floor, level + 1, true);
+  }
+}
+
+bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p) {
+  if (!p->options.hanging_punctuation) return false;
+  for (size_t j = 0; j < p->unit_count; j++) {
+    if (hang_level(p, j) != p->para_level) return true;
+  }
+  return false;
+}
+
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   const Unit * unit;
 
   if (!(p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST) || j != 0 || j >= p->unit_count) return false;
+  /* A paragraph with a mark at another level has its edges found line by line, from the visual order. */
+  if (p->hang_mixed) return false;
   unit = &p->units[j];
   /* Room between the glyph and the edge (an inline box's padding or border, a cloned edge) keeps it where it is. */
   return unit->edge_before == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit));
@@ -458,14 +501,34 @@ bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t e
   return true;
 }
 
-int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t effective, int64_t fit, int64_t width) {
+/** The inline box edge (padding and border) on the side of unit @p k that faces the line's end (@p end_side) or start. */
+static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_side) {
+  const Unit * unit = &p->units[k];
+  const bool same = (hang_level(p, k) & 1) == (p->para_level & 1);
+
+  return end_side == same ? unit->edge_after : unit->edge_before;
+}
+
+int64_t glayinline_lay_trim_clamp(const LI_Paragraph * p, size_t j, int64_t trim, int64_t width) {
+  if (trim == GLAYINLINE_HANG_ALL) {
+    /* The mark hangs whole, but a box's padding or border on its far side stays in the line. */
+    width -= hang_facing_edge(p, j, true);
+  }
+  return trim > width ? (width > 0 ? width : 0) : trim;
+}
+
+int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line_end, int64_t effective, int64_t fit,
+    int64_t width) {
   const Unit * unit = &p->units[last];
   const uint32_t cp = hang_cp(p, unit);
   const unsigned mode = p->options.hanging_punctuation;
   bool final_line = true;
 
   if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
-      || !cp || effective <= 0 || unit->edge_after != 0 || unit->line_trail != 0) return 0;
+      || !cp || hang_facing_edge(p, last, true) != 0 || unit->line_trail != 0) return 0;
+  /* What is on the far side of the mark, the padding or border of a box that starts at it, stays in the line. */
+  effective -= hang_facing_edge(p, last, false);
+  if (effective <= 0) return 0;
   if (hang_stop(cp)) {
     if (mode & GLAYINLINE_HANGING_FORCE_END) return effective;
     if ((mode & GLAYINLINE_HANGING_ALLOW_END) && width != LI_LAYOUT_UNBOUNDED && fit > width) {
@@ -474,7 +537,7 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t eff
     return 0;
   }
   if ((mode & GLAYINLINE_HANGING_LAST) && hang_closing(cp)) {
-    for (size_t k = last + 1; k < p->unit_count; k++) {
+    for (size_t k = line_end; k < p->unit_count; k++) {
       if (!p->units[k].space) final_line = false;   /* a forced break is a space unit too */
     }
     if (final_line) return effective;
@@ -482,27 +545,44 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, int64_t eff
   return 0;
 }
 
-bool glayinline_lay_hang_mixed_edge(const LI_Paragraph * p) {
-  const unsigned mode = p->options.hanging_punctuation;
-  size_t last;
+int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t end, int64_t fit, int64_t width,
+    const GFNT_F26Dot6 * effective, size_t * start_unit, int64_t * start_amount, size_t * end_unit,
+    int64_t * end_amount) {
+  size_t last, left, right, su, eu;
+  unsigned odd_floor = 256, lowest = 256;
+  int64_t sa = 0, ea = 0;
 
-  if (!mode) return false;
-  if (glayinline_lay_hang_start(p, 0) && p->runs[p->units[0].run].level != p->para_level) return true;
-  if ((mode & GLAYINLINE_HANGING_LAST) && glayinline_lay_hang_end_unit(p, 0, p->unit_count, &last)
-      && hang_closing(hang_cp(p, &p->units[last])) && p->runs[p->units[last].run].level != p->para_level) {
-    return true;
-  }
-  if (mode & (GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END)) {
-    /* A stop that a line can end after, at a level other than the paragraph's. */
-    for (size_t j = 0; j < p->unit_count; j++) {
-      const Unit * u = &p->units[j];
+  if (start_unit) *start_unit = SIZE_MAX;
+  if (end_unit) *end_unit = SIZE_MAX;
+  if (start_amount) *start_amount = 0;
+  if (end_amount) *end_amount = 0;
+  if (!glayinline_lay_hang_end_unit(p, start, end, &last)) return 0;
+  end = last + 1;
+  for (size_t k = start; k < end; k++) {
+    const unsigned level = hang_level(p, k);
 
-      if (!u->space && hang_stop(hang_cp(p, u))
-          && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)
-          && p->runs[u->run].level != p->para_level) {
-        return true;
-      }
-    }
+    if (level < lowest) lowest = level;
+    if ((level & 1) && level < odd_floor) odd_floor = level;
   }
-  return false;
+  left = hang_visual_end(p, start, end, odd_floor, lowest, false);
+  right = hang_visual_end(p, start, end, odd_floor, lowest, true);
+  su = (p->para_level & 1) ? right : left;
+  eu = (p->para_level & 1) ? left : right;
+  /* The first formatted line only: an opening mark at the start edge, with nothing between it and the edge. */
+  if (start == 0 && (p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST)
+      && hang_opening(hang_cp(p, &p->units[su])) && hang_facing_edge(p, su, false) == 0
+      && (su != 0 || p->units[0].line_lead == 0)) {
+    sa = (effective ? effective[su] : p->units[su].width) - hang_facing_edge(p, su, true);
+    if (sa < 0) sa = 0;
+  }
+  ea = glayinline_lay_hang_end(p, eu, end, effective ? effective[eu] : p->units[eu].width, fit - sa, width);
+  if (su == eu) {
+    /* One mark is at one edge only; the line's single unit is not the end of both. */
+    if (sa) ea = 0;
+  }
+  if (start_unit) *start_unit = sa ? su : SIZE_MAX;
+  if (end_unit) *end_unit = ea ? eu : SIZE_MAX;
+  if (start_amount) *start_amount = sa;
+  if (end_amount) *end_amount = ea;
+  return sa + ea;
 }

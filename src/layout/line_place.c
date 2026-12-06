@@ -168,8 +168,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         /* A glyph that hangs off the left edge, the start edge of a left-to-right line or the end edge of a
          * right-to-left one, is drawn before the edge it no longer takes room at. */
         if (slice->src == p->glyphs && pg->unit < p->unit_count && state->spacing_trim[pg->unit]
-            && ((pg->unit == 0 && state->unit_start == 0 && glayinline_lay_hang_start(p, 0) && !(slice->level & 1))
-                || (state->end_hang == pg->unit + 1 && (slice->level & 1)))) {
+            && ((state->start_hang == pg->unit + 1 && !(p->para_level & 1))
+                || (state->end_hang == pg->unit + 1 && (p->para_level & 1)))) {
           origin -= state->spacing_trim[pg->unit];
         }
         placed->glyph = pg->glyph;

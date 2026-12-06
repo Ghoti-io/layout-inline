@@ -47,6 +47,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     GFNT_F26Dot6 * out) {
   int64_t total = 0, fit = 0, widest = 0, end_extra = 0;
   bool line_start = true;
+  size_t seg = 0;   /* the first unit of the stretch being measured */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -74,7 +75,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     }
     int64_t unit_width = glayinline_lay_eff_width(p, u, total);
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
-    if (trim_current > unit_width) trim_current = unit_width > 0 ? unit_width : 0;
+    trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {
@@ -83,7 +84,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       if (!u->hard && !u->space && p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* What hangs without condition takes no room where a stretch ends after it. */
-        fit -= glayinline_lay_hang_end(p, j, unit_width - trim_current, total, LI_LAYOUT_UNBOUNDED);
+        fit -= p->hang_mixed
+            ? glayinline_lay_hang_line(p, seg, j + 1, total, LI_LAYOUT_UNBOUNDED, NULL, NULL, NULL, NULL, NULL)
+            : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, total, LI_LAYOUT_UNBOUNDED);
       }
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
@@ -104,6 +107,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     if (ends) {
       total = fit = end_extra = 0;
       line_start = true;
+      seg = j + 1;
     }
     else line_start = false;
   }
@@ -126,6 +130,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     GFNT_F26Dot6 * out) {
   int64_t total = 0, fit = 0, widest = 0, end_trim = 0, end_extra = 0;
   bool line_start = true;
+  size_t seg = 0;   /* the first unit of the stretch being measured */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -143,7 +148,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     }
     int64_t unit_width = glayinline_lay_eff_width(p, u, total);
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
-    if (trim_current > unit_width) trim_current = unit_width > 0 ? unit_width : 0;
+    trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE
             || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES)) {
@@ -161,7 +166,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       return GLAYINLINE_ERR_INVALID;
     }
     if (!u->hard && !u->space && (j + 1 == p->unit_count || p->units[j + 1].hard)) {
-      end_trim += glayinline_lay_hang_end(p, j, unit_width - trim_current, fit, LI_LAYOUT_UNBOUNDED);
+      end_trim += p->hang_mixed
+          ? glayinline_lay_hang_line(p, seg, j + 1, fit, LI_LAYOUT_UNBOUNDED, NULL, NULL, NULL, NULL, NULL)
+          : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, fit, LI_LAYOUT_UNBOUNDED);
     }
     if (fit - end_trim > widest) {
       widest = fit - end_trim;
@@ -174,6 +181,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       end_extra = 0;
       total = fit = 0;
       line_start = true;
+      seg = j + 1;
     }
     else line_start = false;
   }

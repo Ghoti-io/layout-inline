@@ -260,7 +260,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     /* A line that starts inside a cloned element repeats that element's start edge before its first unit. */
     ew[j] = glayinline_lay_eff_width_at(p, unit, pos + (j == start ? unit->line_lead : 0), tab_origin);
     if (j == start) ew[j] += unit->line_lead;
-    if (trim_current > ew[j]) trim_current = ew[j] > 0 ? ew[j] : 0;
+    trim_current = glayinline_lay_trim_clamp(p, j, trim_current, ew[j]);
     ew[j] -= (GFNT_F26Dot6)trim_current;
     spacing_trim[j] += (GFNT_F26Dot6)trim_current;
     pos += ew[j];
@@ -373,11 +373,31 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = state.hang_from; j < end; j++) {
     if (j > start) state.natural += p->units[j].edge_after;
   }
-  if (state.hang_from > start) {
+  if (start == 0 && glayinline_lay_hang_start(p, 0)) state.start_hang = 1;
+  if (p->hang_mixed && state.hang_from > start) {
+    /* The units at the line's visual edges, found from its visual order, hang. */
+    size_t su, eu;
+    int64_t sa, ea;
+
+    glayinline_lay_hang_line(p, start, state.hang_from, state.natural, width, ew, &su, &sa, &eu, &ea);
+    if (sa > 0) {
+      ew[su] -= (GFNT_F26Dot6)sa;
+      state.natural -= (GFNT_F26Dot6)sa;
+      spacing_trim[su] += (GFNT_F26Dot6)sa;
+      state.start_hang = su + 1;
+    }
+    if (ea > 0) {
+      ew[eu] -= (GFNT_F26Dot6)ea;
+      state.natural -= (GFNT_F26Dot6)ea;
+      spacing_trim[eu] += (GFNT_F26Dot6)ea;
+      state.end_hang = eu + 1;
+    }
+  }
+  else if (state.hang_from > start) {
     /* A closing mark or a stop that hangs takes no room, and the line is that much narrower. */
     const size_t last = state.hang_from - 1;
     const int64_t hung = ew[last] > 0
-        ? glayinline_lay_hang_end(p, last, ew[last], state.natural, width) : 0;
+        ? glayinline_lay_hang_end(p, last, last + 1, ew[last], state.natural, width) : 0;
 
     if (hung > 0) {
       ew[last] -= (GFNT_F26Dot6)hung;
