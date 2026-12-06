@@ -516,6 +516,7 @@ LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size
 /* flow_wrap.c */
 void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state);
+void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state);
 void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state);
 

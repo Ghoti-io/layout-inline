@@ -9025,3 +9025,263 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+// ---- text-wrap: balance and pretty in a flow of boxes ----
+
+/** The text laid in boxes of one segment, each as wide as `width`, with the wrap style and the stop policy. */
+static GLAYINLINE_Layout boxes_wrapped(const char * text, GLAYINLINE_TextWrapStyle style, double width,
+    const std::vector<std::pair<double, double>> * segments = nullptr) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = style;
+  Para para(text, {font.face}, options);
+  Room room;
+  room.answer = [&](double, double, double *) {
+    std::vector<GLAYINLINE_Segment> out;
+    if (segments) {
+      for (const auto & s : *segments) out.push_back({s.first, s.second});
+    } else {
+      out.push_back({0, width});
+    }
+    return out;
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  return layout;
+}
+
+TEST(LayoutBoxesWrap, BalanceMakesTheLinesOfAFlowOfBoxesEven) {
+  const double width = 6 * kLetter + 2 * kSpace;
+  GLAYINLINE_Layout greedy = boxes_wrapped("AB AB AB AB", GLAYINLINE_TEXT_WRAP_AUTO, width);
+  GLAYINLINE_Layout balanced = boxes_wrapped("AB AB AB AB", GLAYINLINE_TEXT_WRAP_BALANCE, width);
+  ASSERT_EQ(greedy.line_count, 2u);
+  ASSERT_EQ(balanced.line_count, 2u) << "balancing never adds a line";
+  EXPECT_EQ(greedy.lines[0].end, 9u) << "AB AB AB then AB";
+  EXPECT_EQ(balanced.lines[0].end, 6u) << "AB AB then AB AB";
+  EXPECT_EQ(balanced.lines[1].start, 6u);
+  EXPECT_EQ(balanced.lines[0].extent, balanced.lines[1].extent);
+  glayinline_layout_free(&greedy);
+  glayinline_layout_free(&balanced);
+}
+
+/** Boxes of one segment `width` wide laid for a ready paragraph; the layout is the caller's to free. */
+static GLAYINLINE_Layout lay_boxes(Para & para, const std::vector<std::pair<double, double>> & segments,
+    size_t start_byte = 0, size_t line_base = 0) {
+  Room room;
+  room.answer = [&](double, double, double *) {
+    std::vector<GLAYINLINE_Segment> out;
+    for (const auto & s : segments) out.push_back({s.first, s.second});
+    return out;
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  o.start_byte = start_byte;
+  o.line_base = line_base;
+  GLAYINLINE_Layout layout{};
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  return layout;
+}
+
+TEST(LayoutBoxesWrap, PrettyDoesTheSameAndAFlowAbandonedForTheTextIsNotTouched) {
+  const double width = 6 * kLetter + 2 * kSpace;
+  GLAYINLINE_Layout pretty = boxes_wrapped("AB AB AB AB", GLAYINLINE_TEXT_WRAP_PRETTY, width);
+  ASSERT_EQ(pretty.line_count, 2u);
+  EXPECT_EQ(pretty.lines[0].end, 6u);
+  glayinline_layout_free(&pretty);
+  GLAYINLINE_Layout stable = boxes_wrapped("AB AB AB AB", GLAYINLINE_TEXT_WRAP_STABLE, width);
+  ASSERT_EQ(stable.line_count, 2u);
+  EXPECT_EQ(stable.lines[0].end, 9u) << "only balance and pretty move a break";
+  glayinline_layout_free(&stable);
+}
+
+TEST(LayoutBoxesWrap, ForcedBreaksKeepTheirGroupsApart) {
+  const double width = 6 * kLetter + 2 * kSpace;
+  GLAYINLINE_Layout balanced = boxes_wrapped("AB AB AB AB\nAB AB AB AB", GLAYINLINE_TEXT_WRAP_BALANCE, width);
+  ASSERT_EQ(balanced.line_count, 4u);
+  EXPECT_EQ(balanced.lines[0].end, 6u);
+  EXPECT_EQ(balanced.lines[1].end, 12u) << "the newline ends the second line";
+  EXPECT_EQ(balanced.lines[2].start, 12u);
+  EXPECT_EQ(balanced.lines[2].end, 18u);
+  glayinline_layout_free(&balanced);
+}
+
+TEST(LayoutBoxesWrap, TheSegmentsOfOneBoxKeepTheirWidths) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para("AB AB AB AB", {font.face}, options);
+  const double wide = 6 * kLetter + 2 * kSpace;
+  // Two segments in one box: a line of three words fits the first only, and what is moved must still fit the second.
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, wide}, {wide + 640, 3 * kLetter + kSpace}});
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].box_index, layout.lines[1].box_index) << "one box";
+  EXPECT_EQ(layout.lines[0].end, 9u) << "AB AB AB: the second segment holds one word, so nothing can move";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, ABoxKeepsItsHeightSoNoBoxIsAskedForAgain) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  std::vector<GLAYINLINE_TextSpan> spans(3);
+  const size_t lengths[3] = {6, 2, 3};   // "AB AB " "AB" " AB"
+  for (size_t i = 0; i < 3; ++i) {
+    spans[i].length = lengths[i];
+    static const GFNT_Face * faces[1];
+    faces[0] = font.face;
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize};   // the third word makes its line tall
+  Para para("AB AB AB AB", spans, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 9u) << "moving the tall word down would change both boxes' heights";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, AResumedFlowBalancesTheRestOfTheGroup) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para("AB AB AB AB AB AB", {font.face}, options);
+  const double width = 6 * kLetter + 2 * kSpace;
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, width}}, 6, 1);   // after "AB AB "
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].start, 6u);
+  EXPECT_EQ(layout.lines[0].end, 12u) << "AB AB then AB: the rest is balanced in itself";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, ABoxThatCouldShrinkKeepsItsHeight) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  const size_t lengths[2] = {6, 5};   // "AB AB " then the tall "AB AB"
+  for (size_t i = 0; i < 2; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize};
+  Para para("AB AB AB AB", spans, options);
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 9u) << "the even split would make the first box short and the second tall";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, AnEqualSplitKeepsTheGreedyLines) {
+  GLAYINLINE_Layout layout = boxes_wrapped("AB AB AB", GLAYINLINE_TEXT_WRAP_BALANCE, 4 * kLetter + kSpace);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 6u) << "AB AB then AB is as even as AB then AB AB, and is what the greedy lines were";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, EachBoxIsAsTallAsItsOwnLinesAndNotTheTallestOfTheGroup) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  const size_t lengths[2] = {18, 2};   // seven words, the last tall
+  for (size_t i = 0; i < 2; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize};
+  Para para("AB AB AB AB AB AB AB", spans, options);
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
+  ASSERT_EQ(layout.line_count, 3u);
+  EXPECT_LT(layout.lines[0].end, 9u) << "greedy has three words on the first line; the split of 2/3/2 or 3/2/2 is what balances";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, AFlowThatStopsInsideAGroupKeepsItsLines) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para("AB AB AB AB AB AB AB", {font.face}, options);
+  Room room;
+  room.answer = [](double top, double, double *) {
+    return top < 1000 ? std::vector<GLAYINLINE_Segment>{{0, 6 * kLetter + 2 * kSpace}}
+                      : std::vector<GLAYINLINE_Segment>{};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+  o.block_limit = 1000;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_LT(layout.next_byte, 20u) << "the text did not all fit";
+  EXPECT_EQ(layout.lines[0].end, 9u) << "greedy: AB AB AB";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, ALineBrokenAtASoftHyphenKeepsItsHyphen) {
+  Font font(latin_hyphen_ascii_only());
+  GLAYINLINE_ParagraphOptions o{};
+  o.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+  o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para("AB AB ABC\xC2\xAD" "DEF AB", {font.face}, o);
+  GLAYINLINE_Layout layout = lay_boxes(para, {{0, 7 * kLetter}});
+  ASSERT_EQ(layout.line_count, 3u);
+  EXPECT_EQ(layout.lines[1].end, 11u) << "AB AB / ABC- / DEF AB: the word is split to even the lines";
+  EXPECT_EQ(layout.lines[1].extent, 4 * kLetter) << "three letters and the hyphen";
+  glayinline_layout_free(&layout);
+}
+
+TEST(LayoutBoxesWrap, NoLineOfABalancedFlowIsWiderThanItsSegment) {
+  // The hyphen a line ends in takes room, and a tab stop falls where the segment's own start puts it: a candidate
+  // that fit only without them is not one.
+  Font font(latin_hyphen_ascii_only());
+  const char * texts[] = {"AB AB ABC\xC2\xAD" "DEF AB", "AB ABCD\xC2\xAD" "EF AB AB", "AB\tAB AB AB AB AB", "A\tAB AB\tAB AB AB"};
+  size_t checked = 0;
+  for (const char * text : texts) {
+    for (double x : {0.0, 100.0, 300.0, 500.0}) {
+      for (double letters = 5; letters <= 12; letters += 0.5) {
+        GLAYINLINE_ParagraphOptions o{};
+        o.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+        o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+        o.tab_width = 800;
+        o.tabs_from_container = true;
+        Para para(text, {font.face}, o);
+        GLAYINLINE_Layout layout = lay_boxes(para, {{x, letters * kLetter}});
+        for (size_t i = 0; i < layout.line_count; ++i) {
+          EXPECT_LE(layout.lines[i].extent, letters * kLetter) << text << " x=" << x << " letters=" << letters;
+          ++checked;
+        }
+        glayinline_layout_free(&layout);
+      }
+    }
+  }
+  EXPECT_GT(checked, 300u);
+}
+
+TEST(LayoutBoxesWrap, ATabStopIsMeasuredFromTheContainerWhereTheSegmentLies) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.tab_width = 800;
+  o.tabs_from_container = true;
+  o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Para para("AB\tAB AB AB AB AB", {font.face}, o);
+  // At the container's edge two lines hold it; 300 along, the tab takes more room, three are needed, and the even
+  // split of those is "AB<tab>AB", "AB AB", "AB AB".
+  GLAYINLINE_Layout at_edge = lay_boxes(para, {{0, 7 * kLetter}});
+  EXPECT_EQ(at_edge.line_count, 2u);
+  GLAYINLINE_Layout along = lay_boxes(para, {{300, 7 * kLetter}});
+  ASSERT_EQ(along.line_count, 3u);
+  EXPECT_EQ(along.lines[0].end, 6u);
+  EXPECT_EQ(along.lines[1].end, 12u);
+  EXPECT_EQ(along.lines[2].end, 17u);
+  glayinline_layout_free(&at_edge);
+  glayinline_layout_free(&along);
+}

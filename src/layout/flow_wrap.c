@@ -44,9 +44,21 @@
 #define FLOW_WRAP_LINES_MAX 10
 #define FLOW_AVOID_CALLBACK_LIMIT 512
 
+/**
+ * The places of a group's lines in a flow of boxes, which are already chosen: each line keeps its segment and its
+ * box's block position, and a box keeps its height, so no box is asked for again.
+ */
+typedef struct {
+  GFNT_F26Dot6 x[FLOW_WRAP_LINES_MAX], width[FLOW_WRAP_LINES_MAX], top[FLOW_WRAP_LINES_MAX];
+  GFNT_F26Dot6 box_height[FLOW_WRAP_LINES_MAX];  ///< The height of the box the line is in.
+  size_t box[FLOW_WRAP_LINES_MAX];               ///< Which box: lines of one box share the number.
+} FlowSlots;
+
 typedef struct {
   const LI_Paragraph * paragraph;
   const LI_LineConstraint * constraint;
+  const FlowSlots * slots;                       ///< Set for a flow of boxes; then no callback is called.
+  GFNT_F26Dot6 path_box_max[FLOW_WRAP_LINES_MAX];
   LayoutState * state;
   size_t group_end, first_line, target_lines;
   size_t nodes, node_limit, callback_calls, callback_limit;
@@ -159,6 +171,26 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
   return false;
 }
 
+/** Measure a candidate line in the place a flow of boxes gave its slot; false when it does not fit there. */
+static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size_t end, bool hyphenated, size_t slot,
+    LayoutLineState * out_measure, int64_t * out_advance) {
+  const LI_Paragraph * p = search->paragraph;
+  const FlowSlots * slots = search->slots;
+  LayoutLineState measured = glayinline_lay_measure_line(p, start, end, slots->width[slot], slots->top[slot],
+      p->options.tabs_from_container ? slots->x[slot] : 0, search->state->ew, search->state->tabadv,
+      search->state->ruby_reclaim, search->state->spacing_trim);
+  int64_t advance;
+
+  if (measured.invalid || measured.thickness < 0) return false;
+  advance = measured.natural;
+  if (hyphenated && end > start && p->units[end - 1].hyphen) {
+    advance += p->hyphen_width[p->runs[p->units[end - 1].run].span];
+  }
+  *out_measure = measured;
+  *out_advance = advance;
+  return advance <= slots->width[slot];
+}
+
 static uint64_t flow_wrap_score(const int64_t * advances, size_t count) {
   int64_t scaled[FLOW_WRAP_LINES_MAX], total = 0, largest = 0;
   uint64_t score = 0;
@@ -237,6 +269,29 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
           || (has_preferred && glayinline_lay_phrase_score_at(p, start, end, last_end, 0) <= 0)) continue;
     }
     hyphenated = left > 1 && p->units[end - 1].hyphen;
+    if (search->slots) {
+      const FlowSlots * slots = search->slots;
+      int64_t advance;
+      GFNT_F26Dot6 box_max;
+
+      if (!boxes_wrap_measure(search, start, end, hyphenated, slot, &measured, &advance)
+          || measured.thickness > slots->box_height[slot]) continue;
+      /* A box must come to the height it had, or the boxes below it would have to be asked for again. */
+      box_max = slot && slots->box[slot - 1] == slots->box[slot] && search->path_box_max[slot - 1] > measured.thickness
+          ? search->path_box_max[slot - 1] : measured.thickness;
+      if ((slot + 1 == search->target_lines || slots->box[slot + 1] != slots->box[slot])
+          && box_max != slots->box_height[slot]) continue;
+      search->path_box_max[slot] = box_max;
+      search->path_starts[slot] = start;
+      search->path_hyphened[slot] = hyphenated;
+      search->path_starts_x[slot] = slots->x[slot];
+      search->path_widths[slot] = slots->width[slot];
+      search->path_tops[slot] = slots->top[slot];
+      search->path_advances[slot] = advance;
+      search->path_starts[slot + 1] = end;
+      flow_wrap_search_lines(search, end, slot + 1, top);
+      continue;
+    }
     if (!flow_wrap_measure(search, start, end, hyphenated,
             search->first_line + slot, top, &search->path_tops[slot],
             &band, &measured, &advance)) {
@@ -468,6 +523,74 @@ void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
             state->band_widths[last] = best_last_band.width;
             state->line_tops[last] = best_last_top;
           }
+        }
+      }
+    }
+    group_start = group_end;
+    first_line = after_group;
+  }
+}
+
+/** Balance and pretty-wrap the lines of a flow of boxes, each line staying in the segment it was laid in. */
+void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state) {
+  const size_t count = state->line_count;
+  size_t first_line = 0, group_start = 0;
+
+  if ((p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_BALANCE
+          && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY)
+      || count < 2) return;
+  while (group_start < p->unit_count && first_line < count) {
+    size_t group_end = group_start, after_group = first_line, group_lines;
+    FlowWrapSearch search = {0};
+    FlowSlots slots = {0};
+    int64_t old_advances[FLOW_WRAP_LINES_MAX];
+    bool usable = true;
+
+    while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
+    if (group_end < p->unit_count) group_end++;
+    while (after_group < count && state->starts[after_group] < group_end) after_group++;
+    group_lines = after_group - first_line;
+    /* A group too long to search keeps its greedy lines; one the flow stopped inside is not covered by any other. */
+    if (!group_lines || group_lines > FLOW_WRAP_LINES_MAX) {
+      group_start = group_end;
+      first_line = after_group;
+      continue;
+    }
+    search.paragraph = p;
+    search.state = state;
+    search.slots = &slots;
+    search.group_end = group_end;
+    search.first_line = first_line;
+    search.target_lines = group_lines;
+    search.node_limit = p->unit_count > 308 ? 20000 : p->unit_count * 64 + 256;
+    if (search.node_limit > 20000) search.node_limit = 20000;
+    for (size_t i = 0; i < group_lines; i++) {
+      slots.x[i] = state->band_starts[first_line + i];
+      slots.width[i] = state->band_widths[first_line + i];
+      slots.top[i] = state->line_tops[first_line + i];
+      slots.box[i] = state->box_of[first_line + i];
+    }
+    for (size_t i = 0; i < group_lines && usable; i++) {
+      LayoutLineState measured = {0};
+
+      /* The greedy lines are the baseline: one that overflows its segment is not something to compare with. */
+      if (!boxes_wrap_measure(&search, state->starts[first_line + i], state->starts[first_line + i + 1],
+              state->hyphened[first_line + i], i, &measured, &old_advances[i])) {
+        usable = false;
+        break;
+      }
+      for (size_t j = 0; j < group_lines; j++) {
+        if (slots.box[j] == slots.box[i] && measured.thickness > slots.box_height[j]) {
+          slots.box_height[j] = measured.thickness;
+        }
+      }
+    }
+    if (usable) {
+      flow_wrap_search_lines(&search, state->starts[first_line], 0, 0);
+      if (!search.exhausted && search.found && search.best_score < flow_wrap_score(old_advances, group_lines)) {
+        for (size_t i = 0; i < group_lines; i++) {
+          state->starts[first_line + i] = search.best_starts[i];
+          state->hyphened[first_line + i] = search.best_hyphened[i];
         }
       }
     }

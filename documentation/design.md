@@ -1026,11 +1026,13 @@ case of it. The full contract is in the header; what is decided here:
   hint; the layout goes on by its step, and every call is counted, so it costs time at most.
 - **Limits:** a box has at most `max_segments` segments (64 by default, at most 4096); a callback that has more says so
   with `ERR_LIMIT` and is never cut short. Lines never outnumber units plus two.
-- **Text-wrap optimisation** (`balance`, `pretty`) runs only for the one-band flow; in a flow of boxes the lines are greedy.
-  Balancing and pretty-wrapping the lines of a flow of boxes is not built but is planned, not left out: it needs the
-  lines' widths to be known before the boxes they go in, which a callback that answers per position does not give, so
-  it will be built as a search over candidate breaks that asks the boxes of each line, with a budget. A caller that
-  cannot have it today must refuse the combination, not approximate it.
+- **Text-wrap optimisation** (`balance`, `pretty`) runs in both flows. In the one-band flow it searches candidate breaks and
+  asks the band at each line's own height. In a flow of boxes it searches the same candidates but keeps every line in the
+  segment, and every box at the block position and the height, the greedy layout gave it, so the boxes are never asked
+  again: a candidate is taken only when each line fits its segment (a hyphen and a tab stop counted where the segment
+  lies) and each box comes to the height it had. A call resumed at a unit balances the rest of that group of lines, a
+  group of more than ten lines or one the flow stopped inside keeps its greedy lines, and equal scores keep the greedy
+  lines. A paragraph whose first line is in another style is not covered, as above.
 - **`initial-letter-align`** (`hanging`, `ideographic`) and **`initial-letter-wrap`** are not built but are planned, no date:
   the letter's baseline and size follow another alignment point of the faces (the hanging baseline, the ideographic
   bottom), and the wrap decides how the text beside a letter that overruns the first lines wraps. Until then a caller
