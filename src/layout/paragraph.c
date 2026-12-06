@@ -2352,6 +2352,13 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) {
     goto done;
   }
+  if (glayinline_lay_hang_mixed_edge(cs->p)) {
+    // Where such a mark is drawn (the edge it is visually at, not the one its level says) is not built; it is
+    // refused rather than laid out overlapping its neighbour.
+    r = glayinline_error_set(error, GLAYINLINE_ERR_UNSUPPORTED, 0, GFNT_GLYPH_NONE,
+        "hanging-punctuation with a mark at a mixed-direction edge is not supported");
+    goto done;
+  }
   *out = cs->p;
   cs->p = NULL;
 done:
