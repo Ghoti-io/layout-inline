@@ -55,7 +55,7 @@
  *
  * **What it does not do, stated rather than approximated:** parse markup or CSS (the caller
  * resolves styles to the values here), paint anything, hyphenate without a dictionary (a
- * caller supplies one, ::GLAYINLINE_Hyphenator), flow text into several segments of one line or
+ * caller supplies one, ::GLAYINLINE_Hyphenator, and ::glayinline_pattern_hyphenator_create() reads TeX patterns), flow text into several segments of one line or
  * around shapes in vertical text with the built-in exclusions, apply the whole of CSS Ruby,
  * or derive decoration offsets from a face. The unbuilt text properties are listed in design.md
  * 2.7.
@@ -748,7 +748,8 @@ typedef enum GLAYINLINE_Hyphens {
 
 /**
  * @brief Where a word may be hyphenated. The library has no hyphenation data (patterns are a
- * dictionary per language, each with its own licence); a caller supplies the dictionary.
+ * dictionary per language, each with its own licence); a caller supplies the dictionary, and
+ * ::glayinline_pattern_hyphenator_create() turns TeX's pattern files into this.
  *
  * Asked once for every word of two or more letters that holds no soft hyphen (a word is a stretch
  * of letters and combining marks within one span), when the paragraph is made, and only for
@@ -771,6 +772,45 @@ typedef struct GLAYINLINE_Hyphenator {
   GLAYINLINE_Result (*points)(void * ctx, const char * word, size_t length, GFNT_Tag language,
       uint8_t * allowed);
 } GLAYINLINE_Hyphenator;
+
+/** @brief A hyphenator built from a language's TeX hyphenation patterns; see ::glayinline_pattern_hyphenator_create(). */
+typedef struct GLAYINLINE_PatternHyphenator GLAYINLINE_PatternHyphenator;
+
+/**
+ * @brief Build a hyphenator from Liang's patterns, the data of TeX's hyphenation, in the plain-text form of the TeX
+ *   hyphenation project (`hyph-xx.pat.txt` and `hyph-xx.hyp.txt`).
+ *
+ * @p patterns is a file of whitespace-separated patterns, each letters with a digit between or around them (`.ach4`; `.`
+ * is the edge of a word; `%` starts a comment to the end of the line). @p exceptions, which may be empty, is a file of
+ * words with `-` where each may break: a word listed is hyphenated at those places and no others, as TeX does. Both
+ * are UTF-8; patterns are matched against the word lowercased, character by character (a simple case mapping, which is
+ * what the pattern files are written in). A later pattern or exception with the same letters replaces an earlier. The
+ * library carries no patterns of its own: they are a dictionary per language, each file under its own licence, and
+ * the caller supplies them.
+ *
+ * Every place TeX would break is marked, including those close to a word's ends: that is the caller's
+ * ::GLAYINLINE_ParagraphOptions::hyphenate_limit_before and `_after` (TeX's `\lefthyphenmin` and `\righthyphenmin`).
+ * A word of more than 4096 characters has no points. One hyphenator is for one language; it reads its @p language
+ * argument not at all, so a caller with several languages keeps one per language and chooses in its own callback.
+ *
+ * @param allocator What the hyphenator is made with, or NULL for the default.
+ * @param out Receives it, free with ::glayinline_pattern_hyphenator_free(). Written only on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, a token that is not valid UTF-8 or has no letters)
+ *   or ::GLAYINLINE_ERR_OOM.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_pattern_hyphenator_create(const char * patterns, size_t patterns_length,
+    const char * exceptions, size_t exceptions_length, const GLAYINLINE_Allocator * allocator,
+    GLAYINLINE_PatternHyphenator ** out, GLAYINLINE_Error * error);
+
+/** @brief Free a pattern hyphenator, and make nothing of NULL. The paragraphs made with it have finished with it already. */
+GLAYINLINE_API void glayinline_pattern_hyphenator_free(GLAYINLINE_PatternHyphenator * hyphenator);
+
+/** @brief The ::GLAYINLINE_Hyphenator callback for a pattern hyphenator (pass the hyphenator as its @p ctx), for a caller that wraps it. */
+GLAYINLINE_API GLAYINLINE_Result glayinline_pattern_hyphenator_points(void * ctx, const char * word, size_t length,
+    GFNT_Tag language, uint8_t * allowed);
+
+/** @brief The ::GLAYINLINE_Hyphenator that uses @p hyphenator, to set as ::GLAYINLINE_ParagraphOptions::hyphenator. It must outlive the paragraph's creation. */
+GLAYINLINE_API GLAYINLINE_Hyphenator glayinline_pattern_hyphenator_callback(const GLAYINLINE_PatternHyphenator * hyphenator);
 
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */
 typedef struct GLAYINLINE_ParagraphOptions {

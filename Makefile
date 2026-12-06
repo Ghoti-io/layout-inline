@@ -350,7 +350,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< $(LDFLAGS) $(SELF_LIBRARY) $(DEP_LIBS)
 
-.PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing check-layout-unit-snapshot
+.PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing check-layout-unit-snapshot check-hyphen
 .PHONY: libver-gen
 .PHONY: oracle-build oracle-build-firefox oracle-version oracle-corpus oracle-corpus-clean check-oracle check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-pango check-oracle-orientation check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-kashida check-layout check-layout-l1 check-layout-l1-mutations check-layout-l2 check-layout-l2-mutations check-layout-l3 check-layout-l3-mutations check-layout-l3b check-layout-l3b-mutations check-layout-l4 check-layout-l4-mutations
 .PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model check-fp-contract check-edges check-libm check-no-x87 check-gates
@@ -971,6 +971,10 @@ fuzz-replay: $(addprefix $(FUZZ_REPLAY_DIR)/,$(addsuffix $(EXE_EXTENSION),$(FUZZ
 	done; \
 	[ $$status -eq 0 ] && printf 'fuzz-replay: %d committed seeds replayed without a crash; the planted replay was seen to fail\n' $$total; \
 	exit $$status
+
+check-hyphen: $(APP_DIR)/examples/layout-inline-hyphenate$(EXE_EXTENSION) ## Compare the pattern hyphenator with TeX over a word list
+	tools/hyphen/fetch.sh
+	tools/hyphen/check_en_us.py $(APP_DIR)/examples/layout-inline-hyphenate$(EXE_EXTENSION)
 
 check-seeds: ## Fail if a fuzz seed is named so that .gitignore swallows it
 # tests/fuzz/corpus/.gitignore excludes everything and re-admits `*.seed`, so that

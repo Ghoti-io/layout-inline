@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iomanip>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <map>
 #include <tuple>
@@ -11421,4 +11422,96 @@ TEST(InitialLetterWrap, BadArgumentsAndAVerticalLayoutAreNamedRefusals) {
   // None, grid and length need no outline, so they are measured in any mode.
   w.o.wrap = GLAYINLINE_INITIAL_LETTER_WRAP_NONE;
   EXPECT_EQ(glayinline_initial_letter_exclusion(&para.layout, &w.o, 100, 50, true, &out, nullptr), GLAYINLINE_OK);
+}
+
+namespace {
+
+// The word with '-' at each place the pattern hyphenator allows a break.
+std::string hyphenated(const char * patterns, const char * exceptions, const std::string & word,
+    GLAYINLINE_Result * result = nullptr) {
+  GLAYINLINE_PatternHyphenator * h = nullptr;
+  GLAYINLINE_Error error{};
+  GLAYINLINE_Result r = glayinline_pattern_hyphenator_create(patterns, strlen(patterns), exceptions,
+      strlen(exceptions), nullptr, &h, &error);
+  if (result) {
+    *result = r;
+  }
+  if (r != GLAYINLINE_OK) {
+    return "";
+  }
+  std::vector<uint8_t> allowed(word.size() + 1, 0);
+  EXPECT_EQ(glayinline_pattern_hyphenator_points(h, word.data(), word.size(), 0, allowed.data()), GLAYINLINE_OK);
+  std::string out;
+  for (size_t i = 0; i < word.size(); ++i) {
+    if (allowed[i]) {
+      out += '-';
+    }
+    out += word[i];
+  }
+  glayinline_pattern_hyphenator_free(h);
+  return out;
+}
+
+}  // namespace
+
+TEST(PatternHyphenator, AnOddDigitAllowsABreakAndAnEvenOneForbidsIt) {
+  EXPECT_EQ(hyphenated("a1b", "", "xabx"), "xa-bx");
+  EXPECT_EQ(hyphenated("a1b a2b", "", "xabx"), "xabx");
+  EXPECT_EQ(hyphenated("a1b a2b a3b", "", "xabx"), "xa-bx");
+}
+
+TEST(PatternHyphenator, DotsAnchorAPatternToTheEdgesOfAWord) {
+  EXPECT_EQ(hyphenated(".a1b", "", "abab"), "a-bab");
+  EXPECT_EQ(hyphenated(".a1b", "", "xabab"), "xabab");
+  // A break before the last letter is marked: keeping it off is the caller's hyphenate limits.
+  EXPECT_EQ(hyphenated("b1a.", "", "xxba"), "xxb-a");
+  EXPECT_EQ(hyphenated("ab1.", "", "xab"), "xab") << "a break after the last letter is no break";
+}
+
+TEST(PatternHyphenator, AnExceptionReplacesThePatternsForItsWord) {
+  EXPECT_EQ(hyphenated("a1b", "xa-b-x", "xabx"), "xa-b-x");
+  EXPECT_EQ(hyphenated("a1b", "xabx", "xabx"), "xabx");
+  EXPECT_EQ(hyphenated("a1b", "xabx", "yabx"), "ya-bx");
+}
+
+TEST(PatternHyphenator, PatternsAreMatchedAgainstTheLowercasedWordInUtf8) {
+  // "Éb" is 3 bytes; the break is after the two-byte É.
+  EXPECT_EQ(hyphenated("\xC3\xA9" "1b", "", "\xC3\x89" "bb"), "\xC3\x89-bb");
+}
+
+TEST(PatternHyphenator, CommentsAndBlankLinesAreIgnored) {
+  EXPECT_EQ(hyphenated("% a comment a2b\n\n  a1b % more\n", "", "xabx"), "xa-bx");
+}
+
+TEST(PatternHyphenator, AMalformedTokenIsInvalid) {
+  GLAYINLINE_Result r = GLAYINLINE_OK;
+  hyphenated("a\xFF" "1b", "", "ab", &r);
+  EXPECT_EQ(r, GLAYINLINE_ERR_INVALID);
+  r = GLAYINLINE_OK;
+  hyphenated("123", "", "ab", &r);
+  EXPECT_EQ(r, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(PatternHyphenator, ABreakAtTheEdgesNeverArises) {
+  EXPECT_EQ(hyphenated("1a", "", "ab"), "ab");
+  EXPECT_EQ(hyphenated("b1", "", "ab"), "ab");
+}
+
+TEST(PatternHyphenator, ParagraphsBreakWordsAtItsPoints) {
+  Font font(latin_hyphen_ascii_only());
+  GLAYINLINE_PatternHyphenator * h = nullptr;
+  const char * pats = "b1c d1e";
+  ASSERT_EQ(glayinline_pattern_hyphenator_create(pats, strlen(pats), "", 0, nullptr, &h, nullptr), GLAYINLINE_OK);
+  GLAYINLINE_ParagraphOptions o = hyphenating(GLAYINLINE_HYPHENS_AUTO);
+  o.hyphenator = glayinline_pattern_hyphenator_callback(h);
+  Para para("ABCDEF", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  const GLAYINLINE_Layout & l = para.layout;
+  // "ABCDEF" has points after B and D; with its hyphen "AB-" is 3 letters (960).
+  ASSERT_EQ(l.line_count, 3u);
+  EXPECT_EQ(l.lines[0].end, 2u);
+  EXPECT_EQ(l.lines[1].end, 4u);
+  EXPECT_TRUE(l.lines[0].runs[l.lines[0].run_count - 1].hyphen);
+  glayinline_pattern_hyphenator_free(h);
 }

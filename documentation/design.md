@@ -429,7 +429,12 @@ characters than the first is not hyphenated (and the hyphenator is not asked abo
 the second before it or the third after it is dropped. A character is a grapheme cluster. Soft hyphens are not
 limited. Zero is no limit, which is how the library behaved before it had them; CSS's `auto` is the user agent's, so a
 caller that wants Chromium's passes 5, 2 and 2.
-The library carries no hyphenation data (§2.7); the tests use a callback that names offsets.
+The library carries no hyphenation data: patterns are a dictionary per language, each file under its own licence, so
+the caller supplies them. What it does carry is the engine that reads them, `glayinline_pattern_hyphenator_create`:
+Liang's algorithm (TeX's), over the plain-text `hyph-xx.pat.txt` and `hyph-xx.hyp.txt` files of the TeX hyphenation
+project. It marks every place TeX would, including near a word's ends (those are `hyphenate_limit_*`), and
+`make check-hyphen` fetches the pinned US-English files and compares it with `tex` itself over a sample of a system
+word list. The other tests use a callback that names offsets.
 
 **Vertical text** (`GLAYINLINE_ParagraphOptions::writing_mode` and `text_orientation`, CSS Writing
 Modes). The coordinates stay
@@ -1225,7 +1230,7 @@ so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flo
 
 ### 2.7 Deliberately not here
 
-Hyphenation data (the `GLAYINLINE_Hyphenator` seam is built), dictionary word breaking
+Hyphenation data (the seam and the pattern engine are built; the files are the caller's), dictionary word breaking
 for the `SA` scripts (a caller-supplied `unicode` break provider is supported),
 Knuth-Plass optimal breaking, and the behaviours below are not built. Inline
 objects, columns, ruby, emphasis marks, decoration geometry and vertical

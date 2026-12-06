@@ -1,0 +1,88 @@
+hyph-af.tex	permissive	name: MIT
+hyph-ar.tex	permissive	name: MIT
+hyph-as.tex	permissive	name: MIT
+hyph-be.tex	permissive	name: MIT
+hyph-bg.tex	permissive	text: > # Seems equivalent to 3-clause BSD
+hyph-bn.tex	permissive	name: MIT
+hyph-ca.tex	copyleft	name: LPPL
+hyph-cop.tex	permissive	name: MIT
+hyph-cs.tex	copyleft	name: GPL
+hyph-cu.tex	permissive	name: MIT
+hyph-cy.tex	permissive	name: MIT
+hyph-da.tex	permissive	name: MIT
+hyph-de-1901.tex	permissive	name: MIT
+hyph-de-1996.tex	permissive	name: MIT
+hyph-de-ch-1901.tex	permissive	name: MIT
+hyph-el-monoton.tex	permissive	name: MIT
+hyph-el-polyton.tex	permissive	name: MIT
+hyph-en-gb.tex	permissive	name: MIT
+hyph-en-us.tex	permissive	are permitted in any medium without royalty provided the copyright
+hyph-eo.tex	copyleft	name: LPPL
+hyph-es.tex	permissive	name: MIT/X11
+hyph-et.tex	permissive	name: MIT
+hyph-eu.tex	permissive	Permission is hereby granted, free of charge, to any person obtaining
+hyph-fa.tex	permissive	name: MIT
+hyph-fi-x-school.tex	permissive	name: MIT
+hyph-fi.tex	unknown	
+hyph-fr.tex	permissive	name: MIT
+hyph-fur.tex	permissive	name: MIT
+hyph-ga.tex	permissive	name: MIT
+hyph-gl.tex	unknown	
+hyph-grc-x-ibycus.tex	copyleft	name: LPPL
+hyph-grc.tex	permissive	name: MIT
+hyph-gu.tex	permissive	name: MIT
+hyph-he.tex	permissive	name: MIT
+hyph-hi.tex	permissive	name: MIT
+hyph-hr.tex	permissive	Permission is hereby granted, free of charge, to any person obtaining
+hyph-hsb.tex	copyleft	name: LPPL
+hyph-hu.tex	lgpl	name: LGPL
+hyph-hy.tex	lgpl	name: LGPL
+hyph-ia.tex	copyleft	name: LPPL
+hyph-id.tex	copyleft	name: GPL
+hyph-is.tex	copyleft	name: LPPL
+hyph-it.tex	permissive	name: MIT
+hyph-ka.tex	permissive	name: MIT
+hyph-kk.tex	permissive	name: Public domain
+hyph-kmr.tex	copyleft	name: LPPL
+hyph-kn.tex	permissive	name: MIT
+hyph-la-x-classic.tex	permissive	name: MIT
+hyph-la-x-liturgic.tex	permissive	name: MIT
+hyph-la.tex	permissive	name: MIT
+hyph-lt.tex	permissive	name: MIT
+hyph-lv.tex	lgpl	name: LGPL
+hyph-mk.tex	copyleft	- name: GPL
+hyph-ml.tex	permissive	name: MIT
+hyph-mn-cyrl-x-lmc.tex	unknown	
+hyph-mn-cyrl.tex	permissive	name: MIT
+hyph-mr.tex	permissive	name: MIT
+hyph-mul-ethi.tex	permissive	- name: MIT
+hyph-nb.tex	permissive	are permitted in any medium without royalty, provided the copyright
+hyph-nl.tex	permissive	name: MIT
+hyph-nn.tex	permissive	are permitted in any medium without royalty, provided the copyright
+hyph-no.tex	permissive	is permitted in any medium without royalty provided the copyright
+hyph-oc.tex	permissive	name: MIT
+hyph-or.tex	permissive	name: MIT
+hyph-pa.tex	permissive	name: MIT
+hyph-pi.tex	permissive	name: MIT
+hyph-pl.tex	permissive	name: MIT
+hyph-pms.tex	permissive	name: MIT
+hyph-pt.tex	permissive	name: BSD 3-clause licence
+hyph-rm.tex	permissive	name: MIT
+hyph-ro.tex	unknown	
+hyph-ru.tex	copyleft	name: LPPL
+hyph-sa.tex	unknown	
+hyph-sh-cyrl.tex	copyleft	name: LPPL
+hyph-sh-latn.tex	copyleft	name: LPPL
+hyph-sk.tex	permissive	name: MIT
+hyph-sl.tex	permissive	name: MIT
+hyph-sq.tex	permissive	name: MIT
+hyph-sr-cyrl.tex	copyleft	name: GPL
+hyph-sv.tex	copyleft	name: LPPL
+hyph-ta.tex	permissive	name: MIT
+hyph-te.tex	permissive	name: MIT
+hyph-th.tex	copyleft	name: LPPL
+hyph-tk.tex	permissive	name: MIT
+hyph-tr.tex	copyleft	name: LPPL
+hyph-uk.tex	permissive	name: MIT
+hyph-vi.tex	permissive	name: MiT
+hyph-zh-latn-pinyin.tex	permissive	name: MIT
