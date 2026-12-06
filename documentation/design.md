@@ -1014,15 +1014,15 @@ case of it. The full contract is in the header; what is decided here:
   is accepted and trims nothing, which is what the specification says it is. The ideographic edges are the face's BASE
   baselines in the horizontal axis (script `hani`, then the table's default): `idtp` and `ideo` for `ideographic`, `icft` and
   `icfb` for `ideographic-ink`, which takes the em-box entry where the table lacks its own. Where the face has no entry the
-  ascent and descent stand in, which CSS Inline 3 (Appendix A) permits for a CJK face. **Proposed ruling, awaiting
-  Corey's decision**, with the measurements of the pinned browsers (a face with and without a BASE table carrying idtp
+  ascent and descent stand in, which CSS Inline 3 (Appendix A) permits for a CJK face. **Ruling (Corey, 2026-12-05)**, with the measurements of the pinned browsers (a face with and without a BASE table carrying idtp
   900, ideo -100, icft 750, icfb -50, text in a CJK character): Chromium 156.0.8078.47 does not parse `ideographic` or
   `ideographic-ink` in `text-box-edge` (`CSS.supports` is false; an earlier reading of it as `text` was a dropped
   declaration). Firefox 158.0.1 implements `text-box-trim`, and trims `ideographic` as `text` with or without BASE, and
   `ideographic-ink` as an edge box 0.8 times the ascent-plus-descent box about its centre line (a 1.0 em content area trims
   0.1 em more each side, a 1.2 em one 0.12), also with or without BASE: neither browser reads the BASE table, so the BASE
   reading here follows the specification alone. Without BASE, `ideographic-ink` here is the ascent and descent, which
-  differs from Firefox's 0.8 box. The Appendix's synthesis from the em box is a heuristic the user agent
+  differs from Firefox's 0.8 box: a recorded divergence, since that box comes from an undocumented constant fitted from
+  only two sets of font metrics. The Appendix's synthesis from the em box is a heuristic the user agent
   "may" use and is not done.
   A root style with `font-size-adjust` is measured at its adjusted size (the same factor the layout gives the face).
   **Vertical text** was measured too (Latin and CJK faces, all four modes): the first column's side is the over side
@@ -1054,6 +1054,10 @@ case of it. The full contract is in the header; what is decided here:
 - **`initial-letter-align`** (`hanging`, `ideographic`) and **`initial-letter-wrap`** are not built but are planned, no date:
   the letter's baseline and size follow another alignment point of the faces (the hanging baseline, the ideographic
   bottom), and the wrap decides how the text beside a letter that overruns the first lines wraps. Until then a caller
+  refuses them by name.
+- **`inline-sizing`** (`stretch`, css-inline: an inline-level box fills the space left in its line) and **`text-fit`**
+  (css-text-5: the text is scaled to fit its line) are not built but are planned, step 1b, no date. No pinned browser ships
+  either, so each will be built from the specification's text with cases written from its sections. Until then a caller
   refuses them by name.
 - **`line-clamp`'s block-level form** (clamping by a count of lines across several paragraphs) is the caller's: it passes
   each paragraph its share as `max_lines`. `text-overflow: ellipsis` on every line is built (`overflow_ellipsis`,
