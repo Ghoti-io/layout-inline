@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Label every break opportunity of first-party Japanese text as a phrase boundary or not, from pinned Chromium.
+"""Label every break opportunity of Japanese text as a phrase boundary or not, from pinned Chromium.
 
-The texts are first-party (tools/layout/phrase_text/*.txt). Only rendered line ends are read; the browser's
+The texts are in tools/layout/phrase_text/*.txt: first-party sentences, and public-domain and CC0 ones cut by
+extract_phrase_corpus.py. Only rendered line ends are read; the browser's
 model, source and weights are never read or copied.
 
 How a label is read. With `word-break: auto-phrase` Chromium breaks a line at the last phrase boundary that
@@ -173,6 +174,8 @@ def main():
     by_text = {t["text"]: t for t in texts}
     rows = []
     for t in texts:
+        if t["text"] not in done:
+            continue  # skipped above: it did not measure one box per character
         row = dict(done[t["text"]])
         row["id"], row["split"] = t["id"], t["split"]
         rows.append(row)

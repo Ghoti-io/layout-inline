@@ -607,7 +607,7 @@ and CJK `break-word` geometry and intrinsic width. The legacy `word-break: break
 `normal` plus `overflow-wrap: anywhere`, including min-content sizing; Chromium
 checks its geometry and intrinsic width even with `overflow-wrap: break-word`
 specified. Japanese `auto-phrase` uses a first-party model learned from pinned Chromium's
-line breaks of first-party text.
+line breaks of Japanese text.
 
 **The rule.** A line ends at the last phrase boundary among the ordinary break
 opportunities that fit, and at the last of those when none is a phrase boundary.
@@ -625,47 +625,56 @@ reads only where lines end. A line that ends before the last opportunity that
 fits names a boundary and rules out the later ones; a line that ends at its fit
 is recorded as such, and the trainer takes its inside as non-boundaries only
 where a first pass says the fit itself is not one, and never against a position
-Chromium was seen to take. Inputs from sentences written by hand count sixteen
-times those only generated. The labels, with their texts,
-are `tools/layout/phrase_labels_ja.json.xz`. The texts were written for this
-(some by hand, most by `gen_phrase_text.py` from a vocabulary of its own); no
-phrase list, model, source or weight of anyone else's is read.
+Chromium was seen to take. The labels, with their texts, are
+`tools/layout/phrase_labels_ja.json.xz`. No phrase list, model, source or weight
+of anyone else's is read.
+
+**The text.** Three kinds, about 80,000 sentences:
+
+- written for this, by hand or by `gen_phrase_text.py` from a vocabulary of its
+  own;
+- from [Aozora Bunko](https://www.aozora.gr.jp/), works in modern spelling that
+  are out of copyright, not translations, and first published by 1930, at most
+  eight from one author;
+- Mozilla Common Voice's Japanese `sentence-collector.txt`, released as CC0.
+
+`tools/layout/extract_phrase_corpus.py` cuts the sentences from the downloads,
+and `phrase_corpus_ja.tsv` records the source, checksum, author and title of
+every line it took. Each Aozora file at that address also names the volunteers
+who typed and proofread the work.
 
 **Regenerating.** `python3 tools/layout/train_phrase_model.py` (needs numpy)
-writes `src/layout/phrase_model_ja.h`, about 111,000 weights, from the labels;
+writes `src/layout/phrase_model_ja.h`, about 231,000 weights, from the labels;
 `make check-phrase-model` fails if the header was made from other labels or
-another version of the trainer. It does not retrain. New labels need the browser:
+another version of the trainer. It does not retrain. Weights below half a unit
+are dropped: keeping them agrees slightly better and triples the tables. New
+labels need the browser:
 `python3 tools/oracle/oracle_run.py chrome -- python3 tools/layout/collect_phrase_labels.py`.
 
 **How well it matches.** `tools/layout/evaluate_phrase_oracle.py` lays held-out
-sentences, written by hand and never trained on, out at ten widths and compares
-every line end with Chromium 154:
+sentences out at ten widths and compares every line end with Chromium 154. A
+layout counts only if all its line ends agree. Each side first uses its own
+initial `line-break`; the last column gives Chromium `strict`, which is the rule
+this engine's default applies to small kana:
 
-| Held-out set | Sentences | Layouts identical | Line ends in common (F1) |
-| --- | ---: | ---: | ---: |
-| held out | 114 | 78.6% | 0.957 |
-| test | 144 | 76.9% | 0.955 |
-| validation | 99 | 84.1% | 0.972 |
+| Held-out set | Sentences | Layouts identical | Line ends in common (F1) | Identical, Chromium `strict` |
+| --- | ---: | ---: | ---: | ---: |
+| Aozora Bunko | 1000 | 81.8% | 0.971 | 87.9% |
+| Common Voice | 404 | 85.0% | 0.966 | 93.2% |
 
-The held-out set (`phrase_text/heldout-a.txt`) is the one to quote: it was
-written after the model was committed and scored once. It stays so only while it
-is never labeled, trained or tuned on, and its differences are not read; the
-labeler skips it. Its author also wrote the training vocabulary, so it is not
-text from an independent source.
+The two columns differ because pinned Chromium's `line-break: auto` breaks before
+small kana and the prolonged sound mark. CSS Text 3 forbids that for `normal`
+and leaves `auto` to the user agent.
 
-The other two sets were looked at while the generator and trainer were being chosen (the
-test set's errors led to the numeric and Latin sentences in the generator), so
-these are development figures. About one line end in thirty differs. This is not a match of Chromium for
-arbitrary Japanese: most training sentences are generated from a limited
-vocabulary, and words and constructions outside it are where it errs. More varied
-text to label is what would raise it.
+The held-out files (`phrase_text/heldout-*.txt`) are never labeled, trained or
+tuned on, and their differences are not read; the labeler skips them. Aozora
+text is split by whole author, so no held-out writer is in the training text.
+Aozora works are early twentieth-century prose and Common Voice sentences are
+short: neither says how the model does on current web or technical writing.
 
 The Japanese sentences of the Chromium geometry cases (`check-oracle-css`) are
-among the training texts, as are some sentences of reported speech added when
-one of those cases differed. Those cases guard against regression; they say
-nothing about new text. One of them still differs and is recorded as such: the
-model takes a boundary after a quotation's particle, on a line starting there,
-where Chromium does not.
+among the training texts. Those cases guard against regression; they say nothing
+about new text.
 
 The content language is an explicit
 `GLAYINLINE_ContentLanguage` on each text style; when it is unspecified, normal

@@ -216,11 +216,6 @@ for _name, _text, _rooms in (
                       {"wordBreak": "auto-phrase", "lang": "ja",
                        "lineStructureOnly": _name == "mixed",
                        "driver": ("--word-break", "auto-phrase", "--content-language", "ja")}))
-# The phrase model takes U+3068 | U+8A00 for a boundary on a line starting at the U+3068; Chromium does not.
-# The sentence is among the model's training texts, so this is a limit of the model, not of its data.
-for _index, _case in enumerate(CASES):
-    if _case[0] == "word-break-auto-phrase-ja-punctuation-140":
-        CASES[_index] = _case[:8] + (dict(_case[8], knownDifference="a phrase boundary Chromium does not take"),)
 CASES.append(("word-break-auto-phrase-unknown-language", "今日は図書館で本を借りてから、友達と公園へ行く予定です。",
               "horizontal", "mixed", 150, "start", "ltr", "auto",
               {"wordBreak": "auto-phrase", "driver": ("--word-break", "auto-phrase")}))

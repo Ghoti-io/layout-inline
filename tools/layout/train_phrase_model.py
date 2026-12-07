@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Train the first-party Japanese phrase-boundary weights from recorded browser labels.
+"""Train the Japanese phrase-boundary weights from recorded browser labels.
 
-The labels (tools/layout/phrase_labels_ja.json.xz) say, for first-party text and for a line starting at `s`:
+The labels (tools/layout/phrase_labels_ja.json.xz) say, for Japanese text and for a line starting at `s`:
 
 - `positive` (s, q): pinned Chromium ended the line at q although more fit, so q is a phrase boundary;
 - `negative` (s, q): a later opportunity q that still fit and was not taken, so q is not one;
@@ -21,6 +21,7 @@ The tables are learned data; no third-party model, source or weights are read or
 """
 import argparse
 import hashlib
+from array import array
 import json
 import lzma
 from pathlib import Path
@@ -37,11 +38,12 @@ SCALE = 256
 EPOCHS = 12
 BATCH = 1024
 LEARNING_RATE = 0.2
-L1 = 0.01
-L2 = 1e-3
-PRUNE = 0.2  # weights below this magnitude change no measured answer and are dropped
+L1 = 0.003
+L2 = 1e-4
+PRUNE = 0.5  # smaller weights are dropped: it costs a little agreement and makes the tables a third the size
 SEED = 7
-HAND_WEIGHT = 16  # an input seen in a sentence written by hand counts this much against one only generated
+HAND = ("train-a-", "train-b-", "train-c-", "train-css-", "train-quote-")
+HAND_WEIGHT = 1  # an input seen in one of those sentences, written by hand for the model, counts this much
 SPLITS = ("train", "validation", "test")
 
 
@@ -58,30 +60,35 @@ def features(points, start, boundary):
 
 def build(np, rows):
     """Per split: the distinct inputs and what the labels say about them. Feature 0 means "not seen"."""
-    ids = {}
+    ids = {}  # (table, code points) -> feature number
     sets = {}
     for split in SPLITS:  # train first: only it adds features
-        keys, matrix = {}, []
-        data = {"pos": [], "neg": [], "plain": [], "lines": [], "hand": []}
+        # Every window lies in [boundary - 3, boundary + 2], so those six code points name an input. The corpus is
+        # large: inputs and observations are held in arrays, not lists of objects.
+        keys, matrix = {}, array("i")
+        data = {"pos": array("i"), "neg": array("i"), "plain": [], "lines": [], "hand": array("i")}
         for row in rows:
             if row["split"] != split:
                 continue
             points = [ord(c) for c in row["text"]]
 
             def sample(start, boundary):
-                found = features(points, start, boundary)
-                at = keys.get(found)
+                key = 0
+                for j in range(boundary - 3, boundary + 3):
+                    key = (key << 21) | (points[j] if start <= j < len(points) else PAD)
+                at = keys.get(key)
                 if at is None:
-                    at = keys[found] = len(matrix)
+                    at = keys[key] = len(keys)
+                    found = features(points, start, boundary)
                     if split == "train":
-                        matrix.append([ids.setdefault(f, len(ids) + 1) for f in found])
+                        matrix.extend(ids.setdefault(f, len(ids) + 1) for f in found)
                     else:
-                        matrix.append([ids.get(f, 0) for f in found])
+                        matrix.extend(ids.get(f, 0) for f in found)
                 if by_hand:
                     data["hand"].append(at)
                 return at
 
-            by_hand = not row["id"].startswith("train-gen")
+            by_hand = row["id"].startswith(HAND)
             later = {}
             for start, boundary in row["positive"]:
                 data["pos"].append(sample(start, boundary))
@@ -90,11 +97,11 @@ def build(np, rows):
                 later.setdefault(start, []).append(boundary)
             for start, end in row["positive"]:
                 data["lines"].append((sample(start, end),
-                                      [sample(start, q) for q in later.get(start, []) if q > end]))
+                                      array("i", [sample(start, q) for q in later.get(start, []) if q > end])))
             for start, fit in row.get("plain", []):
-                data["plain"].append(([sample(start, q) for q in row["opportunities"] if start < q < fit],
+                data["plain"].append((array("i", [sample(start, q) for q in row["opportunities"] if start < q < fit]),
                                       sample(start, fit)))
-        data["x"] = np.array(matrix, dtype=np.int32).reshape(-1, len(WINDOWS))
+        data["x"] = np.frombuffer(matrix, dtype=np.int32).reshape(-1, len(WINDOWS))
         sets[split] = data
     return ids, sets
 

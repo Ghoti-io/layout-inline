@@ -4,6 +4,10 @@
 
 The sentences are the first-party files tools/layout/phrase_text/<split>-*.txt (default split: test), which the
 model was never trained on; every sentence is laid out at ten widths and its line breaks compared exactly.
+
+By default each side uses its own initial `line-break`, so a difference in plain line breaking counts against the
+total: pinned Chromium's `auto` allows a break before small kana, which CSS `normal` (this engine's default)
+forbids. `--line-break strict` gives Chromium the rule this engine applies, leaving the phrase choice to differ.
 """
 import argparse
 import importlib.util
@@ -47,7 +51,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", default="test")
     parser.add_argument("--show", type=int, default=12)
+    parser.add_argument("--line-break", choices=("strict",), help="Chromium's line-break; default its own `auto`")
     args = parser.parse_args()
+    chromium = {"lineBreak": args.line_break} if args.line_break else {}
     sentences = []
     for path in sorted(TEXT.glob(args.split + "-*.txt")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -59,7 +65,7 @@ def main():
             name = "%s-%d" % (sentence["id"], width)
             cases.append((name, sentence["text"], "horizontal", "mixed", width,
                           "start", "ltr", "auto",
-                          {"wordBreak": "auto-phrase", "lang": "ja",
+                          {**chromium, "wordBreak": "auto-phrase", "lang": "ja",
                            "driver": ("--word-break", "auto-phrase",
                                       "--content-language", "ja")}))
 
