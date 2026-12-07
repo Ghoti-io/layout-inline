@@ -10392,6 +10392,55 @@ TEST(TextWrapBalance, EachForcedBreakGroupIsBalancedInItsOwnPlaceAndAutoPhraseIn
   glayinline_layout_free(&layout);
 }
 
+TEST(TextWrapBalance, ABoxFlowWeighsItsLinesWithTabStopsCountedFromTheContainer) {
+  // Two segments that start away from the container's edge. Where the tab goes depends on that distance, and so
+  // does which of the two ways of breaking is the more even: measured with stops from each segment's own start,
+  // the search would end the first line after "A\tAAA " instead.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  po.white_space = GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+  po.tabs_from_container = true;
+  Para para("A\tAAA AAAA", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double top, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{top > 0 ? GLAYINLINE_Segment{960, 4160} : GLAYINLINE_Segment{1440, 3200}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 2u);
+  EXPECT_EQ(layout.lines[0].extent, 1120);
+  EXPECT_EQ(layout.lines[1].extent, 2560);
+  glayinline_layout_free(&layout);
+}
+
+TEST(TextWrapBalance, AResumedBoxFlowNarrowsItsMeasureWithTabStopsCountedFromTheContainer) {
+  // A flow that starts part way through is balanced by the narrowest measure that keeps its line count, broken
+  // greedily. With stops counted from the segment's start instead, the lines come out 1920 and 2560 wide.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions po{};
+  po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  po.white_space = GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+  po.tabs_from_container = true;
+  Para para("AAA AAA\tA AA AAA", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{640, 3840}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  o.start_byte = 4;
+  o.line_base = 1;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 10u);
+  EXPECT_EQ(layout.lines[0].extent, 2240);
+  EXPECT_EQ(layout.lines[1].extent, 1920);
+  glayinline_layout_free(&layout);
+}
+
 /** The words on each line of `lengths`-letter words, in `wch` letters with `indent` letters of text-indent. */
 static std::vector<size_t> words_of_lengths(const std::vector<size_t> & lengths, double wch, double indent,
     GLAYINLINE_TextWrapStyle style, bool boxes) {
