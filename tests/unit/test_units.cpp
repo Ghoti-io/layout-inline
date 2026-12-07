@@ -42,7 +42,9 @@ extern "C" {
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -336,68 +338,35 @@ TEST(Units, HalfLeadingRoundsToWholeCssPixelsWhateverTheInternalScale) {
   }
 }
 
-TEST(Units, TheJapanesePhraseModelReadsTheCallersUnitAsCssPixels) {
-  // The model was trained on line widths in CSS px, in 10 px buckets. Whatever scale a paragraph is laid
-  // out at, the score of a boundary is the model's score for the caller's width read as CSS px: at 16 px
-  // with 1000 units per em the paragraph's scale is 125 to the pixel, not 64.
+TEST(Units, ACssPixelSizeThatIsNotAPositiveNumberIsRefused) {
   Font font(1000);
-  const std::string text = "\xE4\xBB\x8A\xE6\x97\xA5\xE3\x81\xAF\xE8\x89\xAF\xE3\x81\x84"
-                           "\xE5\xA4\xA9\xE6\xB0\x97\xE3\x81\xA7\xE3\x81\x99";  // 今日は良い天気です
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_TextSpan span{};
-  span.length = text.size();
+  span.length = 3;
   span.style.faces = faces;
   span.style.face_count = 1;
   span.style.size = 16.0;
-  span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
   GLAYINLINE_ParagraphOptions o{};
-  o.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
-  GLAYINLINE_Paragraph * p = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
-  double scale = 0;
-  const LI_Paragraph * e = glayinline_engine_of(p, &scale);
-  ASSERT_NE(e, nullptr);
-  ASSERT_GT(e->unit_count, 3u);
-  EXPECT_NE(scale, 64.0);
-  size_t differ = 0;
-  for (double css_px : {40.0, 120.0, 300.0, 610.0}) {
-    const GFNT_F26Dot6 inside = static_cast<GFNT_F26Dot6>(css_px * scale + 0.5);
-    for (size_t b = 1; b < e->unit_count; b++) {
-      const int32_t got = glayinline_lay_phrase_score_at(e, 0, b, e->unit_count, inside);
-      const int32_t want = glayinline_phrase_japanese_boundary_score(e->cps, e->length, e->units[0].cp_start,
-          e->units[b - 1].cp_end, e->length, static_cast<GFNT_F26Dot6>(css_px * 64));
-      EXPECT_EQ(got, want) << css_px << " px, boundary " << b;
-      differ += glayinline_phrase_japanese_boundary_score(e->cps, e->length, e->units[0].cp_start,
-          e->units[b - 1].cp_end, e->length, inside) != want;
-    }
-  }
-  // The control: read at the paragraph's own scale instead, the width would score otherwise somewhere.
-  EXPECT_GT(differ, 0u);
-  glayinline_paragraph_free(p);
-
-  // A caller whose unit is a 64th of a pixel says so, and scores as the pixel caller did.
-  span.style.size = 16.0 * 64;
-  o.css_px_per_unit = 1.0 / 64;
-  p = nullptr;
-  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
-  e = glayinline_engine_of(p, &scale);
-  for (double css_px : {40.0, 300.0}) {
-    const GFNT_F26Dot6 inside = static_cast<GFNT_F26Dot6>(css_px * 64 * scale + 0.5);
-    for (size_t b = 1; b < e->unit_count; b++) {
-      EXPECT_EQ(glayinline_lay_phrase_score_at(e, 0, b, e->unit_count, inside),
-          glayinline_phrase_japanese_boundary_score(e->cps, e->length, e->units[0].cp_start, e->units[b - 1].cp_end,
-              e->length, static_cast<GFNT_F26Dot6>(css_px * 64)))
-          << css_px << " px in 64ths, boundary " << b;
-    }
-  }
-  glayinline_paragraph_free(p);
   for (double bad : {-1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
     o.css_px_per_unit = bad;
-    p = nullptr;
-    EXPECT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &o, nullptr, &p, nullptr),
-        GLAYINLINE_ERR_INVALID) << bad;
+    GLAYINLINE_Paragraph * p = nullptr;
+    EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID)
+        << bad;
     EXPECT_EQ(p, nullptr);
   }
+}
+
+TEST(Units, APhraseBoundaryIsReadFromTheLinesFirstCharacter) {
+  // The same position scores differently once what is before it is on an earlier line.
+  const std::vector<uint32_t> cps{0x653F, 0x5E9C, 0x306F, 0x3001, 0x6765, 0x5E74, 0x5EA6, 0x306E, 0x4E88, 0x7B97, 0x6848, 0x306B, 0x3064, 0x3044, 0x3066, 0x3001, 0x4E0E, 0x515A, 0x3068, 0x306E, 0x5354, 0x8B70, 0x3092, 0x9032, 0x3081, 0x3066, 0x3044, 0x308B, 0x3002};
+  size_t differ = 0;
+  for (size_t boundary = 2; boundary < cps.size(); boundary++) {
+    differ += glayinline_phrase_japanese_boundary_score(cps.data(), cps.size(), 0, boundary)
+        != glayinline_phrase_japanese_boundary_score(cps.data(), cps.size(), boundary - 1, boundary);
+  }
+  EXPECT_GT(differ, 0u);
+  EXPECT_EQ(glayinline_phrase_japanese_boundary_score(cps.data(), cps.size(), 3, 3), INT32_MIN);
+  EXPECT_EQ(glayinline_phrase_japanese_boundary_score(cps.data(), cps.size(), 0, cps.size()), INT32_MIN);
 }
 
 int main(int argc, char ** argv) {

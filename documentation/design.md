@@ -137,7 +137,7 @@ field by field with their recorded baseline).
 | Capitals and positions, and their synthesis | `GLAYINLINE_TextStyle.caps`, `position`, `forbid_synthesis` | `font`'s shaping of the same text (unit tests; the synthesis is `font`'s, §2.8) |
 | Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
 | Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
-| Japanese phrase breaking | `GLAYINLINE_WORD_BREAK_AUTO_PHRASE`, `content_language` | Chromium, with a first-party model (`check-phrase-model`) |
+| Japanese phrase breaking | `GLAYINLINE_WORD_BREAK_AUTO_PHRASE`, `content_language` | Chromium, with a first-party model; a partial match (below) |
 
 ### 2.5 Itemisation and fallback
 
@@ -606,27 +606,61 @@ break-all geometry and min-content width, Korean and CJK keep-all line boundarie
 and CJK `break-word` geometry and intrinsic width. The legacy `word-break: break-word` value is implemented as
 `normal` plus `overflow-wrap: anywhere`, including min-content sizing; Chromium
 checks its geometry and intrinsic width even with `overflow-wrap: break-word`
-specified. Japanese `auto-phrase` uses a first-party, oracle-trained boundary
-model. Its authored corpus and the observed Chromium break choices are in
-`tools/layout/phrase_corpus_ja.json` and
-`tools/layout/phrase_observations_ja.json`; the generated weights are in
-`src/layout/phrase_model_ja.h`. The feature extractor uses local character
-context, line-start context, available line width, and broad Unicode character
-classes. The training corpus contains no copied phrase lists, source, or model
-weights. Regenerate observations with
-`python3 tools/oracle/oracle_run.py chrome -- python3 tools/layout/collect_phrase_oracle.py`,
-then regenerate the checked-in weights with
-`python3 tools/layout/train_phrase_model.py`. `make check-phrase-model` checks
-that the generated header is reproducible.
+specified. Japanese `auto-phrase` uses a first-party model learned from pinned Chromium's
+line breaks of first-party text.
 
-The model matches all 22 existing Japanese CSS geometry cases in pinned
-Chromium 154. On a separate authored set of 20 sentences at 10 widths, exact
-line-break layouts match in 107 of 200 comparisons. The model therefore has
-measured coverage; across all held-out break endpoints its precision is 0.892,
-recall is 0.908, and F1 is 0.900. It is not claimed to match arbitrary
-Japanese text.
-These held-out results remain a known quality gap; expand the corpus and
-improve generalization before treating Japanese `auto-phrase` as complete.
+**The rule.** A line ends at the last phrase boundary among the ordinary break
+opportunities that fit, and at the last of those when none is a phrase boundary.
+
+**The model.** A linear score over the characters around a boundary - single
+characters at -3..+2, pairs at -2..0, triples at -3..0 - read from the line's
+first character on: what lies before the line start or after the text is a pad.
+Chromium's choices could not be fitted without that clipping, so the same
+position can be a boundary for one line start and not for another. A score above
+zero is a boundary (`src/layout/phrase.c`).
+
+**The labels.** `tools/layout/collect_phrase_labels.py` lays each text out in
+pinned Chromium at many widths, with `word-break: normal` and `auto-phrase`, and
+reads only where lines end. A line that ends before the last opportunity that
+fits names a boundary and rules out the later ones; a line that ends at its fit
+is recorded as such, and the trainer takes its inside as non-boundaries only
+where a first pass says the fit itself is not one, and never against a position
+Chromium was seen to take. Inputs from sentences written by hand count sixteen
+times those only generated. The labels, with their texts,
+are `tools/layout/phrase_labels_ja.json.xz`. The texts were written for this
+(some by hand, most by `gen_phrase_text.py` from a vocabulary of its own); no
+phrase list, model, source or weight of anyone else's is read.
+
+**Regenerating.** `python3 tools/layout/train_phrase_model.py` (needs numpy)
+writes `src/layout/phrase_model_ja.h`, about 111,000 weights, from the labels;
+`make check-phrase-model` fails if the header was made from other labels or
+another version of the trainer. It does not retrain. New labels need the browser:
+`python3 tools/oracle/oracle_run.py chrome -- python3 tools/layout/collect_phrase_labels.py`.
+
+**How well it matches.** `tools/layout/evaluate_phrase_oracle.py` lays held-out
+sentences, written by hand and never trained on, out at ten widths and compares
+every line end with Chromium 154:
+
+| Held-out set | Sentences | Layouts identical | Line ends in common (F1) |
+| --- | ---: | ---: | ---: |
+| test | 144 | 76.9% | 0.955 |
+| validation | 99 | 84.1% | 0.972 |
+
+Both sets were looked at while the generator and trainer were being chosen (the
+test set's errors led to the numeric and Latin sentences in the generator), so
+these are development figures, likely somewhat above what new text would score.
+About one line end in thirty differs. This is not a match of Chromium for
+arbitrary Japanese: most training sentences are generated from a limited
+vocabulary, and words and constructions outside it are where it errs. More varied
+text to label is what would raise it.
+
+The Japanese sentences of the Chromium geometry cases (`check-oracle-css`) are
+among the training texts, as are some sentences of reported speech added when
+one of those cases differed. Those cases guard against regression; they say
+nothing about new text. One of them still differs and is recorded as such: the
+model takes a boundary after a quotation's particle, on a line starting there,
+where Chromium does not.
+
 The content language is an explicit
 `GLAYINLINE_ContentLanguage` on each text style; when it is unspecified, normal
 breaking is used. Chromium 154 compares 23 Japanese cases across narrow and
@@ -634,9 +668,8 @@ wide widths, including punctuation, halfwidth kana, voiced kana, fullwidth
 Latin and mixed Latin/digit text. The mixed-script cases compare line membership
 only: in this fixture Chromium reports a 31.8px advance for the digit `3`, while
 the library's character range reports 30px, so comparing inline geometry would
-conflate line breaking with the separate range-advance discrepancy. The
-Japanese patterns are maintained as first-party source and introduce no
-third-party phrase model data. Other languages do not yet have phrase rules and
+conflate line breaking with the separate range-advance discrepancy.
+Other languages do not yet have phrase rules and
 therefore use normal line breaking; the pinned Firefox rejects `auto-phrase`.
 `white-space: pre` prohibits soft wraps while preserving explicit breaks and spaces.
 The added `break-spaces` value preserves each space, includes line-end spaces in line and intrinsic
@@ -1338,9 +1371,9 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 - **Refused.** NaN, an infinity other than `GLAYINLINE_UNBOUNDED` as a width, a negative value where none is
   meaningful (a size, a width, a thickness, a line height, an object's advance), and a size of zero, are
   `GLAYINLINE_ERR_INVALID`.
-- **CSS pixels.** Three things are defined in CSS pixels whatever the unit: half-leading is rounded toward
-  zero to whole pixels, as Chromium does (§2.4); a skip-ink decoration clears ink by at least one pixel; and
-  the Japanese phrase model was trained on line widths in pixels. `GLAYINLINE_ParagraphOptions.css_px_per_unit`
+- **CSS pixels.** Two things are defined in CSS pixels whatever the unit: half-leading is rounded toward
+  zero to whole pixels, as Chromium does (§2.4), and a skip-ink decoration clears ink by at least one pixel.
+  `GLAYINLINE_ParagraphOptions.css_px_per_unit`
   says how many CSS pixels one of the caller's units is (0 means 1). Everything else that depends on the font
   size (a sub- or superscript shift, a tab width, a ruby or emphasis track) is linear in it, so the scale
   carries it exactly; nothing is asked of `font` at a pixel size (no ppem, point size or hinting), so shaping at
@@ -1363,7 +1396,7 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 
 `make test` runs the unit suites (`testLayout`, `testLayout_vertical`, `testKashida`, `testExclusions`,
 `testProvider`), the unit snapshot (`check-layout-unit-snapshot`: every unit case's layout, field by field, against
-`tests/data/golden/unit-layout-snapshot.jsonl`), the phrase model's reproducibility (`check-phrase-model`), the
+`tests/data/golden/unit-layout-snapshot.jsonl`), that the phrase model matches its labels and trainer (`check-phrase-model`), the
 committed fuzz seeds (`fuzz-replay`, seen to fail first on a planted crash, and `check-seeds`), and the symbol,
 aliasing and flag-stamp checks. It needs no container.
 

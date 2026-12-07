@@ -1,180 +1,179 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Train first-party boundary weights from recorded browser observations."""
+"""Train the first-party Japanese phrase-boundary weights from recorded browser labels.
+
+The labels (tools/layout/phrase_labels_ja.json.xz) say, for first-party text and for a line starting at `s`:
+
+- `positive` (s, q): pinned Chromium ended the line at q although more fit, so q is a phrase boundary;
+- `negative` (s, q): a later opportunity q that still fit and was not taken, so q is not one;
+- `plain` (s, f): the line ended at its fit f. If f is not itself a boundary then nothing inside the line is.
+
+The model is a linear score over the characters around the boundary - single characters at -3..+2, pairs at -2..0
+and triples at -3..0 - read from the line's first character on, with whatever lies before it or after the end of
+the text standing for a pad. A boundary is a phrase boundary when the score is above zero. Training is logistic
+regression with AdaGrad and L1 and L2 penalties, in two passes: the first uses positive and negative only, the
+second adds as non-boundaries the inside of every `plain` line whose fit the first pass says is not a boundary.
+The tables are learned data; no third-party model, source or weights are read or used. Needs numpy.
+
+    train_phrase_model.py            write src/layout/phrase_model_ja.h
+    train_phrase_model.py --check    fail if the committed header was made from other labels or another trainer
+    train_phrase_model.py --metrics  also print agreement on each split
+"""
 import argparse
-import bisect
+import hashlib
 import json
-import math
+import lzma
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OBSERVATIONS = ROOT / "tools/layout/phrase_observations_ja.json"
+LABELS = ROOT / "tools/layout/phrase_labels_ja.json.xz"
 OUTPUT = ROOT / "src/layout/phrase_model_ja.h"
 
-# Character windows around a candidate break. The same small feature extractor
-# is used by the C scorer; tables are language-specific learned data.
+# (offset from the boundary, width): the same windows the C scorer reads.
 WINDOWS = [(-3, 1), (-2, 1), (-1, 1), (0, 1), (1, 1), (2, 1),
            (-2, 2), (-1, 2), (0, 2), (-3, 3), (-2, 3), (-1, 3), (0, 3)]
-LOCAL_FEATURE_COUNT = len(WINDOWS)
-CLASS_OFFSET = LOCAL_FEATURE_COUNT
-START_EXACT_OFFSET = CLASS_OFFSET + LOCAL_FEATURE_COUNT
-START_CLASS_OFFSET = START_EXACT_OFFSET + 3
-LENGTH_FEATURE = START_CLASS_OFFSET + 3
-FIT_FEATURE = LENGTH_FEATURE + 1
-WIDTH_FEATURE = FIT_FEATURE + 1
-FEATURE_TABLE_COUNT = WIDTH_FEATURE + 1
-SCALE = 1024
-THRESHOLD = 0.0
-EPOCHS = 150
-LEARNING_RATE = 0.15
-L2 = 0.0001
+PAD = 0x110000
+SCALE = 256
+EPOCHS = 12
+BATCH = 1024
+LEARNING_RATE = 0.2
+L1 = 0.01
+L2 = 1e-3
+PRUNE = 0.2  # weights below this magnitude change no measured answer and are dropped
+SEED = 7
+HAND_WEIGHT = 16  # an input seen in a sentence written by hand counts this much against one only generated
+SPLITS = ("train", "validation", "test")
 
 
-def row_features(text, line_start, boundary, fit_end, width_px):
-    points = [ord(char) for char in text]
+def features(points, start, boundary):
+    """The model's inputs for `boundary` on a line that starts at `start`."""
+    count = len(points)
     result = []
     for table, (offset, width) in enumerate(WINDOWS):
-        start = max(0, min(len(points), boundary + offset))
-        end = max(0, min(len(points), boundary + offset + width))
-        if end < start:
-            start, end = end, start
-        result.append((table, tuple(points[start:end])))
-        result.append((CLASS_OFFSET + table,
-                       tuple(class_code(points[index]) for index in range(start, end))))
-    for offset in range(3):
-        at = min(len(points), line_start + offset)
-        result.append((START_EXACT_OFFSET + offset,
-                       tuple(points[at:at + 1])))
-        result.append((START_CLASS_OFFSET + offset,
-                       (class_code(points[at]),) if at < len(points) else ()))
-    length_bucket = min(max(0, boundary - line_start - 1), 8)
-    result.append((LENGTH_FEATURE, (0x110000 + length_bucket,)))
-    fit_bucket = min(max(0, fit_end - line_start - 1), 32)
-    result.append((FIT_FEATURE, (0x120000 + fit_bucket,)))
-    result.append((WIDTH_FEATURE, (0x140000 + min(max(0, width_px // 10), 63),)))
-    return result
+        first = boundary + offset
+        result.append((table, tuple(points[j] if start <= j < count else PAD
+                                    for j in range(first, first + width))))
+    return tuple(result)
 
 
-def class_code(cp):
-    if cp in (0x20, 0x09, 0x0A, 0x0D, 0x3000):
-        category = 1
-    elif (0x3400 <= cp <= 0x4DBF or 0x4E00 <= cp <= 0x9FFF
-          or 0xF900 <= cp <= 0xFAFF or 0x20000 <= cp <= 0x323AF):
-        category = 2
-    elif 0x3040 <= cp <= 0x309F or 0x1B001 <= cp <= 0x1B11F:
-        category = 3
-    elif (0x30A0 <= cp <= 0x30FF or 0x31F0 <= cp <= 0x31FF
-          or 0xFF66 <= cp <= 0xFF9F):
-        category = 4
-    elif 0x30 <= cp <= 0x39 or 0xFF10 <= cp <= 0xFF19:
-        category = 5
-    elif (0x41 <= cp <= 0x5A or 0x61 <= cp <= 0x7A
-          or 0xFF21 <= cp <= 0xFF3A or 0xFF41 <= cp <= 0xFF5A):
-        category = 6
-    elif cp in (0x300C, 0x300E, 0xFF62, 0xFF08, 0xFF3B, 0x3010, 0x3008, 0x300A):
-        category = 7
-    elif cp in (0x300D, 0x300F, 0xFF63, 0xFF09, 0xFF3D, 0x3011, 0x3009, 0x300B):
-        category = 8
-    elif cp in (0x3001, 0xFF0C, 0x3002, 0xFF0E, 0x30FB, 0xFF1A, 0xFF1B):
-        category = 9
-    elif cp in (0x30FC, 0xFF70, 0x309D, 0x309E, 0x30FD, 0x30FE):
-        category = 10
-    else:
-        category = 11
-    return 0x130000 + category
+def build(np, rows):
+    """Per split: the distinct inputs and what the labels say about them. Feature 0 means "not seen"."""
+    ids = {}
+    sets = {}
+    for split in SPLITS:  # train first: only it adds features
+        keys, matrix = {}, []
+        data = {"pos": [], "neg": [], "plain": [], "lines": [], "hand": []}
+        for row in rows:
+            if row["split"] != split:
+                continue
+            points = [ord(c) for c in row["text"]]
+
+            def sample(start, boundary):
+                found = features(points, start, boundary)
+                at = keys.get(found)
+                if at is None:
+                    at = keys[found] = len(matrix)
+                    if split == "train":
+                        matrix.append([ids.setdefault(f, len(ids) + 1) for f in found])
+                    else:
+                        matrix.append([ids.get(f, 0) for f in found])
+                if by_hand:
+                    data["hand"].append(at)
+                return at
+
+            by_hand = not row["id"].startswith("train-gen")
+            later = {}
+            for start, boundary in row["positive"]:
+                data["pos"].append(sample(start, boundary))
+            for start, boundary in row["negative"]:
+                data["neg"].append(sample(start, boundary))
+                later.setdefault(start, []).append(boundary)
+            for start, end in row["positive"]:
+                data["lines"].append((sample(start, end),
+                                      [sample(start, q) for q in later.get(start, []) if q > end]))
+            for start, fit in row.get("plain", []):
+                data["plain"].append(([sample(start, q) for q in row["opportunities"] if start < q < fit],
+                                      sample(start, fit)))
+        data["x"] = np.array(matrix, dtype=np.int32).reshape(-1, len(WINDOWS))
+        sets[split] = data
+    return ids, sets
 
 
-def examples(observations, split):
-    result = []
-
-    def add(features, label, row_id, boundary, weight):
-        if split == "train":
-            key = (tuple(features), label)
-            if key in result_by_key:
-                result_by_key[key][4] += weight
-            else:
-                result_by_key[key] = [features, label, row_id, boundary, weight]
-        else:
-            result.append((features, label, row_id, boundary, weight))
-
-    result_by_key = {}
-    for row in observations:
-        if row["split"] != split:
-            continue
-        text = row.get("source_text", row["text"])
-        source_offset = row.get("source_offset", 0)
-        candidates = {point + source_offset for point in row["candidate_boundaries"]}
-        candidate_points = sorted(candidates)
-        choices = row.get("line_choices", [])
-        positives = {}
-        for line_start, preferred, normal, width_px in choices:
-            fit_end = max(preferred, normal)
-            positives.setdefault((line_start, fit_end, width_px), set()).add(preferred)
-        for line_start, preferred, normal, width_px in choices:
-            fit_end = max(preferred, normal)
-            add(row_features(text, line_start, preferred, fit_end, width_px), 1,
-                row["id"], preferred, 1.0)
-            alternatives = {normal}
-            previous_index = bisect.bisect_left(candidate_points, preferred) - 1
-            if previous_index >= 0 and candidate_points[previous_index] > line_start:
-                alternatives.add(candidate_points[previous_index])
-            for alternative in sorted(alternatives):
-                if (line_start < alternative <= fit_end
-                        and alternative not in positives[(line_start, fit_end, width_px)]):
-                    add(row_features(text, line_start, alternative, fit_end, width_px), 0,
-                        row["id"], alternative, 0.5)
-    return list(result_by_key.values()) if split == "train" else result
-
-
-def train(rows):
-    weights = {}
-    bias = 0.0
-    aggregated = {}
-    for features, label, sentence, boundary, sample_weight in rows:
-        key = (tuple(features), label)
-        if key not in aggregated:
-            aggregated[key] = [features, label, sentence, boundary, 0.0]
-        aggregated[key][4] += sample_weight
-    rows = list(aggregated.values())
+def fit(np, matrix, positive, negative, importance, size):
+    """Each distinct input counts once, with the share of its observations that were boundaries as the target."""
+    weights = np.zeros(size)
+    squares = np.full(size, 1e-8)
+    bias, bias_squares = 0.0, 1e-8
+    used = np.nonzero(positive + negative)[0]
+    target = positive[used] / (positive[used] + negative[used])
+    rng = np.random.default_rng(SEED)
     for _ in range(EPOCHS):
-        for features, label, _, _, sample_weight in rows:
-            score = bias + sum(weights.get(feature, 0.0) for feature in features)
-            probability = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, score))))
-            error = (label - probability) * sample_weight
-            bias += LEARNING_RATE * error
-            for feature in features:
-                value = weights.get(feature, 0.0)
-                weights[feature] = value + LEARNING_RATE * (error - L2 * value)
+        order = rng.permutation(len(used))
+        for first in range(0, len(order), BATCH):
+            chosen = order[first:first + BATCH]
+            x = matrix[used[chosen]]
+            score = bias + weights[x].sum(1)
+            gradient = ((1.0 / (1.0 + np.exp(-np.clip(score, -30, 30))) - target[chosen])
+                        * importance[used[chosen]])
+            touched, inverse = np.unique(x.ravel(), return_inverse=True)
+            g = np.bincount(inverse, weights=np.repeat(gradient, len(WINDOWS))) + L2 * weights[touched]
+            squares[touched] += g * g
+            rate = LEARNING_RATE / np.sqrt(squares[touched])
+            value = weights[touched] - rate * g
+            weights[touched] = np.sign(value) * np.maximum(np.abs(value) - rate * L1, 0)
+            total = gradient.sum()
+            bias_squares += total * total
+            bias -= LEARNING_RATE * total / np.sqrt(bias_squares)
+        weights[0] = 0
+    return weights, float(bias)
+
+
+def train(np, ids, sets):
+    data = sets["train"]
+    size = len(ids) + 1
+    positive = np.bincount(data["pos"], minlength=len(data["x"])).astype(np.float64)
+    negative = np.bincount(data["neg"], minlength=len(data["x"])).astype(np.float64)
+    importance = np.ones(len(data["x"]))
+    importance[data["hand"]] = HAND_WEIGHT
+    weights, bias = fit(np, data["x"], positive, negative, importance, size)
+    score = bias + weights[data["x"]].sum(1)
+    # An input Chromium was seen to take as a boundary is never made weaker by an inference.
+    weak = [i for inside, last in data["plain"] if score[last] <= 0 for i in inside if not positive[i]]
+    weights, bias = fit(np, data["x"], positive,
+                        negative + np.bincount(weak, minlength=len(data["x"])), importance, size)
+    weights[np.abs(weights) < PRUNE] = 0
     return weights, bias
 
 
-def classify(rows, weights, bias, threshold=0.0):
-    output = []
-    for features, label, sentence, boundary, sample_weight in rows:
-        score = bias + sum(weights.get(feature, 0.0) for feature in features)
-        output.append((score > threshold, bool(label), sentence, boundary, score,
-                       sample_weight))
-    return output
+def report(np, sets, weights, bias):
+    for split in SPLITS:
+        data = sets[split]
+        if not len(data["x"]):
+            continue
+        boundary = bias + weights[data["x"]].sum(1) > 0
+        right = boundary[data["pos"]].sum() + (~boundary[data["neg"]]).sum()
+        taken = sum(1 for end, later in data["lines"] if boundary[end] and not any(boundary[i] for i in later))
+        kept = sum(1 for inside, last in data["plain"] if boundary[last] or not any(boundary[i] for i in inside))
+        lines = len(data["lines"]) + len(data["plain"])
+        print("%-10s boundaries %.4f, line ends %.4f over %d lines"
+              % (split, right / (len(data["pos"]) + len(data["neg"])), (taken + kept) / lines, lines))
+    print("features %d" % np.count_nonzero(weights))
 
 
-def metrics(rows):
-    tp = sum(weight for predicted, actual, *_, weight in rows if predicted and actual)
-    fp = sum(weight for predicted, actual, *_, weight in rows if predicted and not actual)
-    fn = sum(weight for predicted, actual, *_, weight in rows if not predicted and actual)
-    tn = sum(weight for predicted, actual, *_, weight in rows if not predicted and not actual)
-    precision = tp / (tp + fp) if tp + fp else 0.0
-    recall = tp / (tp + fn) if tp + fn else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    return tp, fp, fn, tn, precision, recall, f1
+def source_digests():
+    return (hashlib.sha256(LABELS.read_bytes()).hexdigest(),
+            hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest())
 
 
-def render(weights, bias, observation_sha):
-    tables = [[] for _ in range(FEATURE_TABLE_COUNT)]
-    for (table, units), value in weights.items():
-        quantized = int(round(value * SCALE))
+def render(ids, weights, bias, digests):
+    tables = [[] for _ in WINDOWS]
+    for (table, units), at in ids.items():
+        quantized = max(-32767, min(32767, int(round(float(weights[at]) * SCALE))))
         if quantized:
             padded = units + (0,) * (3 - len(units))
-            tables[table].append((len(units), units, padded, quantized))
+            tables[table].append(((padded[0] << 42) | (padded[1] << 21) | padded[2], quantized))
+    for table in tables:
+        table.sort()
     lines = [
         "/*",
         " * SPDX-License-Identifier: LGPL-3.0-only",
@@ -189,57 +188,52 @@ def render(weights, bias, observation_sha):
         "",
         "#include <ghoti.io/layout-inline/macros.h>",
         "",
-        "/* Generated from first-party text and pinned Chromium break observations.",
-        " * Observation data SHA-256: %s. Regenerate with tools/layout/train_phrase_model.py." % observation_sha,
+        "/* Generated from first-party text and pinned Chromium break labels by tools/layout/train_phrase_model.py.",
+        " * labels  SHA-256 %s" % digests[0],
+        " * trainer SHA-256 %s" % digests[1],
+        " * A key is up to three code points, 21 bits each, the first highest; a weight is in 1/%d." % SCALE,
         " * No third-party model source or weights are used. */",
-        "static const PhraseFeature phrase_model_ja_features[%d][%d] = {" % (
-            len(tables), max(1, max(len(rows) for rows in tables))),
     ]
-    max_rows = max(1, max(len(rows) for rows in tables))
-    for table in tables:
-        table.sort(key=lambda row: (row[0], row[1]))
-    for table in tables:
-        lines.append("  {")
-        for length, _, padded, weight in table:
-            values = ", ".join("0x%04X" % value for value in padded)
-            lines.append("    {%d, {%s}, %d}," % (length, values, weight))
-        if not table:
-            lines.append("    {0, {0, 0, 0}, 0},")
-        lines.append("  },")
-    lines.extend([
-        "};",
-        "static const size_t phrase_model_ja_feature_counts[%d] = {%s};" % (
-            len(tables), ", ".join(str(len(table)) for table in tables)),
-        "static const int32_t phrase_model_ja_bias = %d;" % int(round(bias * SCALE)),
-        "static const int32_t phrase_model_ja_threshold = %d;" % int(round(THRESHOLD * SCALE)),
-        "",
-    ])
+    for index, table in enumerate(tables):
+        entries = table or [(0, 0)]
+        lines.append("static const uint64_t phrase_model_ja_keys_%d[] = {" % index)
+        for first in range(0, len(entries), 6):
+            lines.append("  " + " ".join("0x%Xu," % key for key, _ in entries[first:first + 6]))
+        lines.append("};")
+        lines.append("static const int16_t phrase_model_ja_weights_%d[] = {" % index)
+        for first in range(0, len(entries), 16):
+            lines.append("  " + " ".join("%d," % weight for _, weight in entries[first:first + 16]))
+        lines.append("};")
+    count = len(tables)
+    for name, kind in (("keys", "uint64_t"), ("weights", "int16_t")):
+        lines.append("static const %s * const phrase_model_ja_%s[%d] = {%s};" % (
+            kind, name, count, ", ".join("phrase_model_ja_%s_%d" % (name, i) for i in range(count))))
+    lines.append("static const size_t phrase_model_ja_counts[%d] = {%s};" % (
+        count, ", ".join(str(max(1, len(t))) for t in tables)))
+    lines.append("static const int32_t phrase_model_ja_bias = %d;" % int(round(bias * SCALE)))
+    lines.append("")
     return "\n".join(lines)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="check the generated header")
-    parser.add_argument("--metrics", action="store_true", help="print train and held-out metrics")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--metrics", action="store_true")
     args = parser.parse_args()
-    raw = OBSERVATIONS.read_bytes()
-    import hashlib
-    observation_sha = hashlib.sha256(raw).hexdigest()
-    data = json.loads(raw)
-    train_rows = examples(data["observations"], "train")
-    heldout_rows = examples(data["observations"], "holdout")
-    weights, bias = train(train_rows)
-    if args.metrics:
-        for name, rows in (("train", train_rows), ("holdout", heldout_rows)):
-            values = metrics(classify(rows, weights, bias, THRESHOLD))
-            print("%s: TP=%d FP=%d FN=%d TN=%d precision=%.3f recall=%.3f F1=%.3f" %
-                  ((name,) + values))
-    output = render(weights, bias, observation_sha)
+    digests = source_digests()
     if args.check:
-        if not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != output:
-            raise SystemExit("phrase_model_ja.h is stale; regenerate it")
-    else:
-        OUTPUT.write_text(output, encoding="utf-8", newline="\n")
+        committed = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else ""
+        if any(digest not in committed for digest in digests):
+            raise SystemExit("phrase_model_ja.h is stale; run tools/layout/train_phrase_model.py")
+        return
+    import numpy as np
+
+    rows = json.loads(lzma.decompress(LABELS.read_bytes()))["texts"]
+    ids, sets = build(np, rows)
+    weights, bias = train(np, ids, sets)
+    if args.metrics:
+        report(np, sets, weights, bias)
+    OUTPUT.write_text(render(ids, weights, bias, digests), encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

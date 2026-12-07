@@ -262,7 +262,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
   if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE && left > 1) {
     for (size_t i = start; i + 1 < search->group_end; i++) {
       if (p->units[i].opportunity
-          && glayinline_lay_phrase_score_at(p, start, i + 1, last_end, 0) > 0) {
+          && glayinline_lay_phrase_score_at(p, start, i + 1) > 0) {
         has_preferred = true;
         break;
       }
@@ -279,7 +279,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
       const Unit * boundary = &p->units[end - 1];
       if (boundary->hard) break;
       if (!boundary->opportunity
-          || (has_preferred && glayinline_lay_phrase_score_at(p, start, end, last_end, 0) <= 0)) continue;
+          || (has_preferred && glayinline_lay_phrase_score_at(p, start, end) <= 0)) continue;
     }
     hyphenated = left > 1 && p->units[end - 1].hyphen;
     if (search->slots) {
@@ -465,7 +465,7 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
   last_end = left == 1 ? search->group_end : search->group_end - (left - 1);
   if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE && left > 1) {
     for (size_t i = start; i + 1 < search->group_end; i++) {
-      if (p->units[i].opportunity && glayinline_lay_phrase_score_at(p, start, i + 1, last_end, 0) > 0) {
+      if (p->units[i].opportunity && glayinline_lay_phrase_score_at(p, start, i + 1) > 0) {
         has_preferred = true;
         break;
       }
@@ -480,7 +480,7 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
       const Unit * boundary = &p->units[end - 1];
       if (boundary->hard) break;
       if (!boundary->opportunity
-          || (has_preferred && glayinline_lay_phrase_score_at(p, start, end, last_end, 0) <= 0)) continue;
+          || (has_preferred && glayinline_lay_phrase_score_at(p, start, end) <= 0)) continue;
     }
     if (++table->measures > search->node_limit) {
       search->exhausted = true;

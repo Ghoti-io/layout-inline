@@ -100,7 +100,7 @@ prefix of your own.
 
 | Target | What it does |
 | --- | --- |
-| `make test` | The unit tests, the unit-layout snapshot, the phrase model's reproducibility, the committed fuzz seeds, and the symbol and build checks |
+| `make test` | The unit tests, the unit-layout snapshot, that the phrase model was made from its committed labels and trainer, the committed fuzz seeds, and the symbol and build checks |
 | `make test-asan` | The unit tests under AddressSanitizer and UBSan |
 | `make test-valgrind` | The unit tests under Valgrind |
 | `make coverage` | Line coverage, per file |

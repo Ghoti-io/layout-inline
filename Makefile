@@ -394,7 +394,7 @@ check-libm: $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET) ## Fail if any libm
 check-no-x87: $(APP_DIR)/$(STATIC_TARGET) ## Fail if an x86 object holds an x87 instruction
 	@tools/check-no-x87.sh $(APP_DIR)/$(STATIC_TARGET)
 
-check-phrase-model: ## Check that the first-party Japanese phrase model is reproducible
+check-phrase-model: ## Check that the Japanese phrase model was made from the committed labels and trainer
 	@python3 tools/layout/train_phrase_model.py --check
 
 check-layout-unit-snapshot: $(APP_DIR)/testLayout$(EXE_EXTENSION) ## Compare unit layout cases field by field with their baseline snapshot

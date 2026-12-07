@@ -3237,6 +3237,36 @@ TEST(LayoutContent, AutoPhraseWithoutLanguageUsesNormalBreaking) {
   EXPECT_NE(normal.layout.line_count, phrase_with_language.layout.line_count);
 }
 
+TEST(LayoutContent, AutoPhraseEndsJapaneseLinesWhereChromiumDoes) {
+  // The line ends pinned Chromium 154 gives this sentence, which the model was not trained on, at two letters a
+  // line. Normal breaking differs: it would end a line after the 24th character, not the 23rd.
+  const std::string text = "政府は、来年度の予算案について、与党との協議を進めている。";
+  Font font(std::vector<uint32_t>{0x653F, 0x5E9C, 0x306F, 0x3001, 0x6765, 0x5E74, 0x5EA6, 0x306E, 0x4E88, 0x7B97, 0x6848, 0x306B, 0x3064, 0x3044, 0x3066, 0x3001, 0x4E0E, 0x515A, 0x3068, 0x306E, 0x5354, 0x8B70, 0x3092, 0x9032, 0x3081, 0x3066, 0x3044, 0x308B, 0x3002});
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+  GLAYINLINE_ParagraphOptions options{};
+  options.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  const struct {
+    int letters;
+    std::vector<size_t> ends;  // in characters, every one of which is three bytes
+  } cases[] = {
+      {2, {2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 23, 25, 27, 29}},
+  };
+  for (const auto & c : cases) {
+    Para para(text, {span}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(para.p, c.letters * kLetter, &para.layout, nullptr), GLAYINLINE_OK);
+    std::vector<size_t> ends;
+    for (size_t i = 0; i < para.layout.line_count; i++) ends.push_back(para.layout.lines[i].end / 3);
+    EXPECT_EQ(ends, c.ends) << c.letters << " letters";
+  }
+}
+
 TEST(LayoutContent, TextWrapBalanceKeepsLineCountWithinForcedBreakGroups) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};

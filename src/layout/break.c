@@ -66,8 +66,7 @@ int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t
   return glayinline_lay_eff_width_at(p, u, pos, 0);
 }
 
-int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start,
-    size_t boundary, size_t fit_end, GFNT_F26Dot6 line_width) {
+int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary) {
   const Unit * first, * left;
   const LI_TextStyle * line_style, * left_style, * right_style;
 
@@ -84,19 +83,7 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
     right_style = &p->styles[p->runs[right->run].span];
     if (right_style->content_language != GLAYINLINE_CONTENT_LANGUAGE_JAPANESE) return 0;
   }
-  {
-    /* The model reads the line's width in CSS pixels (26.6 at 64 to the pixel): the caller's unit is the
-       pixel, so the width goes over in the caller's units, whatever scale the paragraph is laid out at. */
-    const double per_unit = p->options.caller_scale > 0 ? p->options.caller_scale : 64.0;
-    const double px26 = (double)line_width * 64.0 / per_unit;
-    const GFNT_F26Dot6 model_width = line_width <= 0 ? line_width : px26 >= (double)INT32_MAX ? INT32_MAX
-                                                                                              : (GFNT_F26Dot6)px26;
-
-    return glayinline_phrase_japanese_boundary_score(p->cps, p->length,
-        first->cp_start, left->cp_end,
-        fit_end == p->unit_count ? p->length : p->units[fit_end - 1].cp_end,
-        model_width);
-  }
+  return glayinline_phrase_japanese_boundary_score(p->cps, p->length, first->cp_start, left->cp_end);
 }
 
 BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
@@ -185,15 +172,10 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       }
       if (k && p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
         size_t preferred = SIZE_MAX;
-        size_t fit_end = cand_at[k - 1] + 1;
-        int32_t best_score = 0;
 
+        /* The last phrase boundary that fits; when none does, the last opportunity that fits. */
         for (size_t c = 0; c < k; c++) {
-          int32_t score = glayinline_lay_phrase_score_at(p, start, cand_at[c] + 1, fit_end, width);
-          if (score > best_score) {
-            best_score = score;
-            preferred = c;
-          }
+          if (glayinline_lay_phrase_score_at(p, start, cand_at[c] + 1) > 0) preferred = c;
         }
         if (preferred != SIZE_MAX) k = preferred + 1;
       }
@@ -577,7 +559,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
               for (size_t candidate = next_point; candidate <= max_point; candidate++) {
                 size_t candidate_end = cand_at[candidate];
                 if (candidate_end >= end) break;
-                if (glayinline_lay_phrase_score_at(p, current, candidate_end, end, band.width) > 0
+                if (glayinline_lay_phrase_score_at(p, current, candidate_end) > 0
                     && balanced_line_width(p, current, candidate_end, true,
                         p->options.tabs_from_container ? band.start : 0, band.width)
                         <= band.width) {
@@ -585,7 +567,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
                 }
               }
             }
-            if (has_preferred && glayinline_lay_phrase_score_at(p, current, end, end, band.width) <= 0) continue;
+            if (has_preferred && glayinline_lay_phrase_score_at(p, current, end) <= 0) continue;
             if (difference < 0) difference = -difference;
             if (candidate_width <= band.width && difference < best_difference) {
               best_difference = difference;

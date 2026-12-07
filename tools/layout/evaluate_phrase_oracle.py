@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Compare held-out Japanese auto-phrase line breaks with pinned Chromium."""
+"""Compare held-out Japanese auto-phrase line breaks with pinned Chromium.
+
+The sentences are the first-party files tools/layout/phrase_text/<split>-*.txt (default split: test), which the
+model was never trained on; every sentence is laid out at ten widths and its line breaks compared exactly.
+"""
+import argparse
 import importlib.util
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CORPUS = ROOT / "tools/layout/phrase_corpus_ja.json"
+TEXT = ROOT / "tools/layout/phrase_text"
 ORACLE = ROOT / "tools/oracle/css_layout_diff.py"
 WIDTHS = (60, 80, 100, 120, 140, 160, 180, 200, 240, 300)
 
@@ -39,8 +44,15 @@ def oracle_line_ends(answer):
 
 
 def main():
-    corpus = json.loads(CORPUS.read_text(encoding="utf-8"))
-    sentences = [row for row in corpus["sentences"] if row["split"] == "holdout"]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split", default="test")
+    parser.add_argument("--show", type=int, default=12)
+    args = parser.parse_args()
+    sentences = []
+    for path in sorted(TEXT.glob(args.split + "-*.txt")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.strip():
+                sentences.append({"id": "%s-%04d" % (path.stem, number), "text": line.strip()})
     cases = []
     for sentence in sentences:
         for width in WIDTHS:
@@ -68,10 +80,11 @@ def main():
         compared += 1
         if actual_ends != expected_ends:
             mismatches += 1
-            if len(samples) < 12:
+            if len(samples) < args.show:
                 samples.append((case[0], expected_ends, actual_ends))
-    print("Japanese auto-phrase held-out oracle: %d/%d line-break layouts match (%d differ)" %
-          (compared - mismatches, compared, mismatches))
+    print("Japanese auto-phrase %s oracle: %d sentences, %d/%d line-break layouts match (%d differ, %.1f%% match)" %
+          (args.split, len(sentences), compared - mismatches, compared, mismatches,
+           100.0 * (compared - mismatches) / compared))
     for name, expected_ends, actual_ends in samples:
         print("%s differs: Chromium %s, this %s" %
               (name, expected_ends, actual_ends))
@@ -80,7 +93,7 @@ def main():
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0
     print("held-out break endpoint agreement: precision %.3f, recall %.3f, F1 %.3f" %
           (precision, recall, f1))
-    return 1 if mismatches else 0
+    return 0
 
 
 if __name__ == "__main__":

@@ -176,7 +176,7 @@ struct LI_Paragraph {
 };
 
 int32_t glayinline_phrase_japanese_boundary_score(const uint32_t * cps, size_t cp_count,
-    size_t line_start, size_t boundary, size_t fit_end, GFNT_F26Dot6 line_width);
+    size_t line_start, size_t boundary);
 
 /* ----- Shared by the layout files (moved out of layout.c) ----- */
 
@@ -398,8 +398,7 @@ void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool li
 int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin);
 int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos);
-int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start,
-    size_t boundary, size_t fit_end, GFNT_F26Dot6 line_width);
+int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
     GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit);
