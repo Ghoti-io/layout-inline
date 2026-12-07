@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """Cut the downloaded real Japanese text into the sentence files the phrase model is labeled and scored on.
 
-    extract_phrase_corpus.py CORPUS_DIR
+    extract_phrase_corpus.py CORPUS_DIR           the first selection
+    extract_phrase_corpus.py CORPUS_DIR --more N  N more training sentences, once the first are labeled
 
 CORPUS_DIR holds what was downloaded and nothing else:
 
@@ -14,10 +15,16 @@ Writes tools/layout/phrase_text/{train,validation,test,heldout}-{az,cv}-1.txt an
 phrase_corpus_ja.tsv saying which lines of which file came from each source. Aozora is split by whole author, so no writer is on
 both sides. Choices are by hash, so the same downloads always give the same files. Every download is checked
 against its recorded SHA-256.
+
+`--more` takes sentences not used before, from every work by a training author (aozora-manifest-2.tsv lists the
+further downloads), and keeps those the committed model is least sure of: the most positions, per character,
+whose score is near zero. It writes phrase_text/train-az-2.txt and adds those lines' sources.
 """
 import collections
 import csv
 import hashlib
+import json
+import lzma
 import re
 import sys
 import zipfile
@@ -68,8 +75,95 @@ def aozora_sentences(data):
             yield match.group().strip(" 　")
 
 
+MARGIN = 4.0  # a score this close to zero, in the model's units, counts as unsure
+PER_WORK_MORE = 400
+
+
+def load_model():
+    """The committed header's weights, as {table: {code points: weight}} and its bias."""
+    sys.path.insert(0, str(ROOT / "tools/layout"))
+    import train_phrase_model as trainer
+
+    source = (ROOT / "src/layout/phrase_model_ja.h").read_text(encoding="utf-8")
+    tables = []
+    for index, (_, width) in enumerate(trainer.WINDOWS):
+        keys = re.search(r"keys_%d\[\] = \{(.*?)\};" % index, source, re.S).group(1)
+        weights = re.search(r"weights_%d\[\] = \{(.*?)\};" % index, source, re.S).group(1)
+        table = {}
+        for key, weight in zip(re.findall(r"0x[0-9A-F]+", keys), re.findall(r"-?\d+", weights)):
+            value = int(key, 16)
+            table[tuple((value >> shift) & 0x1FFFFF for shift in (42, 21, 0)[:width])] = int(weight) / trainer.SCALE
+        tables.append(table)
+    bias = int(re.search(r"phrase_model_ja_bias = (-?\d+);", source).group(1)) / trainer.SCALE
+    return trainer, tables, bias
+
+
+def unsureness(sentence, model):
+    trainer, tables, bias = model
+    points = [ord(c) for c in sentence]
+    unsure = 0
+    for boundary in range(1, len(points)):
+        score = bias + sum(tables[t].get(units, 0) for t, units in trainer.features(points, 0, boundary))
+        unsure += abs(score) < MARGIN
+    return unsure / len(points)
+
+
+def work_sentences(corpus, work):
+    path = corpus / "aozora-works" / (work["id"] + ".zip")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != work["sha256"]:
+        raise SystemExit("%s.zip does not match the manifest" % work["id"])
+    with zipfile.ZipFile(path) as archive:
+        names = [n for n in archive.namelist() if n.lower().endswith(".txt")]
+        if len(names) != 1:
+            return set()
+        return {s for s in aozora_sentences(archive.read(names[0])) if usable(s)}
+
+
+def read_manifest(path):
+    with open(path, encoding="utf-8") as handle:
+        return list(csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE))
+
+
+def more(corpus, count):
+    labels = ROOT / "tools/layout/phrase_labels_ja.json.xz"
+    taken = {row["text"] for row in json.loads(lzma.decompress(labels.read_bytes()))["texts"]}
+    for path in TEXT.glob("*.txt"):
+        if path.name != "train-az-2.txt":
+            taken.update(path.read_text(encoding="utf-8").split())
+    model = load_model()
+    candidates = []
+    works = read_manifest(corpus / "aozora-manifest.tsv") + read_manifest(corpus / "aozora-manifest-2.tsv")
+    for work in sorted(works, key=lambda w: digest(w["id"])):
+        if work["split"] != "train" or int(digest("slice:" + work["author"]), 16) % 12 in (0, 1):
+            continue  # held-out, validation and test authors are never trained on
+        found = sorted(work_sentences(corpus, work) - taken, key=digest)[:PER_WORK_MORE]
+        taken.update(found)
+        source = "\t".join((work["url"], work["sha256"], work["author"], work["title"]))
+        candidates += [(unsureness(s, model), digest(s), s, source) for s in found]
+    chosen = sorted(sorted(candidates, key=lambda c: (-c[0], c[1]))[:count], key=lambda c: c[1])
+    name = "train-az-2.txt"
+    (TEXT / name).write_text("".join(c[2] + "\n" for c in chosen), encoding="utf-8", newline="\n")
+    numbers = collections.defaultdict(list)
+    for number, c in enumerate(chosen, 1):
+        numbers[c[3]].append(str(number))
+    rows = SOURCES.read_text(encoding="utf-8").splitlines()
+    by_source = {}
+    for row in rows[1:]:
+        source, lines = row.rsplit("\t", 1)
+        by_source[source] = [part for part in lines.split(";") if not part.startswith(name + ":")]
+    for source, at in numbers.items():
+        by_source.setdefault(source, []).append("%s:%s" % (name, ",".join(at)))
+    rows = rows[:1] + ["%s\t%s" % (source, ";".join(by_source[source])) for source in sorted(by_source)
+                       if by_source[source]]
+    SOURCES.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
+    print("%d candidates, %d taken from %d works" % (len(candidates), len(chosen), len(numbers)))
+
+
 def main():
     corpus = Path(sys.argv[1])
+    if sys.argv[2:3] == ["--more"]:
+        more(corpus, int(sys.argv[3]))
+        return
     taken = set()  # one sentence is in one split only
     for path in TEXT.glob("*.txt"):
         if not re.search("-(az|cv)-", path.name):

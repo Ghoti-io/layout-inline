@@ -35,12 +35,12 @@ WINDOWS = [(-3, 1), (-2, 1), (-1, 1), (0, 1), (1, 1), (2, 1),
            (-2, 2), (-1, 2), (0, 2), (-3, 3), (-2, 3), (-1, 3), (0, 3)]
 PAD = 0x110000
 SCALE = 256
-EPOCHS = 12
+EPOCHS = 5
 BATCH = 1024
 LEARNING_RATE = 0.2
 L1 = 0.003
 L2 = 1e-4
-PRUNE = 0.5  # smaller weights are dropped: it costs a little agreement and makes the tables a third the size
+PRUNE = 0.5  # smaller weights are dropped: it costs a little agreement and keeps the tables far smaller
 SEED = 7
 HAND = ("train-a-", "train-b-", "train-c-", "train-css-", "train-quote-")
 HAND_WEIGHT = 1  # an input seen in one of those sentences, written by hand for the model, counts this much
