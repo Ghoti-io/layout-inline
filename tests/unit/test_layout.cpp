@@ -8534,6 +8534,34 @@ TEST(LayoutShape, TheLimitsAndTheRefusals) {
   glayinline_shape_free(shape);
 }
 
+TEST(LayoutShape, EveryAllocationThatFailsInCreateIsReportedAndLeaksNothing) {
+  const Poly outer = Poly().rect(0, 0, 1000, 1000), hole = Poly().rect(100, 100, 200, 200);
+  GLAYINLINE_ShapeRegion in = outer.region(), sub = hole.region();
+  GLAYINLINE_ShapeOptions o{};
+  o.inside = &in;
+  o.subtract = &sub;
+  o.subtract_count = 1;
+  size_t requests = 0;
+  {
+    glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
+    GLAYINLINE_Shape * shape = nullptr;
+    o.allocator = counting.get();
+    ASSERT_EQ(glayinline_shape_create(&o, &shape, nullptr), GLAYINLINE_OK);
+    requests = counting.requests();
+    glayinline_shape_free(shape);
+    EXPECT_EQ(counting.live(), 0u);
+  }
+  ASSERT_GT(requests, 1u);
+  for (size_t fail = 0; fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    GLAYINLINE_Shape * shape = nullptr;
+    o.allocator = failing.get();
+    EXPECT_EQ(glayinline_shape_create(&o, &shape, nullptr), GLAYINLINE_ERR_OOM) << "request " << fail;
+    EXPECT_EQ(shape, nullptr) << "request " << fail;
+    EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+  }
+}
+
 TEST(LayoutShape, TextFlowsIntoACircleAndStopsWhereItIsFull) {
   Font font(latin());
   const std::string text = "ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF";

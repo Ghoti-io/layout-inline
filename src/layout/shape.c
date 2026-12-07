@@ -549,12 +549,13 @@ GLAYINLINE_Result glayinline_shape_create(const GLAYINLINE_ShapeOptions * option
   }
   shape->padding = round_i64(options->padding * shape->scale);
   shape->margin = round_i64(options->margin * shape->scale);
-  shape->region_count = 1 + options->subtract_count;
-  shape->regions = a->calloc_fn(a->ctx, shape->region_count, sizeof *shape->regions);
+  shape->regions = a->calloc_fn(a->ctx, 1 + options->subtract_count, sizeof *shape->regions);
   if (!shape->regions) {
     glayinline_shape_free(shape);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the shape");
   }
+  // Only now: free walks this many regions.
+  shape->region_count = 1 + options->subtract_count;
   for (size_t i = 0; i < shape->region_count && r == GLAYINLINE_OK; i++) {
     r = region_in(shape, i ? &options->subtract[i - 1] : options->inside, &shape->regions[i], &points, error);
     if (r != GLAYINLINE_OK) {
