@@ -652,19 +652,20 @@ labels need the browser:
 `python3 tools/oracle/oracle_run.py chrome -- python3 tools/layout/collect_phrase_labels.py`.
 
 **How well it matches.** `tools/layout/evaluate_phrase_oracle.py` lays held-out
-sentences out at ten widths and compares every line end with Chromium 154. A
-layout counts only if all its line ends agree. Each side first uses its own
-initial `line-break`; the last column gives Chromium `strict`, which is the rule
-this engine's default applies to small kana:
+sentences out at ten widths and compares every line end with Chromium 154 given
+`line-break: strict`. A layout counts only if all its line ends agree. The target
+is 95% of layouts, and **it is not met**:
 
-| Held-out set | Sentences | Layouts identical | Line ends in common (F1) | Identical, Chromium `strict` |
-| --- | ---: | ---: | ---: | ---: |
-| Aozora Bunko | 1000 | 81.8% | 0.971 | 87.9% |
-| Common Voice | 404 | 85.0% | 0.966 | 93.2% |
+| Held-out set | Sentences | Layouts identical | Line ends in common (F1) |
+| --- | ---: | ---: | ---: |
+| Aozora Bunko | 1000 | 87.9% | 0.981 |
+| Common Voice | 404 | 93.2% | 0.986 |
 
-The two columns differ because pinned Chromium's `line-break: auto` breaks before
-small kana and the prolonged sound mark. CSS Text 3 forbids that for `normal`
-and leaves `auto` to the user agent.
+**A recorded divergence.** Chromium is given `strict` because its own initial
+value, `auto`, also breaks before small kana and the prolonged sound mark, which
+CSS Text 3 forbids for `normal`, this engine's default, and leaves to the user
+agent for `auto`. Against Chromium left at `auto` (`--line-break auto`) the same
+sets give 81.8% and 85.0%.
 
 The held-out files (`phrase_text/heldout-*.txt`) are never labeled, trained or
 tuned on, and their differences are not read; the labeler skips them. Aozora

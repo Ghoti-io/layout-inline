@@ -5,9 +5,10 @@
 The sentences are the first-party files tools/layout/phrase_text/<split>-*.txt (default split: test), which the
 model was never trained on; every sentence is laid out at ten widths and its line breaks compared exactly.
 
-By default each side uses its own initial `line-break`, so a difference in plain line breaking counts against the
-total: pinned Chromium's `auto` allows a break before small kana, which CSS `normal` (this engine's default)
-forbids. `--line-break strict` gives Chromium the rule this engine applies, leaving the phrase choice to differ.
+The score is taken with Chromium given `line-break: strict`, which is the rule this engine's default (CSS
+`normal`) applies to small kana: pinned Chromium's own `auto` also breaks before them, which CSS Text 3 forbids
+for `normal`. `--line-break auto` leaves Chromium at that value, to record how far the divergence reaches. The
+target is 95% of layouts identical.
 """
 import argparse
 import importlib.util
@@ -51,9 +52,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", default="test")
     parser.add_argument("--show", type=int, default=12)
-    parser.add_argument("--line-break", choices=("strict",), help="Chromium's line-break; default its own `auto`")
+    parser.add_argument("--line-break", choices=("strict", "auto"), default="strict", help="Chromium's line-break")
     args = parser.parse_args()
-    chromium = {"lineBreak": args.line_break} if args.line_break else {}
+    chromium = {"lineBreak": args.line_break}
     sentences = []
     for path in sorted(TEXT.glob(args.split + "-*.txt")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -88,8 +89,8 @@ def main():
             mismatches += 1
             if len(samples) < args.show:
                 samples.append((case[0], expected_ends, actual_ends))
-    print("Japanese auto-phrase %s oracle: %d sentences, %d/%d line-break layouts match (%d differ, %.1f%% match)" %
-          (args.split, len(sentences), compared - mismatches, compared, mismatches,
+    print("Japanese auto-phrase %s oracle (Chromium line-break: %s): %d sentences, %d/%d line-break layouts match (%d differ, %.1f%% match)" %
+          (args.split, args.line_break, len(sentences), compared - mismatches, compared, mismatches,
            100.0 * (compared - mismatches) / compared))
     for name, expected_ends, actual_ends in samples:
         print("%s differs: Chromium %s, this %s" %
