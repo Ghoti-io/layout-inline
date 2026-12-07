@@ -140,6 +140,8 @@ def main():
     texts = []
     for path in files:
         split = path.stem.split("-")[0]
+        if split == "heldout":
+            continue  # never labeled, so never trained or tuned on
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if line.strip():
                 texts.append({"id": "%s-%04d" % (path.stem, number), "split": split, "text": line.strip()})

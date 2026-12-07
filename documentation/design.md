@@ -643,13 +643,19 @@ every line end with Chromium 154:
 
 | Held-out set | Sentences | Layouts identical | Line ends in common (F1) |
 | --- | ---: | ---: | ---: |
+| held out | 114 | 78.6% | 0.957 |
 | test | 144 | 76.9% | 0.955 |
 | validation | 99 | 84.1% | 0.972 |
 
-Both sets were looked at while the generator and trainer were being chosen (the
+The held-out set (`phrase_text/heldout-a.txt`) is the one to quote: it was
+written after the model was committed and scored once. It stays so only while it
+is never labeled, trained or tuned on, and its differences are not read; the
+labeler skips it. Its author also wrote the training vocabulary, so it is not
+text from an independent source.
+
+The other two sets were looked at while the generator and trainer were being chosen (the
 test set's errors led to the numeric and Latin sentences in the generator), so
-these are development figures, likely somewhat above what new text would score.
-About one line end in thirty differs. This is not a match of Chromium for
+these are development figures. About one line end in thirty differs. This is not a match of Chromium for
 arbitrary Japanese: most training sentences are generated from a limited
 vocabulary, and words and constructions outside it are where it errs. More varied
 text to label is what would raise it.
