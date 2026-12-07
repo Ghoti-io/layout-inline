@@ -413,9 +413,22 @@ TEST(LayoutVertical, AHyphenIsSetAsItsSpanOrientsIt) {
 
 TEST(LayoutVertical, AnUnknownSpanOrientationIsRefused) {
   Font font;
-  SpanPara para(font, {{kJi, static_cast<GLAYINLINE_SpanOrientation>(GLAYINLINE_SPAN_ORIENT_SIDEWAYS + 1)}},
-      GLAYINLINE_WRITING_VERTICAL_RL);
-  EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = std::strlen(kJi);
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  // Written as bytes: C++ may not hold a value outside the enum's range, which a C caller can pass.
+  const int unknown = GLAYINLINE_SPAN_ORIENT_SIDEWAYS + 1;
+  static_assert(sizeof unknown == sizeof span.style.text_orientation);
+  std::memcpy(&span.style.text_orientation, &unknown, sizeof unknown);
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  GLAYINLINE_Paragraph * p = nullptr;
+  EXPECT_EQ(glayinlinetest::create_in_64ths(kJi, span.length, &span, 1, &o, nullptr, &p, nullptr),
+      GLAYINLINE_ERR_INVALID);
+  glayinline_paragraph_free(p);
 }
 
 TEST(LayoutVertical, AnAllocationFailureWhileLookingForAVerticalFormIsReported) {
