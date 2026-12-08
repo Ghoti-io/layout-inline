@@ -237,7 +237,7 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
 }
 
 /** Where box @p index's baseline is above the line's. */
-static int64_t box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
+int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent) {
   const PBox * box = &p->boxes[index - 1];
   int64_t top, bottom;
@@ -259,7 +259,7 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_
   } else {
     shift = run_offset(p, run);
     if (run->box && p->boxes[run->box - 1].anchor) {
-      shift += box_shift(p, run->box, line_lo, line_hi, line_ascent, line_descent)
+      shift += glayinline_lay_box_shift(p, run->box, line_lo, line_hi, line_ascent, line_descent)
           - p->boxes[run->box - 1].offset;
     }
   }
@@ -274,7 +274,7 @@ static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo,
   for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
     const PBox * box = &p->boxes[b - 1];
     if (!box->anchor != !anchored) continue;
-    const int64_t shift = box_shift(p, b, lo, hi, state->ascent, state->descent);
+    const int64_t shift = glayinline_lay_box_shift(p, b, lo, hi, state->ascent, state->descent);
     const int64_t a = box->metrics.inline_ascent + shift, d = box->metrics.inline_descent - shift;
     if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
       state->invalid = true;

@@ -469,6 +469,14 @@ typedef struct LI_LineRun {
   GFNT_F2Dot14 combine_scale;    ///< Its glyphs' horizontal scale, or 0.
 } LI_LineRun;
 
+/** @brief One piece of an inline box on a line, as ::GLAYINLINE_BoxPiece. */
+typedef struct LI_BoxPiece {
+  size_t box;
+  GFNT_F26Dot6 pos, size;
+  bool start_edge, end_edge;
+  GFNT_F26Dot6 baseline, ascent, descent;
+} LI_BoxPiece;
+
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */
 typedef struct LI_LineAnnotation {
   size_t base_start; ///< Base byte range; for children, offsets are in the parent annotation text.
@@ -524,6 +532,8 @@ typedef struct LI_Line {
   LI_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const LI_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;
+  const LI_BoxPiece * boxes; ///< Pieces of inline boxes; allocated per line.
+  size_t box_count;
 } LI_Line;
 
 /** @brief A paragraph laid out at one width. Free with ::glayinline_engine_layout_free(). */

@@ -778,6 +778,7 @@ typedef struct {
   size_t runs;
   size_t glyphs;
   size_t annotations;
+  size_t boxes;
 } Counts;
 
 static void count_runs(const LI_LineRun * runs, size_t n, Counts * k) {
@@ -799,6 +800,7 @@ typedef struct {
   GLAYINLINE_LineRun * runs;
   GLAYINLINE_PlacedGlyph * glyphs;
   GLAYINLINE_LineAnnotation * annotations;
+  GLAYINLINE_BoxPiece * boxes;
   double scale;
 } Cursor;
 
@@ -881,7 +883,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * a = p->allocator;
   LayoutStorage * st;
-  Counts k = {0, 0, 0};
+  Counts k = {0, 0, 0, 0};
   size_t bytes;
   Cursor c;
   char * arena;
@@ -889,9 +891,11 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   for (size_t i = 0; i < engine->line_count; i++) {
     count_runs(engine->lines[i].runs, engine->lines[i].run_count, &k);
     count_annotations(engine->lines[i].annotations, engine->lines[i].annotation_count, &k);
+    k.boxes += engine->lines[i].box_count;
   }
   bytes = engine->line_count * sizeof(GLAYINLINE_Line) + k.runs * sizeof(GLAYINLINE_LineRun)
-      + k.annotations * sizeof(GLAYINLINE_LineAnnotation) + k.glyphs * sizeof(GLAYINLINE_PlacedGlyph);
+      + k.annotations * sizeof(GLAYINLINE_LineAnnotation) + k.boxes * sizeof(GLAYINLINE_BoxPiece)
+      + k.glyphs * sizeof(GLAYINLINE_PlacedGlyph);
   st = a->malloc_fn(a->ctx, sizeof *st);
   arena = st ? a->malloc_fn(a->ctx, bytes ? bytes : 1) : NULL;
   if (!st || !arena) {
@@ -910,7 +914,8 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   out->lines = (GLAYINLINE_Line *)arena;
   c.runs = (GLAYINLINE_LineRun *)(arena + engine->line_count * sizeof(GLAYINLINE_Line));
   c.annotations = (GLAYINLINE_LineAnnotation *)((char *)c.runs + k.runs * sizeof(GLAYINLINE_LineRun));
-  c.glyphs = (GLAYINLINE_PlacedGlyph *)((char *)c.annotations + k.annotations * sizeof(GLAYINLINE_LineAnnotation));
+  c.boxes = (GLAYINLINE_BoxPiece *)((char *)c.annotations + k.annotations * sizeof(GLAYINLINE_LineAnnotation));
+  c.glyphs = (GLAYINLINE_PlacedGlyph *)((char *)c.boxes + k.boxes * sizeof(GLAYINLINE_BoxPiece));
   c.scale = p->scale;
   for (size_t i = 0; i < engine->line_count; i++) {
     const LI_Line * s = &engine->lines[i];
@@ -934,6 +939,21 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     l->annotation_count = s->annotation_count;
     l->runs = runs_out(&c, s->runs, s->run_count);
     l->annotations = annotations_out(&c, s->annotations, s->annotation_count);
+    l->box_count = s->box_count;
+    l->boxes = s->box_count ? c.boxes : NULL;
+    for (size_t b = 0; b < s->box_count; b++) {
+      const LI_BoxPiece * in = &s->boxes[b];
+
+      c.boxes->box = in->box;
+      c.boxes->pos = from26(in->pos, p->scale);
+      c.boxes->size = from26(in->size, p->scale);
+      c.boxes->start_edge = in->start_edge;
+      c.boxes->end_edge = in->end_edge;
+      c.boxes->baseline = from26(in->baseline, p->scale);
+      c.boxes->ascent = from26(in->ascent, p->scale);
+      c.boxes->descent = from26(in->descent, p->scale);
+      c.boxes++;
+    }
   }
   out->line_count = engine->line_count;
   out->writing_mode = engine->writing_mode;
@@ -1106,6 +1126,7 @@ static GLAYINLINE_Result layout_beyond_range(const GLAYINLINE_Paragraph * paragr
         }
         shift_runs((GLAYINLINE_LineRun *)l->runs, l->run_count, d, vertical);
         shift_annotations((GLAYINLINE_LineAnnotation *)l->annotations, l->annotation_count, d, vertical);
+        for (size_t b = 0; b < l->box_count; b++) ((GLAYINLINE_BoxPiece *)l->boxes)[b].pos += d;
         if (l->ink.width > 0 && l->ink.height > 0) {
           if (!ink_set) {
             out->ink = l->ink;

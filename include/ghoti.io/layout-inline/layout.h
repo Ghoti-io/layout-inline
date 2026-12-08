@@ -1164,6 +1164,23 @@ typedef struct GLAYINLINE_LineAnnotation {
 } GLAYINLINE_LineAnnotation;
 
 /**
+ * @brief One piece of an inline box on a line, for painting its background and border.
+ *
+ * A box has a piece on each line that holds some of its content, or the box itself where it has none, and more than
+ * one on a line where bidirectional reordering puts other content between two parts of it.
+ */
+typedef struct GLAYINLINE_BoxPiece {
+  size_t box;       ///< Its index in ::GLAYINLINE_ParagraphOptions::boxes.
+  double pos;       ///< Where it begins along the line, as ::GLAYINLINE_LineRun::pos: outside the edges drawn here.
+  double size;      ///< Its length along the line, those edges and everything inside it included.
+  bool start_edge;  ///< Whether the box's `edge_start` is in this piece.
+  bool end_edge;    ///< Whether its `edge_end` is.
+  double baseline;  ///< The box's baseline, as ::GLAYINLINE_Line::baseline.
+  double ascent;    ///< Its content area above that, from its first face at its size; in a column, to one side.
+  double descent;   ///< Below it, positive; in a column, to the other.
+} GLAYINLINE_BoxPiece;
+
+/**
  * @brief One line of a laid-out paragraph: a row, or in vertical text a column.
  *
  * Positions are physical. "Along the line" is x for a row and y for a column; the line box is
@@ -1208,6 +1225,9 @@ typedef struct GLAYINLINE_Line {
   GLAYINLINE_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const GLAYINLINE_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;
+  /** The pieces of inline boxes on the line, by where they begin along it, a box before those inside it. */
+  const GLAYINLINE_BoxPiece * boxes;
+  size_t box_count;
 } GLAYINLINE_Line;
 
 /** @brief A paragraph laid out at one width. Free with ::glayinline_layout_free(). */

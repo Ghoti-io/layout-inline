@@ -1011,11 +1011,17 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   both edges take room there and its strut counts on that line. It goes with the text that follows it, onto the next
   line where a line wraps between them, unless it is inside a box that ends there, when it stays with the text before.
   At the end of the text it follows the last character; after a final forced break it is on the last line, which holds
-  nothing else and whose edges then show only in the line's `extent`.
+  nothing else.
 - **Lines with no height** (CSS 2 section 9.4.2). In a paragraph with boxes, a line that holds only boxes without edges
   and white space that collapses away has no height, and no strut counts on it. An edge of 0 counts as none, so a
   border that a negative margin cancels exactly does not keep a line. A paragraph with no boxes is unchanged: an empty
   one is a line of its font's height.
+- **Box pieces.** `GLAYINLINE_Line::boxes` says where each box is on a line, so a caller need not work it out from the
+  runs: its start and length along the line (the edges drawn there and everything inside included, margins too, since
+  an edge is one sum), which edges are there, and its content area from its own first face. A box has more than one
+  piece where other content comes between its parts after reordering; parts that end up side by side are one, although
+  CSS Writing Modes 4 section 2.4.5.1 counts them as two when only line breaking brought them together. A space that
+  hangs is outside the piece of a box that has other text on the line. A truncated line's ellipsis is in no box.
 - **Not covered.** An annotation's own text (ruby) has no
   boxes. A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby over a base that spans
   an edge is placed from the base's glyphs, so it ignores the room between them (not yet pinned by a test). A truncated line's

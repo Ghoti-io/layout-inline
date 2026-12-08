@@ -8836,6 +8836,18 @@ TEST(LayoutShape, EveryAllocationThatFailsIsRecordedInTheError) {
   rich.annotations = &ruby;
   rich.annotation_count = 1;
   rich.strut = true;
+  // One box over the first span with an empty one inside it, and an empty one after.
+  GLAYINLINE_InlineBox inline_boxes[3]{};
+  for (GLAYINLINE_InlineBox & box : inline_boxes) {
+    box.style = span.style;
+    box.edge_start = 80;
+  }
+  inline_boxes[0].end = 4;
+  inline_boxes[1].parent = 1;
+  inline_boxes[1].start = inline_boxes[1].end = 4;
+  inline_boxes[2].start = inline_boxes[2].end = 7;
+  rich.boxes = inline_boxes;
+  rich.box_count = 3;
   GLAYINLINE_Shape * shape = make_shape(circle(1800, 1800, 1800, 360));
   GLAYINLINE_FlowOptions flow{};
   double top = 0, bottom = 0;
@@ -12455,5 +12467,135 @@ TEST(LayoutBoxes, RubyAndEmphasisAreShapedWithoutTheBoxesOfTheirBase) {
     ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
     ASSERT_EQ(para.layout.line_count, 2u);
     EXPECT_GE(para.layout.lines[0].annotation_count, 1u);   // emphasis has one per character
+  }
+}
+
+namespace {
+/** The pieces of a line as "box:pos+size" with "<" and ">" for the start and end edges drawn. */
+std::string pieces_of(const GLAYINLINE_Line & line) {
+  std::string out;
+  for (size_t i = 0; i < line.box_count; i++) {
+    const GLAYINLINE_BoxPiece & piece = line.boxes[i];
+    out += (i ? " " : "") + std::to_string(piece.box) + ":" + std::to_string(std::lround(piece.pos)) + "+"
+        + std::to_string(std::lround(piece.size)) + (piece.start_edge ? "<" : "") + (piece.end_edge ? ">" : "");
+  }
+  return out;
+}
+}  // namespace
+
+TEST(LayoutBoxPieces, ABoxHasAPieceOnEachLineWithItsEdgesWhereTheyAreDrawn) {
+  Font font(latin());   // each letter 320 long
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 5);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(b, 0, 3, 8, 80, 160), box_of(b, 1, 3, 8, 240)};
+  Para para("AB CD EF", {a, b}, boxed(boxes));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  // "AB " is 800 long, and the space in the boxes 160.
+  EXPECT_EQ(pieces_of(para.layout.lines[0]), "0:800+1920<> 1:880+1680<>");
+  const GLAYINLINE_BoxPiece & outer = para.layout.lines[0].boxes[0];
+  EXPECT_EQ(outer.baseline, para.layout.lines[0].baseline);
+  EXPECT_EQ(outer.ascent, 512);
+  EXPECT_EQ(outer.descent, 128);
+  ASSERT_EQ(para.lay(1400), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 3u);
+  EXPECT_EQ(pieces_of(para.layout.lines[0]), "");
+  EXPECT_EQ(pieces_of(para.layout.lines[1]), "0:0+960< 1:80+880<");
+  EXPECT_EQ(pieces_of(para.layout.lines[2]), "0:0+800> 1:0+640>");
+}
+
+TEST(LayoutBoxPieces, ReorderingGivesABoxMoreThanOnePiece) {
+  Font font(latin_and_hebrew());
+  const std::string inside = "B \xD7\x90\xD7\x91", outside = " \xD7\x92\xD7\x93";
+  GLAYINLINE_TextSpan a = plain_span(font, inside.size()), b = plain_span(font, outside.size());
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 0, inside.size(), 80, 160)};
+  Para para(inside + outside, {a, b}, boxed(boxes));
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.box_count, 2u) << pieces_of(line);
+  EXPECT_TRUE(line.boxes[0].start_edge);
+  EXPECT_FALSE(line.boxes[0].end_edge);
+  EXPECT_TRUE(line.boxes[1].end_edge);
+  EXPECT_EQ(line.boxes[0].pos, 0);
+  EXPECT_EQ(line.boxes[1].pos + line.boxes[1].size, line.extent);
+}
+
+TEST(LayoutBoxPieces, EmptyBoxesHaveAPieceWhereTheyStand) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1);
+  // Between the letters: an empty box with two empty ones inside it, then one beside it.
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 1, 1, 80, 80), box_of(a, 1, 1, 1, 160), box_of(a, 1, 1, 1),
+      box_of(a, 0, 1, 1, 0, 240)};
+  Para para("AB", {a, b}, boxed(boxes));
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(pieces_of(para.layout.lines[0]), "0:320+320<> 1:400+160<> 2:560+0<> 3:640+240<>");
+  // Inside a box that ends there, and one outside it.
+  const std::vector<GLAYINLINE_InlineBox> held = {box_of(a, 0, 0, 1, 80, 80), box_of(a, 1, 1, 1, 160), box_of(a, 0, 1, 1, 240)};
+  Para nested("AB", {a, b}, boxed(held));
+  ASSERT_EQ(nested.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(pieces_of(nested.layout.lines[0]), "0:0+640<> 1:400+160<> 2:640+240<>");
+  // Alone on a line.
+  GLAYINLINE_TextSpan none = plain_span(font, 0);
+  const std::vector<GLAYINLINE_InlineBox> alone = {box_of(none, 0, 0, 0, 80, 160)};
+  Para empty("", {none}, boxed(alone));
+  ASSERT_EQ(empty.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(pieces_of(empty.layout.lines[0]), "0:0+240<>");
+}
+
+TEST(LayoutBoxPieces, TheyFollowAlignmentTheShiftAndTheDirection) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 2);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 2, 80, 160)};
+  boxes[0].direction = GFNT_BIDI_RTL;
+  boxes[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  boxes[0].style.baseline_shift_value = 64;
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_RIGHT;
+  Para para("AB", {span}, boxed(boxes, o));
+  ASSERT_EQ(para.lay(2000), GLAYINLINE_OK) << para.created;
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(pieces_of(line), "0:1120+880<>");
+  EXPECT_EQ(line.runs[0].edge_before, 160) << "the end edge of a right-to-left box";
+  EXPECT_EQ(line.boxes[0].baseline, line.baseline - 64);
+}
+
+TEST(LayoutBoxPieces, TheyMoveWithTheirLinesIntoColumns) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 7);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 7)};
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  Para para("A\nB\nC\nD", {span}, boxed(boxes, o));
+  GLAYINLINE_ColumnOptions options{};
+  options.inline_size = 640;
+  options.block_extent = 1280;
+  options.count = 2;
+  GLAYINLINE_ColumnLayout columns{};
+  ASSERT_EQ(glayinline_paragraph_layout_columns(para.p, &options, &columns, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(columns.layout.line_count, 4u);
+  for (size_t i = 0; i < 4; i++) {
+    const GLAYINLINE_Line & line = columns.layout.lines[i];
+    ASSERT_EQ(line.box_count, 1u) << i;
+    EXPECT_EQ(line.boxes[0].pos, line.offset) << i;
+    EXPECT_EQ(line.boxes[0].baseline, line.baseline) << i;
+  }
+  glayinline_column_layout_free(&columns);
+}
+
+TEST(LayoutBoxPieces, InColumnsOfVerticalTextTheyRunDownAndAcross) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 2);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 2, 80, 160)};
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = mode;
+    Para para("AB", {span}, boxed(boxes, o));
+    ASSERT_EQ(para.lay(2000), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.box_count, 1u);
+    const GLAYINLINE_BoxPiece & piece = line.boxes[0];
+    EXPECT_EQ(piece.pos, line.offset) << mode;
+    EXPECT_EQ(piece.size, line.extent) << mode;
+    EXPECT_EQ(piece.baseline, line.baseline) << mode;
+    EXPECT_NEAR(piece.ascent + piece.descent, 640, 1) << mode;
   }
 }

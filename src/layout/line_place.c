@@ -324,6 +324,12 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
       line->ink.x += shift;
     }
   }
+  for (size_t k = 0; k < line->box_count; k++) {
+    LI_BoxPiece * piece = (LI_BoxPiece *)&line->boxes[k];
+
+    piece->pos += shift;
+    if (vertical) piece->baseline += across;
+  }
   for (size_t k = 0; k < line->run_count; k++) {
     LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
@@ -352,6 +358,12 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
     if (line->ink.width || line->ink.height) {
       line->ink.x = bw - (line->ink.x + line->ink.width);
       line->ink.y = bh - (line->ink.y + line->ink.height);
+    }
+    for (size_t k = 0; k < line->box_count; k++) {
+      LI_BoxPiece * piece = (LI_BoxPiece *)&line->boxes[k];
+
+      piece->pos = bh - (piece->pos + piece->size);
+      piece->baseline = bw - piece->baseline;
     }
     for (size_t k = 0; k < line->run_count; k++) {
       LI_LineRun * run = (LI_LineRun *)&line->runs[k];

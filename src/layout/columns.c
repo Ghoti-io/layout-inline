@@ -309,6 +309,16 @@ GLAYINLINE_Result glayinline_engine_paragraph_layout_columns(const LI_Paragraph 
           }
         }
       }
+      LI_BoxPiece * pieces = (LI_BoxPiece *)line->boxes;
+      for (size_t bi = 0; bi < line->box_count; bi++) {
+        if (!column_shift_coord(&pieces[bi].pos, vertical ? dy : dx)
+            || !column_shift_coord(&pieces[bi].baseline, vertical ? dx : dy)) {
+          allocator->free_fn(allocator->ctx, starts);
+          glayinline_engine_layout_free(&full);
+          return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, line->start,
+              GFNT_GLYPH_NONE, "column placement exceeds the supported coordinate range");
+        }
+      }
       LI_LineAnnotation * annotations = (LI_LineAnnotation *)line->annotations;
       for (size_t ai = 0; ai < line->annotation_count; ai++) {
         if (!column_shift_annotation(&annotations[ai], dx, dy, vertical)) {
@@ -326,6 +336,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_layout_columns(const LI_Paragraph 
         (LI_LineAnnotation *)line->annotations, line->annotation_count);
     line->annotations = NULL;
     line->annotation_count = 0;
+    allocator->free_fn(allocator->ctx, (void *)line->boxes);
+    line->boxes = NULL;
+    line->box_count = 0;
   }
   full.line_count = used;
   GFNT_F26Dot6 total_inline = (GFNT_F26Dot6)((int64_t)options->inline_size * options->count

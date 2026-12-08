@@ -266,6 +266,7 @@ typedef struct {
   size_t b_lo, b_hi;   // the bytes of text it stands for
   GFNT_F26Dot6 advance;
   GFNT_F26Dot6 edge_left, edge_right; // the room of inline boxes beside the slice, on the line's left and right
+  size_t u_lo, u_hi;                  // its first and last unit, or SIZE_MAX for a hyphen or an ellipsis
 } Slice;
 
 /**
@@ -335,6 +336,8 @@ typedef struct {
 typedef struct {
   size_t left, right;   // slices
   bool used, hung;      // hung: it has only what hangs
+  bool start, end;      // which of its edges this line draws
+  size_t piece, item;   // while the pieces are made: 1 + the latest piece, and the item that was last in it
 } BoxOnLine;
 
 /** Storage and bounded scratch for one complete paragraph layout operation. */
@@ -344,6 +347,8 @@ typedef struct {
   size_t * box_of, * seg_of;         // per line: its line box and its segment's index in it (a flow's)
   BoxOnLine * boxes_on_line;         // per inline box, scratch for one line at a time
   size_t * boxes_found;
+  size_t * box_chain;                // scratch: a slice's boxes, outermost first
+  size_t * box_tokens;               // scratch: the empty boxes beside a slice, as openings and closings
   size_t next_unit;                   // where the text goes on after the lines
   bool * allowed;                     // a flow's: per unit boundary 0..unit_count, whether a line may end there; or NULL (any)
   bool stopped_by_budget;
@@ -621,6 +626,10 @@ bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run);
 
 /** The empties of the line [lo, hi), as a range of indices. */
 void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, size_t * first, size_t * end);
+
+/** Where box @p index (1 + its place) has its baseline above that of the line [lo, hi). */
+int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent);
 
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
