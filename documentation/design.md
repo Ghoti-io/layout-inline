@@ -326,7 +326,13 @@ testing.
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
 UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
 its own style, can keep its base range indivisible with `group_break`, and is
-placed against the rendered line. Over/under tracks contribute to line metrics and
+placed against the rendered line. A mark stands against the content area of the
+text it marks: ruby tracks on one base stack outward in the order given, and an
+emphasis mark stands outside any ruby on the same side. A line grows only where its
+furthest mark on a side reaches past what the line already holds there, half-leading
+included; marked ranges beside each other do not add up. A mark is not let into a
+neighboring line's half-leading, as Chromium does: that is the block layout's to
+decide. Over/under tracks contribute to line metrics and
 emit `GLAYINLINE_LineAnnotation` runs and boxes in the paragraph coordinate frame.
 Nested descriptors are copied and emitted recursively, including on breakable
 ruby. When a breakable ruby range crosses lines, annotation text is split at

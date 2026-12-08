@@ -305,7 +305,8 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
         ? before : block_extent - before - line->box.width;
     line->box.y = band_start;
     line->box.height = available;
-    across = line->box.x + line->box.width / 2;
+    /* The center of the content: off the middle of the box where marks grew one side. */
+    across = line->box.x + (p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? line->ascent : line->descent);
     line->baseline = across;
   }
   else {

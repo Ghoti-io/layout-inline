@@ -185,13 +185,89 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
   return true;
 }
 
+bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * annotation) {
+  if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) return true;
+  const bool under = annotation->descriptor.position == GLAYINLINE_ANNOTATION_UNDER;
+  /* Ruby follows the writing mode's over side, which sideways-lr puts on the left. */
+  return annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR
+      ? under : !under;
+}
+
+bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
+  bool found = false;
+  *out = 0;
+  for (size_t j = unit_lo; j < unit_hi; j++) {
+    const PRun * run = &p->runs[p->units[j].run];
+    GFNT_F26Dot6 shift;
+    int64_t edge;
+    if (!glayinline_lay_inline_shift(p, run, line_ascent, line_descent, &shift)) return false;
+    if (p->vertical) {
+      /* Content is centered on the line's center; sideways-lr is placed mirrored. */
+      const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
+      const int64_t toward = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? -(int64_t)shift : shift;
+      edge = over ? half + toward : half - toward;
+    }
+    else {
+      edge = over ? (int64_t)run->ascent + shift : (int64_t)run->descent - shift;
+    }
+    if (!found || edge > *out) *out = edge;
+    found = true;
+  }
+  return true;
+}
+
+int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi) {
+  const PAnnotation * self = &p->annotations[index];
+  const bool over = glayinline_lay_annotation_over(p, self);
+  const bool ruby = self->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
+  int64_t inside = 0;
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * other = &p->annotations[i];
+    const bool other_ruby = other->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
+    if (i == index || other->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
+        || glayinline_lay_annotation_over(p, other) != over
+        || other->unit_end <= unit_lo || other->unit_start >= unit_hi) continue;
+    if (ruby ? (!other_ruby || i > index) : (!other_ruby && i > index)) continue;
+    inside += (int64_t)other->ascent + other->descent;
+  }
+  return inside;
+}
+
+/** How far each side of the line the marks on units [start, end) reach from the baseline or center. */
+static bool annotation_reach(const LI_Paragraph * p, size_t start, size_t end,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * over_reach, int64_t * under_reach) {
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * annotation = &p->annotations[i];
+    const bool ruby = annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
+    size_t lo = annotation->unit_start > start ? annotation->unit_start : start;
+    const size_t hi = annotation->unit_end < end ? annotation->unit_end : end;
+    if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) continue;
+    const bool over = glayinline_lay_annotation_over(p, annotation);
+    int64_t * reach = over ? over_reach : under_reach;
+    /* Ruby is one box over its base; each emphasis mark stands by its own character. */
+    while (lo < hi) {
+      const size_t next = ruby ? hi : lo + 1;
+      const Unit * unit = &p->units[lo];
+      if (ruby || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
+              && !glayinline_lay_is_newline(p->cps[unit->cp_start]))) {
+        int64_t edge;
+        if (!glayinline_lay_content_edge(p, lo, next, over, line_ascent, line_descent, &edge)) return false;
+        edge += glayinline_lay_annotation_inside(p, i, lo, next) + annotation->ascent + annotation->descent;
+        if (edge > *reach) *reach = edge;
+      }
+      lo = next;
+    }
+  }
+  return true;
+}
+
 /** Measure the shaped units that will be placed on one line. */
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim) {
   LayoutLineState state = {0};
   GFNT_F26Dot6 pos = 0;
-  int64_t annotation_over = 0, annotation_under = 0;
   bool inline_mode = p->options.strut;
   bool inline_has_box = false, annotation_on_line = false;
 
@@ -315,25 +391,6 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (a > state.ascent) state.ascent = a;
     if (d > state.descent) state.descent = d;
   }
-  for (size_t i = 0; i < p->annotation_count; i++) {
-    const PAnnotation * annotation = &p->annotations[i];
-    int64_t height;
-    if (annotation->unit_end <= start || annotation->unit_start >= end) continue;
-    height = (int64_t)annotation->ascent + annotation->descent;
-    if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_UNDER) annotation_under += height;
-    else annotation_over += height;
-  }
-  if (annotation_over > INT32_MAX || annotation_under > INT32_MAX) state.invalid = true;
-  if (annotation_over > 0) {
-    int64_t a = (int64_t)state.ascent + annotation_over;
-    if (a > INT32_MAX) state.invalid = true;
-    else state.ascent = (GFNT_F26Dot6)a;
-  }
-  if (annotation_under > 0) {
-    int64_t d = (int64_t)state.descent + annotation_under;
-    if (d > INT32_MAX) state.invalid = true;
-    else state.descent = (GFNT_F26Dot6)d;
-  }
   if (annotation_on_line) inline_has_box = true;
   if (inline_mode && !inline_has_box && start < end) {
     const PRun * run = &p->runs[p->units[start].run];
@@ -359,6 +416,33 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       }
       if (a > state.ascent) state.ascent = (GFNT_F26Dot6)a;
       if (d > state.descent) state.descent = (GFNT_F26Dot6)d;
+    }
+  }
+  /* Marks grow the line only where they reach past what it already holds: the greatest reach on each
+   * side, not the sum of the marked ranges. */
+  if (annotation_on_line) {
+    int64_t over = 0, under = 0, beside = 0;
+    if (!annotation_reach(p, start, end, state.ascent, state.descent, &over, &under)) state.invalid = true;
+    for (size_t i = 0; i < p->annotation_count; i++) {
+      const PAnnotation * annotation = &p->annotations[i];
+      if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
+          && annotation->unit_end > start && annotation->unit_start < end) {
+        beside += (int64_t)annotation->ascent + annotation->descent;
+      }
+    }
+    const int64_t room_over = p->vertical ? ((int64_t)state.ascent + state.descent) / 2 : state.ascent;
+    const int64_t room_under = p->vertical ? ((int64_t)state.ascent + state.descent) / 2 : state.descent;
+    int64_t grow_over = over > room_over ? over - room_over : 0;
+    const int64_t grow_under = under > room_under ? under - room_under : 0;
+    grow_over += beside;
+    if (state.ascent + grow_over > INT32_MAX || state.descent + grow_under > INT32_MAX) state.invalid = true;
+    else {
+      state.ascent += (GFNT_F26Dot6)grow_over;
+      state.descent += (GFNT_F26Dot6)grow_under;
+      if (p->vertical) {
+        state.over_growth = (GFNT_F26Dot6)grow_over;
+        state.under_growth = (GFNT_F26Dot6)grow_under;
+      }
     }
   }
   state.hang_from = end;

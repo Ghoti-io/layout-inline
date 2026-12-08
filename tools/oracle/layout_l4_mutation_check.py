@@ -56,7 +56,7 @@ def rejects_mutant(needle: str, replacement: str, app: Path, test: str) -> None:
 def main() -> int:
     try:
         rejects_mutant(
-            "height = (int64_t)annotation->ascent + annotation->descent;", "height = 0;", APP,
+            "if (edge > *reach) *reach = edge;", "(void)reach;", APP,
             "LayoutVertical.RubyAndEmphasisTracksUseTheColumnCrossAxis")
         rejects_mutant(
             "const size_t first = (cp_start - source->cp_start) * annotation_cps / base_count;",

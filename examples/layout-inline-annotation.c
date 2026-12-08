@@ -76,7 +76,8 @@ int main(int argc, char ** argv) {
   ruby.position = GLAYINLINE_ANNOTATION_OVER;
   ruby.style.faces = faces;
   ruby.style.face_count = 1;
-  ruby.style.size = 40 * 64;
+  /* The pages give ruby 40px; a browser draws emphasis marks at half the text size. */
+  ruby.style.size = (emphasis ? 50 : 40) * 64;
   static const char overhang_reading[] = "日本語";
   ruby.text = nested ? nested_text : fragments ? fragment_reading
       : overhang ? overhang_reading : ruby_text;

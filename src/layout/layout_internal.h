@@ -261,6 +261,7 @@ typedef struct {
   size_t start_hang; /* 1 + the unit whose glyph hangs off the start edge; 0 when none */
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
+  GFNT_F26Dot6 over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
   bool invalid;
 } LayoutLineState;
 
@@ -558,6 +559,22 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error);
+/** Whether @p annotation stands on the line-over side: the right side of a vertical line. */
+bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * annotation);
+
+/**
+ * How far from the line's baseline (its center, in a vertical line) the content area of units
+ * [@p unit_lo, @p unit_hi) reaches on one side. A mark stands against it.
+ */
+bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
+
+/**
+ * The thickness of the marks on the same side that stand between the content and annotation @p index:
+ * for an emphasis mark every ruby over its units, and for any annotation the earlier ones of its kind.
+ */
+int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi);
+
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out);
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,

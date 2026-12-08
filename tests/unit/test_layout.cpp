@@ -1180,6 +1180,84 @@ TEST(LayoutAnnotation, WrappedSameSideRubyStacksOnlyEmittedFragments) {
   }
 }
 
+/** The first line of "日本語" with these marks over or under its characters, at a line height multiple. */
+static GLAYINLINE_Line markedLine(const Font & font, const std::vector<std::pair<size_t, uint32_t>> & marks,
+    double line_height, GLAYINLINE_Layout * layout, GLAYINLINE_Paragraph ** paragraph) {
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  const std::string text = "日本語";
+  std::vector<GLAYINLINE_Annotation> tracks;
+  for (const auto & [at, kind] : marks) {
+    GLAYINLINE_Annotation track{};
+    track.base_start = at * 3;
+    track.base_end = at * 3 + 3;
+    track.kind = static_cast<GLAYINLINE_AnnotationKind>(kind);
+    track.position = GLAYINLINE_ANNOTATION_OVER;
+    track.style.faces = faces;
+    track.style.face_count = 1;
+    track.style.size = kSize / 2;
+    if (kind == GLAYINLINE_ANNOTATION_RUBY) {
+      track.text = "日";
+      track.text_length = 3;
+    }
+    else {
+      track.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+      track.text = "日";
+      track.text_length = 3;
+    }
+    tracks.push_back(track);
+  }
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  if (line_height) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, line_height};
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = tracks.data();
+  options.annotation_count = tracks.size();
+  EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
+      paragraph, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_paragraph_layout(*paragraph, GLAYINLINE_UNBOUNDED, layout, nullptr), GLAYINLINE_OK);
+  return layout->line_count ? layout->lines[0] : GLAYINLINE_Line{};
+}
+
+TEST(LayoutAnnotation, MarksGrowALineByTheFurthestOneAndOnlyPastItsHalfLeading) {
+  Font font({0x65e5, 0x672c, 0x8a9e});
+  const uint32_t ruby = GLAYINLINE_ANNOTATION_RUBY, emphasis = GLAYINLINE_ANNOTATION_EMPHASIS;
+  struct Laid {
+    GLAYINLINE_Layout layout{};
+    GLAYINLINE_Paragraph * paragraph = nullptr;
+    GLAYINLINE_Line line{};
+    Laid(const Font & f, const std::vector<std::pair<size_t, uint32_t>> & marks, double height) {
+      line = markedLine(f, marks, height, &layout, &paragraph);
+    }
+    ~Laid() {
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(paragraph);
+    }
+  };
+  Laid plain(font, {}, 0), one(font, {{0, ruby}}, 0), two(font, {{0, ruby}, {2, ruby}}, 0);
+  Laid marks(font, {{0, emphasis}, {2, emphasis}}, 0), stacked(font, {{0, ruby}, {0, emphasis}}, 0);
+  ASSERT_EQ(one.line.annotation_count, 1u);
+  const GFNT_F26Dot6 track = one.line.annotations[0].box.height;
+  ASSERT_GT(track, 0);
+  EXPECT_EQ(one.line.box.height, plain.line.box.height + track);
+  EXPECT_EQ(two.line.box.height, one.line.box.height);
+  EXPECT_EQ(marks.line.box.height, one.line.box.height);
+  EXPECT_EQ(stacked.line.box.height, plain.line.box.height + 2 * track);
+  ASSERT_EQ(stacked.line.annotation_count, 2u);
+  EXPECT_EQ(stacked.line.annotations[1].box.y + stacked.line.annotations[1].box.height,
+      stacked.line.annotations[0].box.y) << "the emphasis mark stands outside the ruby";
+
+  Laid tall_plain(font, {}, 4), tall(font, {{0, ruby}}, 4);
+  EXPECT_EQ(tall.line.box.height, tall_plain.line.box.height) << "the half-leading holds the ruby";
+  ASSERT_EQ(tall.line.annotation_count, 1u);
+  EXPECT_EQ(tall.line.baseline - (tall.line.annotations[0].box.y + track),
+      one.line.baseline - (one.line.annotations[0].box.y + track))
+      << "the ruby stays against its base, not against the top of the line";
+}
+
 TEST(LayoutFlow, FullWidthBandMatchesTheExistingLayout) {
   Font font(latin());
   Para para("AB CD EF", {font.face});

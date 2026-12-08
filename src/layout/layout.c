@@ -390,7 +390,10 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   if (state->vertical) {
     line->box.x = state->measured->top_y;
     line->box.width = state->measured->thickness;
-    line->ascent = line->descent = state->measured->thickness / 2;
+    const GFNT_F26Dot6 half = (state->measured->thickness - state->measured->over_growth
+        - state->measured->under_growth) / 2;
+    line->ascent = half + state->measured->over_growth;
+    line->descent = half + state->measured->under_growth;
   }
   else {
     line->box.y = state->measured->top_y;
@@ -447,9 +450,11 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
   GFNT_F26Dot6 y = 0, widest = 0;
   GLAYINLINE_Result r = GLAYINLINE_OK;
   // Lines of one box share a thickness and a baseline: the tallest of each, as one line would have.
-  GFNT_F26Dot6 * box_ascent = allocator->calloc_fn(allocator->ctx, 3 * (line_count + 1), sizeof *box_ascent);
+  GFNT_F26Dot6 * box_ascent = allocator->calloc_fn(allocator->ctx, 5 * (line_count + 1), sizeof *box_ascent);
   GFNT_F26Dot6 * box_descent = box_ascent ? box_ascent + line_count + 1 : NULL;
   GFNT_F26Dot6 * box_thickness = box_ascent ? box_ascent + 2 * (line_count + 1) : NULL;
+  GFNT_F26Dot6 * box_over = box_ascent ? box_ascent + 3 * (line_count + 1) : NULL;
+  GFNT_F26Dot6 * box_under = box_ascent ? box_ascent + 4 * (line_count + 1) : NULL;
   bool shared = false;
 
   if (!box_ascent) {
@@ -465,7 +470,10 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
 
     if (m.ascent > box_ascent[b]) box_ascent[b] = m.ascent;
     if (m.descent > box_descent[b]) box_descent[b] = m.descent;
-    if (m.thickness > box_thickness[b]) box_thickness[b] = m.thickness;
+    const GFNT_F26Dot6 base = m.thickness - m.over_growth - m.under_growth;
+    if (base > box_thickness[b]) box_thickness[b] = base;
+    if (m.over_growth > box_over[b]) box_over[b] = m.over_growth;
+    if (m.under_growth > box_under[b]) box_under[b] = m.under_growth;
   }
 
   for (size_t li = 0; li < line_count; li++) {
@@ -499,7 +507,9 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
 
       line_state.ascent = box_ascent[b];
       line_state.descent = box_descent[b];
-      line_state.thickness = box_thickness[b];
+      line_state.thickness = box_thickness[b] + box_over[b] + box_under[b];
+      line_state.over_growth = box_over[b];
+      line_state.under_growth = box_under[b];
     }
 
     if (line_state.invalid) {
