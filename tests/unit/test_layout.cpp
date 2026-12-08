@@ -7325,7 +7325,7 @@ TEST(LayoutWordBreak, EveryTextBothBrowsersBreakTheSameBreaksTheSameHere) {
   // `repro/layout-trailing/probe2.py` with g22.json: lines in a 1px column, `word-break: break-all`, `keep-all`, and
   // `line-break: anywhere`, over letters, digits, CJK, Hangul, Thai, Arabic, Hebrew, punctuation, marks and emoji. The
   // two browsers differ on some (Firefox does not break between punctuation under break-all, Chromium does);
-  // those are left out (-1), and Thai under keep-all is too, as the layout has no dictionary word breaking.
+  // those are left out (-1), and Thai under keep-all is too, as these paragraphs are given no dictionary.
   // text, break-all, keep-all, line-break: anywhere with keep-all; -1 where the two browsers differ
   static const struct { const char * text; int break_all, keep_all, anywhere; } rows[] = {
       {"%1%", -1, 1, 3},
@@ -12080,4 +12080,10 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   ASSERT_EQ(with.lay(1000), GLAYINLINE_OK);
   ASSERT_EQ(with.layout.line_count, 2u);
   EXPECT_EQ(with.layout.lines[0].end, 6u) << "bytes: two three-byte letters";
+  o.word_break = GLAYINLINE_WORD_BREAK_KEEP_ALL;
+  Para kept(text, {font.face}, o);
+  ASSERT_EQ(kept.created, GLAYINLINE_OK);
+  ASSERT_EQ(kept.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(kept.layout.line_count, 2u) << "keep-all keeps the break between two words";
+  EXPECT_EQ(kept.layout.lines[0].end, 6u);
 }

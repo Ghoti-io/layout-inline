@@ -88,6 +88,11 @@ static bool keep_all_class(uint32_t cp, GUNI_LineBreakTailoring tailoring) {
 }
 
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring) {
+  /* Thai, Lao, Khmer and Myanmar write words without spaces: the dictionary's break between two of them is
+   * the break between words, which keep-all keeps. */
+  if (guni_line_break(left) == GUNI_LB_COMPLEX_CONTEXT && guni_line_break(right) == GUNI_LB_COMPLEX_CONTEXT) {
+    return false;
+  }
   return (guni_script(left) == GUNI_SCRIPT_HANGUL && guni_script(right) == GUNI_SCRIPT_HANGUL)
       || (keep_all_class(left, tailoring) && keep_all_class(right, tailoring));
 }
