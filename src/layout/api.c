@@ -630,7 +630,8 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
     o.align_last = options->align_last;
     o.overflow_wrap = options->overflow_wrap;
     o.word_break = options->word_break;
-    o.white_space = options->white_space;
+    o.white_space_collapse = options->white_space_collapse;
+    o.no_wrap = options->no_wrap;
     o.text_wrap_style = options->text_wrap_style;
     o.text_autospace = options->text_autospace;
     o.text_autospace_replace = options->text_autospace_replace;

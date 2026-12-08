@@ -359,8 +359,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   if (state.hang_from > start && p->units[state.hang_from - 1].hard) {
     state.hang_from--;
   }
-  while (p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
-      && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES
+  while (glayinline_lay_spaces_hang(p)
       && state.hang_from > start && p->units[state.hang_from - 1].space) {
     state.hang_from--;
   }

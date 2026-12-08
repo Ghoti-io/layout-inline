@@ -41,11 +41,10 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
-static uint32_t full_width_scalar(uint32_t cp, GLAYINLINE_WhiteSpace white_space) {
+static uint32_t full_width_scalar(uint32_t cp, GLAYINLINE_WhiteSpaceCollapse collapse) {
   if (cp >= 0x21 && cp <= 0x7e) return cp + 0xfee0;
   if (cp == 0x20) {
-    return white_space == GLAYINLINE_WHITE_SPACE_PRE || white_space == GLAYINLINE_WHITE_SPACE_PRE_WRAP
-            || white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES ? 0x3000 : cp;
+    return glayinline_lay_spaces_collapse(collapse) ? cp : 0x3000;
   }
   switch (cp) {
     case 0x2985: return 0xff5f;
@@ -99,7 +98,7 @@ static uint32_t full_size_kana_scalar(uint32_t cp) {
 /** Apply CSS text transforms while retaining a monotone map to source UTF-8 bytes. */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
-    const size_t * source_span_cp, GLAYINLINE_WhiteSpace white_space, const GLAYINLINE_Allocator * allocator,
+    const size_t * source_span_cp, GLAYINLINE_WhiteSpaceCollapse collapse, const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout) {
   uint32_t * mapped = NULL;
@@ -171,7 +170,7 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
                 &expanded_length) != GUNI_OK) goto invalid;
       }
       else if (style->text_transform & GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH) {
-        expanded[0] = full_width_scalar(piece[j], white_space);
+        expanded[0] = full_width_scalar(piece[j], collapse);
       }
       for (size_t k = 0; k < expanded_length; k++) {
         if (style->text_transform & GLAYINLINE_TEXT_TRANSFORM_FULL_SIZE_KANA) {

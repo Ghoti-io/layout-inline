@@ -137,9 +137,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           }
           advance += gap;
         }
-        if (slice->hang && (p->options.white_space == GLAYINLINE_WHITE_SPACE_NORMAL
-                || p->options.white_space == GLAYINLINE_WHITE_SPACE_NOWRAP
-                || p->options.white_space == GLAYINLINE_WHITE_SPACE_PRE_LINE)) {
+        if (slice->hang && glayinline_lay_spaces_collapse(p->options.white_space_collapse)) {
           advance = 0;
           natural = 0;   /* collapsed: the space is not there */
         }

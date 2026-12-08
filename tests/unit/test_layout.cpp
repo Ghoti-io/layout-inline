@@ -3523,7 +3523,8 @@ TEST(LayoutAnnotation, TextWrapBalanceMeasuresRubyReservedAdvance) {
 TEST(LayoutContent, WhiteSpacePreKeepsSoftLineBreaksAndTrailingSpaces) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_PRE;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  options.no_wrap = true;
   options.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
   options.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
   Para para("AB  \nC", {font.face}, options);
@@ -3541,7 +3542,8 @@ TEST(LayoutContent, WhiteSpacePreKeepsSoftLineBreaksAndTrailingSpaces) {
 TEST(LayoutContent, WhiteSpacePreSuppressesOrdinarySpaceWrapping) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_PRE;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  options.no_wrap = true;
   Para para("AB CD", {font.face}, options);
 
   ASSERT_EQ(para.lay(2 * kLetter + kSpace), GLAYINLINE_OK);
@@ -3553,7 +3555,7 @@ TEST(LayoutContent, WhiteSpacePreSuppressesOrdinarySpaceWrapping) {
 TEST(LayoutContent, WhiteSpaceBreakSpacesWrapsAndCountsEachPreservedSpace) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_BREAK_SPACES;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
   Para para("AB  CD", {font.face}, options);
   double minimum = 0, maximum = 0;
 
@@ -3572,7 +3574,7 @@ TEST(LayoutContent, WhiteSpaceBreakSpacesWrapsAndCountsEachPreservedSpace) {
 TEST(LayoutContent, WhiteSpaceBreakSpacesCountsTrailingSpaceBeforeHardBreak) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_BREAK_SPACES;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
   Para para("AB  \nA", {font.face}, options);
 
   ASSERT_EQ(para.lay(2 * kLetter + kSpace), GLAYINLINE_OK);
@@ -3582,10 +3584,83 @@ TEST(LayoutContent, WhiteSpaceBreakSpacesCountsTrailingSpaceBeforeHardBreak) {
   EXPECT_EQ(para.layout.lines[2].extent, kLetter);
 }
 
+/** The lines `text` takes in `width` under one white-space choice, as the source bytes each line starts at. */
+static std::vector<size_t> line_starts_under(const char * text, int width, GLAYINLINE_WhiteSpaceCollapse collapse,
+    bool no_wrap) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = collapse;
+  o.no_wrap = no_wrap;
+  Para para(text, {font.face}, o);
+  std::vector<size_t> starts;
+  EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+  for (size_t i = 0; i < para.layout.line_count; i++) {
+    starts.push_back(para.layout.lines[i].start);
+  }
+  return starts;
+}
+
+TEST(LayoutContent, WhiteSpaceEveryCollapseModeCanForbidWrapping) {
+  const std::vector<size_t> one{0}, two{0, 3};
+  for (int mode = 0; mode <= GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES; mode++) {
+    const auto collapse = (GLAYINLINE_WhiteSpaceCollapse)mode;
+    SCOPED_TRACE(mode);
+    EXPECT_EQ(line_starts_under("AB AB AB", 1, collapse, true), one);
+  }
+  // A forced break still ends a line where segment breaks are kept.
+  EXPECT_EQ(line_starts_under("AB\nAB AB", 1, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS, true), two);
+  EXPECT_EQ(line_starts_under("AB\nAB AB", 1, GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES, true), two);
+  EXPECT_EQ(line_starts_under("AB\nAB AB", 1, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES, true), one);
+  EXPECT_EQ(line_starts_under("AB\nAB AB", 1, GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD, true), one);
+}
+
+TEST(LayoutContent, WhiteSpaceDiscardDropsSpacesAndTheirBreakOpportunities) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD;
+  Para discarded(" A B \t\nA B ", {font.face}, o);
+  Para joined("ABAB", {font.face}, GLAYINLINE_ParagraphOptions{});
+  ASSERT_EQ(discarded.lay(100000), GLAYINLINE_OK);
+  ASSERT_EQ(joined.lay(100000), GLAYINLINE_OK);
+  EXPECT_EQ(discarded.layout.lines[0].extent, joined.layout.lines[0].extent);
+  // No line breaks where a space was dropped: the four letters stay together however narrow the room.
+  ASSERT_EQ(discarded.lay(1), GLAYINLINE_OK);
+  EXPECT_EQ(discarded.layout.line_count, 1u);
+  // Between ideographs the text itself gives the break, with or without the space that was there.
+  EXPECT_EQ(line_starts_under("\xE6\x97\xA5 \xE6\x97\xA5", 1, GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD, false).size(), 2u);
+}
+
+TEST(LayoutContent, WhiteSpacePreserveSpacesTurnsTabsAndSegmentBreaksIntoSpaces) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES;
+  Para spaces("AB\t\n\r\nAB", {font.face}, o);
+  Para written("AB   AB", {font.face}, o);   // the tab, the line feed and the CR LF pair: three spaces
+  ASSERT_EQ(spaces.lay(100000), GLAYINLINE_OK);
+  ASSERT_EQ(written.lay(100000), GLAYINLINE_OK);
+  EXPECT_EQ(spaces.layout.line_count, 1u);
+  EXPECT_EQ(spaces.layout.lines[0].extent, written.layout.lines[0].extent);
+}
+
+TEST(LayoutContent, WhiteSpaceNowrapMinContentIsTheWholeLine) {
+  Font font(latin());
+  for (int mode = 0; mode <= GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES; mode++) {
+    SCOPED_TRACE(mode);
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = (GLAYINLINE_WhiteSpaceCollapse)mode;
+    o.no_wrap = true;
+    Para para("AB AB AB", {font.face}, o);
+    double min = 0, max = 0;
+    ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+    EXPECT_EQ(min, max);
+  }
+}
+
 TEST(LayoutContent, WhiteSpaceNormalCollapsesAndWrapsWhitespace) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_NORMAL;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
   Para para(" A   B ", {font.face}, options);
   double minimum = 0, maximum = 0;
 
@@ -3601,14 +3676,15 @@ TEST(LayoutContent, WhiteSpaceNormalCollapsesAndWrapsWhitespace) {
 TEST(LayoutContent, WhiteSpaceNowrapCollapsesAndKeepsOneLine) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_NOWRAP;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  options.no_wrap = true;
   Para para("A   AB\nB", {font.face}, options);
   double minimum = 0, maximum = 0;
 
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &maximum), GLAYINLINE_OK);
-  EXPECT_EQ(minimum, 2 * kLetter);
   EXPECT_EQ(maximum, 4 * kLetter + 2 * kSpace);
+  EXPECT_EQ(minimum, maximum) << "nothing wraps, so the narrowest the text can be is all of it";
   ASSERT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
   EXPECT_EQ(para.layout.lines[0].extent, maximum);
@@ -3617,7 +3693,7 @@ TEST(LayoutContent, WhiteSpaceNowrapCollapsesAndKeepsOneLine) {
 TEST(LayoutContent, WhiteSpacePreLineCollapsesSpacesAndPreservesBreaks) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_PRE_LINE;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   Para para("A   B\n C", {font.face}, options);
   double minimum = 0, maximum = 0;
 
@@ -3634,7 +3710,8 @@ TEST(LayoutContent, WhiteSpacePreLineCollapsesSpacesAndPreservesBreaks) {
 TEST(LayoutContent, WhiteSpacePreKeepsConsecutiveAndTrailingHardBreaks) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_PRE;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  options.no_wrap = true;
   options.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
   Para para("A\n\nB\n", {font.face}, options);
 
@@ -3890,7 +3967,8 @@ TEST(LayoutJustify, ALineEndingInANewlineOrWithNoSpaceIsLeftAlone) {
 TEST(LayoutJustify, WhiteSpacePreAndAlignLastJustifyIncludeTrailingSpaces) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_PRE;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  options.no_wrap = true;
   options.align = GLAYINLINE_ALIGN_JUSTIFY;
   options.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
   Para para("AB  \nCD  \nEF", {font.face}, options);
@@ -3992,9 +4070,10 @@ TEST(LayoutTruncate, WithoutAMarkTheLinesAreSimplyCut) {
   EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter);
 }
 
-static GLAYINLINE_ParagraphOptions overflowing(GLAYINLINE_WhiteSpace white_space = GLAYINLINE_WHITE_SPACE_PRE) {
+static GLAYINLINE_ParagraphOptions overflowing() {
   GLAYINLINE_ParagraphOptions o{};
-  o.white_space = white_space;
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  o.no_wrap = true;
   o.ellipsis = "\xE2\x80\xA6";
   o.overflow_ellipsis = true;
   return o;
@@ -4050,7 +4129,7 @@ TEST(LayoutTruncate, TextOverflowEllipsisNeedsAMarkAWidthAndTheOption) {
 
 TEST(LayoutTruncate, TextOverflowEllipsisAndALineLimitWorkTogether) {
   Font font(latin_ellipsis());
-  GLAYINLINE_ParagraphOptions o = overflowing(GLAYINLINE_WHITE_SPACE_PRE);
+  GLAYINLINE_ParagraphOptions o = overflowing();
   o.max_lines = 2;
   Para para("ABCDEF\nAB\nAB", {font.face}, o);
   ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
@@ -4627,7 +4706,7 @@ TEST(LayoutSpacing, AGlyphsOwnAdvanceIsKeptApartFromWhatTheLayoutAdds) {
   EXPECT_EQ(t.space_after, 0);
 
   GLAYINLINE_ParagraphOptions collapsing{};
-  collapsing.white_space = GLAYINLINE_WHITE_SPACE_NORMAL;
+  collapsing.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
   Para collapsed("AB CD", {font.face}, collapsing);
   ASSERT_EQ(collapsed.lay(2 * kLetter), GLAYINLINE_OK);
   ASSERT_EQ(collapsed.layout.line_count, 2u);
@@ -5966,7 +6045,7 @@ TEST(LayoutHang, OnlyTheSpaceAndTheIdeographicSpaceHangAtTheEndOfALine) {
       {"\u00a0", false}, {"\u202f", false}, {"\u2007", false},
   };
   GLAYINLINE_ParagraphOptions options{};
-  options.white_space = GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
 
   for (const auto & [space, hangs] : cases) {
     const std::string text = "AAA" + space;   // the separator ends the line, and the paragraph
@@ -9031,7 +9110,8 @@ TEST(LayoutEdges, TheMeasuresCountWhatEachLineRepeats) {
     EXPECT_EQ(min, 80 + 3 * kLetter) << "CDE, with the start edge its line repeats";
   }
   GLAYINLINE_ParagraphOptions o{};
-  o.white_space = GLAYINLINE_WHITE_SPACE_PRE;
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  o.no_wrap = true;
   {
     GLAYINLINE_TextSpan span = plain_span(font, 6);
     span.style.edge_start = 80;
@@ -10399,7 +10479,7 @@ TEST(TextWrapBalance, ABoxFlowWeighsItsLinesWithTabStopsCountedFromTheContainer)
   Font font(latin(), false, 0, 0, {{' ', 500}});
   GLAYINLINE_ParagraphOptions po{};
   po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
-  po.white_space = GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+  po.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
   po.tabs_from_container = true;
   Para para("A\tAAA AAAA", {font.face}, po);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
@@ -10423,7 +10503,7 @@ TEST(TextWrapBalance, AResumedBoxFlowNarrowsItsMeasureWithTabStopsCountedFromThe
   Font font(latin(), false, 0, 0, {{' ', 500}});
   GLAYINLINE_ParagraphOptions po{};
   po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
-  po.white_space = GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+  po.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
   po.tabs_from_container = true;
   Para para("AAA AAA\tA AA AAA", {font.face}, po);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
@@ -10731,7 +10811,7 @@ TEST(LayoutHangingPunctuation, BalanceScoresTheLinesWithTheirHangingGlyphsLeftOu
 
 TEST(LayoutHangingPunctuation, AHardBreakAfterTheLastMarkLeavesItTheLast) {
   Hang last(GLAYINLINE_HANGING_LAST);
-  last.options.white_space = GLAYINLINE_WHITE_SPACE_PRE_LINE;
+  last.options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   EXPECT_EQ(last.extent("ab)\n", GLAYINLINE_UNBOUNDED), 2 * kLetter);
   EXPECT_EQ(last.extent("ab)\ncd", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
 }
@@ -11384,7 +11464,7 @@ TEST(LayoutTextFit, ConsistentTakesTheSmallestFactorAndPerLineEachLinesOwn) {
   expect_near(fit_factors("abab ab", 1500, kGrow, kPerLine), V{first, 1.0});
   // So is a line that ends at a forced break.
   GLAYINLINE_ParagraphOptions pre_line{};
-  pre_line.white_space = GLAYINLINE_WHITE_SPACE_PRE_LINE;
+  pre_line.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   EXPECT_EQ(fit_factors("ab\nab\nab", 1500, kGrow, kPerLine, 0, pre_line), (V{1.0, 1.0, 1.0}));
   EXPECT_EQ(fit_factors("ab\nab", 1280, kGrow, kPerLineAll, 0, pre_line), (V{2.0, 2.0}));
 }

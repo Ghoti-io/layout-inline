@@ -285,8 +285,8 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_AlignLast align_last; ///< CSS `text-align-last`; zero preserves the default `auto` behavior.
   GLAYINLINE_OverflowWrap overflow_wrap; ///< CSS `overflow-wrap`; zero preserves `normal`.
   GLAYINLINE_WordBreak word_break; ///< CSS `word-break`; zero preserves `normal`.
-  GLAYINLINE_WhiteSpace white_space; ///< `pre-wrap` by default; supports CSS `pre`, `break-spaces`,
-                               ///< `normal`, `nowrap`, and `pre-line` behavior.
+  GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`.
+  bool no_wrap; ///< CSS `text-wrap-mode: nowrap`.
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TrimStart trim_start;       ///< `text-spacing-trim`, the line-start position.

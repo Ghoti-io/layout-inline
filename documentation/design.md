@@ -135,7 +135,7 @@ field by field with their recorded baseline).
 | `font-size-adjust`, per face | `GLAYINLINE_TextStyle.size_adjust`; `GLAYINLINE_LineRun.size` | Chromium and Firefox, one face (`check-oracle-css`); per face, the specification and Firefox (unit tests, §2.8) |
 | Locations of variable faces, per face | `GLAYINLINE_TextStyle.variation`, `face_variations`; `GLAYINLINE_LineRun.variation` | `font`'s shaping and metrics at the same locations (unit tests, §2.8) |
 | Capitals and positions, and their synthesis | `GLAYINLINE_TextStyle.caps`, `position`, `forbid_synthesis` | `font`'s shaping of the same text (unit tests; the synthesis is `font`'s, §2.8) |
-| Text properties | `white_space`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
+| Text properties | `white_space_collapse`, `no_wrap`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
 | Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
 | Japanese phrase breaking | `GLAYINLINE_WORD_BREAK_AUTO_PHRASE`, `content_language` | Chromium, with a first-party model; a partial match (below) |
 
@@ -690,6 +690,13 @@ the library's character range reports 30px, so comparing inline geometry would
 conflate line breaking with the separate range-advance discrepancy.
 Other languages do not yet have phrase rules and
 therefore use normal line breaking; the pinned Firefox rejects `auto-phrase`.
+White space is two choices, as in CSS Text 4: `white_space_collapse`
+(`preserve`, the zero value, `collapse`, `discard`, `preserve-breaks`,
+`preserve-spaces`, `break-spaces`) and `no_wrap` (`text-wrap-mode: nowrap`).
+Any pair is accepted. The draft leaves two points open, decided here:
+`discard` removes the characters from break analysis too, so no line breaks
+where they were, and `preserve-spaces` treats the spaces at a line's end as
+`preserve` does. Pinned Chromium implements neither value.
 `white-space: pre` prohibits soft wraps while preserving explicit breaks and spaces.
 The added `break-spaces` value preserves each space, includes line-end spaces in line and intrinsic
 widths, and allows a break after each preserved space; Chromium compares line geometry and

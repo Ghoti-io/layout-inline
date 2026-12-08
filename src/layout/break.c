@@ -98,8 +98,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   size_t cands = 0;
   bool have_emergency = false;
   bool bounded = width != LI_LAYOUT_UNBOUNDED;
-  bool can_wrap = p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
-      && p->options.white_space != GLAYINLINE_WHITE_SPACE_NOWRAP;
+  bool can_wrap = !p->options.no_wrap;
 
   for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
@@ -122,7 +121,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     total -= glayinline_lay_ruby_right_refund(p, start, j, NULL, NULL);
-    if (!u->space || p->options.white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
+    if (!u->space || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       fit = total;
       if (bounded && can_wrap && !u->space
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
@@ -196,7 +195,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = j + 1;
       // The spaces that follow hang off its end, as after any break.
       while (result.end < limit && p->units[result.end].space && !p->units[result.end - 1].hard
-          && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
+          && p->options.white_space_collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
         result.end++;
       }
       break;
@@ -287,8 +286,7 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
   size_t content_end = end;
 
   if (content_end > start && p->units[content_end - 1].hard) content_end--;
-  if (p->options.white_space != GLAYINLINE_WHITE_SPACE_PRE
-      && p->options.white_space != GLAYINLINE_WHITE_SPACE_BREAK_SPACES) {
+  if (glayinline_lay_spaces_hang(p)) {
     while (content_end > start && p->units[content_end - 1].space) content_end--;
   }
   if (content_end > start) {

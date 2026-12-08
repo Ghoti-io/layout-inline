@@ -248,6 +248,11 @@ for _line_break in ("strict", "loose"):
                   "mixed", 55, "start", "ltr", "auto",
                   {"lineBreak": _line_break, "lang": "ja",
                    "driver": ("--line-break", _line_break)}))
+for _value, _collapse in (("preserve-breaks nowrap", "preserve-breaks"), ("break-spaces nowrap", "break-spaces")):
+    for _room in (68, 160):
+        CASES.append(("white-space-%s-%d" % (_value.replace(" ", "-"), _room), "AB   AB  AB\nAB AB ", "horizontal",
+                      "mixed", _room, "start", "ltr", "auto",
+                      {"whiteSpace": _value, "driver": ("--white-space-collapse", _collapse, "--no-wrap")}))
 CASES.append(("white-space-pre", "AB AB  \nAB AB", "horizontal", "mixed", 100,
               "start", "ltr", "auto",
               {"whiteSpace": "pre", "driver": ("--white-space", "pre")}))
@@ -575,14 +580,9 @@ function measure(c) {
   let minContent = null;
   if (c.overflowWrap || c.wordBreak === 'break-all' || c.wordBreak === 'break-word'
       || c.lineBreak === 'anywhere'
-      || c.whiteSpace === 'pre' || c.whiteSpace === 'break-spaces'
-      || c.whiteSpace === 'normal' || c.whiteSpace === 'nowrap'
-      || c.whiteSpace === 'pre-line') {
+      || c.whiteSpace) {
     const intrinsic = d.cloneNode(true);
     intrinsic.style.inlineSize = 'min-content';
-    if (c.whiteSpace !== 'pre' && c.whiteSpace !== 'break-spaces') {
-      intrinsic.style.whiteSpace = 'normal';
-    }
     document.body.appendChild(intrinsic);
     const intrinsicRect = intrinsic.getBoundingClientRect();
     minContent = c.mode === 'horizontal' ? intrinsicRect.width : intrinsicRect.height;
@@ -755,8 +755,7 @@ def compare(case, theirs, mine, verbose):
         if css_min is None or abs(css_min - ours_min) > TOLERANCE:
             problems.append("min-content width: chromium %s, this %.2f"
                             % (css_min, ours_min))
-    if len(case) > 8 and case[8].get("whiteSpace") in (
-            "pre", "break-spaces", "normal", "nowrap", "pre-line"):
+    if len(case) > 8 and case[8].get("whiteSpace"):
         css_min = theirs.get("minContent")
         ours_min = mine["min"] / 64.0
         if css_min is None or abs(css_min - ours_min) > TOLERANCE:

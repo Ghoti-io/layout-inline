@@ -34,6 +34,8 @@
  *                    [--word-break normal|break-all|keep-all|break-word|auto-phrase]
  *                    [--content-language ja]
  *                    [--white-space pre-wrap|pre|break-spaces|normal|nowrap|pre-line]
+ *                    [--white-space-collapse preserve|collapse|discard|preserve-breaks|preserve-spaces|break-spaces]
+ *                    [--no-wrap]
  *                    [--text-autospace normal|no-autospace|ideograph-alpha|ideograph-numeric]
  *                    [--text-transform none|capitalize|uppercase|lowercase]
  *                    [--case-tailoring none|turkic|lithuanian]
@@ -584,15 +586,27 @@ int main(int argc, char ** argv) {
           ? GLAYINLINE_CONTENT_LANGUAGE_JAPANESE : GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED;
       second_style_options.content_language = style_options.content_language;
     }
+    else if (strcmp(argv[a], "--white-space-collapse") == 0 && a + 1 < argc) {
+      static const char * const names[] = {"preserve", "collapse", "discard", "preserve-breaks", "preserve-spaces",
+          "break-spaces"};
+      const char * v = argv[++a];
+
+      for (int k = 0; k < 6; k++) {
+        if (strcmp(v, names[k]) == 0) options.white_space_collapse = (GLAYINLINE_WhiteSpaceCollapse)k;
+      }
+    }
+    else if (strcmp(argv[a], "--no-wrap") == 0) {
+      options.no_wrap = true;
+    }
     else if (strcmp(argv[a], "--white-space") == 0 && a + 1 < argc) {
       const char * v = argv[++a];
 
-      options.white_space = strcmp(v, "pre") == 0 ? GLAYINLINE_WHITE_SPACE_PRE
-          : strcmp(v, "break-spaces") == 0 ? GLAYINLINE_WHITE_SPACE_BREAK_SPACES
-          : strcmp(v, "normal") == 0 ? GLAYINLINE_WHITE_SPACE_NORMAL
-          : strcmp(v, "nowrap") == 0 ? GLAYINLINE_WHITE_SPACE_NOWRAP
-          : strcmp(v, "pre-line") == 0 ? GLAYINLINE_WHITE_SPACE_PRE_LINE
-          : GLAYINLINE_WHITE_SPACE_PRE_WRAP;
+      /* The CSS shorthand: a collapse mode and whether lines wrap. */
+      options.white_space_collapse = strcmp(v, "break-spaces") == 0 ? GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+          : strcmp(v, "normal") == 0 || strcmp(v, "nowrap") == 0 ? GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
+          : strcmp(v, "pre-line") == 0 ? GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS
+          : GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+      options.no_wrap = strcmp(v, "pre") == 0 || strcmp(v, "nowrap") == 0;
     }
     else if (strcmp(argv[a], "--text-wrap-style") == 0 && a + 1 < argc) {
       const char * v = argv[++a];

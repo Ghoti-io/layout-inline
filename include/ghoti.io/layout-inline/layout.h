@@ -60,7 +60,7 @@
  * or derive decoration offsets from a face. The unbuilt text properties are listed in design.md
  * 2.7.
  * Newline characters (LF, CR, VT, FF, U+0085, U+2028, U+2029) end a line, except where
- * ::GLAYINLINE_ParagraphOptions::white_space collapses them; the text is otherwise one bidirectional paragraph, so a caller with several
+ * ::GLAYINLINE_ParagraphOptions::white_space_collapse collapses them; the text is otherwise one bidirectional paragraph, so a caller with several
  * paragraphs lays out one object per paragraph.
  */
 
@@ -688,15 +688,24 @@ typedef enum GLAYINLINE_WordBreak {
   GLAYINLINE_WORD_BREAK_AUTO_PHRASE ///< Prefer Japanese phrase boundaries when available.
 } GLAYINLINE_WordBreak;
 
-/** @brief Whether preserved text may soft-wrap, after the supported CSS `white-space` values. */
-typedef enum GLAYINLINE_WhiteSpace {
-  GLAYINLINE_WHITE_SPACE_PRE_WRAP = 0, ///< Preserve spaces and allow soft wrapping; the existing default.
-  GLAYINLINE_WHITE_SPACE_PRE,            ///< Preserve spaces and breaks, but prohibit soft wrapping.
-  GLAYINLINE_WHITE_SPACE_BREAK_SPACES,   ///< Preserve spaces, include trailing spaces, and break after each.
-  GLAYINLINE_WHITE_SPACE_NORMAL,         ///< Collapse whitespace and allow soft wrapping.
-  GLAYINLINE_WHITE_SPACE_NOWRAP,         ///< Collapse whitespace and prohibit soft wrapping.
-  GLAYINLINE_WHITE_SPACE_PRE_LINE        ///< Collapse spaces; preserve segment breaks.
-} GLAYINLINE_WhiteSpace;
+/**
+ * @brief What becomes of white space, after CSS `white-space-collapse`. Whether lines wrap is a separate choice
+ * (::GLAYINLINE_ParagraphOptions::no_wrap, CSS `text-wrap-mode: nowrap`), and any value goes with either.
+ */
+typedef enum GLAYINLINE_WhiteSpaceCollapse {
+  /** Spaces, tabs and segment breaks are kept; a segment break forces a line. The zero value. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE = 0,
+  /** Runs of white space, segment breaks among them, become one space or none. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE,
+  /** Every space, tab and segment break is dropped, and the text breaks as if they were not there. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD,
+  /** Spaces and tabs collapse; a segment break forces a line. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS,
+  /** Every tab and segment break becomes a space, and all spaces are kept. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES,
+  /** As PRESERVE, but spaces take room at a line's end too, and a line may break after each. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+} GLAYINLINE_WhiteSpaceCollapse;
 
 /**
  * @brief Which punctuation hangs at the edges of a line, after CSS `hanging-punctuation` (CSS Text 4): a bit set.
@@ -907,8 +916,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_AlignLast align_last; ///< CSS `text-align-last`; zero preserves the default `auto` behavior.
   GLAYINLINE_OverflowWrap overflow_wrap; ///< CSS `overflow-wrap`; zero preserves `normal`.
   GLAYINLINE_WordBreak word_break; ///< CSS `word-break`; zero preserves `normal`.
-  GLAYINLINE_WhiteSpace white_space; ///< `pre-wrap` by default; supports CSS `pre`, `break-spaces`,
-                               ///< `normal`, `nowrap`, and `pre-line` behavior.
+  GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`; zero is `preserve`.
+  bool no_wrap; ///< CSS `text-wrap-mode: nowrap`: no soft wrapping. Forced breaks still end lines.
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.

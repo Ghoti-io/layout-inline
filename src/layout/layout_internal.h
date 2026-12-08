@@ -532,7 +532,7 @@ GLAYINLINE_TextOrientation glayinline_lay_orientation_of(const LI_Paragraph * p,
 /* transform.c */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
-    const size_t * source_span_cp, GLAYINLINE_WhiteSpace white_space, const GLAYINLINE_Allocator * allocator,
+    const size_t * source_span_cp, GLAYINLINE_WhiteSpaceCollapse collapse, const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout);
 
@@ -589,5 +589,24 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
 
 /* columns.c */
 bool glayinline_lay_layout_union_rect(LI_Rect * bounds, const LI_Rect * rect);
+
+/** Whether runs of white space collapse (CSS "collapsible"), so that none stands at a line's end. */
+static inline bool glayinline_lay_spaces_collapse(GLAYINLINE_WhiteSpaceCollapse collapse) {
+  return collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
+      || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS
+      || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD;
+}
+
+/** Whether spaces are kept and no line wraps (CSS `pre`): nothing hangs. */
+static inline bool glayinline_lay_preformatted(const LI_Paragraph * p) {
+  return p->options.no_wrap && (p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
+      || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES);
+}
+
+/** Whether the spaces at a line's end take no room: all but `break-spaces` and preformatted text. */
+static inline bool glayinline_lay_spaces_hang(const LI_Paragraph * p) {
+  return p->options.white_space_collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+      && !glayinline_lay_preformatted(p);
+}
 
 #endif // GHOTI_IO_GLAYINLINE_LAYOUT_INTERNAL_H

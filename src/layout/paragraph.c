@@ -794,7 +794,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->align_last > GLAYINLINE_ALIGN_LAST_JUSTIFY
       || (unsigned)options->overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
       || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_AUTO_PHRASE
-      || (unsigned)options->white_space > GLAYINLINE_WHITE_SPACE_PRE_LINE
+      || (unsigned)options->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
       || (unsigned)options->line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
       || (unsigned)options->hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
       || (unsigned)options->text_wrap_style > GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE
@@ -978,7 +978,7 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
     }
     if (needs_transform && cs->n) {
       size_t transformed_length = 0;
-      r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, options->white_space, allocator,
+      r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, options->white_space_collapse, allocator,
           &cs->transformed_cps, &cs->transformed_bytes, &transformed_length, &cs->transformed_spans,
           &cs->source_to_layout);
       if (r != GLAYINLINE_OK) {
@@ -1033,9 +1033,24 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
   GLAYINLINE_Error * error = cs->error;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
-  if (options->white_space == GLAYINLINE_WHITE_SPACE_NORMAL
-      || options->white_space == GLAYINLINE_WHITE_SPACE_NOWRAP
-      || options->white_space == GLAYINLINE_WHITE_SPACE_PRE_LINE) {
+  if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) {
+    /* Each tab and segment break becomes a space, and a CR LF pair one: its CR is dropped. */
+    bool pair = false;
+
+    for (size_t i = 0; i + 1 < cs->n; i++) pair = pair || (cs->cps[i] == 0x0D && cs->cps[i + 1] == 0x0A);
+    if (pair) {
+      cs->collapsed = ALLOC(cs->collapsed, cs->n);
+      if (!cs->collapsed) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+            "no memory for cs->collapsed whitespace flags");
+      }
+    }
+    for (size_t i = 0; i < cs->n; i++) {
+      if (pair && cs->cps[i] == 0x0D && i + 1 < cs->n && cs->cps[i + 1] == 0x0A) cs->collapsed[i] = true;
+      if (glayinline_lay_css_collapsible_space(cs->cps[i])) cs->cps[i] = 0x20;
+    }
+  }
+  if (glayinline_lay_spaces_collapse(options->white_space_collapse)) {
     cs->collapsed = ALLOC(cs->collapsed, cs->n);
     cs->removed_break = ALLOC(cs->removed_break, cs->n);
     if (!cs->collapsed || !cs->removed_break) {
@@ -1047,7 +1062,7 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
       size_t end;
       bool has_segment_break = false;
       bool discard = false;
-      const bool pre_line = options->white_space == GLAYINLINE_WHITE_SPACE_PRE_LINE;
+      const bool pre_line = options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
 
       if (pre_line && glayinline_lay_css_segment_break(cs->cps[i])) {
         i++;
@@ -1062,6 +1077,14 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
           && !(pre_line && glayinline_lay_css_segment_break(cs->cps[end]))) {
         has_segment_break = has_segment_break || glayinline_lay_css_segment_break(cs->cps[end]);
         end++;
+      }
+      if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) {
+        for (size_t c = i; c < end; c++) {
+          cs->cps[c] = 0x20;
+          cs->collapsed[c] = true;
+        }
+        i = end;
+        continue;
       }
       discard = i == 0 || (pre_line && i > 0 && glayinline_lay_css_segment_break(cs->cps[i - 1]));
       if (!pre_line && has_segment_break && i > 0 && end < cs->n
@@ -1505,6 +1528,17 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
             return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
           }
           skip[cs->span_cp[s]] = true;
+          skipped++;
+        }
+      }
+      if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) {
+        for (size_t i = 0; i < cs->n; i++) {
+          if (!cs->collapsed[i] || (skip && skip[i])) continue;
+          if (!skip) skip = allocator->calloc_fn(allocator->ctx, cs->n, sizeof *skip);
+          if (!skip) {
+            return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+          }
+          skip[i] = true;
           skipped++;
         }
       }
@@ -2082,12 +2116,19 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
 
   {
     // Where a line may and must break, onto the units.
+    /* Discarded white space at the end of the text stays on the last line: the break the text ends with is after it,
+     * not after the last character kept. */
+    size_t kept_end = cs->n;
+    if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) {
+      while (kept_end > 0 && cs->collapsed[kept_end - 1]) kept_end--;
+    }
     for (size_t i = 0; i < p->unit_count; i++) {
       Unit * u = &p->units[i];
       uint32_t last = cs->cps[u->cp_end - 1];
+      const bool in_tail = kept_end < cs->n && u->cp_end >= kept_end && u->cp_end < cs->n;
 
-      u->opportunity = cs->opp[u->cp_end];
-      u->emergency = cs->emergency_opp && cs->emergency_opp[u->cp_end];
+      u->opportunity = !in_tail && cs->opp[u->cp_end];
+      u->emergency = !in_tail && cs->emergency_opp && cs->emergency_opp[u->cp_end];
       if (cs->collapsed && u->cp_start < cs->n && cs->collapsed[u->cp_start]) {
         bool all_collapsed = true;
 
@@ -2112,7 +2153,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       if (cs->removed_break && u->cp_end && cs->removed_break[u->cp_end - 1]) {
         u->opportunity = true;
       }
-      if (options->white_space == GLAYINLINE_WHITE_SPACE_BREAK_SPACES && u->space) {
+      if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES && u->space) {
         u->opportunity = true;
       }
       if (options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
