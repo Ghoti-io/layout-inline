@@ -149,6 +149,8 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.hanging_indent = false;
   options.annotations = NULL;
   options.annotation_count = 0;
+  options.boxes = NULL;   // the boxes are of the base text
+  options.box_count = 0;
   if (glayinline_engine_paragraph_create(a->text, a->text_length, &span, 1, &options, p->allocator, &shaped,
           &error) != GLAYINLINE_OK) return false;
   ok = glayinline_engine_paragraph_max_content(shaped, out) == GLAYINLINE_OK;
@@ -315,6 +317,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.hanging_indent = false;
     options.annotations = source->children;
     options.annotation_count = source->child_count;
+    options.boxes = NULL;   // the boxes are of the base text
+    options.box_count = 0;
     r = glayinline_engine_paragraph_create(annotation->text, text_length, &span, 1, &options,
         allocator, &annotation->shaped, &child_error);
     if (r != GLAYINLINE_OK) {

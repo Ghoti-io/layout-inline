@@ -2497,7 +2497,9 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     p->runs[i].box = p->span_box[p->runs[i].span];
   }
   GLAYINLINE_Result edges = set_box_edges(cs);
-  p->options.boxes = NULL;   // the paragraph holds what it needs of them
+  // The paragraph holds what it needs of them, and a paragraph made from these options later has none.
+  p->options.boxes = NULL;
+  p->options.box_count = 0;
   return edges;
 }
 

@@ -12246,3 +12246,35 @@ TEST(LayoutBoxes, NestedBoxesAddTheirEdgesAndOnlyTheClonedOnesRepeatThem) {
   EXPECT_NEAR(para.layout.lines[1].runs[0].edge_before, 40, 0.5);
   EXPECT_NEAR(para.layout.lines[1].extent, 2 * kLetter + 40 + 30, 0.5);
 }
+
+TEST(LayoutBoxes, RubyAndEmphasisAreShapedWithoutTheBoxesOfTheirBase) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 5);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 5, 80)};
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 5;   // wraps, so the lines make fragments of the ruby too
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style = span.style;
+  ruby.text = "AB CD";
+  ruby.text_length = 5;
+  GLAYINLINE_Annotation emphasis{};
+  emphasis.base_end = 5;
+  emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+  emphasis.style = span.style;
+  emphasis.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+  emphasis.text = "A";
+  emphasis.text_length = 1;
+  for (const GLAYINLINE_Annotation & annotation : {ruby, emphasis}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &annotation;
+    o.annotation_count = 1;
+    Para para("AB CD", {span}, boxed(boxes, o));
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_GE(para.layout.lines[0].annotation_count, 1u);   // emphasis has one per character
+  }
+}
