@@ -86,6 +86,7 @@ typedef struct {
   GFNT_F2Dot14 combine_scale; // font's GFNT_ShapedRun::combine_scale for it, or 0
   GFNT_Tag script;     // the script its item was shaped as, for shaping a piece of it again
   size_t shape_id;     // one per shaped face run: units of runs with the same id were shaped together
+  size_t box;          // 1 + the innermost inline box its span is in, or 0
 } PRun;
 
 /** The glyphs of one cluster. */
@@ -137,7 +138,18 @@ typedef struct {
 #define KASHIDA_REACH 8
 #define KASHIDA_PROBE 256
 
+/** One inline box: its strut's metrics, and where its baseline sits. */
+typedef struct {
+  PRun metrics;
+  size_t parent;     // 1 + the box that holds it, or 0
+  size_t anchor;     // 1 + the nearest box at or above it aligned to the line's top or bottom, or 0
+  int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
+} PBox;
+
 struct LI_Paragraph {
+  PBox * boxes;
+  size_t box_count;
+  size_t * span_box; // per span: 1 + its innermost box, or 0
   const GLAYINLINE_Allocator * allocator;
   LI_ParagraphOptions options;
   size_t length;               // code points
@@ -567,6 +579,7 @@ bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * 
  * [@p unit_lo, @p unit_hi) reaches on one side. A mark stands against it.
  */
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
+    size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
 
 /**
@@ -575,7 +588,14 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
  */
 int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi);
 
-bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
+/** A run's or box's alignment and shift against @p parent, the strut of what holds it. */
+int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent);
+
+/** Whether a run is placed against the line's top or bottom, itself or with a box that holds it. */
+bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run);
+
+/** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
+bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out);
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,

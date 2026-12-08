@@ -212,6 +212,12 @@ typedef struct LI_Annotation {
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
 } LI_Annotation;
 
+/** @brief One inline box, as ::GLAYINLINE_InlineBox. */
+typedef struct LI_InlineBox {
+  size_t parent, start, end;
+  LI_TextStyle style;
+} LI_InlineBox;
+
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */
 typedef struct LI_ParagraphOptions {
   GFNT_BidiDirection direction; ///< The base direction, or ::GFNT_BIDI_AUTO.
@@ -273,6 +279,8 @@ typedef struct LI_ParagraphOptions {
   bool strut;
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
   const LI_TextStyle * strut_style;
+  const LI_InlineBox * boxes; ///< Copied during creation.
+  size_t box_count;
   /** Indent the first line in 26.6 pixels; with hanging_indent, indent every later line instead. */
   GFNT_F26Dot6 text_indent;
   bool hanging_indent;

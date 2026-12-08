@@ -12149,3 +12149,97 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   ASSERT_EQ(kept.layout.line_count, 2u) << "keep-all keeps the break between two words";
   EXPECT_EQ(kept.layout.lines[0].end, 6u);
 }
+
+// ---- the inline box tree
+
+namespace {
+
+/** A box over bytes [start, end), set in @p span's style. */
+GLAYINLINE_InlineBox box_of(const GLAYINLINE_TextSpan & span, size_t parent, size_t start, size_t end) {
+  GLAYINLINE_InlineBox box{};
+  box.parent = parent;
+  box.start = start;
+  box.end = end;
+  box.style = span.style;
+  return box;
+}
+
+}  // namespace
+
+TEST(LayoutBoxes, ABoxsShiftIsCarriedByWhatIsInsideItAndItsStrutCounts) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1), c = plain_span(font, 1);
+  Para plain("ABC", {a, b, c});
+  ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const double height = plain.layout.lines[0].box.height;
+
+  // Two nested boxes, each raised by 100: B's text sits 100 up, C's 200.
+  GLAYINLINE_InlineBox boxes[2] = {box_of(a, 0, 1, 3), box_of(a, 1, 2, 3)};
+  boxes[0].style.baseline_shift = boxes[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  boxes[0].style.baseline_shift_value = boxes[1].style.baseline_shift_value = 100;
+  GLAYINLINE_ParagraphOptions o{};
+  o.boxes = boxes;
+  o.box_count = 2;
+  Para nested("ABC", {a, b, c}, o);
+  ASSERT_EQ(nested.created, GLAYINLINE_OK);
+  ASSERT_EQ(nested.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = nested.layout.lines[0];
+  ASSERT_EQ(line.run_count, 3u);
+  EXPECT_NEAR(line.runs[0].glyphs[0].y - line.runs[1].glyphs[0].y, 100, 0.5);
+  EXPECT_NEAR(line.runs[0].glyphs[0].y - line.runs[2].glyphs[0].y, 200, 0.5);
+  EXPECT_NEAR(line.box.height, height + 200, 0.5);
+
+  // A taller strut on a box counts though no text is set in that size.
+  GLAYINLINE_InlineBox tall = box_of(a, 0, 1, 2);
+  tall.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height + 500};
+  o.boxes = &tall;
+  o.box_count = 1;
+  Para strut("ABC", {a, b, c}, o);
+  ASSERT_EQ(strut.created, GLAYINLINE_OK);
+  ASSERT_EQ(strut.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_NEAR(strut.layout.lines[0].box.height, height + 500, 1.0);
+}
+
+TEST(LayoutBoxes, ATopAlignedBoxMovesAsOneWithWhatItHolds) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1), c = plain_span(font, 1);
+  GLAYINLINE_InlineBox boxes[3] = {box_of(a, 0, 0, 1), box_of(a, 0, 1, 3), box_of(a, 2, 2, 3)};
+  boxes[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  boxes[0].style.baseline_shift_value = 1000;          // makes the line tall
+  boxes[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_TOP;
+  boxes[2].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  boxes[2].style.baseline_shift_value = 100;           // C above B, so C is what touches the top
+  GLAYINLINE_ParagraphOptions o{};
+  o.boxes = boxes;
+  o.box_count = 3;
+  Para para("ABC", {a, b, c}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 3u);
+  EXPECT_NEAR(line.runs[1].glyphs[0].y - line.runs[2].glyphs[0].y, 100, 0.5);
+  EXPECT_NEAR(line.runs[2].glyphs[0].y - line.runs[2].ascent, line.box.y, 1.0);
+}
+
+TEST(LayoutBoxes, ATreeThatIsNotOneIsRefused) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1), c = plain_span(font, 1);
+  auto refused = [&](std::vector<GLAYINLINE_InlineBox> boxes, std::vector<GLAYINLINE_TextSpan> spans) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.boxes = boxes.data();
+    o.box_count = boxes.size();
+    Para para("ABC", spans, o);
+    return para.created == GLAYINLINE_ERR_INVALID;
+  };
+  EXPECT_TRUE(refused({box_of(a, 1, 0, 1)}, {a, b, c})) << "its own parent";
+  EXPECT_TRUE(refused({box_of(a, 0, 2, 1)}, {a, b, c})) << "ends before it starts";
+  EXPECT_TRUE(refused({box_of(a, 0, 0, 4)}, {a, b, c})) << "past the text";
+  EXPECT_TRUE(refused({box_of(a, 0, 0, 2), box_of(a, 0, 1, 3)}, {a, b, c})) << "siblings overlap";
+  EXPECT_TRUE(refused({box_of(a, 0, 0, 1), box_of(a, 1, 1, 2)}, {a, b, c})) << "a child outside its parent";
+  EXPECT_TRUE(refused({box_of(a, 0, 1, 2), box_of(a, 0, 0, 1)}, {a, b, c})) << "not in document order";
+  GLAYINLINE_TextSpan two = plain_span(font, 2);
+  EXPECT_TRUE(refused({box_of(a, 0, 1, 3)}, {two, c})) << "starts inside a span";
+  GLAYINLINE_TextSpan raised = b;
+  raised.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER;
+  EXPECT_TRUE(refused({box_of(a, 0, 1, 2)}, {a, raised, c})) << "a span in a box with a shift of its own";
+}

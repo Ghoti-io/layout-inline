@@ -111,6 +111,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
   run->face = style->faces[face];
   run->face_index = face;
   run->span = span;
+  run->box = p->span_box ? p->span_box[span] : 0;
   run->level = p->para_level;
   run->orient = orient;
   if ((r = glayinline_lay_face_size(p, style, face, run->face, 0, &run->size, error)) != GLAYINLINE_OK
@@ -161,28 +162,116 @@ typedef struct {
   GFNT_F26Dot6 l, t, r, b;
 } InkBox;
 
-bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
+int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
+  int64_t shift = 0;
+
+  switch (run->alignment) {
+    case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = (int64_t)parent->inline_ascent - run->inline_ascent; break;
+    case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - parent->inline_descent; break;
+    case GLAYINLINE_ALIGNMENT_MIDDLE:
+      shift = ((int64_t)parent->x_height - run->inline_ascent + run->inline_descent) / 2;
+      break;
+    default: break;
+  }
+  return shift + run->shift;
+}
+
+static bool line_relative(const PRun * run) {
+  return run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
+      || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM;
+}
+
+bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run) {
+  return line_relative(run) || (run->box && p->boxes[run->box - 1].anchor);
+}
+
+/** A run's baseline above that of its box's anchor, or the paragraph's. Text in a box sits on the box's baseline. */
+static int64_t run_offset(const LI_Paragraph * p, const PRun * run) {
+  if (!run->box) return glayinline_lay_own_shift(run, &p->fallback_metrics);
+
+  const PBox * box = &p->boxes[run->box - 1];
+  return box->offset + (run->object ? glayinline_lay_own_shift(run, &box->metrics) : 0);
+}
+
+/** The top and bottom of what moves with box @p anchor on the line [lo, hi), from the anchor's baseline. */
+static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi,
+    int64_t * top, int64_t * bottom) {
+  const PBox * root = &p->boxes[anchor - 1];
+
+  *top = root->metrics.inline_ascent;
+  *bottom = root->metrics.inline_descent;
+  for (size_t j = lo; j < hi; j++) {
+    const PRun * run = &p->runs[p->units[j].run];
+    if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run)) continue;
+    const int64_t at = run_offset(p, run);
+    if (run->inline_ascent + at > *top) *top = run->inline_ascent + at;
+    if (run->inline_descent - at > *bottom) *bottom = run->inline_descent - at;
+    for (size_t b = run->box; b != anchor; b = p->boxes[b - 1].parent) {
+      const PBox * box = &p->boxes[b - 1];
+      if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
+      if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
+    }
+  }
+}
+
+/** Where box @p index's baseline is above the line's. */
+static int64_t box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent) {
+  const PBox * box = &p->boxes[index - 1];
+  int64_t top, bottom;
+
+  if (!box->anchor) return box->offset;
+  anchored_extent(p, box->anchor, lo, hi, &top, &bottom);
+  return box->offset + (p->boxes[box->anchor - 1].metrics.baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
+      ? (int64_t)line_ascent - top : bottom - line_descent);
+}
+
+bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out) {
-  const PRun * root = &p->fallback_metrics;
   int64_t shift;
+
   if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP) {
     shift = (int64_t)line_ascent - run->inline_ascent;
   } else if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
     shift = (int64_t)run->inline_descent - line_descent;
   } else {
-    switch (run->alignment) {
-      case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = (int64_t)root->inline_ascent - run->inline_ascent; break;
-      case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - root->inline_descent; break;
-      case GLAYINLINE_ALIGNMENT_MIDDLE:
-        shift = ((int64_t)root->x_height - run->inline_ascent + run->inline_descent) / 2;
-        break;
-      default: shift = 0; break;
+    shift = run_offset(p, run);
+    if (run->box && p->boxes[run->box - 1].anchor) {
+      shift += box_shift(p, run->box, line_lo, line_hi, line_ascent, line_descent)
+          - p->boxes[run->box - 1].offset;
     }
-    shift += run->shift;
   }
   if (shift < INT32_MIN || shift > INT32_MAX) return false;
   *out = (GFNT_F26Dot6)shift;
   return true;
+}
+
+/**
+ * Take into the line the struts of the boxes that hold units [lo, hi): those that move with the line's top or
+ * bottom (@p anchored), against the line as measured so far, or the others.
+ */
+static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool anchored,
+    LayoutLineState * state, bool * any) {
+  size_t last = 0;
+
+  for (size_t j = lo; j < hi; j++) {
+    const size_t innermost = p->runs[p->units[j].run].box;
+    if (innermost == last) continue;
+    last = innermost;
+    for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
+      const PBox * box = &p->boxes[b - 1];
+      if (!box->anchor != !anchored) continue;
+      const int64_t shift = box_shift(p, b, lo, hi, state->ascent, state->descent);
+      const int64_t a = box->metrics.inline_ascent + shift, d = box->metrics.inline_descent - shift;
+      if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
+        state->invalid = true;
+        return;
+      }
+      *any = true;
+      if (a > state->ascent) state->ascent = (GFNT_F26Dot6)a;
+      if (d > state->descent) state->descent = (GFNT_F26Dot6)d;
+    }
+  }
 }
 
 bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * annotation) {
@@ -194,6 +283,7 @@ bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * 
 }
 
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
+    size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
   bool found = false;
   *out = 0;
@@ -201,7 +291,7 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
     const PRun * run = &p->runs[p->units[j].run];
     GFNT_F26Dot6 shift;
     int64_t edge;
-    if (!glayinline_lay_inline_shift(p, run, line_ascent, line_descent, &shift)) return false;
+    if (!glayinline_lay_inline_shift(p, run, line_lo, line_hi, line_ascent, line_descent, &shift)) return false;
     if (p->vertical) {
       /* Content is centered on the line's center; sideways-lr is placed mirrored. */
       const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
@@ -252,7 +342,7 @@ static bool annotation_reach(const LI_Paragraph * p, size_t start, size_t end,
       if (ruby || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
               && !glayinline_lay_is_newline(p->cps[unit->cp_start]))) {
         int64_t edge;
-        if (!glayinline_lay_content_edge(p, lo, next, over, line_ascent, line_descent, &edge)) return false;
+        if (!glayinline_lay_content_edge(p, lo, next, over, start, end, line_ascent, line_descent, &edge)) return false;
         edge += glayinline_lay_annotation_inside(p, i, lo, next) + annotation->ascent + annotation->descent;
         if (edge > *reach) *reach = edge;
       }
@@ -268,7 +358,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim) {
   LayoutLineState state = {0};
   GFNT_F26Dot6 pos = 0;
-  bool inline_mode = p->options.strut;
+  bool inline_mode = p->options.strut || p->box_count;
   bool inline_has_box = false, annotation_on_line = false;
 
   for (size_t j = start; j < end; j++) {
@@ -352,9 +442,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (inline_mode) {
       int64_t a = run->inline_ascent, d = run->inline_descent;
       GFNT_F26Dot6 shift = 0;
-      if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
-          || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) continue;
-      if (!glayinline_lay_inline_shift(p, run, 0, 0, &shift)) {
+      if (glayinline_lay_run_anchored(p, run)) continue;
+      if (!glayinline_lay_inline_shift(p, run, start, end, 0, 0, &shift)) {
         state.invalid = true;
         continue;
       }
@@ -380,6 +469,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       }
     }
   }
+  add_box_struts(p, start, end, false, &state, &inline_has_box);
   if (inline_mode && p->options.strut) {
     const PRun * root = &p->fallback_metrics;
     int64_t a = (int64_t)root->inline_ascent + root->shift;
@@ -402,9 +492,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       const PRun * run = &p->runs[p->units[j].run];
       int64_t a, d;
       GFNT_F26Dot6 shift;
-      if (run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_TOP
-          && run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_BOTTOM) continue;
-      if (!glayinline_lay_inline_shift(p, run, state.ascent, state.descent, &shift)) {
+      if (!glayinline_lay_run_anchored(p, run)) continue;
+      if (!glayinline_lay_inline_shift(p, run, start, end, state.ascent, state.descent, &shift)) {
         state.invalid = true;
         continue;
       }
@@ -417,6 +506,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       if (a > state.ascent) state.ascent = (GFNT_F26Dot6)a;
       if (d > state.descent) state.descent = (GFNT_F26Dot6)d;
     }
+  }
+  {
+    bool any = false;
+    add_box_struts(p, start, end, true, &state, &any);
   }
   /* Marks grow the line only where they reach past what it already holds: the greatest reach on each
    * side, not the sum of the marked ranges. */

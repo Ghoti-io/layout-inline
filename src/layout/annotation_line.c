@@ -624,12 +624,15 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   {
     /* From the baseline, or center, to the annotation's near edge: past its base's content area and
      * whatever stands between. */
-    size_t unit_lo = 0, unit_hi;
+    size_t unit_lo = 0, unit_hi, line_lo = 0, line_hi;
     int64_t edge;
+    while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
+    for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
+        line_hi++) {}
     while (unit_lo < p->unit_count && p->units[unit_lo].cp_end <= base_cp_start) unit_lo++;
     for (unit_hi = unit_lo; unit_hi < p->unit_count && p->units[unit_hi].cp_start < base_cp_end; unit_hi++) {}
     if (!glayinline_lay_content_edge(p, unit_lo, unit_hi, glayinline_lay_annotation_over(p, source),
-            base_line->ascent, base_line->descent, &edge)) {
+            line_lo, line_hi, base_line->ascent, base_line->descent, &edge)) {
       r = GLAYINLINE_ERR_LIMIT;
       goto done;
     }

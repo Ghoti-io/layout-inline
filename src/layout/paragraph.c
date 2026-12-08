@@ -525,6 +525,8 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->hyphen_cp);
   allocator->free_fn(allocator->ctx, p->hyphen_face);
   allocator->free_fn(allocator->ctx, p->kpoints);
+  allocator->free_fn(allocator->ctx, p->boxes);
+  allocator->free_fn(allocator->ctx, p->span_box);
   allocator->free_fn(allocator->ctx, p);
 }
 
@@ -785,6 +787,63 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
   return GLAYINLINE_OK;
 }
 
+/**
+ * The boxes form a tree in document order over whole spans: each begins and ends at a span boundary, lies in its
+ * parent, and does not overlap an earlier box beside it. A span in a box takes its alignment and shift from it.
+ */
+static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_count,
+    const LI_ParagraphOptions * options, size_t length, GLAYINLINE_Error * error) {
+  const LI_InlineBox * boxes = options->boxes;
+
+  if (options->box_count && !boxes) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "the boxes are missing");
+  }
+  for (size_t i = 0; i < options->box_count; i++) {
+    const LI_InlineBox * box = &boxes[i];
+    const GLAYINLINE_Result valid = validate_style(&box->style, error);
+    size_t at = 0;
+    bool starts = box->start == 0, ends = box->end == 0;
+
+    if (valid != GLAYINLINE_OK) return valid;
+    for (size_t s = 0; s < span_count; s++) {
+      at += spans[s].length;
+      starts = starts || at == box->start;
+      ends = ends || at == box->end;
+    }
+    bool good = !box->style.inline_object && box->parent <= i && box->start <= box->end && box->end <= length
+        && starts && ends;
+    if (good && box->parent) {
+      good = box->start >= boxes[box->parent - 1].start && box->end <= boxes[box->parent - 1].end;
+    }
+    /* Document order: the box before it is its parent, or ends, as every box beside it does, before it starts. */
+    for (size_t b = i; good && b && b != box->parent; b = boxes[b - 1].parent) {
+      good = boxes[b - 1].end <= box->start;
+    }
+    if (good && i && box->parent != i) {
+      size_t b = i;
+      while (b && b != box->parent) b = boxes[b - 1].parent;
+      good = b == box->parent;
+    }
+    if (!good) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "the inline boxes are not a tree in document order over whole spans");
+    }
+  }
+  for (size_t s = 0, at = 0; options->box_count && s < span_count; at += spans[s].length, s++) {
+    const LI_TextStyle * style = &spans[s].style;
+
+    if (style->inline_object || (style->alignment == GLAYINLINE_ALIGNMENT_BASELINE
+            && style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_NONE)) continue;
+    for (size_t i = 0; i < options->box_count; i++) {
+      if (spans[s].length && at >= boxes[i].start && at < boxes[i].end) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+            "a span in an inline box takes its alignment and baseline shift from the box");
+      }
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Refuse an option, a style or a span list the paragraph cannot be made from. */
 static GLAYINLINE_Result create_validate(const char * text, size_t length, const LI_TextSpan * spans,
     size_t span_count, const LI_ParagraphOptions * options, GLAYINLINE_Error * error) {
@@ -840,7 +899,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
           "the spans do not tile the text");
     }
   }
-  return GLAYINLINE_OK;
+  return validate_boxes(spans, span_count, options, length, error);
 }
 
 /** Allocate the paragraph and its per-code-point and per-span arrays. */
@@ -2362,6 +2421,68 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   return r;
 }
 
+/** Each box's strut and baseline, and the box each span and run is in. */
+static GLAYINLINE_Result create_boxes(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * options = cs->options;
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+  GLAYINLINE_Error * error = cs->error;
+
+  if (!options->box_count) return GLAYINLINE_OK;
+  p->boxes = allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *p->boxes);
+  p->span_box = allocator->calloc_fn(allocator->ctx, cs->span_count, sizeof *p->span_box);
+  if (!p->boxes || !p->span_box) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
+  }
+  p->box_count = options->box_count;
+  for (size_t i = 0; i < p->box_count; i++) {
+    const LI_InlineBox * in = &options->boxes[i];
+    const LI_TextStyle * style = &in->style;
+    PBox * box = &p->boxes[i];
+    GLAYINLINE_Result r;
+
+    box->metrics.face = style->faces[0];
+    box->parent = in->parent;
+    if ((r = glayinline_lay_face_size(p, style, 0, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
+        || (r = glayinline_lay_scale_metrics(box->metrics.face, style, &box->metrics, NULL, 0, error))
+            != GLAYINLINE_OK) {
+      return r;
+    }
+    if (!glayinline_lay_set_inline_metrics(p, &box->metrics, style)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "an inline box has an invalid line-height or vertical alignment");
+    }
+    if (style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
+        || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
+      box->anchor = i + 1;
+    }
+    else {
+      const PBox * parent = box->parent ? &p->boxes[box->parent - 1] : NULL;
+      box->anchor = parent ? parent->anchor : 0;
+      box->offset = (parent ? parent->offset : 0)
+          + glayinline_lay_own_shift(&box->metrics, parent ? &parent->metrics : &p->fallback_metrics);
+      if (box->offset < INT32_MIN || box->offset > INT32_MAX) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
+            "the inline boxes' baseline shifts add up to more than the range held");
+      }
+    }
+  }
+  /* A later box that holds a span is inside any earlier one that does, so the last is the innermost. Box
+   * boundaries are span boundaries of the text as given. */
+  for (size_t s = 0, at = 0; s < cs->span_count; at += cs->spans[s].length, s++) {
+    for (size_t i = 0; i < p->box_count; i++) {
+      if (cs->spans[s].length && at >= options->boxes[i].start && at < options->boxes[i].end) {
+        p->span_box[s] = i + 1;
+      }
+    }
+  }
+  for (size_t i = 0; i < p->run_count; i++) {
+    p->runs[i].box = p->span_box[p->runs[i].span];
+  }
+  p->options.boxes = NULL;   // the paragraph holds what it needs of them
+  return GLAYINLINE_OK;
+}
+
 /** Release what the stages made and the paragraph did not take. */
 static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->source_span_cp);
@@ -2453,6 +2574,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
     goto done;
   }
   r = create_finish(cs);
+  if (r == GLAYINLINE_OK) r = create_boxes(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
   }

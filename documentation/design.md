@@ -323,6 +323,12 @@ line's `start`, the bytes between being the ones that were cut. It needs a width
 `GLAYINLINE_LineRun` with `ellipsis` set, stands for no bytes and is not a box for hit
 testing.
 
+**Inline boxes.** `GLAYINLINE_ParagraphOptions.boxes` is the tree of inline elements, flat in document order, each over
+whole spans. The spans style their glyphs; a box gives its strut, counted on every line that holds some of its content
+(or of a descendant's), and its alignment and baseline shift, measured against its parent's strut and carried by all
+inside it. A box shifted to `top` or `bottom` moves as one with its subtree, against the line box, by what of that subtree
+the line holds. So far an empty box has no effect, and a box has no edges: those are still the spans'.
+
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
 UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
 its own style, can keep its base range indivisible with `group_break`, and is

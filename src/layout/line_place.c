@@ -146,7 +146,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         if (slice->hang && advance < 0) {
           advance = 0;
         }
-        if (!glayinline_lay_inline_shift(p, pr, state->line_ascent, state->line_descent, &shift)) {
+        if (!glayinline_lay_inline_shift(p, pr, state->unit_start, state->unit_end,
+                state->line_ascent, state->line_descent, &shift)) {
           state->failed = true;
           return;
         }

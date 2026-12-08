@@ -520,6 +520,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   LI_ParagraphOptions o;
   LI_TextSpan * li_spans = NULL;
   LI_Annotation * annotations = NULL;
+  LI_InlineBox * li_boxes = NULL;
   GLAYINLINE_Paragraph * p = NULL;
   Convert c;
   GLAYINLINE_Result r;
@@ -576,6 +577,18 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
       hi = s > hi ? s : hi;
     }
   }
+  for (size_t i = 0; options->boxes && i < options->box_count; i++) {
+    const double s = options->boxes[i].style.size;
+
+    if (not_finite(s) || !(s >= 0)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "a box's size must be finite and not negative");
+    }
+    if (s > 0) {
+      lo = s < lo ? s : lo;
+      hi = s > hi ? s : hi;
+    }
+  }
   sizes_of_annotations(options->annotations, options->annotation_count, &lo, &hi);
   if (!spans[0].style.faces || !spans[0].style.face_count || !spans[0].style.faces[0]
       || gfnt_face_units_per_em(spans[0].style.faces[0], &upem, NULL) != GFNT_OK || !upem) {
@@ -618,6 +631,21 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     if (options->strut_style) {
       r = style_in(&c, options->strut_style, &li_strut);
       o.strut_style = &li_strut;
+    }
+    o.box_count = options->box_count;
+    if (r == GLAYINLINE_OK && options->box_count && options->boxes) {
+      li_boxes = options->box_count <= SIZE_MAX / sizeof *li_boxes
+          ? allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *li_boxes) : NULL;
+      if (!li_boxes) {
+        r = GLAYINLINE_ERR_OOM;
+      }
+      for (size_t i = 0; r == GLAYINLINE_OK && i < options->box_count; i++) {
+        li_boxes[i].parent = options->boxes[i].parent;
+        li_boxes[i].start = options->boxes[i].start;
+        li_boxes[i].end = options->boxes[i].end;
+        r = style_in(&c, &options->boxes[i].style, &li_boxes[i].style);
+      }
+      o.boxes = li_boxes;
     }
     o.hanging_indent = options->hanging_indent;
     o.indent_each_line = options->indent_each_line;
@@ -670,6 +698,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   if (r != GLAYINLINE_OK) {
     annotations_free(allocator, annotations, options->annotation_count);
     allocator->free_fn(allocator->ctx, li_spans);
+    allocator->free_fn(allocator->ctx, li_boxes);
     allocator->free_fn(allocator->ctx, c.objects);
     return glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
         r == GLAYINLINE_ERR_LIMIT ? "a length is outside the range this paragraph's scale holds"
@@ -691,6 +720,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   }
   annotations_free(allocator, annotations, options->annotation_count);
   allocator->free_fn(allocator->ctx, li_spans);
+  allocator->free_fn(allocator->ctx, li_boxes);
   if (r != GLAYINLINE_OK) {
     if (p) {
       allocator->free_fn(allocator->ctx, p);

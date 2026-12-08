@@ -511,6 +511,24 @@ typedef struct GLAYINLINE_TextSpan {
   GLAYINLINE_TextStyle style; ///< How it is set.
 } GLAYINLINE_TextSpan;
 
+/**
+ * @brief One inline box (an inline element) of a paragraph's tree. ::GLAYINLINE_ParagraphOptions::boxes holds
+ * them flat, in document order, a parent before its children.
+ *
+ * A box covers the bytes [start, end) of the text. Both are span boundaries, so a span lies wholly inside or
+ * outside every box and belongs to the innermost one that holds it. The spans style their own glyphs; the box
+ * gives its strut, which counts on every line that holds some of its content, and its alignment and baseline
+ * shift, measured from its parent's baseline and carried by everything inside it. A span inside a box therefore
+ * has no alignment or shift of its own (an inline object keeps its object's, measured against its box).
+ */
+typedef struct GLAYINLINE_InlineBox {
+  size_t parent; ///< 1 + the index of the box that holds this one, which is earlier in the array; 0 for none.
+  size_t start;  ///< The first byte of its content.
+  size_t end;    ///< One past the last; equal to @p start for an empty box.
+  /** Its faces, size, line height, line-metrics policy, locations, alignment and baseline shift. */
+  GLAYINLINE_TextStyle style;
+} GLAYINLINE_InlineBox;
+
 /** @brief Kind of annotation attached to a source-text range. */
 typedef enum GLAYINLINE_AnnotationKind {
   GLAYINLINE_ANNOTATION_RUBY = 0,
@@ -906,6 +924,13 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * do. Copied during creation.
    */
   const GLAYINLINE_TextStyle * strut_style;
+  /**
+   * The inline boxes of the text, or NULL. The paragraph itself is the root that a box with no parent stands in:
+   * its strut is @p strut_style. Copied during creation; the faces and variations of a box's style outlive the
+   * paragraph as a span's do.
+   */
+  const GLAYINLINE_InlineBox * boxes;
+  size_t box_count; ///< How many.
   /**
    * Indent the first line from its start edge (CSS `text-indent`: the right edge in a right-to-left
    * paragraph); negative outdents. With hanging_indent, indent every later line instead.
