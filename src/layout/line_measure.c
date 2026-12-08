@@ -458,9 +458,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = start; j < state.hang_from; j++) {
     state.natural += ew[j];
   }
-  /* What hangs takes no room, but an end edge after it stays against the text before it (placement puts it there). */
+  /* What hangs takes no room, but a box that starts or ends at it, a forced break included, keeps its edge
+   * there, against the text before it (placement puts it there). */
   for (size_t j = state.hang_from; j < end; j++) {
-    if (j > start) state.natural += p->units[j].edge_after;
+    state.natural += p->units[j].edge_before + p->units[j].edge_after;
   }
   if (start == 0 && glayinline_lay_hang_start(p, 0)) state.start_hang = 1;
   if (p->hang_mixed && state.hang_from > start) {

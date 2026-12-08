@@ -978,6 +978,9 @@ of the margin, border and padding of every element whose content starts at the s
   line fits: it hangs as the space does, so the line can be as much wider than the room as the edge. In the middle of a line
   the edge follows the space and counts. An end edge after text that a break follows (a hyphen, say) counts. Both are
   what Chromium 156 does, measured with a monospace font by sweeping the container's width across the threshold.
+- **A start edge at what hangs.** A box that begins with a forced break, or with the space a line wraps at, has its start
+  edge on that line, as an end edge there is: against the text before it, or alone on a line that holds only the break
+  (Chromium 154).
 - **A tab** goes to its stop from where the start edge ends.
 - **Cloned edges** (`box-decoration-break: clone`: the edges repeat on each line a box is broken over). A cloned element's
   edges are named by four more span fields, since the spans are its content cut up and the paragraph has no tree:

@@ -9021,6 +9021,38 @@ TEST(LayoutEdges, AnEndEdgeThatHangsStillCountsInJustifyingTheLine) {
   EXPECT_NEAR(line.extent, 1500, 0.5);
 }
 
+TEST(LayoutEdges, AStartEdgeAtAForcedBreakOrAHangingSpaceStaysOnThatLine) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  // A box that begins with the forced break: its start edge is on the line the break ends, as in Chromium 154.
+  GLAYINLINE_TextSpan first = plain_span(font, 1), second = plain_span(font, 2);
+  second.style.edge_start = 80;
+  Para mid("A\nB", {first, second}, o);
+  ASSERT_EQ(mid.created, GLAYINLINE_OK);
+  ASSERT_EQ(mid.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(mid.layout.line_count, 2u);
+  EXPECT_EQ(mid.layout.lines[0].extent, kLetter + 80);
+  EXPECT_EQ(mid.layout.lines[0].runs[0].edge_after, 80);
+  EXPECT_EQ(mid.layout.lines[1].extent, kLetter);
+  // The same with nothing before the break on its line.
+  GLAYINLINE_TextSpan alone = plain_span(font, 2);
+  alone.style.edge_start = 80;
+  Para lead("\nB", {alone}, o);
+  ASSERT_EQ(lead.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(lead.layout.line_count, 2u);
+  EXPECT_EQ(lead.layout.lines[0].extent, 80);
+  EXPECT_EQ(lead.layout.lines[1].extent, kLetter);
+  // And a box that begins with the space a line wraps at.
+  GLAYINLINE_TextSpan word = plain_span(font, 2), rest = plain_span(font, 3);
+  rest.style.edge_start = 80;
+  Para wrapped("AB CD", {word, rest});
+  ASSERT_EQ(wrapped.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(wrapped.layout.line_count, 2u);
+  EXPECT_EQ(wrapped.layout.lines[0].extent, 2 * kLetter + 80);
+  EXPECT_EQ(wrapped.layout.lines[1].extent, 2 * kLetter);
+}
+
 TEST(LayoutEdges, ARightToLeftRunHasItsStartEdgeOnTheRight) {
   Font font(latin_and_hebrew());
   GLAYINLINE_ParagraphOptions o{};

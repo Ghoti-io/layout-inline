@@ -231,6 +231,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
       state->seen_text = true;
       line->extent += run->advance + run->edge_before + run->edge_after;
     }
+    else {
+      line->extent += run->edge_before + run->edge_after;   /* a box's edge does not hang with what it holds */
+    }
   }
   /* Text that negative spacing has taken back past its start measures nothing, and its line is aligned
    * as an empty one (Chromium); the glyphs keep their places, before the line's start. */
