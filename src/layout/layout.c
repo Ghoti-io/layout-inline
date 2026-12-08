@@ -317,18 +317,17 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_lo = p->cp_byte[unit->cp_start];
       slice->b_hi = p->cp_byte[unit->cp_end];
       slice->advance = 0;
-      slice->edge_lead = hang ? 0 : unit->edge_before;
+      slice->edge_lead = unit->edge_before;
       slice->edge_trail = 0;
-      /* With no text before it on the line, a hanging unit carries its box's start edge itself. */
-      if (hang && text_slice == SIZE_MAX) slice->edge_lead = unit->edge_before;
     }
     if (!hang) {
       slice->edge_trail = unit->edge_after;
       text_slice = ns - 1;
     }
-    else if (text_slice != SIZE_MAX) {
-      /* A box's edge at or after what hangs stays against the text before it. */
-      state->slices[text_slice].edge_trail += unit->edge_before + unit->edge_after;
+    else if (text_slice != SIZE_MAX && !slice->edge_lead) {
+      /* A box's end edge after what hangs stays against the text before it; a box that starts in what hangs
+         keeps both of its edges there. */
+      state->slices[text_slice].edge_trail += unit->edge_after;
     }
     else {
       slice->edge_trail += unit->edge_after;

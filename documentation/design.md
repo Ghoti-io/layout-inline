@@ -987,8 +987,8 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   before a preserved newline resolve against the end of their own line, not the next line's text. Every paragraph keeps the
   first one's direction, and a span's `unicode-bidi` is opened again after the break.
 - **A start edge at what hangs.** A box that begins with a forced break, or with the space a line wraps at, has its start
-  edge on that line, as an end edge there is: against the text before it, or alone on a line that holds only the break
-  (Chromium 154).
+  edge on that line, on the run of the break or the space itself (Chromium 154). An end edge after what hangs stays
+  against the text before it, unless its box starts in what hangs.
 - **A tab** goes to its stop from where the start edge ends.
 - **Cloned edges** (`box-decoration-break: clone`: the edges repeat on each line a box is broken over). Each unit of a
   cloned box's content knows what a line that starts, or ends, at it takes besides: the start edge for a unit after the
