@@ -980,9 +980,15 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   text, and the end edge stays on the line the text ends on. Nothing else about breaking changes: the opportunities are the
   text's.
 - **What a run reports.** `edge_before` and `edge_after` are outside `pos` and `advance` (the run is still the glyphs), in
-  visual order, so a right-to-left run has the start edge after it. A decoration therefore covers the text and not the
+  visual order. A decoration therefore covers the text and not the
   edges, as CSS draws it. `Line::extent` counts them. A caller paints an element's background and border from the
   runs of its spans: it knows its own nesting, and each run says how much room of the edges there is on each side.
+- **Which side.** The box's own `direction` says (CSS 2 section 8.6), not the way its text reads: the start edge of a
+  left-to-right box is on its left, over Hebrew too. It is drawn on the line the content begins on, and the end edge on
+  the line it ends on, so a right-to-left box wrapped in a left-to-right paragraph has its right edge on the first of the
+  two. Where reordering breaks a box into pieces on a line, the left edge is outside the leftmost and the right edge
+  outside the rightmost. Chromium 154 and Firefox 153 do the same; CSS Writing Modes 4 section 2.4.5 words this by the
+  parent's direction, which neither follows. A `box-decoration-break: clone` edge repeats per line, not per piece.
 - **After a space that hangs.** A box's end edge after a collapsible space at a line's end stays against the text before
   it (the space is removed and the edge is not), and is part of the line's extent, but it does not count in whether the
   line fits: it hangs as the space does, so the line can be as much wider than the room as the edge. In the middle of a line

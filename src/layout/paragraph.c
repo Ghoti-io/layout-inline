@@ -805,6 +805,10 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
     bool starts = box->start == 0, ends = box->end == 0;
 
     if (valid != GLAYINLINE_OK) return valid;
+    if ((unsigned)box->direction > GFNT_BIDI_AUTO) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
+          "an inline box has an unknown direction");
+    }
     for (size_t s = 0; s < span_count; s++) {
       at += spans[s].length;
       starts = starts || at == box->start;
@@ -2341,29 +2345,29 @@ static GFNT_F26Dot6 saturate26(int64_t v) {
  */
 static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   LI_Paragraph * p = cs->p;
-  const LI_ParagraphOptions * options = cs->options;
-  size_t * first = cs->allocator->calloc_fn(cs->allocator->ctx, 2 * p->box_count, sizeof *first);
-
-  if (!first) {
-    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
-  }
-  size_t * last = first + p->box_count;   /* both 1 + a unit, or 0 for a box with none */
 
   for (size_t k = 0; k < p->unit_count; k++) {
     for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
-      if (!first[b - 1]) first[b - 1] = k + 1;
-      last[b - 1] = k + 1;
+      PBox * box = &p->boxes[b - 1];
+      if (!box->first) box->first = k + 1;
+      box->last = k + 1;
     }
   }
   for (size_t k = 0; k < p->unit_count; k++) {
-    int64_t before = 0, after = 0, lead = 0, trail = 0;
+    int64_t before = 0, after = 0, lead = 0, trail = 0, left = 0, right = 0;
 
     for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
-      const LI_InlineBox * box = &options->boxes[b - 1];
-      const bool begins = first[b - 1] == k + 1, ends = last[b - 1] == k + 1;
+      const PBox * box = &p->boxes[b - 1];
+      const bool begins = box->first == k + 1, ends = box->last == k + 1;
 
-      if (begins) before += box->edge_start;
-      if (ends) after += box->edge_end;
+      if (begins) {
+        before += box->edge_start;
+        *(box->rtl ? &right : &left) += box->edge_start;
+      }
+      if (ends) {
+        after += box->edge_end;
+        *(box->rtl ? &left : &right) += box->edge_end;
+      }
       if (box->clone && !begins) lead += box->edge_start;
       if (box->clone && !ends) trail += box->edge_end;
     }
@@ -2371,8 +2375,9 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
     p->units[k].edge_after = saturate26(after);
     p->units[k].line_lead = saturate26(lead);
     p->units[k].line_trail = saturate26(trail);
+    p->units[k].edge_left = saturate26(left);
+    p->units[k].edge_right = saturate26(right);
   }
-  cs->allocator->free_fn(cs->allocator->ctx, first);
   return GLAYINLINE_OK;
 }
 
@@ -2460,6 +2465,10 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
 
     box->metrics.face = style->faces[0];
     box->parent = in->parent;
+    box->edge_start = in->edge_start;
+    box->edge_end = in->edge_end;
+    box->clone = in->clone;
+    box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
     if ((r = glayinline_lay_face_size(p, style, 0, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
         || (r = glayinline_lay_scale_metrics(box->metrics.face, style, &box->metrics, NULL, 0, error))
             != GLAYINLINE_OK) {

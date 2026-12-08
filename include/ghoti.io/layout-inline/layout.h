@@ -499,13 +499,21 @@ typedef struct GLAYINLINE_InlineBox {
   /** Its faces, size, line height, line-metrics policy, locations, alignment and baseline shift. */
   GLAYINLINE_TextStyle style;
   /**
-   * The room the box takes at its inline start, before the first character of its content in the direction the
-   * text reads (on the right of right-to-left text): its margin, border and padding, summed. A length, finite and
+   * The box's own `direction`, which says what side its start and end edges are on, whatever way its text reads:
+   * ::GFNT_BIDI_LTR (0, CSS's initial value), ::GFNT_BIDI_RTL, or ::GFNT_BIDI_AUTO for the paragraph's. It does
+   * not affect how the text is ordered.
+   */
+  GFNT_BidiDirection direction;
+  /**
+   * The room the box takes at its inline start (the left of a left-to-right box, the right of a right-to-left
+   * one): its margin, border and padding, summed. A length, finite and
    * signed (a negative margin takes room back); 0 for none. It takes room on its line, and no line break falls
-   * between it and that character. A box with no text takes none.
+   * between it and the first character of the content. A box with no text takes none. It is on the line the content
+   * begins on; where bidirectional reordering breaks the box into pieces, it is outside the one furthest to the
+   * start side.
    */
   double edge_start;
-  /** As @p edge_start, at its inline end: after the last character of its content in reading order. */
+  /** As @p edge_start, at its inline end: on the line the content ends on, outside the piece furthest to that side. */
   double edge_end;
   /**
    * `box-decoration-break: clone`: both edges are repeated on every line the box is broken over. Otherwise

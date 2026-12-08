@@ -214,6 +214,7 @@ typedef struct LI_Annotation {
 typedef struct LI_InlineBox {
   size_t parent, start, end;
   LI_TextStyle style;
+  GFNT_BidiDirection direction;      ///< Whose start edge_start is; AUTO is the paragraph's.
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
   bool clone;
 } LI_InlineBox;

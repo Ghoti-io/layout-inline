@@ -98,6 +98,7 @@ typedef struct {
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   GFNT_F26Dot6 line_lead, line_trail;   // cloned edges: the room a line that starts, or ends, at this unit takes besides
+  GFNT_F26Dot6 edge_left, edge_right;   // edge_before and edge_after again, by the side each box's direction puts them on
   bool space;                  // hangs at the end of a line
   bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it
@@ -144,6 +145,9 @@ typedef struct {
   size_t parent;     // 1 + the box that holds it, or 0
   size_t anchor;     // 1 + the nearest box at or above it aligned to the line's top or bottom, or 0
   int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
+  GFNT_F26Dot6 edge_start, edge_end;
+  size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
+  bool clone, rtl;
 } PBox;
 
 struct LI_Paragraph {
@@ -248,7 +252,7 @@ typedef struct {
   size_t g_lo, g_hi;
   size_t b_lo, b_hi;   // the bytes of text it stands for
   GFNT_F26Dot6 advance;
-  GFNT_F26Dot6 edge_lead, edge_trail; // an inline box's room before the slice's first unit and after its last, in reading order
+  GFNT_F26Dot6 edge_left, edge_right; // the room of inline boxes beside the slice, on the line's left and right
 } Slice;
 
 /**
@@ -314,11 +318,19 @@ typedef struct {
   size_t * spool_len, * spool_cap;
 } JustificationState;
 
+/** Where one inline box's pieces are on the line being built. */
+typedef struct {
+  size_t left, right;   // slices
+  bool used, hung;      // hung: it has only what hangs
+} BoxOnLine;
+
 /** Storage and bounded scratch for one complete paragraph layout operation. */
 typedef struct {
   const GLAYINLINE_Allocator * allocator;
   size_t * starts, * order, * cand_at;
   size_t * box_of, * seg_of;         // per line: its line box and its segment's index in it (a flow's)
+  BoxOnLine * boxes_on_line;         // per inline box, scratch for one line at a time
+  size_t * boxes_found;
   size_t next_unit;                   // where the text goes on after the lines
   bool * allowed;                     // a flow's: per unit boundary 0..unit_count, whether a line may end there; or NULL (any)
   bool stopped_by_budget;

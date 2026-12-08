@@ -71,10 +71,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->ascent = pr->ascent;
     run->descent = pr->descent;
     run->glyphs = &state->placed[*state->glyph_used];
-    /* An inline box's edges lie outside the run: its start edge before the first character in reading order, so
-     * on the right of a right-to-left run. */
-    run->edge_before = slice->level & 1 ? slice->edge_trail : slice->edge_lead;
-    run->edge_after = slice->level & 1 ? slice->edge_lead : slice->edge_trail;
+    run->edge_before = slice->edge_left;   /* an inline box's edges lie outside the run */
+    run->edge_after = slice->edge_right;
     if ((int64_t)state->cursor + run->edge_before > INT32_MAX || (int64_t)state->cursor + run->edge_before < INT32_MIN) {
       state->failed = true;
       return;

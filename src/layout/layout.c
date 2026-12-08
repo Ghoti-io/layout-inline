@@ -72,6 +72,8 @@ typedef struct {
   LayoutLineState * measured;
   GFNT_F26Dot6 top_y;
   const LineReshape * reshape;   // stretches at the line's edges that take glyphs of their own
+  BoxOnLine * boxes_on_line;     // one per inline box, all unused between lines
+  size_t * boxes_found;          // the boxes of this line, as indices
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
@@ -138,12 +140,15 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->line_tops = allocator->calloc_fn(allocator->ctx, p->unit_count + 2,
       sizeof *state->line_tops);
   state->box_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->box_of);
+  state->boxes_on_line = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof(BoxOnLine));
+  state->boxes_found = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->boxes_found);
   state->seg_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->seg_of);
   if (!state->starts || !state->slices || !state->order || !state->slice_levels
       || !state->ew || !state->tabadv || !state->ruby_reclaim || !state->spacing_trim || !state->gjf
       || !state->hyphened || !state->gk
       || !state->kres || !state->cand_at || !state->cand_fit || !state->band_starts
-      || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of) {
+      || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of
+      || !state->boxes_on_line || !state->boxes_found) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
   }
@@ -225,6 +230,8 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->band_widths);
   allocator->free_fn(allocator->ctx, state->line_tops);
   allocator->free_fn(allocator->ctx, state->box_of);
+  allocator->free_fn(allocator->ctx, state->boxes_on_line);
+  allocator->free_fn(allocator->ctx, state->boxes_found);
   allocator->free_fn(allocator->ctx, state->seg_of);
   allocator->free_fn(allocator->ctx, state->slices);
   allocator->free_fn(allocator->ctx, state->order);
@@ -265,6 +272,56 @@ static void layout_state_finish(LayoutState * state, LI_Layout * out,
   layout_state_free(state);
 }
 
+static GFNT_F26Dot6 add_edge(GFNT_F26Dot6 sum, GFNT_F26Dot6 edge) {
+  const int64_t v = (int64_t)sum + edge;
+  return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
+}
+
+/**
+ * Put each inline box's edges beside the slices of this line, in visual order (CSS 2 8.6): the left edge outside
+ * the leftmost piece of the box, the right edge outside the rightmost. Which of them is the start edge, and so on
+ * which line it is drawn, follows the box's own direction. A box with text on the line keeps its edges against
+ * that, not against a space or break that hangs.
+ */
+static void place_box_edges(LineBuildState * state, size_t ns) {
+  const LI_Paragraph * p = state->paragraph;
+  const size_t ua = state->unit_start, ub = state->unit_end, hung = state->hang_from;
+  size_t found = 0;
+
+  for (size_t v = 0; v < ns; v++) {
+    const size_t at = state->order[v];
+    const Slice * slice = &state->slices[at];
+
+    if (slice->ellipsis) continue;
+    for (size_t b = slice->pr->box; b; b = p->boxes[b - 1].parent) {
+      BoxOnLine * on = &state->boxes_on_line[b - 1];
+
+      if (!on->used || (!slice->hang && on->hung)) {
+        if (!on->used) state->boxes_found[found++] = b - 1;
+        on->used = true;
+        on->hung = slice->hang;
+        on->left = on->right = at;
+      }
+      else if (slice->hang == on->hung) {
+        on->right = at;
+      }
+    }
+  }
+  for (size_t i = 0; i < found; i++) {
+    const PBox * box = &p->boxes[state->boxes_found[i]];
+    BoxOnLine * on = &state->boxes_on_line[state->boxes_found[i]];
+    const size_t first = box->first - 1, last = box->last - 1;
+    /* A cloned edge repeats on a line that starts, or ends, inside its box, as the line was measured. */
+    const bool start = (first >= ua && first < ub) || (box->clone && hung > ua && first <= ua && last >= ua);
+    const bool end = (last >= ua && last < ub) || (box->clone && hung > ua && first < hung && last >= hung - 1);
+    const GFNT_F26Dot6 at_start = start ? box->edge_start : 0, at_end = end ? box->edge_end : 0;
+
+    state->slices[on->left].edge_left = add_edge(state->slices[on->left].edge_left, box->rtl ? at_end : at_start);
+    state->slices[on->right].edge_right = add_edge(state->slices[on->right].edge_right, box->rtl ? at_start : at_end);
+    on->used = false;
+  }
+}
+
 /** Assemble logical units into bidi-reordered visual run slices and establish the line box. */
 static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Error * error) {
   const LI_Paragraph * p = state->paragraph;
@@ -273,7 +330,6 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   size_t ns = 0;
 
   size_t next_window = 0;
-  size_t text_slice = SIZE_MAX;   /* the latest slice that is not hanging: what an end edge after the hang joins */
 
   for (size_t j = ua; j < ub; j++) {
     const Unit * unit = &p->units[j];
@@ -298,9 +354,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_lo = p->cp_byte[p->units[w->first].cp_start];
       slice->b_hi = p->cp_byte[p->units[w->last].cp_end];
       slice->advance = 0;
-      slice->edge_lead = p->units[w->first].edge_before;
-      slice->edge_trail = p->units[w->last].edge_after;
-      text_slice = ns - 1;
+      slice->edge_left = slice->edge_right = 0;
       j = w->last;
       continue;
     }
@@ -317,30 +371,12 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_lo = p->cp_byte[unit->cp_start];
       slice->b_hi = p->cp_byte[unit->cp_end];
       slice->advance = 0;
-      slice->edge_lead = unit->edge_before;
-      slice->edge_trail = 0;
-    }
-    if (!hang) {
-      slice->edge_trail = unit->edge_after;
-      text_slice = ns - 1;
-    }
-    else if (text_slice != SIZE_MAX && !slice->edge_lead) {
-      /* A box's end edge after what hangs stays against the text before it; a box that starts in what hangs
-         keeps both of its edges there. */
-      state->slices[text_slice].edge_trail += unit->edge_after;
-    }
-    else {
-      slice->edge_trail += unit->edge_after;
+      slice->edge_left = slice->edge_right = 0;
     }
     if (p->cp_byte[unit->cp_start] < slice->b_lo) slice->b_lo = p->cp_byte[unit->cp_start];
     if (p->cp_byte[unit->cp_end] > slice->b_hi) slice->b_hi = p->cp_byte[unit->cp_end];
     if (unit->g_lo < slice->g_lo) slice->g_lo = unit->g_lo;
     if (unit->g_hi > slice->g_hi) slice->g_hi = unit->g_hi;
-  }
-  /* A line that starts, or ends, inside an element with a cloned edge repeats it there. */
-  if (ns && !state->slices[0].hang && ua < ub) state->slices[0].edge_lead += p->units[ua].line_lead;
-  if (text_slice != SIZE_MAX && state->hang_from > ua) {
-    state->slices[text_slice].edge_trail += p->units[state->hang_from - 1].line_trail;
   }
   if (state->hyphenated) {
     const size_t at = p->cp_byte[p->units[ub - 1].cp_end];
@@ -359,12 +395,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->g_hi = state->hyphen_count;
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
-    slice->edge_lead = slice->edge_trail = 0;
-    if (text_slice != SIZE_MAX) {
-      /* The hyphen ends the text, so the box's end edge follows it. */
-      slice->edge_trail = state->slices[text_slice].edge_trail;
-      state->slices[text_slice].edge_trail = 0;
-    }
+    slice->edge_left = slice->edge_right = 0;
   }
   if (state->truncated) {
     size_t at = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end]
@@ -384,13 +415,14 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->g_hi = state->ellipsis_count;
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
-    slice->edge_lead = slice->edge_trail = 0;
+    slice->edge_left = slice->edge_right = 0;
   }
   for (size_t k = 0; k < ns; k++) state->levels[k] = state->slices[k].level;
   if (ns && guni_bidi_reorder(state->levels, ns, state->order, p->unit_count + 1) != GUNI_OK) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
         "the line could not be put in visual order");
   }
+  if (p->box_count) place_box_edges(state, ns);
   line->start = ua < p->unit_count ? p->cp_byte[p->units[ua].cp_start] : p->cp_byte[p->length];
   line->end = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end] : line->start;
   if (state->vertical) {
@@ -610,7 +642,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       LineBuildState build = {
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
-        &hy_run, &ell_run, &line_state, line_top, &reshape
+        &hy_run, &ell_run, &line_state, line_top, &reshape, state->boxes_on_line, state->boxes_found
       };
 
       r = build_line_slices(&build, error);

@@ -9130,12 +9130,13 @@ TEST(LayoutBidi, AForcedBreakEndsTheBidirectionalParagraph) {
   EXPECT_NEAR(box_at, 1000 - 2 * kLetter - 100, 0.5);
 }
 
-TEST(LayoutEdges, ARightToLeftRunHasItsStartEdgeOnTheRight) {
+TEST(LayoutEdges, ARightToLeftBoxHasItsStartEdgeOnTheRight) {
   Font font(latin_and_hebrew());
   GLAYINLINE_ParagraphOptions o{};
   o.direction = GFNT_BIDI_AUTO;
   GLAYINLINE_TextSpan span = plain_span(font, 4);
-  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 4, 80, 40)};
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 4, 80, 40)};
+  boxes[0].direction = GFNT_BIDI_RTL;
   Para para("\xD7\x90\xD7\x91", {span}, boxed(boxes, o));   // alef bet
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
@@ -9147,6 +9148,53 @@ TEST(LayoutEdges, ARightToLeftRunHasItsStartEdgeOnTheRight) {
   EXPECT_EQ(run.edge_after, 80) << "the start edge is on the right";
   EXPECT_EQ(line.extent, 2 * kLetter + 120);
   EXPECT_EQ(run.pos + run.advance + run.edge_after, 1000) << "the right edge of the paragraph";
+  // The box's direction decides, not the way its text reads: left-to-right, its start edge is on the left.
+  boxes[0].direction = GFNT_BIDI_LTR;
+  Para other("\xD7\x90\xD7\x91", {span}, boxed(boxes, o));
+  ASSERT_EQ(other.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(other.layout.lines[0].runs[0].edge_before, 80);
+  EXPECT_EQ(other.layout.lines[0].runs[0].edge_after, 40);
+  // AUTO is the paragraph's, here right-to-left.
+  boxes[0].direction = GFNT_BIDI_AUTO;
+  Para inherited("\xD7\x90\xD7\x91", {span}, boxed(boxes, o));
+  ASSERT_EQ(inherited.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(inherited.layout.lines[0].runs[0].edge_after, 80);
+}
+
+TEST(LayoutEdges, ABoxOfTheOtherDirectionStartsOnTheRightOfItsFirstLine) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 5);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 5, 80, 40)};
+  boxes[0].direction = GFNT_BIDI_RTL;
+  Para para("AB CD", {span}, boxed(boxes));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(300), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].runs[0].edge_before, 0);
+  EXPECT_EQ(para.layout.lines[0].runs[0].edge_after, 80) << "as both browsers have it";
+  EXPECT_EQ(para.layout.lines[1].runs[0].edge_before, 40);
+  EXPECT_EQ(para.layout.lines[1].runs[0].edge_after, 0);
+  boxes[0].direction = static_cast<GFNT_BidiDirection>(3);
+  EXPECT_EQ(Para("AB CD", {span}, boxed(boxes)).created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutEdges, ABoxSplitByReorderingHasItsEdgesOutsideItsOutermostPieces) {
+  Font font(latin_and_hebrew());
+  const std::string inside = "B \xD7\x90\xD7\x91", outside = " \xD7\x92\xD7\x93";
+  GLAYINLINE_TextSpan a = plain_span(font, inside.size()), b = plain_span(font, outside.size());
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 0, inside.size(), 80, 40)};
+  Para para(inside + outside, {a, b}, boxed(boxes));   // drawn "B " + the outer Hebrew + the box's Hebrew
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_GE(line.run_count, 3u);
+  EXPECT_EQ(line.runs[0].start, 0u);
+  EXPECT_EQ(line.runs[0].edge_before, 80);
+  EXPECT_EQ(line.runs[line.run_count - 1].start, 2u) << "the box's Hebrew is furthest right";
+  EXPECT_EQ(line.runs[line.run_count - 1].edge_after, 40);
+  double between = 0;
+  for (size_t i = 0; i < line.run_count; i++) between += line.runs[i].edge_before + line.runs[i].edge_after;
+  EXPECT_EQ(between, 120) << "and nowhere between the pieces";
 }
 
 TEST(LayoutEdges, AJustifiedLineIsStillAsWideAsTheRoom) {
@@ -11183,8 +11231,9 @@ TEST(LayoutHangingPunctuation, PaddingBetweenAMarkAndTheVisualEdgeKeepsItInTheLi
     spans[1].length = 1;
     // side 0: padding after the "(" in the text (screen left of it); side 1: before it (between it and the "b").
     options.hanging_punctuation = GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST;
-    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, spans[0].length, spans[0].length + spans[1].length,
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, spans[0].length, spans[0].length + spans[1].length,
         side == 0 ? 0 : kLetter, side == 0 ? kLetter : 0)};
+    boxes[0].direction = GFNT_BIDI_RTL;
     Para para(text, std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, boxed(boxes, options));
     ASSERT_EQ(para.created, GLAYINLINE_OK);
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);

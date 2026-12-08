@@ -486,6 +486,13 @@ bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p) {
   return false;
 }
 
+/** The inline box edge (padding and border) on the side of unit @p k that faces the line's end (@p end_side) or start. */
+static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_side) {
+  const Unit * unit = &p->units[k];
+
+  return end_side == !(p->para_level & 1) ? unit->edge_right : unit->edge_left;
+}
+
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   const Unit * unit;
 
@@ -494,7 +501,7 @@ bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   if (p->hang_mixed) return false;
   unit = &p->units[j];
   /* Room between the glyph and the edge (an inline box's padding or border, a cloned edge) keeps it where it is. */
-  return unit->edge_before == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit));
+  return hang_facing_edge(p, j, false) == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit));
 }
 
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last) {
@@ -504,14 +511,6 @@ bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t e
   if (end <= start) return false;
   *last = end - 1;
   return true;
-}
-
-/** The inline box edge (padding and border) on the side of unit @p k that faces the line's end (@p end_side) or start. */
-static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_side) {
-  const Unit * unit = &p->units[k];
-  const bool same = (hang_level(p, k) & 1) == (p->para_level & 1);
-
-  return end_side == same ? unit->edge_after : unit->edge_before;
 }
 
 int64_t glayinline_lay_trim_clamp(const LI_Paragraph * p, size_t j, int64_t trim, int64_t width) {

@@ -635,6 +635,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         li_boxes[i].start = options->boxes[i].start;
         li_boxes[i].end = options->boxes[i].end;
         li_boxes[i].clone = options->boxes[i].clone;
+        li_boxes[i].direction = options->boxes[i].direction;
         if ((r = style_in(&c, &options->boxes[i].style, &li_boxes[i].style)) == GLAYINLINE_OK
             && (r = to26(options->boxes[i].edge_start, c.scale, true, &li_boxes[i].edge_start)) == GLAYINLINE_OK) {
           r = to26(options->boxes[i].edge_end, c.scale, true, &li_boxes[i].edge_end);
