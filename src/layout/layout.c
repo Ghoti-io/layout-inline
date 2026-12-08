@@ -153,7 +153,9 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
     GFNT_F26Dot6 top = 0;
     for (size_t li = 0; li < state->line_count; li++) {
       state->line_tops[li] = top;
-      LayoutLineState measured = glayinline_lay_measure_line(p, state->starts[li], state->starts[li + 1],
+      /* The entry past the last line is not filled in yet, so the last line is measured to the text's end. */
+      LayoutLineState measured = glayinline_lay_measure_line(p, state->starts[li],
+          li + 1 < state->line_count ? state->starts[li + 1] : p->unit_count,
           state->band_widths[li], top,
           p->options.tabs_from_container ? state->band_starts[li] : 0,
           state->ew, state->tabadv, state->ruby_reclaim, state->spacing_trim);

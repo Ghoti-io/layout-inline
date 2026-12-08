@@ -2331,31 +2331,49 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
   return r;
 }
 
-/**
- * Give the first unit of each span its start edge and the last its end edge. A span with no unit (no text, or all of it
- * collapsed away) takes none.
- */
 static GFNT_F26Dot6 saturate26(int64_t v) {
   return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
 }
 
-static void set_edges(LI_Paragraph * p) {
-  for (size_t j = 0; j < p->unit_count;) {
-    const size_t span = p->runs[p->units[j].run].span;
-    const LI_TextStyle * style = &p->styles[span];
-    size_t last = j;
+/**
+ * Give the first unit of each box's content its start edge and the last its end edge, and to the other units of
+ * a cloned box what a line that starts or ends at them repeats. A box with no unit takes none.
+ */
+static GLAYINLINE_Result set_box_edges(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * options = cs->options;
+  size_t * first = cs->allocator->calloc_fn(cs->allocator->ctx, 2 * p->box_count, sizeof *first);
 
-    while (last + 1 < p->unit_count && p->runs[p->units[last + 1].run].span == span) last++;
-    p->units[j].edge_before = style->edge_start;
-    p->units[last].edge_after = style->edge_end;
-    /* A line that starts at a unit repeats the cloned edges of the elements that began before it: those of the elements
-     * that contain the span, and for a unit after the span's first, those that began at the span's start. */
-    for (size_t k = j; k <= last; k++) {
-      p->units[k].line_lead = saturate26((int64_t)style->carry_edge_start + (k == j ? 0 : style->clone_edge_start));
-      p->units[k].line_trail = saturate26((int64_t)style->carry_edge_end + (k == last ? 0 : style->clone_edge_end));
-    }
-    j = last + 1;
+  if (!first) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
   }
+  size_t * last = first + p->box_count;   /* both 1 + a unit, or 0 for a box with none */
+
+  for (size_t k = 0; k < p->unit_count; k++) {
+    for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
+      if (!first[b - 1]) first[b - 1] = k + 1;
+      last[b - 1] = k + 1;
+    }
+  }
+  for (size_t k = 0; k < p->unit_count; k++) {
+    int64_t before = 0, after = 0, lead = 0, trail = 0;
+
+    for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
+      const LI_InlineBox * box = &options->boxes[b - 1];
+      const bool begins = first[b - 1] == k + 1, ends = last[b - 1] == k + 1;
+
+      if (begins) before += box->edge_start;
+      if (ends) after += box->edge_end;
+      if (box->clone && !begins) lead += box->edge_start;
+      if (box->clone && !ends) trail += box->edge_end;
+    }
+    p->units[k].edge_before = saturate26(before);
+    p->units[k].edge_after = saturate26(after);
+    p->units[k].line_lead = saturate26(lead);
+    p->units[k].line_trail = saturate26(trail);
+  }
+  cs->allocator->free_fn(cs->allocator->ctx, first);
+  return GLAYINLINE_OK;
 }
 
 /** Hyphenation points, annotations, kashida, the tab width and the fallback metrics. */
@@ -2367,7 +2385,6 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
-  set_edges(p);
   r = glayinline_lay_mark_hyphens(p, text, cs->span_cp, error);
   if (r != GLAYINLINE_OK) {
     return r;
@@ -2479,8 +2496,9 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   for (size_t i = 0; i < p->run_count; i++) {
     p->runs[i].box = p->span_box[p->runs[i].span];
   }
+  GLAYINLINE_Result edges = set_box_edges(cs);
   p->options.boxes = NULL;   // the paragraph holds what it needs of them
-  return GLAYINLINE_OK;
+  return edges;
 }
 
 /** Release what the stages made and the paragraph did not take. */

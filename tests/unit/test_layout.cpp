@@ -8896,14 +8896,40 @@ TEST(LayoutShape, TextFlowsIntoACircleAndStopsWhereItIsFull) {
 }
 
 
-// ---- inline box edges (TextStyle::edge_start, edge_end)
+// ---- inline box edges (InlineBox::edge_start, edge_end, clone)
+
+namespace {
+
+/** A box over bytes [start, end), set in @p span's style, with these inline edges. */
+GLAYINLINE_InlineBox box_of(const GLAYINLINE_TextSpan & span, size_t parent, size_t start, size_t end,
+    double edge_start = 0, double edge_end = 0, bool clone = false) {
+  GLAYINLINE_InlineBox box{};
+  box.parent = parent;
+  box.start = start;
+  box.end = end;
+  box.style = span.style;
+  box.edge_start = edge_start;
+  box.edge_end = edge_end;
+  box.clone = clone;
+  return box;
+}
+
+/** @p options with these boxes, which the caller keeps until the paragraph is made. */
+GLAYINLINE_ParagraphOptions boxed(const std::vector<GLAYINLINE_InlineBox> & boxes,
+    GLAYINLINE_ParagraphOptions options = {}) {
+  options.boxes = boxes.data();
+  options.box_count = boxes.size();
+  return options;
+}
+
+}  // namespace
+
 
 TEST(LayoutEdges, ASpansEdgesSitOutsideItsRunAndCountInTheLine) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 2);
-  span.style.edge_start = 80;
-  span.style.edge_end = 40;
-  Para para("AB", {span});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 2, 80, 40)};
+  Para para("AB", {span}, boxed(boxes));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
@@ -8920,9 +8946,8 @@ TEST(LayoutEdges, ASpansEdgesSitOutsideItsRunAndCountInTheLine) {
 TEST(LayoutEdges, BetweenTwoSpansTheEndEdgeComesBeforeTheStartEdge) {
   Font font(latin());
   GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1);
-  a.style.edge_end = 40;
-  b.style.edge_start = 80;
-  Para para("AB", {a, b});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 0, 1, 0, 40), box_of(b, 0, 1, 2, 80)};
+  Para para("AB", {a, b}, boxed(boxes));
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_EQ(line.run_count, 2u);
@@ -8938,8 +8963,8 @@ TEST(LayoutEdges, TheyCountInTheLineBreakingAndMeasures) {
   Para plain("AB CD", {first, second});
   ASSERT_EQ(plain.lay(1500), GLAYINLINE_OK);
   EXPECT_EQ(plain.layout.line_count, 1u);
-  second.style.edge_start = 80;
-  Para edged("AB CD", {first, second});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(second, 0, 3, 5, 80)};
+  Para edged("AB CD", {first, second}, boxed(boxes));
   ASSERT_EQ(edged.lay(1500), GLAYINLINE_OK);
   ASSERT_EQ(edged.layout.line_count, 2u) << "1440 and 80 more do not fit in 1500";
   // The start edge goes with its text to the next line.
@@ -8957,8 +8982,8 @@ TEST(LayoutEdges, TheyCountInTheLineBreakingAndMeasures) {
 TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceStaysAgainstTheText) {
   Font font(latin());
   GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 2);
-  first.style.edge_end = 40;
-  Para para("AB CD", {first, second});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, 0, 3, 0, 40)};
+  Para para("AB CD", {first, second}, boxed(boxes));
   // Mid-line the edge follows the space: 640 + 160 + 40 + 640 = 1480.
   ASSERT_EQ(para.lay(1480), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
@@ -8979,8 +9004,8 @@ TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceStaysAgainstTheText) {
 TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceDoesNotCountInWhatFits) {
   Font font(latin());
   GLAYINLINE_TextSpan first = plain_span(font, 5), second = plain_span(font, 1);
-  first.style.edge_end = 40;
-  Para para("A BC D", {first, second});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, 0, 5, 0, 40)};
+  Para para("A BC D", {first, second}, boxed(boxes));
   // "A BC" is 1120 wide and fits in 1120; the span's end edge follows the space that hangs, so it hangs too and the line
   // is 40 wider than the room, as in Chromium 156 (measured: the edge after a collapsible trailing space is not counted
   // in whether the text fits, though one after text that a break follows is).
@@ -8995,8 +9020,8 @@ TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceDoesNotCountInWhatFits) {
 TEST(LayoutEdges, AnEndEdgeAfterTextThatABreakFollowsCountsInWhatFits) {
   Font font(latin());
   GLAYINLINE_TextSpan first = plain_span(font, 4), second = plain_span(font, 2);
-  first.style.edge_end = 40;
-  Para para("A B-CD", {first, second});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, 0, 4, 0, 40)};
+  Para para("A B-CD", {first, second}, boxed(boxes));
   // "A B-" is 1120 wide, and a break may follow the hyphen; with the edge, 40 more, it does not fit in 1140.
   ASSERT_EQ(para.lay(1140), GLAYINLINE_OK);
   ASSERT_GE(para.layout.line_count, 2u);
@@ -9010,8 +9035,8 @@ TEST(LayoutEdges, AnEndEdgeThatHangsStillCountsInJustifyingTheLine) {
   GLAYINLINE_ParagraphOptions o{};
   o.align = GLAYINLINE_ALIGN_JUSTIFY;
   GLAYINLINE_TextSpan first = plain_span(font, 6), second = plain_span(font, 5);
-  first.style.edge_end = 40;
-  Para para("AB CD EF GH", {first, second}, o);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, 0, 6, 0, 40)};
+  Para para("AB CD EF GH", {first, second}, boxed(boxes, o));
   // "AB CD" is 1440, its trailing space hangs and the span's 40 stay against the D: 1480 to fill 1500.
   ASSERT_EQ(para.lay(1500), GLAYINLINE_OK);
   ASSERT_GE(para.layout.line_count, 2u);
@@ -9027,8 +9052,8 @@ TEST(LayoutEdges, AStartEdgeAtAForcedBreakOrAHangingSpaceStaysOnThatLine) {
   o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   // A box that begins with the forced break: its start edge is on the line the break ends, as in Chromium 154.
   GLAYINLINE_TextSpan first = plain_span(font, 1), second = plain_span(font, 2);
-  second.style.edge_start = 80;
-  Para mid("A\nB", {first, second}, o);
+  const std::vector<GLAYINLINE_InlineBox> at_break = {box_of(second, 0, 1, 3, 80)};
+  Para mid("A\nB", {first, second}, boxed(at_break, o));
   ASSERT_EQ(mid.created, GLAYINLINE_OK);
   ASSERT_EQ(mid.lay(1000), GLAYINLINE_OK);
   ASSERT_EQ(mid.layout.line_count, 2u);
@@ -9037,16 +9062,16 @@ TEST(LayoutEdges, AStartEdgeAtAForcedBreakOrAHangingSpaceStaysOnThatLine) {
   EXPECT_EQ(mid.layout.lines[1].extent, kLetter);
   // The same with nothing before the break on its line.
   GLAYINLINE_TextSpan alone = plain_span(font, 2);
-  alone.style.edge_start = 80;
-  Para lead("\nB", {alone}, o);
+  const std::vector<GLAYINLINE_InlineBox> leading = {box_of(alone, 0, 0, 2, 80)};
+  Para lead("\nB", {alone}, boxed(leading, o));
   ASSERT_EQ(lead.lay(1000), GLAYINLINE_OK);
   ASSERT_EQ(lead.layout.line_count, 2u);
   EXPECT_EQ(lead.layout.lines[0].extent, 80);
   EXPECT_EQ(lead.layout.lines[1].extent, kLetter);
   // And a box that begins with the space a line wraps at.
   GLAYINLINE_TextSpan word = plain_span(font, 2), rest = plain_span(font, 3);
-  rest.style.edge_start = 80;
-  Para wrapped("AB CD", {word, rest});
+  const std::vector<GLAYINLINE_InlineBox> at_space = {box_of(rest, 0, 2, 5, 80)};
+  Para wrapped("AB CD", {word, rest}, boxed(at_space));
   ASSERT_EQ(wrapped.lay(1000), GLAYINLINE_OK);
   ASSERT_EQ(wrapped.layout.line_count, 2u);
   EXPECT_EQ(wrapped.layout.lines[0].extent, 2 * kLetter + 80);
@@ -9088,9 +9113,8 @@ TEST(LayoutEdges, ARightToLeftRunHasItsStartEdgeOnTheRight) {
   GLAYINLINE_ParagraphOptions o{};
   o.direction = GFNT_BIDI_AUTO;
   GLAYINLINE_TextSpan span = plain_span(font, 4);
-  span.style.edge_start = 80;
-  span.style.edge_end = 40;
-  Para para("\xD7\x90\xD7\x91", {span}, o);   // alef bet
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 4, 80, 40)};
+  Para para("\xD7\x90\xD7\x91", {span}, boxed(boxes, o));   // alef bet
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
@@ -9108,9 +9132,8 @@ TEST(LayoutEdges, AJustifiedLineIsStillAsWideAsTheRoom) {
   GLAYINLINE_ParagraphOptions o{};
   o.align = GLAYINLINE_ALIGN_JUSTIFY;
   GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 8);
-  second.style.edge_start = 80;
-  second.style.edge_end = 40;
-  Para para("AB CD EF GH", {first, second}, o);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(second, 0, 3, 11, 80, 40)};
+  Para para("AB CD EF GH", {first, second}, boxed(boxes, o));
   ASSERT_EQ(para.lay(1900), GLAYINLINE_OK);
   ASSERT_GE(para.layout.line_count, 2u);
   const GLAYINLINE_Line & line = para.layout.lines[0];
@@ -9127,8 +9150,8 @@ TEST(LayoutEdges, ATabGoesToItsStopFromAfterTheStartEdge) {
   GLAYINLINE_ParagraphOptions o{};
   o.tab_width = 800;
   GLAYINLINE_TextSpan first = plain_span(font, 1), second = plain_span(font, 2);
-  second.style.edge_start = 80;
-  Para para("A\tB", {first, second}, o);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(second, 0, 1, 3, 80)};
+  Para para("A\tB", {first, second}, boxed(boxes, o));
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   // The tab's glyph starts at 320 + 80 and ends at the stop, 800; B follows.
@@ -9143,21 +9166,21 @@ TEST(LayoutEdges, ATabGoesToItsStopFromAfterTheStartEdge) {
 TEST(LayoutEdges, ANonFiniteOrHugeEdgeIsRefused) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 1);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 1, std::nan(""))};
+  GLAYINLINE_ParagraphOptions o = boxed(boxes);
   GLAYINLINE_Paragraph * p = nullptr;
-  span.style.edge_start = std::nan("");
-  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
-  span.style.edge_start = 0;
-  span.style.edge_end = 1e300;
-  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
+  boxes[0].edge_start = 0;
+  boxes[0].edge_end = 1e300;
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_LIMIT);
   glayinline_paragraph_free(p);
 }
 
-TEST(LayoutEdges, ASpanWithNoTextTakesNone) {
+TEST(LayoutEdges, ABoxWithNoTextTakesNone) {
   Font font(latin());
-  GLAYINLINE_TextSpan a = plain_span(font, 1), empty = plain_span(font, 0), b = plain_span(font, 1);
-  empty.style.edge_start = 80;
-  empty.style.edge_end = 80;
-  Para para("AB", {a, empty, b});
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 1, 1, 80, 80)};
+  Para para("AB", {a, b}, boxed(boxes));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter);
@@ -9258,13 +9281,8 @@ TEST(LayoutEdges, AClonedBoxRepeatsItsEdgesOnEachLineItIsBrokenOver) {
   Font font(latin());
   for (bool cloned : {false, true}) {
     GLAYINLINE_TextSpan span = plain_span(font, 8);
-    span.style.edge_start = 80;
-    span.style.edge_end = 40;
-    if (cloned) {
-      span.style.clone_edge_start = 80;
-      span.style.clone_edge_end = 40;
-    }
-    Para para("AB CD EF", {span});
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 8, 80, 40, cloned)};
+    Para para("AB CD EF", {span}, boxed(boxes));
     ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
     ASSERT_EQ(para.layout.line_count, 3u);
     const GLAYINLINE_Line * lines = para.layout.lines;
@@ -9281,17 +9299,12 @@ TEST(LayoutEdges, AClonedBoxRepeatsItsEdgesOnEachLineItIsBrokenOver) {
   }
 }
 
-TEST(LayoutEdges, ACarriedEdgeComesFromTheEnclosingClonedElement) {
+TEST(LayoutEdges, AClonedBoxsEdgesRepeatAcrossTheSpansItHolds) {
   Font font(latin());
-  // An element O (cloned, 40 each side) holds "AB " and then "CD EF"; the spans are what its content is cut into.
+  // A cloned element (40 each side) holds "AB " and then "CD EF"; the spans are what its content is cut into.
   GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 5);
-  a.style.edge_start = 40;
-  a.style.clone_edge_start = 40;
-  a.style.carry_edge_end = 40;
-  b.style.carry_edge_start = 40;
-  b.style.edge_end = 40;
-  b.style.clone_edge_end = 40;
-  Para para("AB CD EF", {a, b});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 0, 8, 40, 40, true)};
+  Para para("AB CD EF", {a, b}, boxed(boxes));
   ASSERT_EQ(para.lay(740), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 3u);
   const GLAYINLINE_Line * lines = para.layout.lines;
@@ -9307,8 +9320,8 @@ TEST(LayoutEdges, AClonedEndEdgeCountsInWhatFits) {
   Font font(latin());
   for (bool cloned : {false, true}) {
     GLAYINLINE_TextSpan span = plain_span(font, 6);
-    if (cloned) span.style.clone_edge_end = span.style.edge_end = 40;
-    Para para("A BC D", {span});
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 6, 0, cloned ? 40 : 0, true)};
+    Para para("A BC D", {span}, boxed(boxes));
     // "A BC" is 1120: it fits exactly, unless the end edge is repeated after it too.
     ASSERT_EQ(para.lay(1120), GLAYINLINE_OK);
     ASSERT_GE(para.layout.line_count, 2u);
@@ -9319,11 +9332,8 @@ TEST(LayoutEdges, AClonedEndEdgeCountsInWhatFits) {
 TEST(LayoutEdges, AClonedEdgeCountsInTheMeasures) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 5);
-  span.style.edge_start = 80;
-  span.style.edge_end = 40;
-  span.style.clone_edge_start = 80;
-  span.style.clone_edge_end = 40;
-  Para para("AB CD", {span});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 5, 80, 40, true)};
+  Para para("AB CD", {span}, boxed(boxes));
   double max = 0, min = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
@@ -9334,9 +9344,8 @@ TEST(LayoutEdges, AClonedEdgeCountsInTheMeasures) {
 TEST(LayoutEdges, ARepeatedStartEdgeCountsInWhatFitsOnTheLineItStarts) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 8);
-  span.style.edge_start = 80;
-  span.style.clone_edge_start = 80;
-  Para para("AB CD EF", {span});
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 8, 80, 0, true)};
+  Para para("AB CD EF", {span}, boxed(boxes));
   // "CD EF" is 1440 and would fit in 1480, but the 80 the box repeats at the start of its line make it 1520.
   ASSERT_EQ(para.lay(1480), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 3u);
@@ -9348,17 +9357,15 @@ TEST(LayoutEdges, TheMeasuresCountWhatEachLineRepeats) {
   double min = 0, max = 0;
   {
     GLAYINLINE_TextSpan span = plain_span(font, 6);
-    span.style.edge_end = 40;
-    span.style.clone_edge_end = 40;
-    Para para("ABC DE", {span});
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 6, 0, 40, true)};
+    Para para("ABC DE", {span}, boxed(boxes));
     ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
     EXPECT_EQ(min, 3 * kLetter + 40) << "ABC, with the end edge its line repeats";
   }
   {
     GLAYINLINE_TextSpan span = plain_span(font, 6);
-    span.style.edge_start = 80;
-    span.style.clone_edge_start = 80;
-    Para para("AB CDE", {span});
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 6, 80, 0, true)};
+    Para para("AB CDE", {span}, boxed(boxes));
     ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
     EXPECT_EQ(min, 80 + 3 * kLetter) << "CDE, with the start edge its line repeats";
   }
@@ -9367,17 +9374,15 @@ TEST(LayoutEdges, TheMeasuresCountWhatEachLineRepeats) {
   o.no_wrap = true;
   {
     GLAYINLINE_TextSpan span = plain_span(font, 6);
-    span.style.edge_start = 80;
-    span.style.clone_edge_start = 80;
-    Para para("AB\nCDE", {span}, o);
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 6, 80, 0, true)};
+    Para para("AB\nCDE", {span}, boxed(boxes, o));
     ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
     EXPECT_EQ(max, 80 + 3 * kLetter) << "the second line repeats the start edge";
   }
   {
     GLAYINLINE_TextSpan span = plain_span(font, 6);
-    span.style.edge_end = 40;
-    span.style.clone_edge_end = 40;
-    Para para("ABC\nDE", {span}, o);
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 6, 0, 40, true)};
+    Para para("ABC\nDE", {span}, boxed(boxes, o));
     ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
     EXPECT_EQ(max, 3 * kLetter + 40) << "the first line ends inside the box, so repeats the end edge";
   }
@@ -9388,9 +9393,8 @@ TEST(LayoutEdges, AJustifiedLineLeavesRoomForTheEndEdgeItRepeats) {
   GLAYINLINE_ParagraphOptions o{};
   o.align = GLAYINLINE_ALIGN_JUSTIFY;
   GLAYINLINE_TextSpan span = plain_span(font, 8);
-  span.style.edge_end = 40;
-  span.style.clone_edge_end = 40;
-  Para para("AB CD EF", {span}, o);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 8, 0, 40, true)};
+  Para para("AB CD EF", {span}, boxed(boxes, o));
   // "AB CD" is 1440 and its line repeats 40 more: 1480 of 1500, so justification adds 20, not 60.
   ASSERT_EQ(para.lay(1500), GLAYINLINE_OK);
   ASSERT_GE(para.layout.line_count, 2u);
@@ -9403,9 +9407,8 @@ TEST(LayoutEdges, ALineThatBreaksAtAHyphenPutsTheEndEdgeAfterIt) {
   GLAYINLINE_ParagraphOptions o{};
   o.hyphens = GLAYINLINE_HYPHENS_MANUAL;
   GLAYINLINE_TextSpan span = plain_span(font, 8);
-  span.style.edge_end = 40;
-  span.style.clone_edge_end = 40;
-  Para para("AB\xC2\xAD" "CDEF", {span}, o);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 8, 0, 40, true)};
+  Para para("AB\xC2\xAD" "CDEF", {span}, boxed(boxes, o));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
   ASSERT_GE(para.layout.line_count, 2u);
@@ -11033,12 +11036,12 @@ TEST(LayoutHangingPunctuation, RoomBetweenTheGlyphAndTheEdgeKeepsItWhereItIs) {
   spans[0].style.faces = faces;
   spans[0].style.face_count = 1;
   spans[0].style.size = kSize;
-  spans[0].style.edge_start = kLetter;
   spans[1].length = 2;
   spans[1].style.faces = faces;
   spans[1].style.face_count = 1;
   spans[1].style.size = kSize;
-  Para padded("(ab", spans, first.options);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[0], 0, 0, 1, kLetter)};
+  Para padded("(ab", spans, boxed(boxes, first.options));
   ASSERT_EQ(padded.created, GLAYINLINE_OK);
   ASSERT_EQ(padded.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(padded.layout.lines[0].extent, 4 * kLetter);
@@ -11157,10 +11160,10 @@ TEST(LayoutHangingPunctuation, PaddingBetweenAMarkAndTheVisualEdgeKeepsItInTheLi
     spans[0].length = 3;
     spans[1].length = 1;
     // side 0: padding after the "(" in the text (screen left of it); side 1: before it (between it and the "b").
-    if (side == 0) spans[1].style.edge_end = kLetter;
-    else spans[1].style.edge_start = kLetter;
     options.hanging_punctuation = GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST;
-    Para para(text, std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, options);
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, spans[0].length, spans[0].length + spans[1].length,
+        side == 0 ? 0 : kLetter, side == 0 ? kLetter : 0)};
+    Para para(text, std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, boxed(boxes, options));
     ASSERT_EQ(para.created, GLAYINLINE_OK);
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     // Four letters and a letter's padding, less what hangs: the closing mark always, the opening one only when the
@@ -11180,9 +11183,9 @@ TEST(LayoutHangingPunctuation, PaddingOnTheFarSideOfAHangingMarkStaysInTheLine) 
     span.style.size = kSize;
   }
   spans[0].length = 1;                 // "(" with padding after it, in its own box
-  spans[0].style.edge_end = kLetter;
   spans[1].length = 2;
-  Para para("(ab", std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, first.options);
+  const std::vector<GLAYINLINE_InlineBox> after = {box_of(spans[0], 0, 0, 1, 0, kLetter)};
+  Para para("(ab", std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, boxed(after, first.options));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   // The mark hangs and the padding after it does not: a letter, the padding and two more, less the mark.
@@ -11190,10 +11193,9 @@ TEST(LayoutHangingPunctuation, PaddingOnTheFarSideOfAHangingMarkStaysInTheLine) 
   // The same at the end edge: a closing mark with padding before it.
   Hang last(GLAYINLINE_HANGING_LAST);
   spans[0].length = 2;
-  spans[0].style.edge_end = 0;
   spans[1].length = 1;
-  spans[1].style.edge_start = kLetter;
-  Para tail("ab)", std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, last.options);
+  const std::vector<GLAYINLINE_InlineBox> before = {box_of(spans[1], 0, 2, 3, kLetter)};
+  Para tail("ab)", std::vector<GLAYINLINE_TextSpan>{spans[0], spans[1]}, boxed(before, last.options));
   ASSERT_EQ(tail.created, GLAYINLINE_OK);
   ASSERT_EQ(tail.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(tail.layout.lines[0].extent, 3 * kLetter);
@@ -12152,20 +12154,6 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
 
 // ---- the inline box tree
 
-namespace {
-
-/** A box over bytes [start, end), set in @p span's style. */
-GLAYINLINE_InlineBox box_of(const GLAYINLINE_TextSpan & span, size_t parent, size_t start, size_t end) {
-  GLAYINLINE_InlineBox box{};
-  box.parent = parent;
-  box.start = start;
-  box.end = end;
-  box.style = span.style;
-  return box;
-}
-
-}  // namespace
-
 TEST(LayoutBoxes, ABoxsShiftIsCarriedByWhatIsInsideItAndItsStrutCounts) {
   Font font(latin());
   GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1), c = plain_span(font, 1);
@@ -12242,4 +12230,19 @@ TEST(LayoutBoxes, ATreeThatIsNotOneIsRefused) {
   GLAYINLINE_TextSpan raised = b;
   raised.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER;
   EXPECT_TRUE(refused({box_of(a, 0, 1, 2)}, {a, raised, c})) << "a span in a box with a shift of its own";
+}
+
+TEST(LayoutBoxes, NestedBoxesAddTheirEdgesAndOnlyTheClonedOnesRepeatThem) {
+  Font font(latin());
+  GLAYINLINE_TextSpan span = plain_span(font, 5);
+  // An outer sliced box and an inner cloned one over the same text.
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 5, 100, 20), box_of(span, 1, 0, 5, 40, 10, true)};
+  Para para("AB CD", {span}, boxed(boxes));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_NEAR(para.layout.lines[0].runs[0].edge_before, 140, 0.5);
+  EXPECT_NEAR(para.layout.lines[0].extent, 2 * kLetter + 140 + 10, 0.5);
+  EXPECT_NEAR(para.layout.lines[1].runs[0].edge_before, 40, 0.5);
+  EXPECT_NEAR(para.layout.lines[1].extent, 2 * kLetter + 40 + 30, 0.5);
 }

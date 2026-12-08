@@ -380,12 +380,6 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = to26(s->letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
       || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
-      || (r = to26(s->edge_start, c->scale, true, &o->edge_start)) != GLAYINLINE_OK
-      || (r = to26(s->edge_end, c->scale, true, &o->edge_end)) != GLAYINLINE_OK
-      || (r = to26(s->clone_edge_start, c->scale, true, &o->clone_edge_start)) != GLAYINLINE_OK
-      || (r = to26(s->clone_edge_end, c->scale, true, &o->clone_edge_end)) != GLAYINLINE_OK
-      || (r = to26(s->carry_edge_start, c->scale, true, &o->carry_edge_start)) != GLAYINLINE_OK
-      || (r = to26(s->carry_edge_end, c->scale, true, &o->carry_edge_end)) != GLAYINLINE_OK
       || (r = align_in(s->baseline_shift, s->baseline_shift_value, c->scale, &o->baseline_shift_value)) != GLAYINLINE_OK) {
     return r;
   }
@@ -468,9 +462,6 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     }
     items[i].children = children;
     /* An annotation's text is not an element's content: it has no box edges. */
-    items[i].style.edge_start = items[i].style.edge_end = 0;
-    items[i].style.clone_edge_start = items[i].style.clone_edge_end = 0;
-    items[i].style.carry_edge_start = items[i].style.carry_edge_end = 0;
   }
   /* `ruby-position: alternate` (CSS Ruby 1): a level of ruby on one base (a sibling with the same range) is on the
    * side opposite to the previous interlinear level; the first one is over, or under for `alternate under`.
@@ -643,7 +634,11 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         li_boxes[i].parent = options->boxes[i].parent;
         li_boxes[i].start = options->boxes[i].start;
         li_boxes[i].end = options->boxes[i].end;
-        r = style_in(&c, &options->boxes[i].style, &li_boxes[i].style);
+        li_boxes[i].clone = options->boxes[i].clone;
+        if ((r = style_in(&c, &options->boxes[i].style, &li_boxes[i].style)) == GLAYINLINE_OK
+            && (r = to26(options->boxes[i].edge_start, c.scale, true, &li_boxes[i].edge_start)) == GLAYINLINE_OK) {
+          r = to26(options->boxes[i].edge_end, c.scale, true, &li_boxes[i].edge_end);
+        }
       }
       o.boxes = li_boxes;
     }

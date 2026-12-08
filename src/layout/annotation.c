@@ -63,10 +63,7 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->forbid_synthesis == b->forbid_synthesis
       && a->size_adjust.metric == b->size_adjust.metric && a->size_adjust.value == b->size_adjust.value
       && a->size_adjust.from_font == b->size_adjust.from_font
-      && a->text_orientation == b->text_orientation
-      && a->edge_start == b->edge_start && a->edge_end == b->edge_end
-      && a->clone_edge_start == b->clone_edge_start && a->clone_edge_end == b->clone_edge_end
-      && a->carry_edge_start == b->carry_edge_start && a->carry_edge_end == b->carry_edge_end;
+      && a->text_orientation == b->text_orientation;
 }
 
 /** Whether two adjacent ruby siblings could be one merged annotation, whichever way `ruby-merge` is set. */

@@ -327,7 +327,7 @@ testing.
 whole spans. The spans style their glyphs; a box gives its strut, counted on every line that holds some of its content
 (or of a descendant's), and its alignment and baseline shift, measured against its parent's strut and carried by all
 inside it. A box shifted to `top` or `bottom` moves as one with its subtree, against the line box, by what of that subtree
-the line holds. So far an empty box has no effect, and a box has no edges: those are still the spans'.
+the line holds. A box also has the inline edges, sliced or cloned. So far an empty box has no effect.
 
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
 UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
@@ -967,14 +967,13 @@ comparison boundary. Optimal (Knuth–Plass) line breaking has no CSS browser
 behavior to match, so it is documented separately from this list.
 
 **Inline box edges.** An inline box (`<span>` with margin, border or padding) takes room at the start and end of its
-content, and the paragraph does not know about elements, only spans; so a span carries `edge_start` and `edge_end`, the sums
-of the margin, border and padding of every element whose content starts at the span's first character or ends at its last
-(the caller flattens the nesting and sums those that coincide). They are inline-axis lengths, signed.
+content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the three, an inline-axis length, signed.
 
-- **What they do.** The first unit of the span is `edge_start` wider before it and the last `edge_end` wider after, in the
-  widths every consumer uses (breaking, balancing, min- and max-content, the line's measure, justification's room), so a
-  break cannot fall between an edge and its text, the start edge goes to the next line with its text, and the end edge stays
-  on the line the text ends on. Nothing else about breaking changes: the opportunities are the text's.
+- **What they do.** The first unit of the box's content is `edge_start` wider before it and the last `edge_end` wider after,
+  nested boxes adding up, in the widths every consumer uses (breaking, balancing, min- and max-content, the line's measure,
+  justification's room), so a break cannot fall between an edge and its text, the start edge goes to the next line with its
+  text, and the end edge stays on the line the text ends on. Nothing else about breaking changes: the opportunities are the
+  text's.
 - **What a run reports.** `edge_before` and `edge_after` are outside `pos` and `advance` (the run is still the glyphs), in
   visual order, so a right-to-left run has the start edge after it. A decoration therefore covers the text and not the
   edges, as CSS draws it. `Line::extent` counts them. A caller paints an element's background and border from the
@@ -991,20 +990,15 @@ of the margin, border and padding of every element whose content starts at the s
   edge on that line, as an end edge there is: against the text before it, or alone on a line that holds only the break
   (Chromium 154).
 - **A tab** goes to its stop from where the start edge ends.
-- **Cloned edges** (`box-decoration-break: clone`: the edges repeat on each line a box is broken over). A cloned element's
-  edges are named by four more span fields, since the spans are its content cut up and the paragraph has no tree:
-  `clone_edge_start` and `clone_edge_end` are the parts of `edge_start` and `edge_end` that belong to cloned elements, and
-  `carry_edge_start` and `carry_edge_end` are the edges of the cloned elements that contain the span and began before it,
-  or end after it. The caller, which has the tree, derives both. Each unit then knows what a line that starts, or ends, at it
-  takes besides: at the start the carry, and for a unit after the span's first also the cloned start edge; at the end the
-  carry, and for a unit before the span's last also the cloned end edge. A line's first unit has that room before it, and
-  its last (that does not hang) has the other after it, in the line's extent, in every width consumer, and as a candidate end
-  in breaking (a break is only taken where the cloned end edge fits too). A line that ends at a hyphen has the end edge after the
-  hyphen. min-content counts what each word's line would repeat; max-content, the one line's.
-- **Not covered.** A span with no text, or whose text is all collapsed away, takes no room: the spans tile the text, so
-  an empty box has no place in it, and a caller makes an empty box an inline object that takes no part in breaking
+- **Cloned edges** (`box-decoration-break: clone`: the edges repeat on each line a box is broken over). Each unit of a
+  cloned box's content knows what a line that starts, or ends, at it takes besides: the start edge for a unit after the
+  box's first, the end edge for one before its last. A line's first unit has that room before it, and its last (that does
+  not hang) has the other after it, in the line's extent, in every width consumer, and as a candidate end in breaking (a
+  break is only taken where the cloned end edge fits too). A line that ends at a hyphen has the end edge after the hyphen.
+  min-content counts what each word's line would repeat; max-content, the one line's.
+- **Not covered.** An empty box takes no room yet; a caller makes one an inline object that takes no part in breaking
   (`GLAYINLINE_InlineObject::break_transparent`) whose advance is the box's edges. An annotation's own text (ruby) has no
-  edges. A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby over a base that spans
+  boxes. A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby over a base that spans
   an edge is placed from the base's glyphs, so it ignores the room between them (not yet pinned by a test). A truncated line's
   ellipsis does not get the end edge after it.
 

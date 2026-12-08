@@ -473,35 +473,6 @@ typedef struct GLAYINLINE_TextStyle {
    * so it is ignored there.
    */
   GLAYINLINE_TextSpacingValues start_boundary;
-  /**
-   * The room an inline box takes at the start of this span's first character: the margin, border and padding, summed,
-   * of every element whose content begins there. It sits before that character in the direction the text reads (on the
-   * right of right-to-left text), takes room on its line, and keeps a line break from falling between it and the
-   * character. A length, finite, and signed (a negative margin takes room back); 0 for none. A span that has no text
-   * (length 0, or whose text is all collapsed away) takes none. An element's edges are, by default, slice edges
-   * (`box-decoration-break: slice`): the start edge is on the line where the span's text begins, the end edge on the
-   * line where it ends. The four fields below say which are cloned (`box-decoration-break: clone`) instead.
-   */
-  double edge_start;
-  /** As @p edge_start, at the end of the span's last character: after it in reading order. */
-  double edge_end;
-  /**
-   * The part of @p edge_start that belongs to elements with `box-decoration-break: clone` (a sum of some of what
-   * makes it up, so the same sign and no more in size). A cloned start edge is repeated at the start of every line
-   * the element's content continues on, so when a line begins inside this span, after its first character, these
-   * take room before its first character on that line.
-   */
-  double clone_edge_start;
-  /** The part of @p edge_end that belongs to cloned elements: repeated at the end of every line the element's content leaves. */
-  double clone_edge_end;
-  /**
-   * The start edges of the cloned elements that contain this span and began before it, summed (not those that begin at
-   * its first character: @p edge_start has them). A line that begins anywhere in this span, its first character
-   * included, takes this room before its first character.
-   */
-  double carry_edge_start;
-  /** The end edges of the cloned elements that contain this span and end after it: taken after the last character on a line that ends anywhere in this span. */
-  double carry_edge_end;
 } GLAYINLINE_TextStyle;
 
 
@@ -527,6 +498,22 @@ typedef struct GLAYINLINE_InlineBox {
   size_t end;    ///< One past the last; equal to @p start for an empty box.
   /** Its faces, size, line height, line-metrics policy, locations, alignment and baseline shift. */
   GLAYINLINE_TextStyle style;
+  /**
+   * The room the box takes at its inline start, before the first character of its content in the direction the
+   * text reads (on the right of right-to-left text): its margin, border and padding, summed. A length, finite and
+   * signed (a negative margin takes room back); 0 for none. It takes room on its line, and no line break falls
+   * between it and that character. A box with no text takes none.
+   */
+  double edge_start;
+  /** As @p edge_start, at its inline end: after the last character of its content in reading order. */
+  double edge_end;
+  /**
+   * `box-decoration-break: clone`: both edges are repeated on every line the box is broken over. Otherwise
+   * (`slice`) the start edge is on the line its content begins on and the end edge on the line it ends on. A part
+   * of a box that has no edge on one side (one split around a block, or the rest of a `::first-line` twin) gives
+   * 0 for that side.
+   */
+  bool clone;
 } GLAYINLINE_InlineBox;
 
 /** @brief Kind of annotation attached to a source-text range. */
@@ -1124,8 +1111,8 @@ typedef struct GLAYINLINE_LineRun {
   double advance;         ///< The run's length along the line: its width, or its height.
   /**
    * The room an inline box takes just before this run (toward the line's start side, in visual order) and just
-   * after it: the span's ::GLAYINLINE_TextStyle::edge_start and edge_end where the run holds the span's first or last
-   * character on this line (a right-to-left run has its start edge on the right, so after it). It lies outside
+   * after it: the edges of the ::GLAYINLINE_InlineBox boxes whose first or last
+   * character on this line the run holds (a right-to-left run has its start edge on the right, so after it). It lies outside
    * `pos` and `advance`, so the run's own extent is still the glyphs'; a decoration covers the text and not
    * the edges. The line's `extent` counts them. Both 0 for a run that has none.
    */

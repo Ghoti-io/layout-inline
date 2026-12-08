@@ -155,8 +155,6 @@ typedef struct LI_TextStyle {
   LI_SpacingGiven start_boundary; ///< The same, for the boundary at the span's start (the containing element's).
   LI_Spacing own;                 ///< Resolved when the paragraph is made: what applies inside the span.
   LI_Spacing edge;                ///< Resolved: what applies at the boundary at the span's start.
-  GFNT_F26Dot6 edge_start, edge_end; ///< An inline box's room at the span's first and last character (26.6, signed).
-  GFNT_F26Dot6 clone_edge_start, clone_edge_end, carry_edge_start, carry_edge_end; ///< Cloned edges (see the public header).
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -216,6 +214,8 @@ typedef struct LI_Annotation {
 typedef struct LI_InlineBox {
   size_t parent, start, end;
   LI_TextStyle style;
+  GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
+  bool clone;
 } LI_InlineBox;
 
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */
