@@ -191,8 +191,9 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
   spans[0].style.size = size;
   spans[0].style.content_language = style_options->content_language;
   spans[0].style.line_height = style_options->line_height;
-  spans[0].style.vertical_align = style_options->vertical_align;
-  spans[0].style.vertical_align_value = style_options->vertical_align_value;
+  spans[0].style.alignment = style_options->alignment;
+    spans[0].style.baseline_shift = style_options->baseline_shift;
+  spans[0].style.baseline_shift_value = style_options->baseline_shift_value;
   spans[0].style.word_spacing = style_options->word_spacing;
   spans[0].style.letter_spacing = style_options->letter_spacing;
   spans[0].style.caps = style_options->caps;
@@ -209,9 +210,10 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
     spans[1].length = length - split_at;
     spans[1].style.size = second_size ? second_size : size;
     spans[1].style.content_language = second_style_options->content_language;
-    spans[1].style.vertical_align = second_style_options->vertical_align;
+    spans[1].style.alignment = second_style_options->alignment;
+    spans[1].style.baseline_shift = second_style_options->baseline_shift;
     spans[1].style.text_orientation = second_style_options->text_orientation;
-    spans[1].style.vertical_align_value = second_style_options->vertical_align_value;
+    spans[1].style.baseline_shift_value = second_style_options->baseline_shift_value;
     spans[1].style.word_spacing = second_style_options->word_spacing;
     spans[1].style.text_transform = second_style_options->text_transform;
     spans[1].style.case_tailoring = second_style_options->case_tailoring;
@@ -418,6 +420,21 @@ static int answer(const GFNT_Face * face, const GFNT_Face * fallback, const char
   glayinline_layout_free(&l);
   glayinline_paragraph_free(p);
   return 0;
+}
+
+/** One `vertical-align` keyword as the alignment and baseline shift it is short for. */
+static void shorthand_vertical_align(const char * v, GLAYINLINE_Alignment * alignment, GLAYINLINE_BaselineShift * shift) {
+  *alignment = strcmp(v, "text-top") == 0 ? GLAYINLINE_ALIGNMENT_TEXT_TOP
+      : strcmp(v, "text-bottom") == 0 ? GLAYINLINE_ALIGNMENT_TEXT_BOTTOM
+      : strcmp(v, "middle") == 0 ? GLAYINLINE_ALIGNMENT_MIDDLE
+      : GLAYINLINE_ALIGNMENT_BASELINE;
+  *shift = strcmp(v, "sub") == 0 ? GLAYINLINE_BASELINE_SHIFT_SUB
+      : strcmp(v, "super") == 0 ? GLAYINLINE_BASELINE_SHIFT_SUPER
+      : strcmp(v, "length") == 0 ? GLAYINLINE_BASELINE_SHIFT_LENGTH
+      : strcmp(v, "percentage") == 0 ? GLAYINLINE_BASELINE_SHIFT_PERCENTAGE
+      : strcmp(v, "top") == 0 ? GLAYINLINE_BASELINE_SHIFT_TOP
+      : strcmp(v, "bottom") == 0 ? GLAYINLINE_BASELINE_SHIFT_BOTTOM
+      : GLAYINLINE_BASELINE_SHIFT_NONE;
 }
 
 int main(int argc, char ** argv) {
@@ -715,17 +732,8 @@ int main(int argc, char ** argv) {
         *colon++ = 0;
         amount = atof(colon);
       }
-      style_options.vertical_align = strcmp(v, "sub") == 0 ? GLAYINLINE_VERTICAL_ALIGN_SUB
-          : strcmp(v, "super") == 0 ? GLAYINLINE_VERTICAL_ALIGN_SUPER
-          : strcmp(v, "length") == 0 ? GLAYINLINE_VERTICAL_ALIGN_LENGTH
-          : strcmp(v, "percentage") == 0 ? GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
-          : strcmp(v, "text-top") == 0 ? GLAYINLINE_VERTICAL_ALIGN_TEXT_TOP
-          : strcmp(v, "text-bottom") == 0 ? GLAYINLINE_VERTICAL_ALIGN_TEXT_BOTTOM
-          : strcmp(v, "middle") == 0 ? GLAYINLINE_VERTICAL_ALIGN_MIDDLE
-          : strcmp(v, "top") == 0 ? GLAYINLINE_VERTICAL_ALIGN_TOP
-          : strcmp(v, "bottom") == 0 ? GLAYINLINE_VERTICAL_ALIGN_BOTTOM
-          : GLAYINLINE_VERTICAL_ALIGN_BASELINE;
-      style_options.vertical_align_value = style_options.vertical_align == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
+      shorthand_vertical_align(v, &style_options.alignment, &style_options.baseline_shift);
+      style_options.baseline_shift_value = style_options.baseline_shift == GLAYINLINE_BASELINE_SHIFT_PERCENTAGE
           ? amount
           : (double)llround(amount * 64.0);
     }
@@ -737,18 +745,9 @@ int main(int argc, char ** argv) {
         *colon++ = 0;
         amount = atof(colon);
       }
-      second_style_options.vertical_align = strcmp(v, "sub") == 0 ? GLAYINLINE_VERTICAL_ALIGN_SUB
-          : strcmp(v, "super") == 0 ? GLAYINLINE_VERTICAL_ALIGN_SUPER
-          : strcmp(v, "length") == 0 ? GLAYINLINE_VERTICAL_ALIGN_LENGTH
-          : strcmp(v, "percentage") == 0 ? GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
-          : strcmp(v, "text-top") == 0 ? GLAYINLINE_VERTICAL_ALIGN_TEXT_TOP
-          : strcmp(v, "text-bottom") == 0 ? GLAYINLINE_VERTICAL_ALIGN_TEXT_BOTTOM
-          : strcmp(v, "middle") == 0 ? GLAYINLINE_VERTICAL_ALIGN_MIDDLE
-          : strcmp(v, "top") == 0 ? GLAYINLINE_VERTICAL_ALIGN_TOP
-          : strcmp(v, "bottom") == 0 ? GLAYINLINE_VERTICAL_ALIGN_BOTTOM
-          : GLAYINLINE_VERTICAL_ALIGN_BASELINE;
-      second_style_options.vertical_align_value = second_style_options.vertical_align
-              == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE
+      shorthand_vertical_align(v, &second_style_options.alignment, &second_style_options.baseline_shift);
+      second_style_options.baseline_shift_value = second_style_options.baseline_shift
+              == GLAYINLINE_BASELINE_SHIFT_PERCENTAGE
           ? amount
           : (double)llround(amount * 64.0);
     }

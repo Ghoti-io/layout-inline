@@ -639,7 +639,8 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 64; }},
       {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 64; }},
       {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 2}; }},
-      {"vertical_align", [](GLAYINLINE_TextStyle & s) { s.vertical_align = GLAYINLINE_VERTICAL_ALIGN_SUPER; }},
+      {"alignment", [](GLAYINLINE_TextStyle & s) { s.alignment = GLAYINLINE_ALIGNMENT_MIDDLE; }},
+      {"baseline_shift", [](GLAYINLINE_TextStyle & s) { s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER; }},
       {"text_transform", [](GLAYINLINE_TextStyle & s) { s.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE; }},
       {"case_tailoring", [](GLAYINLINE_TextStyle & s) {
          s.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE;
@@ -2266,9 +2267,9 @@ TEST(LayoutLineBox, TopAndBottomAlignmentUnionMixedSizeInlineBoxes) {
   small.style.size = 10 * 64;
   large.style.size = 20 * 64;
   for (const auto & [align, expected_shift] : {
-           std::pair{GLAYINLINE_VERTICAL_ALIGN_TOP, 8 * 64},
-           std::pair{GLAYINLINE_VERTICAL_ALIGN_BOTTOM, -2 * 64}}) {
-    large.style.vertical_align = align;
+           std::pair{GLAYINLINE_BASELINE_SHIFT_TOP, 8 * 64},
+           std::pair{GLAYINLINE_BASELINE_SHIFT_BOTTOM, -2 * 64}}) {
+    large.style.baseline_shift = align;
     Para para("AB", {small, large});
     ASSERT_EQ(para.created, GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
@@ -2287,13 +2288,45 @@ TEST(LayoutLineBox, MiddleUsesOs2XHeightRatherThanParentAscent) {
   baseline.style.faces = middle.style.faces = faces;
   baseline.style.face_count = middle.style.face_count = 1;
   baseline.style.size = middle.style.size = 20 * 64;
-  middle.style.vertical_align = GLAYINLINE_VERTICAL_ALIGN_MIDDLE;
+  middle.style.alignment = GLAYINLINE_ALIGNMENT_MIDDLE;
   Para para("AB", {baseline, middle});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.lines[0].run_count, 2u);
   EXPECT_EQ(para.layout.lines[0].runs[1].glyphs[0].y
       - para.layout.lines[0].runs[0].glyphs[0].y, 3 * 64);
+}
+
+TEST(LayoutLineBox, AlignmentAndBaselineShiftApplyTogether) {
+  Font font(latin(), false, 300);
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_TextSpan first{}, second{};
+  first.length = second.length = 1;
+  first.style.faces = second.style.faces = faces;
+  first.style.face_count = second.style.face_count = 1;
+  first.style.size = 20 * 64;
+  second.style.size = 16 * 64;
+  /* The second glyph's offset from the first, under one alignment and one shift. */
+  auto offset = [&](GLAYINLINE_Alignment alignment, GLAYINLINE_BaselineShift shift, double value) {
+    second.style.alignment = alignment;
+    second.style.baseline_shift = shift;
+    second.style.baseline_shift_value = value;
+    Para para("AB", {first, second});
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
+    return para.layout.lines[0].runs[1].glyphs[0].y - para.layout.lines[0].runs[0].glyphs[0].y;
+  };
+  for (GLAYINLINE_Alignment alignment : {GLAYINLINE_ALIGNMENT_TEXT_TOP, GLAYINLINE_ALIGNMENT_TEXT_BOTTOM,
+           GLAYINLINE_ALIGNMENT_MIDDLE}) {
+    SCOPED_TRACE(alignment);
+    const double alone = offset(alignment, GLAYINLINE_BASELINE_SHIFT_NONE, 0);
+    EXPECT_NE(alone, 0) << "the alignment must move the glyph for the sum to show anything";
+    // Positive raises, and y grows downward.
+    EXPECT_EQ(offset(alignment, GLAYINLINE_BASELINE_SHIFT_LENGTH, 5 * 64), alone - 5 * 64);
+    // top is against the line box: the alignment is not used.
+    EXPECT_EQ(offset(alignment, GLAYINLINE_BASELINE_SHIFT_TOP, 0),
+        offset(GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_TOP, 0));
+  }
 }
 
 TEST(LayoutLineBox, BaselineShiftMovesGlyphsAcrossTheLineAxisInEveryWritingMode) {
@@ -2304,8 +2337,8 @@ TEST(LayoutLineBox, BaselineShiftMovesGlyphsAcrossTheLineAxisInEveryWritingMode)
   base.style.faces = raised.style.faces = faces;
   base.style.face_count = raised.style.face_count = 1;
   base.style.size = raised.style.size = kSize;
-  raised.style.vertical_align = GLAYINLINE_VERTICAL_ALIGN_LENGTH;
-  raised.style.vertical_align_value = 64;
+  raised.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  raised.style.baseline_shift_value = 64;
   for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL,
            GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
     GLAYINLINE_ParagraphOptions options{};
@@ -2328,8 +2361,8 @@ TEST(LayoutLineBox, RangeRectPreservesNegativeDescentFromLargeBaselineShift) {
   raised.style.faces = faces;
   raised.style.face_count = 1;
   raised.style.size = kSize;
-  raised.style.vertical_align = GLAYINLINE_VERTICAL_ALIGN_LENGTH;
-  raised.style.vertical_align_value = 30 * 64;
+  raised.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  raised.style.baseline_shift_value = 30 * 64;
   Para para("AB", {raised});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
@@ -2351,8 +2384,8 @@ TEST(LayoutLineBox, RangeRectPreservesNegativeAscentFromLargeBaselineShift) {
   lowered.style.faces = faces;
   lowered.style.face_count = 1;
   lowered.style.size = kSize;
-  lowered.style.vertical_align = GLAYINLINE_VERTICAL_ALIGN_LENGTH;
-  lowered.style.vertical_align_value = -30 * 64;
+  lowered.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  lowered.style.baseline_shift_value = -30 * 64;
   Para para("AB", {lowered});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
@@ -2384,7 +2417,7 @@ TEST(LayoutLineBox, InvalidSelectorsAreRejectedAtParagraphCreation) {
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
   span.style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0};
-  span.style.vertical_align = static_cast<GLAYINLINE_VerticalAlign>(99);
+  span.style.baseline_shift = static_cast<GLAYINLINE_BaselineShift>(99);
   EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
@@ -2464,8 +2497,8 @@ TEST(LayoutInlineObject, OneReplacementCharacterBecomesAnAtomicCallerOwnedRun) {
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
 
-  object.align = GLAYINLINE_VERTICAL_ALIGN_LENGTH;
-  object.align_value = 64;
+  object.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  object.baseline_shift_value = 64;
   paragraph = nullptr;
   ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, nullptr,
                   &paragraph, nullptr), GLAYINLINE_OK);
@@ -5892,7 +5925,8 @@ TEST(LayoutSpanShaping, SpansThatDifferOnlyInWhatTheShaperDoesNotReadAreShapedTo
       {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 16; }},
       {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 16; }},
       {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH; s.line_height.value = 3 * kSize; }},
-      {"vertical_align", [](GLAYINLINE_TextStyle & s) { s.vertical_align = GLAYINLINE_VERTICAL_ALIGN_SUPER; }},
+      {"alignment", [](GLAYINLINE_TextStyle & s) { s.alignment = GLAYINLINE_ALIGNMENT_MIDDLE; }},
+      {"baseline_shift", [](GLAYINLINE_TextStyle & s) { s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER; }},
   };
 
   for (const auto & [name, edit] : edits) {

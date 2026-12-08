@@ -77,7 +77,8 @@ typedef struct {
   GFNT_F26Dot6 inline_ascent, inline_descent, half_leading, shift; // line box relative to baseline
   GFNT_F26Dot6 x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
   GFNT_F26Dot6 line_height;
-  GLAYINLINE_VerticalAlign vertical_align;
+  GLAYINLINE_Alignment alignment;
+  GLAYINLINE_BaselineShift baseline_shift;
   const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
   GFNT_F2Dot14 small_caps_scale, position_scale; // of its synthetic glyphs, or 0 (font's GFNT_ShapedRun)
   GFNT_F26Dot6 size;   // the size its face is set at: the span's, or font-size-adjust's for this face

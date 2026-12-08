@@ -154,19 +154,27 @@ typedef struct GLAYINLINE_LineHeight {
   double value; ///< A multiple for MULTIPLE; a length for LENGTH; ignored for NORMAL.
 } GLAYINLINE_LineHeight;
 
-/** @brief Baseline alignment of an inline run; zero initialization means BASELINE. */
-typedef enum GLAYINLINE_VerticalAlign {
-  GLAYINLINE_VERTICAL_ALIGN_BASELINE = 0,
-  GLAYINLINE_VERTICAL_ALIGN_SUB,
-  GLAYINLINE_VERTICAL_ALIGN_SUPER,
-  GLAYINLINE_VERTICAL_ALIGN_LENGTH,      ///< A signed length; positive raises in horizontal text.
-  GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE,  ///< A signed fraction of this style's computed line-height (1.0 is all of it).
-  GLAYINLINE_VERTICAL_ALIGN_TEXT_TOP,
-  GLAYINLINE_VERTICAL_ALIGN_TEXT_BOTTOM,
-  GLAYINLINE_VERTICAL_ALIGN_MIDDLE,
-  GLAYINLINE_VERTICAL_ALIGN_TOP,
-  GLAYINLINE_VERTICAL_ALIGN_BOTTOM
-} GLAYINLINE_VerticalAlign;
+/**
+ * @brief Which of its baselines or edges an inline run is aligned by, after CSS `alignment-baseline`. CSS
+ * `vertical-align` is this and a ::GLAYINLINE_BaselineShift together, and both apply.
+ */
+typedef enum GLAYINLINE_Alignment {
+  GLAYINLINE_ALIGNMENT_BASELINE = 0,
+  GLAYINLINE_ALIGNMENT_TEXT_TOP,
+  GLAYINLINE_ALIGNMENT_TEXT_BOTTOM,
+  GLAYINLINE_ALIGNMENT_MIDDLE
+} GLAYINLINE_Alignment;
+
+/** @brief How far an inline run is moved from where its alignment puts it, after CSS `baseline-shift`. */
+typedef enum GLAYINLINE_BaselineShift {
+  GLAYINLINE_BASELINE_SHIFT_NONE = 0,
+  GLAYINLINE_BASELINE_SHIFT_SUB,
+  GLAYINLINE_BASELINE_SHIFT_SUPER,
+  GLAYINLINE_BASELINE_SHIFT_LENGTH,     ///< A signed length; positive raises in horizontal text.
+  GLAYINLINE_BASELINE_SHIFT_PERCENTAGE, ///< A signed fraction of this style's computed line-height (1.0 is all of it).
+  GLAYINLINE_BASELINE_SHIFT_TOP,        ///< Against the line box's top; the alignment is then not used.
+  GLAYINLINE_BASELINE_SHIFT_BOTTOM      ///< Against the line box's bottom; the alignment is then not used.
+} GLAYINLINE_BaselineShift;
 
 /**
  * @brief Metrics and caller identity for an atomic U+FFFC inline object, in the caller's unit.
@@ -178,8 +186,9 @@ typedef struct GLAYINLINE_InlineObject {
   double advance; ///< Length along the line; zero is allowed.
   double ascent;  ///< Distance above the baseline (or half-thickness in vertical text).
   double descent; ///< Distance below the baseline (or half-thickness in vertical text).
-  GLAYINLINE_VerticalAlign align; ///< Baseline alignment, using the same choices as text styles.
-  double align_value; ///< A signed length, or a signed fraction for a percentage, for align.
+  GLAYINLINE_Alignment alignment; ///< As a text style's.
+  GLAYINLINE_BaselineShift baseline_shift; ///< As a text style's.
+  double baseline_shift_value; ///< As a text style's.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   /**
@@ -408,8 +417,9 @@ typedef struct GLAYINLINE_TextStyle {
    */
   double letter_spacing;
   GLAYINLINE_LineHeight line_height; ///< Zero is NORMAL; other kinds take a nonnegative value.
-  GLAYINLINE_VerticalAlign vertical_align; ///< Zero is BASELINE; selectors with values use the field below.
-  double vertical_align_value; ///< A signed length or a signed fraction for a percentage; ignored otherwise.
+  GLAYINLINE_Alignment alignment; ///< Zero is BASELINE.
+  GLAYINLINE_BaselineShift baseline_shift; ///< Zero is NONE; applied after the alignment.
+  double baseline_shift_value; ///< A signed length or a signed fraction for a percentage; ignored otherwise.
   /** Optional object descriptor. Non-NULL only for a span of exactly one U+FFFC. */
   const GLAYINLINE_InlineObject * inline_object;
   /** Extra space after U+0020 word separators (negative tightens it, as letter_spacing). */
@@ -890,7 +900,7 @@ typedef struct GLAYINLINE_ParagraphOptions {
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   /**
-   * The style the strut takes (its faces, size, line height, vertical alignment, line-metrics policy and
+   * The style the strut takes (its faces, size, line height, alignment, baseline shift, line-metrics policy and
    * locations) in place of the first span's, or NULL for the first span's: a root element's own style, when the
    * first span is not the root's, or has no characters. Its faces and variations outlive the paragraph as a span's
    * do. Copied during creation.

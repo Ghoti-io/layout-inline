@@ -64,8 +64,9 @@ typedef struct LI_InlineObject {
   GFNT_F26Dot6 advance; ///< Length along the line; zero is allowed.
   GFNT_F26Dot6 ascent;  ///< Distance above the baseline (or half-thickness in vertical text).
   GFNT_F26Dot6 descent; ///< Distance below the baseline (or half-thickness in vertical text).
-  GLAYINLINE_VerticalAlign align; ///< Baseline alignment, using the same choices as text styles.
-  int32_t align_value; ///< Signed 26.6 length or signed 16.16 percentage for align.
+  GLAYINLINE_Alignment alignment;
+  GLAYINLINE_BaselineShift baseline_shift;
+  int32_t baseline_shift_value;
   bool break_transparent; ///< The opportunities are those of the text without the object.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
@@ -130,8 +131,9 @@ typedef struct LI_TextStyle {
    */
   GFNT_F26Dot6 letter_spacing;
   LI_LineHeight line_height; ///< Zero is NORMAL; other kinds use nonnegative 16.16 or 26.6 values.
-  GLAYINLINE_VerticalAlign vertical_align; ///< Zero is BASELINE; selectors with values use the field below.
-  int32_t vertical_align_value; ///< Signed 26.6 length or signed 16.16 percentage; ignored otherwise.
+  GLAYINLINE_Alignment alignment; ///< Zero is BASELINE.
+  GLAYINLINE_BaselineShift baseline_shift; ///< Zero is NONE.
+  int32_t baseline_shift_value; ///< Signed 26.6 length or signed 16.16 percentage; ignored otherwise.
   /** Optional object descriptor. Non-NULL only for a span of exactly one U+FFFC. */
   const LI_InlineObject * inline_object;
   /** Extra space after U+0020 word separators, in 26.6 pixels (negative tightens it). */

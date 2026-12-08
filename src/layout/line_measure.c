@@ -165,15 +165,20 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out) {
   const PRun * root = &p->fallback_metrics;
   int64_t shift;
-  switch (run->vertical_align) {
-    case GLAYINLINE_VERTICAL_ALIGN_TOP: shift = (int64_t)line_ascent - run->inline_ascent; break;
-    case GLAYINLINE_VERTICAL_ALIGN_BOTTOM: shift = (int64_t)run->inline_descent - line_descent; break;
-    case GLAYINLINE_VERTICAL_ALIGN_TEXT_TOP: shift = (int64_t)root->inline_ascent - run->inline_ascent; break;
-    case GLAYINLINE_VERTICAL_ALIGN_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - root->inline_descent; break;
-    case GLAYINLINE_VERTICAL_ALIGN_MIDDLE:
-      shift = ((int64_t)root->x_height - run->inline_ascent + run->inline_descent) / 2;
-      break;
-    default: shift = run->shift; break;
+  if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP) {
+    shift = (int64_t)line_ascent - run->inline_ascent;
+  } else if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
+    shift = (int64_t)run->inline_descent - line_descent;
+  } else {
+    switch (run->alignment) {
+      case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = (int64_t)root->inline_ascent - run->inline_ascent; break;
+      case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - root->inline_descent; break;
+      case GLAYINLINE_ALIGNMENT_MIDDLE:
+        shift = ((int64_t)root->x_height - run->inline_ascent + run->inline_descent) / 2;
+        break;
+      default: shift = 0; break;
+    }
+    shift += run->shift;
   }
   if (shift < INT32_MIN || shift > INT32_MAX) return false;
   *out = (GFNT_F26Dot6)shift;
@@ -194,7 +199,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     const PRun * run = &p->runs[p->units[j].run];
     const LI_TextStyle * style = &p->styles[run->span];
     if (style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL
-        || run->vertical_align != GLAYINLINE_VERTICAL_ALIGN_BASELINE) inline_mode = true;
+        || run->alignment != GLAYINLINE_ALIGNMENT_BASELINE
+        || run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE) inline_mode = true;
   }
   for (size_t i = 0; i < p->annotation_count; i++) {
     if (p->annotations[i].unit_end > start && p->annotations[i].unit_start < end) {
@@ -270,8 +276,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (inline_mode) {
       int64_t a = run->inline_ascent, d = run->inline_descent;
       GFNT_F26Dot6 shift = 0;
-      if (run->vertical_align == GLAYINLINE_VERTICAL_ALIGN_TOP
-          || run->vertical_align == GLAYINLINE_VERTICAL_ALIGN_BOTTOM) continue;
+      if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
+          || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) continue;
       if (!glayinline_lay_inline_shift(p, run, 0, 0, &shift)) {
         state.invalid = true;
         continue;
@@ -339,8 +345,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       const PRun * run = &p->runs[p->units[j].run];
       int64_t a, d;
       GFNT_F26Dot6 shift;
-      if (run->vertical_align != GLAYINLINE_VERTICAL_ALIGN_TOP
-          && run->vertical_align != GLAYINLINE_VERTICAL_ALIGN_BOTTOM) continue;
+      if (run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_TOP
+          && run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_BOTTOM) continue;
       if (!glayinline_lay_inline_shift(p, run, state.ascent, state.descent, &shift)) {
         state.invalid = true;
         continue;

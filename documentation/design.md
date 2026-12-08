@@ -125,7 +125,7 @@ field by field with their recorded baseline).
 | --- | --- | --- |
 | Lines, bidi, fallback, ink box, hit testing | `glayinline_paragraph_create()`, `_layout()`, `_min_content()`, `_max_content()`, `glayinline_layout_hit_test()`, `_caret()`, `_range_rects()` | ICU, HarfBuzz, fontTools (`check-oracle-layout`) |
 | Vertical writing modes | `writing_mode`, `text_orientation`, a span's own `GLAYINLINE_TextStyle.text_orientation` | Chromium, Pango (`check-oracle-css`, `-pango`, `-orientation`) |
-| Line height, baseline shift, strut | `GLAYINLINE_TextStyle.line_height`, `vertical_align`, `GLAYINLINE_ParagraphOptions.strut` | Chromium (`check-layout-l1`) |
+| Line height, baseline shift, strut | `GLAYINLINE_TextStyle.line_height`, `alignment`, `baseline_shift`, `GLAYINLINE_ParagraphOptions.strut` | Chromium (`check-layout-l1`) |
 | Indent | `text_indent`, `hanging_indent` | Chromium, either direction (`check-oracle-css`) |
 | Inline objects | a one-character U+FFFC span with `GLAYINLINE_InlineObject` | Chromium, Pango, Firefox (`check-layout-l2`) |
 | Flow around boxes | `glayinline_paragraph_layout_flow()`, `GLAYINLINE_LineConstraint`, `GLAYINLINE_Exclusions` | Chromium (`check-layout-l3`, `check-oracle-flow`) |
@@ -204,10 +204,12 @@ of the style's font size, or a nonnegative length. Explicit
 values form a per-run inline box centered around its baseline; half-leading is
 split above and below, including negative half-leading when the requested
 height is below the face metrics. The half is rounded toward zero to whole CSS
-pixels (§3) to match Chromium; any remaining leading stays below the box. `vertical_align` selects baseline, sub, super,
-signed length, signed percentage of that style's computed line-height,
-text-top, text-bottom, middle, top or bottom. Positive lengths and percentages
-raise horizontal text. The line box is the union of shifted inline boxes;
+pixels (§3) to match Chromium; any remaining leading stays below the box. CSS `vertical-align` is two fields that
+both apply: `alignment` (baseline, text-top, text-bottom or middle) places the
+box, and `baseline_shift` (none, sub, super, a signed length, a signed
+percentage of that style's computed line-height, top or bottom) moves it from
+there. `top` and `bottom` are against the line box, and the alignment is then not
+used. Positive lengths and percentages raise horizontal text. The line box is the union of shifted inline boxes;
 top/bottom runs align to the final line-box edges. `GLAYINLINE_ParagraphOptions.strut`
 is off by default. When enabled, the root style contributes its inline box to every
 line, including empty lines: `GLAYINLINE_ParagraphOptions.strut_style` when given (a root

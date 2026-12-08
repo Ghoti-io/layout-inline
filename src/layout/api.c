@@ -188,17 +188,17 @@ static GLAYINLINE_Result rect_in(GLAYINLINE_Rect r, double scale, bool sized, LI
   return GLAYINLINE_OK;
 }
 
-/** A vertical-align or inline-object alignment value: a length, a percentage (a fraction), or nothing. */
-static GLAYINLINE_Result align_in(GLAYINLINE_VerticalAlign kind, double v, double scale, int32_t * out) {
+/** A baseline-shift value of a style or an inline object: a length, a percentage (a fraction), or nothing. */
+static GLAYINLINE_Result align_in(GLAYINLINE_BaselineShift kind, double v, double scale, int32_t * out) {
   *out = 0;
-  if (kind == GLAYINLINE_VERTICAL_ALIGN_LENGTH) {
+  if (kind == GLAYINLINE_BASELINE_SHIFT_LENGTH) {
     GFNT_F26Dot6 n = 0;
     GLAYINLINE_Result r = to26(v, scale, true, &n);
 
     *out = n;
     return r;
   }
-  if (kind == GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE) {
+  if (kind == GLAYINLINE_BASELINE_SHIFT_PERCENTAGE) {
     return to16(v, true, out);
   }
   return not_finite(v) ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
@@ -231,10 +231,11 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   if ((r = to26(o->advance, c->scale, false, &n->advance)) != GLAYINLINE_OK
       || (r = to26(o->ascent, c->scale, true, &n->ascent)) != GLAYINLINE_OK
       || (r = to26(o->descent, c->scale, true, &n->descent)) != GLAYINLINE_OK
-      || (r = align_in(o->align, o->align_value, c->scale, &n->align_value)) != GLAYINLINE_OK) {
+      || (r = align_in(o->baseline_shift, o->baseline_shift_value, c->scale, &n->baseline_shift_value)) != GLAYINLINE_OK) {
     return r;
   }
-  n->align = o->align;
+  n->alignment = o->alignment;
+  n->baseline_shift = o->baseline_shift;
   n->break_transparent = o->break_transparent;
   n->break_before = o->break_before;
   n->break_after = o->break_after;
@@ -328,7 +329,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->variation = s->variation;
   o->face_variations = s->face_variations;
   o->line_metrics = s->line_metrics;
-  o->vertical_align = s->vertical_align;
+  o->alignment = s->alignment;
+  o->baseline_shift = s->baseline_shift;
   o->text_transform = s->text_transform;
   o->case_tailoring = s->case_tailoring;
   o->line_height.kind = s->line_height.kind;
@@ -384,7 +386,7 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
       || (r = to26(s->clone_edge_end, c->scale, true, &o->clone_edge_end)) != GLAYINLINE_OK
       || (r = to26(s->carry_edge_start, c->scale, true, &o->carry_edge_start)) != GLAYINLINE_OK
       || (r = to26(s->carry_edge_end, c->scale, true, &o->carry_edge_end)) != GLAYINLINE_OK
-      || (r = align_in(s->vertical_align, s->vertical_align_value, c->scale, &o->vertical_align_value)) != GLAYINLINE_OK) {
+      || (r = align_in(s->baseline_shift, s->baseline_shift_value, c->scale, &o->baseline_shift_value)) != GLAYINLINE_OK) {
     return r;
   }
   if (s->size > 0 && o->size <= 0) {

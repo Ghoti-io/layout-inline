@@ -349,7 +349,8 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   int64_t shift = 0;
   int64_t inline_ascent, inline_descent;
 
-  run->vertical_align = style->vertical_align;
+  run->alignment = style->alignment;
+  run->baseline_shift = style->baseline_shift;
   switch (style->line_height.kind) {
     case GLAYINLINE_LINE_HEIGHT_NORMAL:
       break;
@@ -379,25 +380,22 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
       || inline_descent < INT32_MIN || inline_descent > INT32_MAX) return false;
   run->inline_ascent = (GFNT_F26Dot6)inline_ascent;
   run->inline_descent = (GFNT_F26Dot6)inline_descent;
-  switch (style->vertical_align) {
-    case GLAYINLINE_VERTICAL_ALIGN_BASELINE:
-    case GLAYINLINE_VERTICAL_ALIGN_TEXT_TOP:
-    case GLAYINLINE_VERTICAL_ALIGN_TEXT_BOTTOM:
-    case GLAYINLINE_VERTICAL_ALIGN_MIDDLE:
-    case GLAYINLINE_VERTICAL_ALIGN_TOP:
-    case GLAYINLINE_VERTICAL_ALIGN_BOTTOM:
+  switch (style->baseline_shift) {
+    case GLAYINLINE_BASELINE_SHIFT_NONE:
+    case GLAYINLINE_BASELINE_SHIFT_TOP:
+    case GLAYINLINE_BASELINE_SHIFT_BOTTOM:
       break;
-    case GLAYINLINE_VERTICAL_ALIGN_SUB:
+    case GLAYINLINE_BASELINE_SHIFT_SUB:
       shift = -(int64_t)style->size / 5;
       break;
-    case GLAYINLINE_VERTICAL_ALIGN_SUPER:
+    case GLAYINLINE_BASELINE_SHIFT_SUPER:
       shift = (int64_t)style->size / 3;
       break;
-    case GLAYINLINE_VERTICAL_ALIGN_LENGTH:
-      shift = style->vertical_align_value;
+    case GLAYINLINE_BASELINE_SHIFT_LENGTH:
+      shift = style->baseline_shift_value;
       break;
-    case GLAYINLINE_VERTICAL_ALIGN_PERCENTAGE:
-      shift = ((int64_t)height * style->vertical_align_value) / 0x10000;
+    case GLAYINLINE_BASELINE_SHIFT_PERCENTAGE:
+      shift = ((int64_t)height * style->baseline_shift_value) / 0x10000;
       break;
     default:
       return false;
@@ -758,7 +756,8 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
   if ((unsigned)s->line_height.kind > GLAYINLINE_LINE_HEIGHT_LENGTH
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
-      || (unsigned)s->vertical_align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM
+      || (unsigned)s->alignment > GLAYINLINE_ALIGNMENT_MIDDLE
+      || (unsigned)s->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM
       || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
       || ((unsigned)s->text_transform & ~0x0fu) != 0
       || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
@@ -771,7 +770,8 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
     const LI_InlineObject * object = s->inline_object;
     if (object->advance < 0 || object->ascent < 0 || object->descent < 0
         || (int64_t)object->ascent + object->descent > INT32_MAX
-        || (unsigned)object->align > GLAYINLINE_VERTICAL_ALIGN_BOTTOM) {
+        || (unsigned)object->alignment > GLAYINLINE_ALIGNMENT_MIDDLE
+        || (unsigned)object->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "an inline object has invalid dimensions or alignment");
     }
@@ -1665,8 +1665,9 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   run->line_height = object->ascent + object->descent;
   run->object = object;
   run->size = style->size;   /* an object has no face; the span's size, for anything relative to it */
-  object_style.vertical_align = object->align;
-  object_style.vertical_align_value = object->align_value;
+  object_style.alignment = object->alignment;
+  object_style.baseline_shift = object->baseline_shift;
+  object_style.baseline_shift_value = object->baseline_shift_value;
   if (!glayinline_lay_set_inline_metrics(p, run, &object_style)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, p->cp_byte[start], GFNT_GLYPH_NONE,
         "an inline object has invalid computed line metrics");
