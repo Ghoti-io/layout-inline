@@ -53,7 +53,7 @@ bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Vari
   return false;
 }
 
-GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layout * layout, const GLAYINLINE_TextStyle * root,
+static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, const GLAYINLINE_TextStyle * root,
     GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start, double * trim_end,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Line * first, * last;
@@ -167,4 +167,13 @@ GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layout * layout, con
     *trim_end = start_is_over ? under_last : over_last;
   }
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layout * layout, const GLAYINLINE_TextStyle * root,
+    GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start, double * trim_end,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, text_box_trim_inner(layout, root, over, under, trim_start, trim_end, &found), &found);
 }

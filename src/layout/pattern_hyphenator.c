@@ -246,7 +246,7 @@ done:
   return r;
 }
 
-GLAYINLINE_Result glayinline_pattern_hyphenator_create(const char * patterns, size_t patterns_length,
+static GLAYINLINE_Result pattern_hyphenator_create_inner(const char * patterns, size_t patterns_length,
     const char * exceptions, size_t exceptions_length, const GLAYINLINE_Allocator * allocator,
     GLAYINLINE_PatternHyphenator ** out, GLAYINLINE_Error * error) {
   struct GLAYINLINE_PatternHyphenator * h;
@@ -269,6 +269,15 @@ GLAYINLINE_Result glayinline_pattern_hyphenator_create(const char * patterns, si
   }
   *out = h;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_pattern_hyphenator_create(const char * patterns, size_t patterns_length,
+    const char * exceptions, size_t exceptions_length, const GLAYINLINE_Allocator * allocator,
+    GLAYINLINE_PatternHyphenator ** out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, pattern_hyphenator_create_inner(patterns, patterns_length, exceptions, exceptions_length, allocator, out, &found), &found);
 }
 
 void glayinline_pattern_hyphenator_free(GLAYINLINE_PatternHyphenator * h) {

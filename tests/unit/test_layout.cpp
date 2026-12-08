@@ -8705,6 +8705,85 @@ TEST(LayoutShape, EveryAllocationThatFailsInCreateIsReportedAndLeaksNothing) {
   }
 }
 
+TEST(LayoutShape, EveryAllocationThatFailsIsRecordedInTheError) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const std::string text = "ABC DEF ABC DEF ABC DEF";
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  /* An annotation, an inline object and a strut take allocation paths plain text does not. */
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 1;
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style = span.style;
+  ruby.text = "A";
+  ruby.text_length = 1;
+  const std::string with_object = "ABC \xEF\xBF\xBC DEF";
+  GLAYINLINE_InlineObject object{};
+  object.advance = object.ascent = 320;
+  GLAYINLINE_TextSpan spans[3] = {span, span, span};
+  spans[0].length = 4;
+  spans[1].length = 3;
+  spans[1].style.inline_object = &object;
+  spans[2].length = 4;
+  GLAYINLINE_ParagraphOptions rich{};
+  rich.annotations = &ruby;
+  rich.annotation_count = 1;
+  rich.strut = true;
+  GLAYINLINE_Shape * shape = make_shape(circle(1800, 1800, 1800, 360));
+  GLAYINLINE_FlowOptions flow{};
+  double top = 0, bottom = 0;
+  ASSERT_EQ(glayinline_shape_extent(shape, &top, &bottom), GLAYINLINE_OK);
+  flow.boxes = glayinline_shape_boxes;
+  flow.ctx = shape;
+  flow.policy = GLAYINLINE_FLOW_STOP;
+  flow.top = top;
+  flow.block_limit = bottom;
+
+  /* Create, lay out into one width, lay out into boxes: the first failure must be the one the error holds. */
+  bool use_rich = false;
+  auto run = [&](const GLAYINLINE_Allocator * allocator, GLAYINLINE_Error * error) {
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout plain{}, boxed{};
+    GLAYINLINE_Result r = use_rich
+        ? glayinlinetest::create_in_64ths(with_object.data(), with_object.size(), spans, 3, &rich, allocator, &p, error)
+        : glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, allocator, &p, error);
+    if (r == GLAYINLINE_OK) r = glayinline_paragraph_layout(p, 1700, &plain, error);
+    if (r == GLAYINLINE_OK) r = glayinline_paragraph_layout_boxes(p, &flow, &boxed, error);
+    glayinline_layout_free(&boxed);
+    glayinline_layout_free(&plain);
+    glayinline_paragraph_free(p);
+    return r;
+  };
+  for (bool rich_case : {false, true}) {
+    use_rich = rich_case;
+    SCOPED_TRACE(rich_case);
+    size_t requests = 0;
+    {
+      glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
+      GLAYINLINE_Error error{};
+      ASSERT_EQ(run(counting.get(), &error), GLAYINLINE_OK);
+      EXPECT_EQ(error.result, GLAYINLINE_OK) << "success leaves the error alone";
+      requests = counting.requests();
+    }
+    for (size_t fail = 0; fail < requests; ++fail) {
+      glayinlinetest::FailingAllocator failing(fail);
+      GLAYINLINE_Error error{};
+      const GLAYINLINE_Result r = run(failing.get(), &error);
+      if (r == GLAYINLINE_OK) continue;
+      EXPECT_EQ(error.result, r) << "request " << fail;
+      EXPECT_NE(error.message, nullptr) << "request " << fail;
+      EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+    }
+  }
+  glayinline_shape_free(shape);
+}
+
 TEST(LayoutShape, TextFlowsIntoACircleAndStopsWhereItIsFull) {
   Font font(latin());
   const std::string text = "ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF ABC DEF";

@@ -246,7 +246,7 @@ static GLAYINLINE_Result contour_reach(const GLAYINLINE_Layout * layout, const G
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_initial_letter_exclusion(const GLAYINLINE_Layout * layout,
+static GLAYINLINE_Result initial_letter_exclusion_inner(const GLAYINLINE_Layout * layout,
     const GLAYINLINE_InitialLetterWrapOptions * options, double top, double height, bool first_line, double * width,
     GLAYINLINE_Error * error) {
   double full, reach = -INFINITY;
@@ -309,4 +309,13 @@ GLAYINLINE_Result glayinline_initial_letter_exclusion(const GLAYINLINE_Layout * 
   reach += options->margin_start;
   *width = reach < full ? (reach > 0 ? reach : 0) : full;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_initial_letter_exclusion(const GLAYINLINE_Layout * layout,
+    const GLAYINLINE_InitialLetterWrapOptions * options, double top, double height, bool first_line, double * width,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, initial_letter_exclusion_inner(layout, options, top, height, first_line, width, &found), &found);
 }

@@ -513,7 +513,7 @@ static void fix_annotation_objects(Convert * c, LI_Annotation * a, size_t count)
 
 /* ------------------------------------------------------------------------------------- the paragraph */
 
-GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, const GLAYINLINE_TextSpan * spans,
+static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length, const GLAYINLINE_TextSpan * spans,
     size_t span_count, const GLAYINLINE_ParagraphOptions * options, const GLAYINLINE_Allocator * allocator,
     GLAYINLINE_Paragraph ** out, GLAYINLINE_Error * error) {
   GLAYINLINE_ParagraphOptions zero;
@@ -704,6 +704,15 @@ GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, 
   p->object_count = c.object_count;
   *out = p;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length, const GLAYINLINE_TextSpan * spans,
+    size_t span_count, const GLAYINLINE_ParagraphOptions * options, const GLAYINLINE_Allocator * allocator,
+    GLAYINLINE_Paragraph ** out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, paragraph_create_inner(text, length, spans, span_count, options, allocator, out, &found), &found);
 }
 
 void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph) {
@@ -1096,7 +1105,7 @@ static GLAYINLINE_Result layout_beyond_range(const GLAYINLINE_Paragraph * paragr
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph, double width,
+static GLAYINLINE_Result paragraph_layout_inner(const GLAYINLINE_Paragraph * paragraph, double width,
     GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   LI_Layout engine;
   GFNT_F26Dot6 w;
@@ -1116,6 +1125,14 @@ GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * parag
     return r;
   }
   return layout_out(paragraph, &engine, out, error);
+}
+
+GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph, double width,
+    GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, paragraph_layout_inner(paragraph, width, out, &found), &found);
 }
 
 GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * paragraph, double * out) {
@@ -1249,7 +1266,7 @@ typedef struct {
   GLAYINLINE_DecorationSegment * segments;
 } DecorationStorage;
 
-GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragraph * paragraph,
+static GLAYINLINE_Result paragraph_decoration_layout_inner(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_DecorationLine line, double offset,
     double thickness, GLAYINLINE_DecorationSkipInk skip_ink, GLAYINLINE_DecorationLayout * out, GLAYINLINE_Error * error) {
   const LI_Layout * e = engine_layout(paragraph, layout);
@@ -1298,6 +1315,15 @@ GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragr
   return GLAYINLINE_OK;
 }
 
+GLAYINLINE_Result glayinline_paragraph_decoration_layout(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t start, size_t end, GLAYINLINE_DecorationLine line, double offset,
+    double thickness, GLAYINLINE_DecorationSkipInk skip_ink, GLAYINLINE_DecorationLayout * out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, paragraph_decoration_layout_inner(paragraph, layout, start, end, line, offset, thickness, skip_ink, out, &found), &found);
+}
+
 void glayinline_decoration_layout_free(GLAYINLINE_DecorationLayout * layout) {
   DecorationStorage * st;
 
@@ -1322,7 +1348,7 @@ typedef struct {
   LI_ColumnLayout engine;
 } ColumnStorage;
 
-GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph * paragraph,
+static GLAYINLINE_Result paragraph_layout_columns_inner(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_ColumnOptions * options, GLAYINLINE_ColumnLayout * out, GLAYINLINE_Error * error) {
   LI_ColumnOptions o;
   ColumnStorage * st;
@@ -1374,6 +1400,14 @@ GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph
   }
   out->storage_ = st;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_paragraph_layout_columns(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_ColumnOptions * options, GLAYINLINE_ColumnLayout * out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, paragraph_layout_columns_inner(paragraph, options, out, &found), &found);
 }
 
 void glayinline_column_layout_free(GLAYINLINE_ColumnLayout * layout) {
@@ -1559,7 +1593,7 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,
+static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   BoxBridge b;
   LI_FlowSpec spec;
@@ -1628,6 +1662,14 @@ GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph *
   return layout_out(paragraph, &engine, out, error);
 }
 
+GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, paragraph_layout_boxes_inner(paragraph, options, out, &found), &found);
+}
+
 /** How many break opportunities before the greedy stop a first-line stop is searched among. */
 #define FIRST_LINE_CANDIDATES 64
 
@@ -1652,7 +1694,7 @@ static bool first_line_better(FirstLineScore a, FirstLineScore b) {
   return a.spread < b.spread;
 }
 
-GLAYINLINE_Result glayinline_first_line_stop(const GLAYINLINE_Paragraph * first, const GLAYINLINE_Paragraph * ordinary,
+static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * first, const GLAYINLINE_Paragraph * ordinary,
     const GLAYINLINE_FlowOptions * boxes, size_t * stop_byte, GLAYINLINE_Error * error) {
   GLAYINLINE_FlowOptions o;
   GLAYINLINE_Layout greedy_first = {0}, greedy_rest = {0};
@@ -1743,7 +1785,15 @@ GLAYINLINE_Result glayinline_first_line_stop(const GLAYINLINE_Paragraph * first,
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,
+GLAYINLINE_Result glayinline_first_line_stop(const GLAYINLINE_Paragraph * first, const GLAYINLINE_Paragraph * ordinary,
+    const GLAYINLINE_FlowOptions * boxes, size_t * stop_byte, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, first_line_stop_inner(first, ordinary, boxes, stop_byte, &found), &found);
+}
+
+static GLAYINLINE_Result paragraph_layout_flow_inner(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   Bridge b;
   LI_LineConstraint c;
@@ -1773,6 +1823,14 @@ GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * 
     return r;
   }
   return layout_out(paragraph, &engine, out, error);
+}
+
+GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_LineConstraint * constraint, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, paragraph_layout_flow_inner(paragraph, constraint, out, &found), &found);
 }
 
 /**

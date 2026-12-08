@@ -591,6 +591,25 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
 /* columns.c */
 bool glayinline_lay_layout_union_rect(LI_Rect * bounds, const LI_Rect * rect);
 
+/**
+ * What a public function leaves in its caller's error: nothing on success, and on failure a record of @p result,
+ * the one @p found holds when it is of that failure, else a plain one. Every public function with an error ends
+ * here, so a path inside that returns a code alone is still recorded.
+ */
+static inline GLAYINLINE_Result glayinline_lay_recorded(GLAYINLINE_Error * error, GLAYINLINE_Result result,
+    const GLAYINLINE_Error * found) {
+  if (result != GLAYINLINE_OK && error) {
+    if (found->result == result && found->message) {
+      *error = *found;
+    }
+    else {
+      glayinline_error_set(error, result, 0, GFNT_GLYPH_NONE,
+          result == GLAYINLINE_ERR_OOM ? "out of memory" : glayinline_result_string(result));
+    }
+  }
+  return result;
+}
+
 /** Whether runs of white space collapse (CSS "collapsible"), so that none stands at a line's end. */
 static inline bool glayinline_lay_spaces_collapse(GLAYINLINE_WhiteSpaceCollapse collapse) {
   return collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE

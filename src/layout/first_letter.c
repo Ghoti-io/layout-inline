@@ -55,7 +55,7 @@ static bool ends_search(uint32_t cp) {
                                             | GUNI_GC_MASK(GUNI_GC_PARAGRAPH_SEPARATOR))) != 0;
 }
 
-GLAYINLINE_Result glayinline_first_letter_length(const char * text, size_t length, size_t * out,
+static GLAYINLINE_Result first_letter_length_inner(const char * text, size_t length, size_t * out,
     GLAYINLINE_Error * error) {
   size_t pos = 0, bytes = 0, end;
   uint32_t cp = 0;
@@ -103,4 +103,12 @@ GLAYINLINE_Result glayinline_first_letter_length(const char * text, size_t lengt
   }
   *out = end;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_first_letter_length(const char * text, size_t length, size_t * out,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, first_letter_length_inner(text, length, out, &found), &found);
 }

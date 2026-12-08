@@ -106,7 +106,7 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
+static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_TextStyle * body,
     const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
     size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
   double body_over, body_under, letter_over, letter_under, size;
@@ -159,9 +159,27 @@ GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextSty
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter,
+GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
+    const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
+    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, initial_letter_box_aligned_inner(body, letter, align, pitch, first_baseline, lines, sink, out, &found), &found);
+}
+
+static GLAYINLINE_Result initial_letter_box_inner(const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter,
     double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
   return glayinline_initial_letter_box_aligned(body, letter, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch,
       first_baseline, lines, sink, out, error);
+}
+
+GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter,
+    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, initial_letter_box_inner(body, letter, pitch, first_baseline, lines, sink, out, &found), &found);
 }

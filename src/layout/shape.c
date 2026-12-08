@@ -31,6 +31,7 @@
  */
 
 #include "engine.h"
+#include "layout_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -503,7 +504,7 @@ static bool region_finite(const GLAYINLINE_ShapeRegion * r, double * biggest) {
   return true;
 }
 
-GLAYINLINE_Result glayinline_shape_create(const GLAYINLINE_ShapeOptions * options, GLAYINLINE_Shape ** out,
+static GLAYINLINE_Result shape_create_inner(const GLAYINLINE_ShapeOptions * options, GLAYINLINE_Shape ** out,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * a;
   GLAYINLINE_Shape * shape;
@@ -607,6 +608,14 @@ GLAYINLINE_Result glayinline_shape_create(const GLAYINLINE_ShapeOptions * option
   qsort(shape->ys, shape->y_count, sizeof *shape->ys, compare_i64);
   *out = shape;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_shape_create(const GLAYINLINE_ShapeOptions * options, GLAYINLINE_Shape ** out,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, shape_create_inner(options, out, &found), &found);
 }
 
 double glayinline_shape_grid(const GLAYINLINE_Shape * shape) {
