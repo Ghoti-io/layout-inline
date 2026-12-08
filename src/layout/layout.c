@@ -277,6 +277,20 @@ static GFNT_F26Dot6 add_edge(GFNT_F26Dot6 sum, GFNT_F26Dot6 edge) {
   return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
 }
 
+/** Put the room of the empty boxes before and after a unit on its slice's sides, by the way the slice reads. */
+static void add_empty_edges(Slice * slice, const Unit * unit, bool before, bool after) {
+  const bool rtl = slice->level & 1;
+
+  if (before) {
+    GFNT_F26Dot6 * side = rtl ? &slice->edge_right : &slice->edge_left;
+    *side = add_edge(*side, unit->empty_before);
+  }
+  if (after) {
+    GFNT_F26Dot6 * side = rtl ? &slice->edge_left : &slice->edge_right;
+    *side = add_edge(*side, unit->empty_after);
+  }
+}
+
 /**
  * Put each inline box's edges beside the slices of this line, in visual order (CSS 2 8.6): the left edge outside
  * the leftmost piece of the box, the right edge outside the rightmost. Which of them is the start edge, and so on
@@ -356,6 +370,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->advance = 0;
       slice->edge_left = slice->edge_right = 0;
       j = w->last;
+      add_empty_edges(slice, &p->units[w->first], true, false);
+      add_empty_edges(slice, &p->units[w->last], false, true);
       continue;
     }
     if (!slice || slice->src != p->glyphs || slice->pr != run || slice->level != level || slice->hang != hang) {
@@ -373,6 +389,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->advance = 0;
       slice->edge_left = slice->edge_right = 0;
     }
+    add_empty_edges(slice, unit, true, true);
     if (p->cp_byte[unit->cp_start] < slice->b_lo) slice->b_lo = p->cp_byte[unit->cp_start];
     if (p->cp_byte[unit->cp_end] > slice->b_hi) slice->b_hi = p->cp_byte[unit->cp_end];
     if (unit->g_lo < slice->g_lo) slice->g_lo = unit->g_lo;
@@ -692,6 +709,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     line->segment = state->seg_of[li];
     line->last = ub >= p->unit_count || (ub > ua && p->units[ub - 1].hard);
     line->offset = line_state.start_offset - placement.lead;
+    if (ua == p->unit_count && p->trail_empty_width > 0) line->extent = p->trail_empty_width;
     if (line->extent > widest) {
       widest = line->extent;
     }

@@ -508,7 +508,7 @@ typedef struct GLAYINLINE_InlineBox {
    * The room the box takes at its inline start (the left of a left-to-right box, the right of a right-to-left
    * one): its margin, border and padding, summed. A length, finite and
    * signed (a negative margin takes room back); 0 for none. It takes room on its line, and no line break falls
-   * between it and the first character of the content. A box with no text takes none. It is on the line the content
+   * between it and the first character of the content. A box with no text takes both edges where it stands. They are on the line the content
    * begins on; where bidirectional reordering breaks the box into pieces, it is outside the one furthest to the
    * start side.
    */

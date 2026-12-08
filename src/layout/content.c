@@ -110,6 +110,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     }
     else line_start = false;
   }
+  if (p->trail_empty_width > widest) widest = p->trail_empty_width;
   {
     // A tab at the start of a stretch is a whole tab stop wide there and only the way to the next
     // stop in the unbroken line, so the stretches can add up to more than the line: a width at
@@ -183,6 +184,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     }
     else line_start = false;
   }
+  if (p->trail_empty_width > widest) widest = p->trail_empty_width;
   *out = (GFNT_F26Dot6)widest;
   return GLAYINLINE_OK;
 }

@@ -99,6 +99,8 @@ typedef struct {
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   GFNT_F26Dot6 line_lead, line_trail;   // cloned edges: the room a line that starts, or ends, at this unit takes besides
   GFNT_F26Dot6 edge_left, edge_right;   // edge_before and edge_after again, by the side each box's direction puts them on
+  GFNT_F26Dot6 empty_before, empty_after;  // the part of edge_before and edge_after that is empty boxes'
+  size_t empty_lo;                         // the first of the empties beside this unit or a later one
   bool space;                  // hangs at the end of a line
   bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it
@@ -150,10 +152,21 @@ typedef struct {
   bool clone, rtl;
 } PBox;
 
+/** A box with no unit of its own (empty, or holding only empty boxes), kept beside the unit it stays with. */
+typedef struct {
+  size_t box;        // index into the boxes
+  size_t unit;       // the unit it stands beside, or unit_count for the unit-less last line
+  bool after;        // after that unit rather than before it
+} PEmpty;
+
 struct LI_Paragraph {
   PBox * boxes;
   size_t box_count;
   size_t * span_box; // per span: 1 + its innermost box, or 0
+  PEmpty * empties;  // by unit, and in document order within one
+  size_t empty_count;
+  size_t trail_empty_lo;           // the first of those on the unit-less last line
+  GFNT_F26Dot6 trail_empty_width;  // their edges, summed
   const GLAYINLINE_Allocator * allocator;
   LI_ParagraphOptions options;
   size_t length;               // code points
@@ -605,6 +618,9 @@ int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent);
 
 /** Whether a run is placed against the line's top or bottom, itself or with a box that holds it. */
 bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run);
+
+/** The empties of the line [lo, hi), as a range of indices. */
+void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, size_t * first, size_t * end);
 
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,

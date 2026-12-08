@@ -193,6 +193,18 @@ static int64_t run_offset(const LI_Paragraph * p, const PRun * run) {
   return box->offset + (run->object ? glayinline_lay_own_shift(run, &box->metrics) : 0);
 }
 
+void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, size_t * first, size_t * end) {
+  const size_t n = p->unit_count;
+
+  if (!p->empty_count) {
+    *first = *end = 0;
+    return;
+  }
+  *first = lo < n ? p->units[lo].empty_lo : p->trail_empty_lo;
+  /* The unit-less last line has those that stand beside no unit; any other line stops before them. */
+  *end = lo >= n ? p->empty_count : hi < n ? p->units[hi].empty_lo : p->trail_empty_lo;
+}
+
 /** The top and bottom of what moves with box @p anchor on the line [lo, hi), from the anchor's baseline. */
 static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi,
     int64_t * top, int64_t * bottom) {
@@ -207,6 +219,16 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
     if (run->inline_ascent + at > *top) *top = run->inline_ascent + at;
     if (run->inline_descent - at > *bottom) *bottom = run->inline_descent - at;
     for (size_t b = run->box; b != anchor; b = p->boxes[b - 1].parent) {
+      const PBox * box = &p->boxes[b - 1];
+      if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
+      if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
+    }
+  }
+  size_t first, end;
+  glayinline_lay_line_empties(p, lo, hi, &first, &end);
+  for (size_t e = first; e < end; e++) {
+    for (size_t b = p->empties[e].box + 1; b && b != anchor && p->boxes[b - 1].anchor == anchor;
+        b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
       if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
       if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
@@ -246,32 +268,70 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_
   return true;
 }
 
+/** One box and those around it, of the kind asked for. */
+static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo, size_t hi, bool anchored,
+    LayoutLineState * state, bool * any) {
+  for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
+    const PBox * box = &p->boxes[b - 1];
+    if (!box->anchor != !anchored) continue;
+    const int64_t shift = box_shift(p, b, lo, hi, state->ascent, state->descent);
+    const int64_t a = box->metrics.inline_ascent + shift, d = box->metrics.inline_descent - shift;
+    if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
+      state->invalid = true;
+      return;
+    }
+    *any = true;
+    if (a > state->ascent) state->ascent = (GFNT_F26Dot6)a;
+    if (d > state->descent) state->descent = (GFNT_F26Dot6)d;
+  }
+}
+
 /**
  * Take into the line the struts of the boxes that hold units [lo, hi): those that move with the line's top or
  * bottom (@p anchored), against the line as measured so far, or the others.
  */
 static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool anchored,
     LayoutLineState * state, bool * any) {
-  size_t last = 0;
+  size_t last = 0, first, end;
 
   for (size_t j = lo; j < hi; j++) {
     const size_t innermost = p->runs[p->units[j].run].box;
     if (innermost == last) continue;
     last = innermost;
-    for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
+    add_strut_chain(p, innermost, lo, hi, anchored, state, any);
+  }
+  glayinline_lay_line_empties(p, lo, hi, &first, &end);
+  for (size_t e = first; e < end; e++) {
+    add_strut_chain(p, p->empties[e].box + 1, lo, hi, anchored, state, any);
+  }
+}
+
+/**
+ * Whether the line [lo, hi) is one CSS 2 section 9.4.2 gives no height: nothing on it but inline boxes without
+ * edges and white space that collapses away.
+ */
+static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
+  const bool collapses = p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
+      || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  size_t first, end;
+
+  if (!p->box_count) return false;
+  for (size_t j = lo; j < hi; j++) {
+    const Unit * unit = &p->units[j];
+    const PRun * run = &p->runs[unit->run];
+
+    if (!collapses || !unit->space || unit->hard || run->object || unit->line_lead || unit->line_trail) return false;
+    for (size_t b = run->box; b; b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
-      if (!box->anchor != !anchored) continue;
-      const int64_t shift = box_shift(p, b, lo, hi, state->ascent, state->descent);
-      const int64_t a = box->metrics.inline_ascent + shift, d = box->metrics.inline_descent - shift;
-      if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
-        state->invalid = true;
-        return;
-      }
-      *any = true;
-      if (a > state->ascent) state->ascent = (GFNT_F26Dot6)a;
-      if (d > state->descent) state->descent = (GFNT_F26Dot6)d;
+      if ((box->first == j + 1 && box->edge_start) || (box->last == j + 1 && box->edge_end)) return false;
     }
   }
+  glayinline_lay_line_empties(p, lo, hi, &first, &end);
+  for (size_t e = first; e < end; e++) {
+    const PBox * box = &p->boxes[p->empties[e].box];
+    if (box->edge_start || box->edge_end) return false;
+  }
+  return true;
 }
 
 bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * annotation) {
@@ -656,6 +716,15 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     state.descent = source->descent;
     state.gap = source->gap;
     state.thickness = state.ascent + state.descent + state.gap;
+  }
+  if (start == end && start == p->unit_count && p->trail_empty_lo < p->empty_count) {
+    bool any = false;
+    add_box_struts(p, start, end, false, &state, &any);
+    add_box_struts(p, start, end, true, &state, &any);
+    state.natural = p->trail_empty_width;
+  }
+  if (!annotation_on_line && phantom_line(p, start, end)) {
+    state.ascent = state.descent = state.gap = state.thickness = 0;
   }
   if (inline_mode) {
     int64_t thickness = (int64_t)state.ascent + state.descent;

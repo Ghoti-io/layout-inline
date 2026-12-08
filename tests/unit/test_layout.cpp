@@ -9246,14 +9246,119 @@ TEST(LayoutEdges, ANonFiniteOrHugeEdgeIsRefused) {
   glayinline_paragraph_free(p);
 }
 
-TEST(LayoutEdges, ABoxWithNoTextTakesNone) {
+TEST(LayoutEmptyBoxes, ItsEdgesTakeRoomWhereItStandsInTheText) {
   Font font(latin());
   GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 1);
-  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 1, 1, 80, 80)};
-  Para para("AB", {a, b}, boxed(boxes));
+  const std::vector<GLAYINLINE_InlineBox> middle = {box_of(a, 0, 1, 1, 80, 40)};
+  Para para("AB", {a, b}, boxed(middle));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
-  EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter);
+  EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter + 120);
+  ASSERT_EQ(para.layout.lines[0].run_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].runs[1].edge_before, 120);
+  double widest = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &widest), GLAYINLINE_OK);
+  EXPECT_EQ(widest, 2 * kLetter + 120);
+  // Several at one place, nested ones, and at both ends of the text.
+  const std::vector<GLAYINLINE_InlineBox> many = {box_of(a, 0, 0, 0, 80), box_of(a, 0, 1, 1, 160), box_of(a, 2, 1, 1, 240),
+      box_of(a, 0, 1, 1, 320), box_of(a, 0, 2, 2, 0, 400)};
+  Para all("AB", {a, b}, boxed(many));
+  ASSERT_EQ(all.created, GLAYINLINE_OK);
+  ASSERT_EQ(all.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = all.layout.lines[0];
+  EXPECT_EQ(line.extent, 2 * kLetter + 1200);
+  EXPECT_EQ(line.runs[0].edge_before, 80);
+  EXPECT_EQ(line.runs[1].edge_before, 720);
+  EXPECT_EQ(line.runs[1].edge_after, 400);
+}
+
+TEST(LayoutEmptyBoxes, ItGoesWithTheTextAfterItUnlessItIsInsideTheBoxBefore) {
+  Font font(latin());
+  GLAYINLINE_TextSpan word = plain_span(font, 3), rest = plain_span(font, 2);
+  const std::vector<GLAYINLINE_InlineBox> after_space = {box_of(word, 0, 3, 3, 80)};
+  Para next("AB CD", {word, rest}, boxed(after_space));
+  ASSERT_EQ(next.lay(2 * kLetter + 40), GLAYINLINE_OK);
+  ASSERT_EQ(next.layout.line_count, 2u);
+  EXPECT_EQ(next.layout.lines[0].extent, 2 * kLetter);
+  EXPECT_EQ(next.layout.lines[1].extent, 2 * kLetter + 80);
+  const std::vector<GLAYINLINE_InlineBox> held = {box_of(word, 0, 0, 3), box_of(word, 1, 3, 3, 80)};
+  Para stays("AB CD", {word, rest}, boxed(held));
+  ASSERT_EQ(stays.lay(3 * kLetter + 80), GLAYINLINE_OK);
+  ASSERT_EQ(stays.layout.line_count, 2u);
+  EXPECT_EQ(stays.layout.lines[0].extent, 2 * kLetter + 80);
+  EXPECT_EQ(stays.layout.lines[1].extent, 2 * kLetter);
+}
+
+TEST(LayoutEmptyBoxes, ItsStrutCountsOnItsLineAndOnNoOther) {
+  Font font(latin());
+  GLAYINLINE_TextSpan word = plain_span(font, 3), rest = plain_span(font, 2);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(word, 0, 3, 3)};
+  boxes[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2000};
+  Para para("AB CD", {word, rest}, boxed(boxes));
+  ASSERT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].box.height, 640);
+  EXPECT_EQ(para.layout.lines[1].box.height, 2000);
+  boxes[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_TOP;
+  Para top("AB CD", {word, rest}, boxed(boxes));
+  ASSERT_EQ(top.lay(2 * kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(top.layout.lines[1].box.height, 2000);
+}
+
+TEST(LayoutEmptyBoxes, ALineOfBoxesWithoutEdgesHasNoHeight) {
+  Font font(latin());
+  GLAYINLINE_TextSpan none = plain_span(font, 0);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(none, 0, 0, 0)};
+  Para phantom("", {none}, boxed(boxes));
+  ASSERT_EQ(phantom.created, GLAYINLINE_OK);
+  ASSERT_EQ(phantom.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(phantom.layout.line_count, 1u);
+  EXPECT_EQ(phantom.layout.lines[0].box.height, 0);
+  EXPECT_EQ(phantom.layout.height, 0);
+  boxes[0].edge_start = 80;
+  Para edged("", {none}, boxed(boxes));
+  ASSERT_EQ(edged.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(edged.layout.lines[0].box.height, 640);
+  EXPECT_EQ(edged.layout.lines[0].extent, 80);
+  double widest = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(edged.p, &widest), GLAYINLINE_OK);
+  EXPECT_EQ(widest, 80);
+  // The line after a final forced break holds only the box.
+  GLAYINLINE_TextSpan broken = plain_span(font, 2);
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  const std::vector<GLAYINLINE_InlineBox> last = {box_of(broken, 0, 2, 2, 80)};
+  Para trailing("A\n", {broken}, boxed(last, o));
+  ASSERT_EQ(trailing.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(trailing.layout.line_count, 2u);
+  EXPECT_EQ(trailing.layout.lines[0].extent, kLetter);
+  EXPECT_EQ(trailing.layout.lines[1].extent, 80);
+  EXPECT_EQ(trailing.layout.lines[1].box.height, 640);
+  // Spaces that collapse away give a line none either; preserved ones do.
+  GLAYINLINE_TextSpan space = plain_span(font, 1);
+  const std::vector<GLAYINLINE_InlineBox> around = {box_of(space, 0, 0, 1)};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  Para collapsed(" ", {space}, boxed(around, o));
+  ASSERT_EQ(collapsed.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(collapsed.layout.height, 0);
+  Para preserved(" ", {space}, boxed(around));
+  ASSERT_EQ(preserved.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(preserved.layout.height, 640);
+}
+
+TEST(LayoutEmptyBoxes, BesideRightToLeftTextItIsOnTheSideTheTextPutsIt) {
+  Font font(latin_and_hebrew());
+  const std::string alef = "\xD7\x90", bet = "\xD7\x91";
+  GLAYINLINE_TextSpan a = plain_span(font, 2), b = plain_span(font, 2);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 2, 2, 80)};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  Para para(alef + bet, {a, b}, boxed(boxes, o));
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[0].start, 2u);
+  EXPECT_EQ(line.runs[0].edge_after, 80) << "before the bet in reading order, so on its right";
 }
 
 

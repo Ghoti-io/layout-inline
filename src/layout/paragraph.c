@@ -527,6 +527,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->kpoints);
   allocator->free_fn(allocator->ctx, p->boxes);
   allocator->free_fn(allocator->ctx, p->span_box);
+  allocator->free_fn(allocator->ctx, p->empties);
   allocator->free_fn(allocator->ctx, p);
 }
 
@@ -2339,9 +2340,89 @@ static GFNT_F26Dot6 saturate26(int64_t v) {
   return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
 }
 
+static bool box_holds_unit(const PBox * box, size_t unit) {
+  return box->first && unit + 1 >= box->first && unit + 1 <= box->last;
+}
+
+/**
+ * Say which unit each box without units of its own stays beside: the one that follows it, unless a box that
+ * holds the one before it, and not that one, holds it too, so that it stays inside that box. At the end of the
+ * text it follows the last unit, or after a forced break it is alone on the last line.
+ */
+static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * options = cs->options;
+  const size_t n = p->unit_count;
+  size_t count = 0;
+
+  for (size_t i = 0; i < p->box_count; i++) count += !p->boxes[i].first;
+  if (!count) return GLAYINLINE_OK;
+  p->empties = cs->allocator->calloc_fn(cs->allocator->ctx, count, sizeof *p->empties);
+  PEmpty * found = cs->allocator->calloc_fn(cs->allocator->ctx, count, sizeof *found);
+  size_t * at = cs->allocator->calloc_fn(cs->allocator->ctx, n + 2, sizeof *at);
+  if (!p->empties || !found || !at) {
+    cs->allocator->free_fn(cs->allocator->ctx, found);
+    cs->allocator->free_fn(cs->allocator->ctx, at);
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
+  }
+  p->empty_count = count;
+  /* Boxes and spans are both in document order, so one walk over the spans finds each box's. */
+  for (size_t i = 0, e = 0, span = 0, byte = 0; i < p->box_count; i++) {
+    if (p->boxes[i].first) continue;
+    const size_t start = options->boxes[i].start;
+    while (span < cs->span_count && byte < start) byte += cs->spans[span++].length;
+    size_t lo = 0, hi = n;   // the first unit at or after the box
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if (p->runs[p->units[mid].run].span < span) lo = mid + 1;
+      else hi = mid;
+    }
+    const PBox * around = NULL;
+    for (size_t b = p->boxes[i].parent; b && !around; b = p->boxes[b - 1].parent) {
+      if (p->boxes[b - 1].first) around = &p->boxes[b - 1];
+    }
+    PEmpty * empty = &found[e++];
+    empty->box = i;
+    empty->unit = lo;
+    if (lo && ((around && box_holds_unit(around, lo - 1) && !box_holds_unit(around, lo))
+            || (lo == n && !p->units[n - 1].hard))) {
+      empty->unit = lo - 1;
+      empty->after = true;
+    }
+    at[empty->unit + 1]++;
+  }
+  for (size_t k = 1; k <= n + 1; k++) at[k] += at[k - 1];
+  for (size_t k = 0; k < n; k++) p->units[k].empty_lo = at[k];
+  p->trail_empty_lo = at[n];
+  for (size_t e = 0; e < count; e++) p->empties[at[found[e].unit]++] = found[e];
+  cs->allocator->free_fn(cs->allocator->ctx, found);
+  cs->allocator->free_fn(cs->allocator->ctx, at);
+
+  int64_t trail = 0;
+  for (size_t e = 0; e < count; e++) {
+    const PEmpty * empty = &p->empties[e];
+    const PBox * box = &p->boxes[empty->box];
+    const GFNT_F26Dot6 width = saturate26((int64_t)box->edge_start + box->edge_end);
+
+    if (empty->unit == n) {
+      trail += width;
+      continue;
+    }
+    Unit * unit = &p->units[empty->unit];
+    GFNT_F26Dot6 * side = empty->after ? &unit->empty_after : &unit->empty_before;
+    GFNT_F26Dot6 * edge = empty->after ? &unit->edge_after : &unit->edge_before;
+    GFNT_F26Dot6 * seen = empty->after != (bool)(p->runs[unit->run].level & 1) ? &unit->edge_right : &unit->edge_left;
+    *side = saturate26((int64_t)*side + width);
+    *edge = saturate26((int64_t)*edge + width);
+    *seen = saturate26((int64_t)*seen + width);
+  }
+  p->trail_empty_width = saturate26(trail);
+  return GLAYINLINE_OK;
+}
+
 /**
  * Give the first unit of each box's content its start edge and the last its end edge, and to the other units of
- * a cloned box what a line that starts or ends at them repeats. A box with no unit takes none.
+ * a cloned box what a line that starts or ends at them repeats. Boxes with no unit are placed after.
  */
 static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   LI_Paragraph * p = cs->p;
@@ -2378,7 +2459,7 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
     p->units[k].edge_left = saturate26(left);
     p->units[k].edge_right = saturate26(right);
   }
-  return GLAYINLINE_OK;
+  return place_empty_boxes(cs);
 }
 
 /** Hyphenation points, annotations, kashida, the tab width and the fallback metrics. */

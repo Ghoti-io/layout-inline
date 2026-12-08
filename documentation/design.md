@@ -327,7 +327,7 @@ testing.
 whole spans. The spans style their glyphs; a box gives its strut, counted on every line that holds some of its content
 (or of a descendant's), and its alignment and baseline shift, measured against its parent's strut and carried by all
 inside it. A box shifted to `top` or `bottom` moves as one with its subtree, against the line box, by what of that subtree
-the line holds. A box also has the inline edges, sliced or cloned. So far an empty box has no effect.
+the line holds. A box also has the inline edges, sliced or cloned. A box with no text counts too (below).
 
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
 UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
@@ -1007,8 +1007,16 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   not hang) has the other after it, in the line's extent, in every width consumer, and as a candidate end in breaking (a
   break is only taken where the cloned end edge fits too). A line that ends at a hyphen has the end edge after the hyphen.
   min-content counts what each word's line would repeat; max-content, the one line's.
-- **Not covered.** An empty box takes no room yet; a caller makes one an inline object that takes no part in breaking
-  (`GLAYINLINE_InlineObject::break_transparent`) whose advance is the box's edges. An annotation's own text (ruby) has no
+- **Empty boxes.** A box with no text of its own (`start` equal to `end`, or holding only such boxes) keeps its place:
+  both edges take room there and its strut counts on that line. It goes with the text that follows it, onto the next
+  line where a line wraps between them, unless it is inside a box that ends there, when it stays with the text before.
+  At the end of the text it follows the last character; after a final forced break it is on the last line, which holds
+  nothing else and whose edges then show only in the line's `extent`.
+- **Lines with no height** (CSS 2 section 9.4.2). In a paragraph with boxes, a line that holds only boxes without edges
+  and white space that collapses away has no height, and no strut counts on it. An edge of 0 counts as none, so a
+  border that a negative margin cancels exactly does not keep a line. A paragraph with no boxes is unchanged: an empty
+  one is a line of its font's height.
+- **Not covered.** An annotation's own text (ruby) has no
   boxes. A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby over a base that spans
   an edge is placed from the base's glyphs, so it ignores the room between them (not yet pinned by a test). A truncated line's
   ellipsis does not get the end edge after it.
