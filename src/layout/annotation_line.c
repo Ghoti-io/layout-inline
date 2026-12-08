@@ -334,75 +334,6 @@ static GLAYINLINE_Result annotation_same_side_extent(const LI_Paragraph * p, con
   return GLAYINLINE_OK;
 }
 
-/** Where an over-wide ruby starts once it may hang over a plain neighbor, and no further than the line. */
-static GFNT_F26Dot6 annotation_overhang_start(const LI_Paragraph * p, const PAnnotation * source,
-    const LI_Line * base_line, const LI_Line * source_line, bool vertical, GFNT_F26Dot6 lo,
-    GFNT_F26Dot6 hi, GFNT_F26Dot6 target, GFNT_F26Dot6 base_lo) {
-  if (source->descriptor.overhang == GLAYINLINE_RUBY_OVERHANG_AUTO) {
-    const GFNT_F26Dot6 line_start = vertical ? base_line->box.y : base_line->box.x;
-    const GFNT_F26Dot6 line_end = line_start + (vertical ? base_line->box.height : base_line->box.width);
-    GFNT_F26Dot6 left_room = 0, right_room = 0;
-    bool left_plain = false, right_plain = false;
-    if (source->unit_start > 0) {
-      const Unit * u = &p->units[source->unit_start - 1];
-      size_t byte = p->cp_byte[u->cp_start];
-      left_plain = !u->space && !u->tab && !u->hard && byte >= base_line->start && byte < base_line->end;
-      for (size_t ai = 0; ai < p->annotation_count && left_plain; ai++) {
-        const PAnnotation * a = &p->annotations[ai];
-        if (a->cp_start < u->cp_end && a->cp_end > u->cp_start) left_plain = false;
-      }
-      if (left_plain) left_room = u->width;
-    }
-    if (source->unit_end < p->unit_count) {
-      const Unit * u = &p->units[source->unit_end];
-      size_t byte = p->cp_byte[u->cp_start];
-      right_plain = !u->space && !u->tab && !u->hard && byte >= base_line->start && byte < base_line->end;
-      for (size_t ai = 0; ai < p->annotation_count && right_plain; ai++) {
-        const PAnnotation * a = &p->annotations[ai];
-        if (a->cp_start < u->cp_end && a->cp_end > u->cp_start) right_plain = false;
-      }
-      if (right_plain) right_room = u->width;
-    }
-    if (!left_plain) left_room = 0;
-    if (!right_plain) right_room = 0;
-    /* Center alignment has already split excess equally. Restrict that centered placement to
-     * the neighbor space actually available; do not shift it a second time by the overhang. */
-    const GFNT_F26Dot6 min_lo = base_lo - left_room;
-    const GFNT_F26Dot6 max_lo = base_lo + target + right_room - source_line->extent;
-    if (lo < min_lo) lo = min_lo;
-    if (lo > max_lo) lo = max_lo;
-    bool anchored_to_neighbor = false;
-    if (source_line->extent >= line_end - line_start && source->unit_end < p->unit_count) {
-      const Unit * neighbor = &p->units[source->unit_end];
-      const size_t neighbor_start = p->cp_byte[neighbor->cp_start];
-      const size_t neighbor_end = p->cp_byte[neighbor->cp_end];
-      GFNT_F26Dot6 neighbor_lo = 0, neighbor_hi = 0;
-      if (right_plain && !neighbor->space && !neighbor->tab && !neighbor->hard && !neighbor->object
-          && neighbor_start >= base_line->start && neighbor_end <= base_line->end
-          && line_base_extent(base_line, neighbor_start, neighbor_end, vertical,
-              &neighbor_lo, &neighbor_hi)) {
-        if (neighbor_hi <= base_lo) {
-          /* In RTL text the logical successor sits before the base in visual order. Let
-           * an over-wide ruby stay attached to that visual edge, even if it overflows. */
-          lo = neighbor_hi;
-          anchored_to_neighbor = true;
-        }
-        else if (neighbor_lo >= hi) {
-          /* In LTR text the logical successor sits after the base. */
-          lo = neighbor_lo - source_line->extent;
-          anchored_to_neighbor = true;
-        }
-      }
-    }
-    if (!anchored_to_neighbor) {
-      if (lo < line_start) lo = line_start;
-      if (lo + source_line->extent > line_end) lo = line_end - source_line->extent;
-      if (lo < line_start) lo = line_start;
-    }
-  }
-  return lo;
-}
-
 /** The shifts that put the annotation's line where its base is: along the line and across it. */
 static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnotation * source,
     const LI_Line * base_line, const LI_Line * source_line, bool vertical, GFNT_F26Dot6 lo,
@@ -548,7 +479,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   const PAnnotation * placement = source;
   const GLAYINLINE_Allocator * allocator = p->allocator;
   const LI_Line * source_line;
-  GFNT_F26Dot6 lo = 0, hi = 0, target, base_lo, shift_along, shift_across, dx, dy;
+  GFNT_F26Dot6 lo = 0, hi = 0, target, shift_along, shift_across, dx, dy;
   int64_t same_side_before = 0;
   bool vertical = p->vertical;
   bool rtl = source->unit_start < p->unit_count
@@ -609,8 +540,20 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     lo = vertical ? base_line->offset : base_line->offset;
     hi = lo;
   }
+  if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
+    /* The base's room includes what the ruby hangs over its neighbors, which the base gave back. */
+    const PAnnotation * head = glayinline_lay_ruby_head(p, source);
+    size_t line_lo = 0, line_hi;
+    GFNT_F26Dot6 before, after;
+
+    while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
+    for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
+        line_hi++) {}
+    glayinline_lay_ruby_overhang(p, head, line_lo, line_hi, &before, &after);
+    lo -= rtl ? after : before;
+    hi += rtl ? before : after;
+  }
   target = hi - lo;
-  base_lo = lo;
   if (placement->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START && rtl) {
     lo = hi - source_line->extent;
   }
@@ -619,8 +562,6 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       || placement->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) {
     lo += (target - source_line->extent) / 2;
   }
-  lo = annotation_overhang_start(p, source, base_line, source_line, vertical, lo, hi, target,
-      base_lo);
   {
     /* From the baseline, or center, to the annotation's near edge: past its base's content area and
      * whatever stands between. */

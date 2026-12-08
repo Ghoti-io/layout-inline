@@ -120,7 +120,12 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
-    total -= glayinline_lay_ruby_right_refund(p, start, j, NULL, NULL);
+    {
+      size_t cursor = 0, base;
+      GFNT_F26Dot6 give;
+      bool at_end;
+      while (glayinline_lay_ruby_giveback(p, start, j, &cursor, &base, &give, &at_end)) total -= give;
+    }
     if (!u->space || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       fit = total;
       if (bounded && can_wrap && !u->space
@@ -317,13 +322,15 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
     }
     width += advance;
     pos += advance;
-    /* AUTO ruby overhang reclaims advance from the annotated base at this
-     * exact boundary; keep the optimizer's score consistent with placement. */
-    if (i + 1 < content_end) {
-      int64_t refund = glayinline_lay_ruby_right_refund(p, start, i + 1, NULL, NULL);
-      if (refund > width) refund = width;
-      width -= refund;
-      pos -= refund;
+    /* Ruby that hangs over a neighbor takes less room: count it as placement does. */
+    size_t cursor = 0, base;
+    GFNT_F26Dot6 give;
+    bool at_end;
+    while (i + 1 < content_end
+        && glayinline_lay_ruby_giveback(p, start, i + 1, &cursor, &base, &give, &at_end)) {
+      const int64_t taken = give > width ? width : give;
+      width -= taken;
+      pos -= taken;
     }
   }
   if (content_end > start) width += p->units[content_end - 1].line_trail;

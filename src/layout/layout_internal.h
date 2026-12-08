@@ -95,6 +95,8 @@ typedef struct {
   size_t run;                  // index into the paragraph's runs
   size_t g_lo, g_hi;           // its glyphs in the paragraph's glyph array
   GFNT_F26Dot6 width, base_width, ruby_added;
+  /** The part of ruby_added before the unit's content, logically; the rest is after it. */
+  GFNT_F26Dot6 ruby_lead;
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   GFNT_F26Dot6 line_lead, line_trail;   // cloned edges: the room a line that starts, or ends, at this unit takes besides
@@ -541,10 +543,25 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
-GFNT_F26Dot6 glayinline_lay_ruby_unit_share(const PAnnotation * annotation, size_t unit,
-    GFNT_F26Dot6 extra);
-GFNT_F26Dot6 glayinline_lay_ruby_right_refund(const LI_Paragraph * p, size_t line_start,
-    size_t neighbor, const PAnnotation ** group_out, size_t * group_start);
+/** The room one unit of a ruby base takes before and after its content of the base's @p extra, by `ruby-align`. */
+void glayinline_lay_ruby_unit_space(const PAnnotation * annotation, size_t unit, GFNT_F26Dot6 extra,
+    GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
+/** The first ruby on the same base as @p annotation, which sets how the base is spaced. */
+const PAnnotation * glayinline_lay_ruby_head(const LI_Paragraph * p, const PAnnotation * annotation);
+/**
+ * What ruby gives back of its base's room at the start of unit @p unit of a line from @p line_start, because it hangs
+ * over what is there: a base that ends before @p unit hangs over it, and one that begins at @p unit hangs over the unit
+ * before. Call with @p cursor at 0 until it returns false; @p base is the base unit that is @p give narrower, on its
+ * logical end when @p at_end.
+ */
+bool glayinline_lay_ruby_giveback(const LI_Paragraph * p, size_t line_start, size_t unit, size_t * cursor,
+    size_t * base, GFNT_F26Dot6 * give, bool * at_end);
+/**
+ * How far the ruby on one base hangs over the neighbors of units [@p line_start, @p line_end): @p before over the unit
+ * logically before the base and @p after over the one logically after it. @p head is from glayinline_lay_ruby_head().
+ */
+void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * head, size_t line_start,
+    size_t line_end, GFNT_F26Dot6 * before, GFNT_F26Dot6 * after);
 
 /* kashida_layout.c */
 GLAYINLINE_Result glayinline_lay_kashida_fit(const LI_Paragraph * p, const KPoint * pt, GFNT_F26Dot6 share,

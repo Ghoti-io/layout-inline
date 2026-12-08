@@ -502,31 +502,35 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
     int64_t trim_current = 0, trim_previous = 0;
-    size_t group_start = 0;
-    const PAnnotation * group = NULL;
-    GFNT_F26Dot6 refund = glayinline_lay_ruby_right_refund(p, start, j, &group, &group_start);
+    GFNT_F26Dot6 refund_here = 0;
 
-    if (unit->g_hi > unit->g_lo) ruby_reclaim[unit->g_hi - 1] = 0;
-    if (refund) {
-      if (!group) {
-        state.invalid = true;
+    if (unit->g_hi > unit->g_lo) {
+      ruby_reclaim[unit->g_lo] = ruby_reclaim[unit->g_hi - 1] = 0;
+      ruby_reclaim[p->glyph_count + 1 + unit->g_lo] = 0;
+    }
+    /* Ruby that hangs over a neighbor gives back that much of its base's room: over this unit, the one after a base,
+     * or over the one before, now that its base begins here. */
+    size_t cursor = 0, k = 0;
+    GFNT_F26Dot6 give = 0;
+    bool ends = false;
+    while (glayinline_lay_ruby_giveback(p, start, j, &cursor, &k, &give, &ends)) {
+      const Unit * base = &p->units[k];
+      const bool rtl = (p->runs[base->run].level & 1) != 0;
+      const bool left = ends == rtl;   /* the side of the base the room is taken from */
+      if (k < j) {
+        if (give > ew[k]) {
+          state.invalid = true;
+          continue;
+        }
+        ew[k] -= give;
+        pos -= give;
       }
       else {
-        GFNT_F26Dot6 left = refund;
-        for (size_t k = j; k > group_start && left > 0;) {
-          Unit * base = &p->units[--k];
-          GFNT_F26Dot6 share = glayinline_lay_ruby_unit_share(group, k, group->break_extra);
-          if (share > left) share = left;
-          if (share > ew[k]) {
-            state.invalid = true;
-            break;
-          }
-          ew[k] -= share;
-          pos -= share;
-          left -= share;
-          if (base->g_hi > base->g_lo) ruby_reclaim[base->g_hi - 1] += share;
-        }
-        if (left) state.invalid = true;
+        refund_here += give;
+      }
+      if (base->g_hi > base->g_lo) {
+        ruby_reclaim[left ? base->g_lo : base->g_hi - 1] += give;
+        if (left) ruby_reclaim[p->glyph_count + 1 + base->g_lo] += give;
       }
     }
 
@@ -549,9 +553,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, ew[j]);
     ew[j] -= (GFNT_F26Dot6)trim_current;
     spacing_trim[j] += (GFNT_F26Dot6)trim_current;
+    if (refund_here) {
+      if (refund_here > ew[j]) state.invalid = true;
+      else ew[j] -= refund_here;
+    }
     pos += ew[j];
     if (unit->tab) {
-      tabadv[unit->g_lo] = ew[j] - unit->edge_before - unit->edge_after - (j == start ? unit->line_lead : 0);   /* the tab glyph's own distance */
+      tabadv[unit->g_lo] = ew[j] + refund_here - unit->edge_before - unit->edge_after - (j == start ? unit->line_lead : 0);   /* the tab glyph's own distance */
     }
     if (inline_mode) {
       int64_t a = run->inline_ascent, d = run->inline_descent;

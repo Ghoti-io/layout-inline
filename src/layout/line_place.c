@@ -125,6 +125,20 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           }
           advance -= trim_here;
         }
+        /* Ruby's room around a base is not the glyph's own: what is left of its first glyph is before the glyph. */
+        if (slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count
+            && p->units[pg->unit].ruby_added) {
+          const Unit * unit = &p->units[pg->unit];
+          const bool rtl = (p->runs[unit->run].level & 1) != 0;
+          const GFNT_F26Dot6 left = rtl ? unit->ruby_added - unit->ruby_lead : unit->ruby_lead;
+
+          if (g == unit->g_lo) {
+            before = left - state->ruby_reclaim[p->glyph_count + 1 + g];
+            advance -= before;
+            if (!pg->tab) natural -= left;
+          }
+          if (g + 1 == unit->g_hi && !pg->tab) natural -= unit->ruby_added - left;
+        }
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
             && pg->unit >= state->unit_start
             && pg->unit + 1 < state->unit_end) {
@@ -153,7 +167,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         if (line->justified && !slice->hang && slice->src == p->glyphs
             && glyphs == &slice->src[g]) {
           if (state->gjf[g] & 1) {
-            before = state->extra + (state->expanded < (size_t)state->extra_rem ? 1 : 0);
+            before += state->extra + (state->expanded < (size_t)state->extra_rem ? 1 : 0);
             state->expanded++;
           }
           if (state->gjf[g] & 2) {

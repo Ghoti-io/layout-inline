@@ -223,10 +223,14 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_place_line)
 #define glayinline_lay_result_of_font                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_result_of_font)
-#define glayinline_lay_ruby_right_refund                                                                \
-  GHOTIIO_LAYOUT_INLINE(glayinline_lay_ruby_right_refund)
-#define glayinline_lay_ruby_unit_share                                                                \
-  GHOTIIO_LAYOUT_INLINE(glayinline_lay_ruby_unit_share)
+#define glayinline_lay_ruby_giveback                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_ruby_giveback)
+#define glayinline_lay_ruby_head                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_ruby_head)
+#define glayinline_lay_ruby_overhang                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_ruby_overhang)
+#define glayinline_lay_ruby_unit_space                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_ruby_unit_space)
 #define glayinline_lay_scale_metrics                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_scale_metrics)
 #define glayinline_lay_set_inline_metrics                                                                \

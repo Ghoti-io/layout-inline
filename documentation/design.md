@@ -373,14 +373,21 @@ under. Neither is for emphasis marks. `ruby-position: alternate` has an oracle i
 156 (it drops the declaration: `CSS.supports` is false and the computed value stays `over`). Firefox lays out
 `alternate` as over, under, over for three levels; `alternate under` as under, over, under; and an `alternate` level
 after an `under` one as over. The library gives the same sides for those cases, which its tests hold. That inter-character levels are skipped has no oracle: Firefox 158.0.1 rejects `inter-character` too (in a vertical paragraph `CSS.supports('ruby-position','inter-character')` is false and the computed value stays `alternate`), so the case rests on the specification's sentence alone. Inter-character positioning is supported only for
-vertical writing, on the right side of the base. AUTO overhang placement uses
-only adjacent plain units that remain on the rendered line. It is clamped to
-the line box when the track fits; an over-wide track stays attached to its
-visual neighbor and may overflow the line box, matching Chromium. When a plain
-following unit fits on that same line, its presence allows the corresponding
-reserved ruby advance to be reclaimed during breaking; otherwise the full
-annotation advance remains reserved. Tabs include ruby reservation in their
-position-dependent stop advance.
+vertical writing, on the right side of the base. A base narrower
+than its ruby takes the whole difference as room around its content, placed as `ruby-align` says (CSS Ruby 1 section
+4.3): after it for `start`; half before and half after for `center`, and for `space-between` on a base of one unit;
+between the units for `space-between`; and an equal share around each unit for `space-around`. That room is reported
+in the base glyphs' `space_before` and `space_after`, not in their natural advance. The spacing opportunities are the
+base's units whatever their script, which differs from browsers for a Latin base under `space-around` or
+`space-between`: they center it.
+
+With AUTO overhang the ruby may hang over the character before its base and the one after, each side by no more than
+the room that side has, half a character of the annotation (JIS X 4051), or half the neighbor, so that ruby on both
+sides of a character cannot meet. It does not hang past a line's start or end, over a space, object, tab or annotated
+text, across a change of bidirectional level, or over a neighbor whose content area reaches further toward the ruby
+than the base's does (CSS Ruby 1 section 5.1 allows no collision). The base gives back the room it hung, in line
+breaking and in placement alike, and the annotation stays aligned over its base. Chromium 154 limits overhang the same
+way; Firefox 153 does not overhang. Tabs include ruby reservation in their position-dependent stop advance.
 In vertical writing, `over` ruby is on the right and `under` ruby is on the left
 in both `vertical-rl` and `vertical-lr`, following CSS Ruby. A base can carry
 several tracks on either side; tracks on each side stack outward in descriptor

@@ -121,7 +121,8 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->ew = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, sizeof *state->ew);
   state->tabadv = allocator->calloc_fn(allocator->ctx, p->glyph_count + 1,
       sizeof *state->tabadv);
-  state->ruby_reclaim = allocator->calloc_fn(allocator->ctx, p->glyph_count + 1,
+  /* Two rows: what each glyph gives back of its advance, and how much of that is on its left. */
+  state->ruby_reclaim = allocator->calloc_fn(allocator->ctx, 2 * (p->glyph_count + 1),
       sizeof *state->ruby_reclaim);
   state->spacing_trim = allocator->calloc_fn(allocator->ctx, p->unit_count + 1,
       sizeof *state->spacing_trim);

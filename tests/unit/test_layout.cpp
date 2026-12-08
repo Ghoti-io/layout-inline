@@ -835,8 +835,8 @@ TEST(LayoutAnnotation, RubyAutoOverhangReclaimsAdvanceAndPullsFollowingTextUp) {
   Font font({0x4E00, 0x4E8C});
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_Annotation ruby{};
-  ruby.base_start = 0;
-  ruby.base_end = 3;
+  ruby.base_start = 3;
+  ruby.base_end = 6;
   ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
   ruby.position = GLAYINLINE_ANNOTATION_OVER;
   ruby.style.faces = faces;
@@ -849,20 +849,31 @@ TEST(LayoutAnnotation, RubyAutoOverhangReclaimsAdvanceAndPullsFollowingTextUp) {
   GLAYINLINE_ParagraphOptions options{};
   options.annotations = &ruby;
   options.annotation_count = 1;
-  Para para("一二", {font.face}, options);
+  Para para("二一二", {font.face}, options);
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(700), GLAYINLINE_OK);
-  ASSERT_EQ(para.layout.line_count, 1u);
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u) << "half a letter hangs over each neighbor, so no room is added";
   const GLAYINLINE_Line & line = para.layout.lines[0];
-  EXPECT_EQ(line.end, 6u);
-  EXPECT_EQ(line.extent, 2 * kLetter);
+  EXPECT_EQ(line.extent, 3 * kLetter);
   ASSERT_EQ(line.run_count, 1u);
-  ASSERT_EQ(line.runs[0].glyph_count, 2u);
-  EXPECT_EQ(line.runs[0].glyphs[0].pen_x, 0);
-  EXPECT_EQ(line.runs[0].glyphs[1].pen_x, kLetter);
+  ASSERT_EQ(line.runs[0].glyph_count, 3u);
+  for (size_t g = 0; g < 3; ++g) EXPECT_EQ(line.runs[0].glyphs[g].x, g * kLetter) << g;
   ASSERT_EQ(line.annotation_count, 1u);
+  EXPECT_EQ(line.annotations[0].box.x, kLetter / 2) << "centered over its base";
   EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
+
+  // At the line's start there is nothing to hang over, and the base is centered in the ruby's width.
+  ruby.base_start = 0;
+  ruby.base_end = 3;
+  Para first("一二", {font.face}, options);
+  ASSERT_EQ(first.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & start = first.layout.lines[0];
+  EXPECT_EQ(start.extent, 2.5 * kLetter);
+  EXPECT_EQ(start.runs[0].glyphs[0].x, kLetter / 2);
+  EXPECT_EQ(start.runs[0].glyphs[0].space_before, kLetter / 2);
+  EXPECT_EQ(start.runs[0].glyphs[1].x, 1.5 * kLetter);
+  EXPECT_EQ(start.annotations[0].box.x, 0);
 }
 
 TEST(LayoutAnnotation, RubyAutoOverhangReclaimsAdvanceFromVisualLeftInRtl) {
@@ -887,11 +898,11 @@ TEST(LayoutAnnotation, RubyAutoOverhangReclaimsAdvanceFromVisualLeftInRtl) {
   Para para("אב", {font.face}, options);
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  ASSERT_EQ(para.lay(700), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(2.5 * kLetter), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 1u);
   const GLAYINLINE_Line & line = para.layout.lines[0];
   EXPECT_EQ(line.end, 4u);
-  EXPECT_EQ(line.extent, 2 * kLetter);
+  EXPECT_EQ(line.extent, 2.5 * kLetter);
   ASSERT_EQ(line.run_count, 1u);
   ASSERT_EQ(line.runs[0].glyph_count, 2u);
   const GLAYINLINE_PlacedGlyph * base_glyph = nullptr;
@@ -904,11 +915,15 @@ TEST(LayoutAnnotation, RubyAutoOverhangReclaimsAdvanceFromVisualLeftInRtl) {
   ASSERT_NE(base_glyph, nullptr);
   ASSERT_NE(following_glyph, nullptr);
   EXPECT_DOUBLE_EQ(following_glyph->pen_x + following_glyph->advance, base_glyph->pen_x);
+  EXPECT_EQ(following_glyph->pen_x, 0);
+  EXPECT_EQ(base_glyph->x, kLetter) << "the room the left side gave back, and none lost on the right";
+  EXPECT_EQ(base_glyph->space_after, kLetter / 2);
   ASSERT_EQ(line.annotation_count, 1u);
+  EXPECT_EQ(line.annotations[0].box.x, kLetter / 2);
   EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
 }
 
-TEST(LayoutAnnotation, RubyAutoOverhangUsesAdjacentMixedBidiText) {
+TEST(LayoutAnnotation, RubyDoesNotHangAcrossADirectionBoundary) {
   Font font(latin_and_hebrew());
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_Annotation ruby{};
@@ -927,7 +942,7 @@ TEST(LayoutAnnotation, RubyAutoOverhangUsesAdjacentMixedBidiText) {
   options.direction = GFNT_BIDI_RTL;
   options.annotations = &ruby;
   options.annotation_count = 1;
-  // The LTR A is logically after the Hebrew ruby base and visually adjacent to its left edge.
+  // The LTR A is at another embedding level than the Hebrew base: what is logically next need not be beside it.
   Para para("אבAג", {font.face}, options);
 
   ASSERT_EQ(para.created, GLAYINLINE_OK);
@@ -936,7 +951,7 @@ TEST(LayoutAnnotation, RubyAutoOverhangUsesAdjacentMixedBidiText) {
   const GLAYINLINE_Line & line = para.layout.lines[0];
   ASSERT_GE(line.run_count, 2u);
   ASSERT_EQ(line.annotation_count, 1u);
-  EXPECT_EQ(line.extent, 4 * kLetter);
+  EXPECT_EQ(line.extent, 6 * kLetter);
 
   const GLAYINLINE_PlacedGlyph * a_glyph = nullptr;
   const GLAYINLINE_PlacedGlyph * base_edge_glyph = nullptr;
@@ -949,13 +964,9 @@ TEST(LayoutAnnotation, RubyAutoOverhangUsesAdjacentMixedBidiText) {
   }
   ASSERT_NE(a_glyph, nullptr);
   ASSERT_NE(base_edge_glyph, nullptr);
-  EXPECT_EQ(a_glyph->pen_x + a_glyph->advance, base_edge_glyph->pen_x)
-      << "logical successor must remain the visual neighbor at this bidi boundary";
-  EXPECT_EQ(line.annotations[0].box.x, a_glyph->pen_x + a_glyph->advance)
-      << "the over-wide ruby stays attached to its adjacent visual neighbor";
-  EXPECT_EQ(line.annotations[0].box.width, line.box.width);
-  EXPECT_GT(line.annotations[0].box.x + line.annotations[0].box.width,
-      line.box.x + line.box.width);
+  EXPECT_EQ(line.annotations[0].box.x, a_glyph->pen_x + a_glyph->advance);
+  EXPECT_EQ(line.annotations[0].box.width, 4 * kLetter);
+  EXPECT_EQ(base_edge_glyph->x, line.annotations[0].box.x + kLetter) << "the base is centered under it";
 }
 
 TEST(LayoutAnnotation, RubyAutoOverhangReservesTabAdvanceWithoutRejectingLayout) {
@@ -12671,4 +12682,105 @@ TEST(LayoutSaBreaking, EveryAllocationFailureWithBoxesIsReportedAndNothingLeaks)
       EXPECT_EQ(failing.live(), 0u) << mode << " request " << fail << " leaked";
     }
   }
+}
+
+namespace {
+GLAYINLINE_Annotation ruby_over(const GLAYINLINE_TextSpan & span, size_t start, size_t end, const char * text,
+    GLAYINLINE_AnnotationAlign align) {
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = start;
+  ruby.base_end = end;
+  ruby.style = span.style;
+  ruby.text = text;
+  ruby.text_length = strlen(text);
+  ruby.align = align;
+  ruby.overhang = GLAYINLINE_RUBY_OVERHANG_AUTO;
+  return ruby;
+}
+}  // namespace
+
+TEST(LayoutRubyAlign, TheWholeExcessIsPutAroundTheBaseAsTheAlignmentSays) {
+  // Two letters under six: 4 letters more than the base, whichever way they are spread. Nothing may hang here:
+  // the text after is annotated too.
+  Font font(latin());
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  struct Case { GLAYINLINE_AnnotationAlign align; double a, b; } cases[] = {
+      {GLAYINLINE_ANNOTATION_ALIGN_START, 0, 1},
+      {GLAYINLINE_ANNOTATION_ALIGN_CENTER, 2, 3},
+      {GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 0, 5},
+      {GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, 1, 4},
+  };
+  for (const Case & c : cases) {
+    GLAYINLINE_Annotation both[2] = {ruby_over(span, 0, 2, "ABCABC", c.align), ruby_over(span, 2, 3, "A", c.align)};
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = both;
+    o.annotation_count = 2;
+    Para para("ABC", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.align;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.align;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.extent, 7 * kLetter) << c.align;
+    EXPECT_EQ(line.runs[0].glyphs[0].x, c.a * kLetter) << c.align;
+    EXPECT_EQ(line.runs[0].glyphs[1].x, c.b * kLetter) << c.align;
+    EXPECT_EQ(line.runs[0].glyphs[2].x, 6 * kLetter) << c.align;
+    EXPECT_EQ(line.annotations[0].box.x, 0) << c.align;
+  }
+}
+
+TEST(LayoutRubyAlign, ABaseOfOneCharacterAlignedSpaceBetweenIsCentered) {
+  Font font(latin());
+  const GLAYINLINE_TextSpan span = plain_span(font, 1);
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 1, "ABC", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN);
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("A", {span}, o);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].extent, 3 * kLetter);
+  EXPECT_EQ(para.layout.lines[0].runs[0].glyphs[0].x, kLetter);
+  EXPECT_EQ(para.layout.lines[0].runs[0].glyphs[0].natural_advance, kLetter);
+}
+
+TEST(LayoutRubyOverhang, HangsOverEachNeighborNoMoreThanHalfACharacterOfTheRuby) {
+  // The ruby is a quarter of the text's size: a base of one letter under eight of them is one letter too narrow,
+  // half on each side, and half a character of the ruby (a quarter of a letter of the text) may hang over each side.
+  Font font({0x4E00, 0x4E8C});
+  const GLAYINLINE_TextSpan span = plain_span(font, 9);
+  GLAYINLINE_Annotation ruby = ruby_over(span, 3, 6, "二二二二二二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 4;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("一二一", {span}, o);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.extent, 3.5 * kLetter);
+  EXPECT_EQ(line.annotations[0].box.x, 0.75 * kLetter);
+  EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
+  EXPECT_EQ(line.runs[0].glyphs[1].x, 1.25 * kLetter) << "centered under its ruby";
+  // The width breaking counts is the width placed: the line holds in exactly that.
+  ASSERT_EQ(para.lay(3.5 * kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.line_count, 1u);
+
+  // A neighbor that reaches further than the base would be written over, so nothing hangs over it.
+  GLAYINLINE_TextSpan spans[3] = {plain_span(font, 3, 2 * kSize), plain_span(font, 3), plain_span(font, 3, 2 * kSize)};
+  Para tall("一二一", {spans[0], spans[1], spans[2]}, o);
+  ASSERT_EQ(tall.created, GLAYINLINE_OK);
+  ASSERT_EQ(tall.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(tall.layout.lines[0].extent, 6 * kLetter);
+}
+
+TEST(LayoutRubyOverhang, TwoRubiesOverOneNeighborDoNotMeet) {
+  Font font({0x4E00, 0x4E8C});
+  const GLAYINLINE_TextSpan span = plain_span(font, 9);
+  GLAYINLINE_Annotation both[2] = {ruby_over(span, 0, 3, "二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+      ruby_over(span, 6, 9, "二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = both;
+  o.annotation_count = 2;
+  Para para("一二一", {span}, o);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 2u);
+  EXPECT_LE(line.annotations[0].box.x + line.annotations[0].box.width, line.annotations[1].box.x);
 }

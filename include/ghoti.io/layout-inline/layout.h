@@ -546,7 +546,11 @@ typedef enum GLAYINLINE_AnnotationPosition {
   GLAYINLINE_ANNOTATION_ALTERNATE_UNDER
 } GLAYINLINE_AnnotationPosition;
 
-/** @brief How annotation advance is aligned to the base units. */
+/**
+ * @brief CSS `ruby-align`: where the annotation sits over its base, and where the room a base narrower than its
+ * annotation takes is put: after the base (START), half on each side (CENTER), between its units (SPACE_BETWEEN; as
+ * CENTER for a base of one), or around each unit (SPACE_AROUND).
+ */
 typedef enum GLAYINLINE_AnnotationAlign {
   GLAYINLINE_ANNOTATION_ALIGN_START = 0,
   GLAYINLINE_ANNOTATION_ALIGN_CENTER,
@@ -554,7 +558,11 @@ typedef enum GLAYINLINE_AnnotationAlign {
   GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND
 } GLAYINLINE_AnnotationAlign;
 
-/** @brief Ruby annotation overhang policy at an unannotated line neighbor. */
+/**
+ * @brief CSS `ruby-overhang`. AUTO lets a ruby wider than its base hang over the characters beside it on the line, on
+ * each side by at most half a character of the annotation or half the neighbor, and never over text that reaches further
+ * toward the ruby than the base does.
+ */
 typedef enum GLAYINLINE_RubyOverhang {
   GLAYINLINE_RUBY_OVERHANG_NONE = 0,
   GLAYINLINE_RUBY_OVERHANG_AUTO
