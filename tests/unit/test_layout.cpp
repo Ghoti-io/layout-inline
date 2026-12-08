@@ -9053,6 +9053,36 @@ TEST(LayoutEdges, AStartEdgeAtAForcedBreakOrAHangingSpaceStaysOnThatLine) {
   EXPECT_EQ(wrapped.layout.lines[1].extent, 2 * kLetter);
 }
 
+TEST(LayoutBidi, AForcedBreakEndsTheBidirectionalParagraph) {
+  Font font(latin_and_hebrew());
+  GLAYINLINE_InlineObject object{};
+  object.advance = 100;
+  object.ascent = 640;
+  object.descent = 128;
+  GLAYINLINE_TextSpan word = plain_span(font, 2), box = plain_span(font, 3), rest = plain_span(font, 2);
+  box.style.inline_object = &object;
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  // An object between left-to-right text and the break takes the paragraph's direction, so it is to the left
+  // of the text, as in Chromium 154, whatever the next line holds.
+  Para para("AB\xEF\xBF\xBC\nC", {word, box, rest}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  double text_at = -1, box_at = -1;
+  for (size_t i = 0; i < line.run_count; i++) {
+    if (line.runs[i].start == 0) text_at = line.runs[i].pos;
+    if (line.runs[i].start == 2) {
+      box_at = line.runs[i].pos;
+      EXPECT_EQ(line.runs[i].level, 1);
+    }
+  }
+  EXPECT_NEAR(text_at, 1000 - 2 * kLetter, 0.5);
+  EXPECT_NEAR(box_at, 1000 - 2 * kLetter - 100, 0.5);
+}
+
 TEST(LayoutEdges, ARightToLeftRunHasItsStartEdgeOnTheRight) {
   Font font(latin_and_hebrew());
   GLAYINLINE_ParagraphOptions o{};

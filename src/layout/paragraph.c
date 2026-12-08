@@ -1172,6 +1172,52 @@ static GLAYINLINE_Result create_styles(CreateState * cs) {
 }
 
 /**
+ * UAX #9 over text that may hold forced breaks: rule P1 ends a paragraph after each paragraph separator, so
+ * neutrals before a preserved newline resolve against the end of their own line and not against the next one's
+ * text. Every paragraph takes the first one's embedding level, CSS's direction being the element's. The CSS
+ * wrapping characters marked in @p wrapper that are still open at a break are opened again after it.
+ */
+static GUNI_Result paragraph_levels(const GLAYINLINE_Allocator * allocator, const uint32_t * text,
+    const bool * wrapper, size_t n, GUNI_BidiDirection dir, uint8_t * levels, uint8_t * para_level) {
+  GUNI_Result r = guni_bidi_levels_with_allocator(text, n, dir, NULL, levels, n, para_level, NULL);
+  size_t first = 0;
+
+  while (first < n && guni_bidi_class(text[first]) != GUNI_BIDI_PARAGRAPH_SEPARATOR) first++;
+  if (r != GUNI_OK || first + 1 >= n) return r;
+
+  uint32_t * part = allocator->calloc_fn(allocator->ctx, n, sizeof *part);
+  uint32_t * open = allocator->calloc_fn(allocator->ctx, n, sizeof *open);
+  uint8_t * out = allocator->calloc_fn(allocator->ctx, n, 1);
+  const GUNI_BidiDirection base = (*para_level & 1) ? GUNI_BIDI_RTL : GUNI_BIDI_LTR;
+  size_t depth = 0;
+
+  if (!part || !open || !out) r = GUNI_ERR_OOM;
+  for (size_t start = 0; r == GUNI_OK && start < n;) {
+    size_t end = start, count = depth;
+    uint8_t level;
+
+    if (depth) memcpy(part, open, depth * sizeof *part);
+    while (end < n) {
+      const uint32_t cp = text[end];
+
+      part[count++] = cp;
+      if (wrapper && wrapper[end]) {
+        if (cp == 0x202C || cp == 0x2069) depth -= depth ? 1 : 0;
+        else open[depth++] = cp;
+      }
+      if (guni_bidi_class(text[end++]) == GUNI_BIDI_PARAGRAPH_SEPARATOR) break;
+    }
+    r = guni_bidi_levels_with_allocator(part, count, base, NULL, out, count, &level, NULL);
+    if (r == GUNI_OK) memcpy(levels + start, out + count - (end - start), end - start);
+    start = end;
+  }
+  allocator->free_fn(allocator->ctx, part);
+  allocator->free_fn(allocator->ctx, open);
+  allocator->free_fn(allocator->ctx, out);
+  return r;
+}
+
+/**
  * The bidirectional levels of the text. A span with a `unicode-bidi` other than `normal` is wrapped, for the
  * algorithm only, in the formatting characters CSS Writing Modes 3 (2.2) says it stands for; the levels of the
  * wrapping characters are dropped, so the levels returned are those of the text.
@@ -1195,7 +1241,7 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
     }
   }
   if (!extra) {
-    return guni_bidi_levels_with_allocator(text, cs->n, dir, NULL, cs->levels, cs->n, &cs->p->para_level, NULL);
+    return paragraph_levels(allocator, text, NULL, cs->n, dir, cs->levels, &cs->p->para_level);
   }
   if (dir == GUNI_BIDI_AUTO) {
     // The direction of a span that follows the paragraph's is the one the text alone has.
@@ -1215,7 +1261,10 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
   total = cs->n + extra;
   wrapped = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapped);
   wlevels = allocator->calloc_fn(allocator->ctx, total, 1);
-  if (!wrapped || !wlevels) {
+  bool * wrapper = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapper);
+
+  if (!wrapped || !wlevels || !wrapper) {
+    allocator->free_fn(allocator->ctx, wrapper);
     allocator->free_fn(allocator->ctx, wrapped);
     allocator->free_fn(allocator->ctx, wlevels);
     return GUNI_ERR_OOM;
@@ -1224,6 +1273,7 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
   size_t * home = allocator->calloc_fn(allocator->ctx, cs->span_count, sizeof *home);
 
   if (!home) {
+    allocator->free_fn(allocator->ctx, wrapper);
     allocator->free_fn(allocator->ctx, wrapped);
     allocator->free_fn(allocator->ctx, wlevels);
     return GUNI_ERR_OOM;
@@ -1247,17 +1297,24 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
       case GLAYINLINE_UNICODE_BIDI_PLAINTEXT: open = 0x2068; break;
       default: break;
     }
-    if (open) wrapped[at++] = open;
-    if (open2) wrapped[at++] = open2;
+    if (open) {
+      wrapper[at] = true;
+      wrapped[at++] = open;
+    }
+    if (open2) {
+      wrapper[at] = true;
+      wrapped[at++] = open2;
+    }
     home[sp] = at;
     memcpy(wrapped + at, text + lo, (hi - lo) * sizeof *wrapped);
     at += hi - lo;
     // The PDI that closes an isolate also closes the override inside it.
     if (open) {
+      wrapper[at] = true;
       wrapped[at++] = (open == 0x202A || open == 0x202B || open == 0x202D || open == 0x202E) ? 0x202C : 0x2069;
     }
   }
-  r = guni_bidi_levels_with_allocator(wrapped, total, dir, NULL, wlevels, total, &cs->p->para_level, NULL);
+  r = paragraph_levels(allocator, wrapped, wrapper, total, dir, wlevels, &cs->p->para_level);
   if (r == GUNI_OK) {
     for (size_t sp = 0; sp < cs->span_count; sp++) {
       const size_t lo = cs->span_cp[sp];
@@ -1267,6 +1324,7 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
     }
   }
   allocator->free_fn(allocator->ctx, home);
+  allocator->free_fn(allocator->ctx, wrapper);
   allocator->free_fn(allocator->ctx, wrapped);
   allocator->free_fn(allocator->ctx, wlevels);
   return r;
@@ -1416,6 +1474,10 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     }
     levelled = bidi_levels(cs, strong ? strong : cs->cps, dir);
     allocator->free_fn(allocator->ctx, strong);
+    if (levelled == GUNI_ERR_OOM) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+          "no memory for the bidirectional text");
+    }
     if (levelled != GUNI_OK) {
       r = glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
           "the text is too long for the bidirectional algorithm");
