@@ -7067,6 +7067,37 @@ TEST(LayoutReshape, ALineBrokenInsideAContextTakesTheGlyphsItsTextShapesToAlone)
 }
 
 
+TEST(LayoutReshape, AFailedAllocationWhileALineIsShapedAgainLeaksNothing) {
+  // Each line cuts a context, so each is shaped again, and the requests that does are failed in turn with the rest.
+  ContextParagraph para("abc");
+  GLAYINLINE_ParagraphOptions o{};
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  GLAYINLINE_InlineBox box{};
+  box.end = 3;
+  box.style = para.span.style;
+  o.boxes = &box;
+  o.box_count = 1;
+  size_t requests = SIZE_MAX;
+  for (size_t fail = SIZE_MAX; fail == SIZE_MAX || fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths("abc", 3, &para.span, 1, &o, failing.get(), &p, nullptr);
+    if (r == GLAYINLINE_OK) {
+      r = glayinline_paragraph_layout(p, px(6), &l, nullptr);
+    }
+    if (fail == SIZE_MAX) {
+      EXPECT_EQ(r, GLAYINLINE_OK);
+      EXPECT_EQ(l.line_count, 3u);
+      requests = failing.requests();
+    }
+    EXPECT_TRUE(r == GLAYINLINE_OK || r == GLAYINLINE_ERR_OOM) << "request " << fail << ": " << r;
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+    EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+  }
+}
+
 /** arabic-join.ttf, whose letters have isolated, initial, medial and final forms. */
 struct ArabicFixture {
   std::vector<uint8_t> bytes;
@@ -12597,5 +12628,47 @@ TEST(LayoutBoxPieces, InColumnsOfVerticalTextTheyRunDownAndAcross) {
     EXPECT_EQ(piece.size, line.extent) << mode;
     EXPECT_EQ(piece.baseline, line.baseline) << mode;
     EXPECT_NEAR(piece.ascent + piece.descent, 640, 1) << mode;
+  }
+}
+
+TEST(LayoutSaBreaking, EveryAllocationFailureWithBoxesIsReportedAndNothingLeaks) {
+  // Thai broken by a provider inside two nested boxes, laid wrapped, justified and cut off with a mark.
+  Font font({0xE01, 0xE02, 0xE03, 0xE04, '.'});
+  const std::string text = "\xE0\xB8\x81\xE0\xB8\x82\xE0\xB8\x83\xE0\xB8\x84";
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  GLAYINLINE_TextSpan spans[3] = {span, plain_span(font, 6), span};   // the boxes' ends are span ends
+  GLAYINLINE_InlineBox boxes[2] = {box_of(span, 0, 0, 12), box_of(span, 1, 3, 9)};
+  boxes[0].edge_start = boxes[0].edge_end = 10;
+  boxes[1].clone = true;
+  boxes[1].edge_start = 10;
+  size_t calls = 0;
+  for (int mode = 0; mode < 3; ++mode) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.sa_break_provider.ctx = &calls;
+    o.sa_break_provider.sa_break_at = break_after_two;
+    o.boxes = boxes;
+    o.box_count = 2;
+    o.align = mode == 1 ? GLAYINLINE_ALIGN_JUSTIFY : GLAYINLINE_ALIGN_START;
+    o.max_lines = mode == 2 ? 1 : 0;
+    o.ellipsis = mode == 2 ? "." : nullptr;
+    size_t requests = SIZE_MAX;
+    for (size_t fail = SIZE_MAX; fail == SIZE_MAX || fail < requests; ++fail) {
+      glayinlinetest::FailingAllocator failing(fail);
+      GLAYINLINE_Paragraph * p = nullptr;
+      GLAYINLINE_Layout l{};
+      GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, &o, failing.get(), &p,
+          nullptr);
+      if (r == GLAYINLINE_OK) {
+        r = glayinline_paragraph_layout(p, 1000, &l, nullptr);
+      }
+      if (fail == SIZE_MAX) {
+        EXPECT_EQ(r, GLAYINLINE_OK) << mode;
+        requests = failing.requests();
+      }
+      EXPECT_TRUE(r == GLAYINLINE_OK || r == GLAYINLINE_ERR_OOM) << mode << " request " << fail << ": " << r;
+      glayinline_layout_free(&l);
+      glayinline_paragraph_free(p);
+      EXPECT_EQ(failing.live(), 0u) << mode << " request " << fail << " leaked";
+    }
   }
 }

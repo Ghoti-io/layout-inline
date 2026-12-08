@@ -846,11 +846,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       r = glayinline_lay_shape_string_face(p, last->span, p->hyphen_face[last->span], &p->hyphen_cp[last->span], 1,
           hy_g, &hy_n, &hy_w, &hy_run, glayinline_lay_hyphen_orientation(p, last->span), -1, ELL_GLYPHS, error);
       if (r != GLAYINLINE_OK) {
-        state->spool = spool;
-        state->spool_len = spool_len;
-        state->spool_cap = spool_cap;
-        allocator->free_fn(allocator->ctx, box_ascent);
-        return r;
+        goto fail;
       }
       hy_run.level = last->level;
       hy_line = true;
@@ -866,11 +862,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       r = glayinline_lay_shape_string(p, span, p->ell, p->ell_count, ell_g, &ell_n, &ell_w,
           &ell_run, -1, error);
       if (r != GLAYINLINE_OK) {
-        state->spool = spool;
-        state->spool_len = spool_len;
-        state->spool_cap = spool_cap;
-        allocator->free_fn(allocator->ctx, box_ascent);
-        return r;
+        goto fail;
       }
       if (bounded) {
         GFNT_F26Dot6 room = line_width - ell_w, used = 0;
@@ -896,10 +888,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     r = glayinline_lay_reshape_line(p, ua, ub, state->spacing_trim, state->ruby_reclaim,
         &reshape, error);
     if (r != GLAYINLINE_OK) {
-      state->spool = spool;
-      state->spool_len = spool_len;
-      state->spool_cap = spool_cap;
-      return r;
+      goto fail;
     }
     natural += reshape.delta;
     {
@@ -912,11 +901,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
           &extra, &extra_rem, error);
       if (r != GLAYINLINE_OK) {
         glayinline_lay_reshape_free(p, &reshape);
-        state->spool = spool;
-        state->spool_len = spool_len;
-        state->spool_cap = spool_cap;
-        allocator->free_fn(allocator->ctx, box_ascent);
-        return r;
+        goto fail;
       }
     }
     LineBuildState build;
@@ -931,11 +916,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       r = build_line_slices(&build, error);
       if (r != GLAYINLINE_OK) {
         glayinline_lay_reshape_free(p, &reshape);
-        state->spool = spool;
-        state->spool_len = spool_len;
-        state->spool_cap = spool_cap;
-        allocator->free_fn(allocator->ctx, box_ascent);
-        return r;
+        goto fail;
       }
       ns = build.slice_count;
     }
@@ -994,6 +975,14 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
   allocator->free_fn(allocator->ctx, box_ascent);
   layout_process_finish(state, p, width, vertical, para_rtl, spool, spool_len,
       spool_cap, run_used, glyph_used, any_truncated, y, widest);
+  return r;
+
+fail:
+  // The one way out for a line that fails part way: the pool may have moved, and is the caller's to free.
+  state->spool = spool;
+  state->spool_len = spool_len;
+  state->spool_cap = spool_cap;
+  allocator->free_fn(allocator->ctx, box_ascent);
   return r;
 }
 
