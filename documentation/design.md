@@ -329,6 +329,14 @@ whole spans. The spans style their glyphs; a box gives its strut, counted on eve
 inside it. A box shifted to `top` or `bottom` moves as one with its subtree, against the line box, by what of that subtree
 the line holds. A box also has the inline edges, sliced or cloned. A box with no text counts too (below).
 
+**White space per box.** A box with `has_white_space` has its own `white-space-collapse` and `text-wrap-mode`; the
+others inherit, from the paragraph options at the root. Each character is collapsed, converted, kept or hung as its own
+box says. A run of collapsible white space crosses box boundaries and leaves one space, the first (CSS Text 3 section
+4.1.1); none is left after a break that any box kept. Where lines may break follows section 5.1: after a space, the box
+that holds the space decides whether to wrap; between two other characters, their nearest common ancestor does.
+Firefox 153 does as the section says. Chromium 154 differs where a `nowrap` paragraph holds a box that wraps: it also
+breaks at the space after the box. Annotation text takes the paragraph options' pair, not its base's.
+
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
 UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
 its own style, can keep its base range indivisible with `group_break`, and is

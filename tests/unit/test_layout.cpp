@@ -12784,3 +12784,151 @@ TEST(LayoutRubyOverhang, TwoRubiesOverOneNeighborDoNotMeet) {
   ASSERT_EQ(line.annotation_count, 2u);
   EXPECT_LE(line.annotations[0].box.x + line.annotations[0].box.width, line.annotations[1].box.x);
 }
+
+namespace {
+
+/** A box with its own white-space pair. */
+struct Ws {
+  size_t parent, start, end;
+  GLAYINLINE_WhiteSpaceCollapse collapse;
+  bool no_wrap;
+};
+
+/**
+ * The lines @p text makes at @p width letters, each as the bytes of the source it holds, with boxes of these pairs. A
+ * span is made for each stretch between box ends.
+ */
+std::vector<std::string> boxed_lines(const std::string & text, std::vector<Ws> given, double width,
+    GLAYINLINE_WhiteSpaceCollapse collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, bool no_wrap = false) {
+  Font font({'a', 'b', 'c', 'd', 0x4E00, 0x4E8C, ' '});
+  std::vector<size_t> cuts = {0, text.size()};
+  for (const Ws & w : given) {
+    cuts.push_back(w.start);
+    cuts.push_back(w.end);
+  }
+  std::sort(cuts.begin(), cuts.end());
+  cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+  std::vector<GLAYINLINE_TextSpan> spans;
+  for (size_t i = 0; i + 1 < cuts.size(); ++i) spans.push_back(plain_span(font, cuts[i + 1] - cuts[i]));
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  for (const Ws & w : given) {
+    GLAYINLINE_InlineBox box = box_of(spans[0], w.parent, w.start, w.end);
+    box.has_white_space = true;
+    box.white_space_collapse = w.collapse;
+    box.no_wrap = w.no_wrap;
+    boxes.push_back(box);
+  }
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = collapse;
+  o.no_wrap = no_wrap;
+  o.boxes = boxes.data();
+  o.box_count = boxes.size();
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  std::vector<std::string> lines;
+  EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(), spans.size(), &o, nullptr, &p,
+                nullptr), GLAYINLINE_OK);
+  if (p && glayinline_paragraph_layout(p, width * kLetter, &layout, nullptr) == GLAYINLINE_OK) {
+    for (size_t i = 0; i < layout.line_count; ++i) {
+      const GLAYINLINE_Line & line = layout.lines[i];
+      lines.push_back(text.substr(line.start, line.end - line.start));
+    }
+  }
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+  return lines;
+}
+
+/** How many glyphs of each line take room. */
+size_t visible_glyphs(const GLAYINLINE_Line & line) {
+  size_t n = 0;
+  for (size_t r = 0; r < line.run_count; ++r) {
+    for (size_t g = 0; g < line.runs[r].glyph_count; ++g) n += line.runs[r].glyphs[g].advance > 0;
+  }
+  return n;
+}
+
+using Lines = std::vector<std::string>;
+constexpr GLAYINLINE_WhiteSpaceCollapse kCollapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+constexpr GLAYINLINE_WhiteSpaceCollapse kPreserve = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+
+}  // namespace
+
+TEST(LayoutBoxWhiteSpace, ALineBreaksAfterASpaceOnlyIfTheBoxThatHoldsTheSpaceWraps) {
+  EXPECT_EQ(boxed_lines("aaa bbb", {{0, 3, 4, kCollapse, true}}, 4), (Lines{"aaa bbb"}));
+  EXPECT_EQ(boxed_lines("aaa bbb", {{0, 0, 4, kCollapse, true}}, 4), (Lines{"aaa bbb"}));
+  EXPECT_EQ(boxed_lines("aaa bbb ccc ddd", {{0, 4, 11, kCollapse, true}}, 4),
+      (Lines{"aaa ", "bbb ccc ", "ddd"}));
+  // A box that wraps in a paragraph that does not: only its own space may be broken at.
+  EXPECT_EQ(boxed_lines("aa bb cc dd", {{0, 3, 8, kCollapse, false}}, 2, kCollapse, true),
+      (Lines{"aa bb ", "cc dd"}));
+  EXPECT_EQ(boxed_lines("aa bb", {{0, 2, 3, kCollapse, false}}, 2, kCollapse, true), (Lines{"aa ", "bb"}));
+}
+
+TEST(LayoutBoxWhiteSpace, BetweenTwoCharactersTheNearestCommonAncestorDecides) {
+  const std::string three = "\xE4\xB8\x80\xE4\xBA\x8C\xE4\xB8\x80";
+  EXPECT_EQ(boxed_lines(three, {{0, 3, 6, kCollapse, true}}, 1).size(), 3u) << "the paragraph is around both pairs";
+  const std::string four = three + "\xE4\xBA\x8C";
+  EXPECT_EQ(boxed_lines(four, {{0, 3, 9, kCollapse, true}}, 1).size(), 3u) << "the box is around the middle pair";
+  // Two boxes inside one that does not wrap: their own pairs do not matter between them.
+  EXPECT_EQ(boxed_lines(three + three, {{0, 0, 18, kCollapse, true}, {1, 3, 6, kCollapse, false},
+      {1, 6, 9, kCollapse, false}}, 1).size(), 1u);
+}
+
+TEST(LayoutBoxWhiteSpace, SpacesAreCollapsedAsTheirBoxSaysAndAcrossBoxes) {
+  Font font({'a', 'b', 'c', ' '});
+  struct Case { std::string text; std::vector<Ws> boxes; std::vector<size_t> glyphs; } cases[] = {
+      {"a  b", {{0, 2, 4, kCollapse, false}}, {3}},                     // one space, across the box's start
+      {"a  b", {{0, 0, 2, kPreserve, false}}, {4}},                     // a kept space and a collapsible one
+      {"a  b", {{0, 2, 4, kPreserve, false}}, {4}},
+      {"a  b", {{0, 1, 3, kPreserve, false}}, {4}},                     // both kept
+      {"a\n b", {{0, 0, 2, kPreserve, false}}, {SIZE_MAX, 1}},          // none after a break that is kept
+      {"a \n b c", {{0, 1, 5, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS, false}}, {1, 3}},
+  };
+  for (const Case & c : cases) {
+    std::vector<size_t> cuts = {0, c.text.size(), c.boxes[0].start, c.boxes[0].end};
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (size_t i = 0; i + 1 < cuts.size(); ++i) spans.push_back(plain_span(font, cuts[i + 1] - cuts[i]));
+    GLAYINLINE_InlineBox box = box_of(spans[0], 0, c.boxes[0].start, c.boxes[0].end);
+    box.has_white_space = true;
+    box.white_space_collapse = c.boxes[0].collapse;
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = kCollapse;
+    o.boxes = &box;
+    o.box_count = 1;
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinlinetest::create_in_64ths(c.text.data(), c.text.size(), spans.data(), spans.size(), &o, nullptr,
+                  &p, nullptr), GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(glayinline_paragraph_layout(p, 40 * kLetter, &layout, nullptr), GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(layout.line_count, c.glyphs.size()) << c.text << " " << c.boxes[0].start;
+    for (size_t i = 0; i < c.glyphs.size(); ++i) {
+      if (c.glyphs[i] == SIZE_MAX) continue;   // what the break's own glyph takes is not this test's
+      EXPECT_EQ(visible_glyphs(layout.lines[i]), c.glyphs[i]) << c.text << " " << c.boxes[0].start << " line " << i;
+    }
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(LayoutBoxWhiteSpace, ABoxWithoutItsOwnPairHasItsParentsAndAnUnknownValueIsRefused) {
+  Font font(latin());
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  GLAYINLINE_InlineBox boxes[2] = {box_of(span, 0, 0, 3), box_of(span, 1, 0, 3)};
+  boxes[0].has_white_space = true;
+  boxes[0].white_space_collapse = kCollapse;
+  boxes[0].no_wrap = true;
+  boxes[1].no_wrap = false;   // not read: the box has no pair of its own
+  GLAYINLINE_ParagraphOptions o{};
+  o.boxes = boxes;
+  o.box_count = 2;
+  Para inherited("A B", {span}, o);
+  ASSERT_EQ(inherited.created, GLAYINLINE_OK);
+  ASSERT_EQ(inherited.lay(kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(inherited.layout.line_count, 1u);
+  boxes[0].white_space_collapse = static_cast<GLAYINLINE_WhiteSpaceCollapse>(99);
+  Para bad("A B", {span}, o);
+  EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
+}

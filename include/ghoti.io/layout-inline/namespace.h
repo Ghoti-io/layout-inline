@@ -215,8 +215,8 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_mark_hyphens)
 #define glayinline_lay_measure_line                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_measure_line)
-#define glayinline_lay_paragraph_hard_break                                                                \
-  GHOTIIO_LAYOUT_INLINE(glayinline_lay_paragraph_hard_break)
+#define glayinline_lay_hard_break                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_hard_break)
 #define glayinline_lay_phrase_score_at                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_phrase_score_at)
 #define glayinline_lay_place_line                                                                \

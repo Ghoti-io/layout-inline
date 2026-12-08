@@ -98,7 +98,6 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   size_t cands = 0;
   bool have_emergency = false;
   bool bounded = width != LI_LAYOUT_UNBOUNDED;
-  bool can_wrap = !p->options.no_wrap;
 
   for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
@@ -126,9 +125,9 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       bool at_end;
       while (glayinline_lay_ruby_giveback(p, start, j, &cursor, &base, &give, &at_end)) total -= give;
     }
-    if (!u->space || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
+    if (!u->space || glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       fit = total;
-      if (bounded && can_wrap && !u->space
+      if (bounded && !u->space
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* A closing mark or a stop that hangs off the end edge takes no room where the line ends after it. */
         fit -= p->hang_mixed
@@ -144,12 +143,12 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = j + 1;
       break;
     }
-    if (ok && can_wrap && bounded && u->emergency && j + 1 < limit && fit <= width) {
+    if (ok && bounded && u->emergency && j + 1 < limit && fit <= width) {
       emergency_at = j;
       emergency_fit = fit + u->line_trail;   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
     }
-    if (ok && can_wrap && bounded && u->opportunity
+    if (ok && bounded && u->opportunity
         && fit > width && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
@@ -158,7 +157,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         break;
       }
     }
-    if (can_wrap && bounded && fit > width && cands) {
+    if (bounded && fit > width && cands) {
       size_t k = cands;
 
       while (k > 0) {
@@ -188,11 +187,11 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.hyphen = p->units[cand_at[k]].hyphen;
       break;
     }
-    if (can_wrap && bounded && fit > width && !cands && have_emergency && emergency_at < j) {
+    if (bounded && fit > width && !cands && have_emergency && emergency_at < j) {
       result.end = emergency_at + 1;
       break;
     }
-    if (ok && can_wrap && bounded && fit > width && !cands && u->emergency && j + 1 < limit
+    if (ok && bounded && fit > width && !cands && u->emergency && j + 1 < limit
         && (p->options.overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
             || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
       // Not even one cluster fits: it goes on a line of its own, as `overflow-wrap: anywhere` and `break-word`
@@ -200,12 +199,13 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = j + 1;
       // The spaces that follow hang off its end, as after any break.
       while (result.end < limit && p->units[result.end].space && !p->units[result.end - 1].hard
-          && p->options.white_space_collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
+          && glayinline_lay_unit_collapse(p, &p->units[result.end])
+              != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
         result.end++;
       }
       break;
     }
-    if (ok && can_wrap && u->opportunity && j + 1 < limit) {
+    if (ok && u->opportunity && j + 1 < limit) {
       if (bounded && fit > width) {
         result.end = j + 1;
         result.hyphen = u->hyphen;
@@ -291,9 +291,8 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
   size_t content_end = end;
 
   if (content_end > start && p->units[content_end - 1].hard) content_end--;
-  if (glayinline_lay_spaces_hang(p)) {
-    while (content_end > start && p->units[content_end - 1].space) content_end--;
-  }
+  while (content_end > start && p->units[content_end - 1].space
+      && glayinline_lay_spaces_hang(p, &p->units[content_end - 1])) content_end--;
   if (content_end > start) {
     /* The cloned edges that a line repeats where it starts and where it ends inside an element. */
     width = pos = p->units[start].line_lead;

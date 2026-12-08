@@ -149,7 +149,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           }
           advance += gap;
         }
-        if (slice->hang && glayinline_lay_spaces_collapse(p->options.white_space_collapse)) {
+        if (slice->hang && glayinline_lay_spaces_collapse(slice->src == p->glyphs && pg->unit < p->unit_count
+                ? glayinline_lay_unit_collapse(p, &p->units[pg->unit]) : p->options.white_space_collapse)) {
           advance = 0;
           natural = 0;   /* collapsed: the space is not there */
         }
@@ -280,7 +281,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
       else hi = mid;
     }
     last = lo > 0 && lo <= p->length && p->cp_byte[lo] == line->end
-        && glayinline_lay_paragraph_hard_break(p, p->cps[lo - 1]);
+        && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[lo - 1]), p->cps[lo - 1]);
   }
   if (last && p->options.align_last != GLAYINLINE_ALIGN_LAST_AUTO) {
     switch (p->options.align_last) {

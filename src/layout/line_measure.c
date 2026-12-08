@@ -311,14 +311,15 @@ static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool an
  * edges and white space that collapses away.
  */
 static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
-  const bool collapses = p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
-      || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   size_t first, end;
 
   if (!p->box_count) return false;
   for (size_t j = lo; j < hi; j++) {
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
+    const GLAYINLINE_WhiteSpaceCollapse collapse = glayinline_lay_unit_collapse(p, unit);
+    const bool collapses = collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
+        || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
 
     if (!collapses || !unit->space || unit->hard || run->object || unit->line_lead || unit->line_trail) return false;
     for (size_t b = run->box; b; b = p->boxes[b - 1].parent) {
@@ -661,8 +662,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   if (state.hang_from > start && p->units[state.hang_from - 1].hard) {
     state.hang_from--;
   }
-  while (glayinline_lay_spaces_hang(p)
-      && state.hang_from > start && p->units[state.hang_from - 1].space) {
+  while (state.hang_from > start && p->units[state.hang_from - 1].space
+      && glayinline_lay_spaces_hang(p, &p->units[state.hang_from - 1])) {
     state.hang_from--;
   }
   /* ... and a cloned end edge after the last unit that does not hang, where the line ends inside its element. */

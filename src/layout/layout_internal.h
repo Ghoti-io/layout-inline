@@ -152,6 +152,7 @@ typedef struct {
   GFNT_F26Dot6 edge_start, edge_end;
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
   bool clone, rtl;
+  uint8_t ws;        // its white-space pair, as glayinline_lay_ws_pack() makes it
 } PBox;
 
 /** A box with no unit of its own (empty, or holding only empty boxes), kept beside the unit it stays with. */
@@ -173,7 +174,8 @@ struct LI_Paragraph {
   LI_ParagraphOptions options;
   size_t length;               // code points
   size_t * cp_byte;            // length + 1 byte offsets
-  uint32_t * cps;              // the code points
+  uint32_t * cps;
+  uint8_t * cp_ws; ///< Each character's white-space pair, as glayinline_lay_ws_pack() makes it.              // the code points
   LI_TextStyle * styles;     // one per span, copied
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
@@ -379,7 +381,7 @@ typedef struct {
 bool glayinline_lay_is_newline(uint32_t cp);
 bool glayinline_lay_css_segment_break(uint32_t cp);
 bool glayinline_lay_css_collapsible_space(uint32_t cp);
-bool glayinline_lay_paragraph_hard_break(const LI_Paragraph * p, uint32_t cp);
+bool glayinline_lay_hard_break(GLAYINLINE_WhiteSpaceCollapse collapse, uint32_t cp);
 bool glayinline_lay_word_break_letter(uint32_t cp, GUNI_LineBreakTailoring tailoring);
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring);
 bool glayinline_lay_hangs(uint32_t cp);
@@ -593,7 +595,7 @@ GLAYINLINE_TextOrientation glayinline_lay_orientation_of(const LI_Paragraph * p,
 /* transform.c */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
-    const size_t * source_span_cp, GLAYINLINE_WhiteSpaceCollapse collapse, const GLAYINLINE_Allocator * allocator,
+    const size_t * source_span_cp, const uint8_t * span_ws, const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout);
 
@@ -708,16 +710,36 @@ static inline bool glayinline_lay_spaces_collapse(GLAYINLINE_WhiteSpaceCollapse 
       || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD;
 }
 
-/** Whether spaces are kept and no line wraps (CSS `pre`): nothing hangs. */
-static inline bool glayinline_lay_preformatted(const LI_Paragraph * p) {
-  return p->options.no_wrap && (p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
-      || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES);
+/*
+ * The white-space pair of one character is a byte: its `white-space-collapse` value, with GLAYINLINE_WS_NO_WRAP set for
+ * `text-wrap-mode: nowrap`.
+ */
+#define GLAYINLINE_WS_NO_WRAP 0x80u
+
+static inline uint8_t glayinline_lay_ws_pack(GLAYINLINE_WhiteSpaceCollapse collapse, bool no_wrap) {
+  return (uint8_t)((unsigned)collapse | (no_wrap ? GLAYINLINE_WS_NO_WRAP : 0u));
 }
 
-/** Whether the spaces at a line's end take no room: all but `break-spaces` and preformatted text. */
-static inline bool glayinline_lay_spaces_hang(const LI_Paragraph * p) {
-  return p->options.white_space_collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
-      && !glayinline_lay_preformatted(p);
+static inline GLAYINLINE_WhiteSpaceCollapse glayinline_lay_ws_collapse(uint8_t ws) {
+  return (GLAYINLINE_WhiteSpaceCollapse)(ws & ~GLAYINLINE_WS_NO_WRAP);
+}
+
+static inline GLAYINLINE_WhiteSpaceCollapse glayinline_lay_unit_collapse(const LI_Paragraph * p, const Unit * u) {
+  return glayinline_lay_ws_collapse(p->cp_ws[u->cp_start]);
+}
+
+/** Whether a unit's spaces are kept and its text does not wrap (CSS `pre`): they do not hang. */
+static inline bool glayinline_lay_preformatted(const LI_Paragraph * p, const Unit * u) {
+  const GLAYINLINE_WhiteSpaceCollapse collapse = glayinline_lay_unit_collapse(p, u);
+
+  return (p->cp_ws[u->cp_start] & GLAYINLINE_WS_NO_WRAP) && (collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
+      || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES);
+}
+
+/** Whether a space unit at a line's end takes no room: all but `break-spaces` and preformatted text. */
+static inline bool glayinline_lay_spaces_hang(const LI_Paragraph * p, const Unit * u) {
+  return glayinline_lay_unit_collapse(p, u) != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+      && !glayinline_lay_preformatted(p, u);
 }
 
 #endif // GHOTI_IO_GLAYINLINE_LAYOUT_INTERNAL_H

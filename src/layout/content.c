@@ -57,11 +57,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     int64_t trim_current = 0, trim_previous = 0;
     int64_t shown;
     /* Whether a stretch ends at this unit: the room a cloned end edge takes counts where one does. */
-    const bool ends = u->hard || (!p->options.no_wrap
-        && (u->opportunity
-            || ((p->options.overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
-                 || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
-                && u->emergency)));
+    const bool ends = u->hard || u->opportunity
+        || ((p->options.overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
+             || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
+            && u->emergency);
 
     if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */
 
@@ -77,10 +76,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
-    if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p))) {
+    if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       fit = total;
       end_extra = u->line_trail;
-      if (!u->hard && !u->space && !glayinline_lay_preformatted(p)
+      if (!u->hard && !u->space && !glayinline_lay_preformatted(p, u)
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* What hangs without condition takes no room where a stretch ends after it. */
         fit -= p->hang_mixed
@@ -150,7 +149,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
-    if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p))) {
+    if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       fit = total;
       end_extra = u->line_trail;
       end_trim = 0;

@@ -483,6 +483,25 @@ typedef struct GLAYINLINE_TextSpan {
 } GLAYINLINE_TextSpan;
 
 /**
+ * @brief What becomes of white space, after CSS `white-space-collapse`. Whether lines wrap is a separate choice
+ * (::GLAYINLINE_ParagraphOptions::no_wrap, CSS `text-wrap-mode: nowrap`), and any value goes with either.
+ */
+typedef enum GLAYINLINE_WhiteSpaceCollapse {
+  /** Spaces, tabs and segment breaks are kept; a segment break forces a line. The zero value. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE = 0,
+  /** Runs of white space, segment breaks among them, become one space or none. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE,
+  /** Every space, tab and segment break is dropped, and the text breaks as if they were not there. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD,
+  /** Spaces and tabs collapse; a segment break forces a line. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS,
+  /** Every tab and segment break becomes a space, and all spaces are kept. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES,
+  /** As PRESERVE, but spaces take room at a line's end too, and a line may break after each. */
+  GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+} GLAYINLINE_WhiteSpaceCollapse;
+
+/**
  * @brief One inline box (an inline element) of a paragraph's tree. ::GLAYINLINE_ParagraphOptions::boxes holds
  * them flat, in document order, a parent before its children.
  *
@@ -522,6 +541,16 @@ typedef struct GLAYINLINE_InlineBox {
    * 0 for that side.
    */
   bool clone;
+  /**
+   * True for a box with its own CSS `white-space-collapse` and `text-wrap-mode`, in @p white_space_collapse and
+   * @p no_wrap; false for one that has its parent's (the paragraph options' for a box with no parent). White space is
+   * treated as the box that holds it says, and collapses across box boundaries (CSS Text 3 section 4.1.1). A line may
+   * break after a space only if the box that holds the space wraps; between two other characters, only if their nearest
+   * common ancestor box wraps (section 5.1).
+   */
+  bool has_white_space;
+  GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< Read only with @p has_white_space.
+  bool no_wrap;                                       ///< Read only with @p has_white_space.
 } GLAYINLINE_InlineBox;
 
 /** @brief Kind of annotation attached to a source-text range. */
@@ -718,25 +747,6 @@ typedef enum GLAYINLINE_WordBreak {
   GLAYINLINE_WORD_BREAK_BREAK_WORD, ///< Legacy CSS alias for normal plus overflow-wrap:anywhere.
   GLAYINLINE_WORD_BREAK_AUTO_PHRASE ///< Prefer Japanese phrase boundaries when available.
 } GLAYINLINE_WordBreak;
-
-/**
- * @brief What becomes of white space, after CSS `white-space-collapse`. Whether lines wrap is a separate choice
- * (::GLAYINLINE_ParagraphOptions::no_wrap, CSS `text-wrap-mode: nowrap`), and any value goes with either.
- */
-typedef enum GLAYINLINE_WhiteSpaceCollapse {
-  /** Spaces, tabs and segment breaks are kept; a segment break forces a line. The zero value. */
-  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE = 0,
-  /** Runs of white space, segment breaks among them, become one space or none. */
-  GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE,
-  /** Every space, tab and segment break is dropped, and the text breaks as if they were not there. */
-  GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD,
-  /** Spaces and tabs collapse; a segment break forces a line. */
-  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS,
-  /** Every tab and segment break becomes a space, and all spaces are kept. */
-  GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES,
-  /** As PRESERVE, but spaces take room at a line's end too, and a line may break after each. */
-  GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
-} GLAYINLINE_WhiteSpaceCollapse;
 
 /**
  * @brief Which punctuation hangs at the edges of a line, after CSS `hanging-punctuation` (CSS Text 4): a bit set.

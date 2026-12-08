@@ -508,6 +508,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
 
   allocator->free_fn(allocator->ctx, p->cp_byte);
   allocator->free_fn(allocator->ctx, p->cps);
+  allocator->free_fn(allocator->ctx, p->cp_ws);
   if (p->owned_features) {
     for (size_t i = 0; i < p->span_count; i++) {
       allocator->free_fn(allocator->ctx, p->owned_features[i]);
@@ -744,6 +745,7 @@ typedef struct {
   size_t n;
   bool cps_owned;              // the paragraph holds cps, and frees it
   size_t total_runs;
+  uint8_t * span_ws;   ///< Each span's white-space pair: its innermost box's.
 } CreateState;
 
 /** Refuse a style the paragraph cannot be made from. */
@@ -809,6 +811,10 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
     if ((unsigned)box->direction > GFNT_BIDI_AUTO) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
           "an inline box has an unknown direction");
+    }
+    if (box->has_white_space && (unsigned)box->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
+          "an inline box has an unknown white-space-collapse value");
     }
     for (size_t s = 0; s < span_count; s++) {
       at += spans[s].length;
@@ -1042,7 +1048,7 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
     }
     if (needs_transform && cs->n) {
       size_t transformed_length = 0;
-      r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, options->white_space_collapse, allocator,
+      r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, cs->span_ws, allocator,
           &cs->transformed_cps, &cs->transformed_bytes, &transformed_length, &cs->transformed_spans,
           &cs->source_to_layout);
       if (r != GLAYINLINE_OK) {
@@ -1090,82 +1096,142 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
   return r;
 }
 
+/** The white-space pair of box @p box (1 + its index; 0 for the paragraph): its own, or the nearest one given. */
+static uint8_t box_white_space(const LI_ParagraphOptions * options, size_t box) {
+  const LI_InlineBox * boxes = options->boxes;
+
+  while (box && !boxes[box - 1].has_white_space) box = boxes[box - 1].parent;
+  return box ? glayinline_lay_ws_pack(boxes[box - 1].white_space_collapse, boxes[box - 1].no_wrap)
+             : glayinline_lay_ws_pack(options->white_space_collapse, options->no_wrap);
+}
+
+/** Give each span the white-space pair of the innermost box that holds it. */
+static GLAYINLINE_Result create_span_white_space(CreateState * cs) {
+  const LI_ParagraphOptions * options = cs->options;
+
+  cs->span_ws = cs->allocator->calloc_fn(cs->allocator->ctx, cs->span_count + 1, sizeof *cs->span_ws);
+  if (!cs->span_ws) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  for (size_t s = 0, at = 0; s < cs->span_count; at += cs->spans[s].length, s++) {
+    size_t box = 0;
+    for (size_t i = 0; i < options->box_count; i++) {
+      if (cs->spans[s].length && at >= options->boxes[i].start && at < options->boxes[i].end) box = i + 1;
+    }
+    cs->span_ws[s] = box_white_space(options, box);
+  }
+  return GLAYINLINE_OK;
+}
+
+/** Give each character its span's pair, once the text is the text that is laid out. */
+static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+
+  p->cp_ws = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n + 1, sizeof *p->cp_ws);
+  if (!p->cp_ws) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  for (size_t s = 0; s < cs->span_count; s++) {
+    for (size_t i = cs->span_cp[s]; i < cs->span_cp[s + 1] && i < cs->n; i++) p->cp_ws[i] = cs->span_ws[s];
+  }
+  return GLAYINLINE_OK;
+}
+
+/**
+ * Take away the places a line may break at where the text does not wrap: after a space, as the box that holds the space
+ * says, and elsewhere as the nearest common ancestor of the two characters' boxes says (CSS Text 3 section 5.1).
+ */
+static void create_wrapping(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+
+  for (size_t i = 0; i < p->unit_count; i++) {
+    Unit * u = &p->units[i];
+    uint8_t ws = p->cp_ws[u->cp_start];
+
+    if (!u->space && i + 1 < p->unit_count) {
+      size_t a = p->runs[u->run].box, b = p->runs[p->units[i + 1].run].box;
+      /* A parent is earlier in the array than its children, so the later of two climbs until they meet. */
+      while (a != b) {
+        if (a > b) a = p->boxes[a - 1].parent;
+        else b = p->boxes[b - 1].parent;
+      }
+      ws = a ? p->boxes[a - 1].ws : glayinline_lay_ws_pack(p->options.white_space_collapse, p->options.no_wrap);
+    }
+    if (ws & GLAYINLINE_WS_NO_WRAP) u->opportunity = u->emergency = u->hyphen = false;
+  }
+}
+
+/** Whether the character at @p i is white space that collapses: not a segment break that its box keeps. */
+static bool collapses_here(const CreateState * cs, size_t i) {
+  const GLAYINLINE_WhiteSpaceCollapse mode = glayinline_lay_ws_collapse(cs->p->cp_ws[i]);
+
+  return glayinline_lay_spaces_collapse(mode) && glayinline_lay_css_collapsible_space(cs->cps[i])
+      && !(mode == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS && glayinline_lay_css_segment_break(cs->cps[i]));
+}
+
 /** Mark the whitespace that white-space collapsing removes. */
 static GLAYINLINE_Result create_collapse(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
-  if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) {
-    /* Each tab and segment break becomes a space, and a CR LF pair one: its CR is dropped. */
-    bool pair = false;
+  bool collapsing = false, pair = false;
 
-    for (size_t i = 0; i + 1 < cs->n; i++) pair = pair || (cs->cps[i] == 0x0D && cs->cps[i + 1] == 0x0A);
-    if (pair) {
-      cs->collapsed = ALLOC(cs->collapsed, cs->n);
-      if (!cs->collapsed) {
-        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
-            "no memory for cs->collapsed whitespace flags");
-      }
-    }
-    for (size_t i = 0; i < cs->n; i++) {
-      if (pair && cs->cps[i] == 0x0D && i + 1 < cs->n && cs->cps[i + 1] == 0x0A) cs->collapsed[i] = true;
-      if (glayinline_lay_css_collapsible_space(cs->cps[i])) cs->cps[i] = 0x20;
-    }
+  /* With `preserve-spaces` each tab and segment break becomes a space, and a CR LF pair one: its CR is dropped. */
+  for (size_t i = 0; i < cs->n; i++) {
+    const GLAYINLINE_WhiteSpaceCollapse mode = glayinline_lay_ws_collapse(p->cp_ws[i]);
+
+    collapsing = collapsing || glayinline_lay_spaces_collapse(mode);
+    pair = pair || (mode == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES && cs->cps[i] == 0x0D && i + 1 < cs->n
+        && cs->cps[i + 1] == 0x0A);
   }
-  if (glayinline_lay_spaces_collapse(options->white_space_collapse)) {
+  if (collapsing || pair) {
     cs->collapsed = ALLOC(cs->collapsed, cs->n);
     cs->removed_break = ALLOC(cs->removed_break, cs->n);
     if (!cs->collapsed || !cs->removed_break) {
-      r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
           "no memory for cs->collapsed whitespace flags");
-      return r;
     }
-    for (size_t i = 0; i < cs->n;) {
-      size_t end;
-      bool has_segment_break = false;
-      bool discard = false;
-      const bool pre_line = options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  }
+  for (size_t i = 0; i < cs->n; i++) {
+    if (glayinline_lay_ws_collapse(p->cp_ws[i]) != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) continue;
+    if (pair && cs->cps[i] == 0x0D && i + 1 < cs->n && cs->cps[i + 1] == 0x0A) cs->collapsed[i] = true;
+    if (glayinline_lay_css_collapsible_space(cs->cps[i])) cs->cps[i] = 0x20;
+  }
+  for (size_t i = 0; collapsing && i < cs->n;) {
+    size_t end, kept = SIZE_MAX;
+    bool has_segment_break = false;
+    bool discard = false;
 
-      if (pre_line && glayinline_lay_css_segment_break(cs->cps[i])) {
-        i++;
-        continue;
-      }
-      if (!glayinline_lay_css_collapsible_space(cs->cps[i])) {
-        i++;
-        continue;
-      }
-      end = i;
-      while (end < cs->n && glayinline_lay_css_collapsible_space(cs->cps[end])
-          && !(pre_line && glayinline_lay_css_segment_break(cs->cps[end]))) {
-        has_segment_break = has_segment_break || glayinline_lay_css_segment_break(cs->cps[end]);
-        end++;
-      }
-      if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) {
-        for (size_t c = i; c < end; c++) {
-          cs->cps[c] = 0x20;
-          cs->collapsed[c] = true;
-        }
-        i = end;
-        continue;
-      }
-      discard = i == 0 || (pre_line && i > 0 && glayinline_lay_css_segment_break(cs->cps[i - 1]));
-      if (!pre_line && has_segment_break && i > 0 && end < cs->n
-          && glayinline_lay_is_ideographic(cs->cps[i - 1]) && glayinline_lay_is_ideographic(cs->cps[end])) {
-        discard = true;
-        cs->removed_break[i - 1] = options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
-            || options->word_break != GLAYINLINE_WORD_BREAK_KEEP_ALL
-            || !glayinline_lay_keep_all_pair(cs->cps[i - 1], cs->cps[end],
-                options->line_break == GLAYINLINE_LINE_BREAK_STRICT
-                    ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL);
-      }
-      for (size_t c = i; c < end; c++) {
-        cs->cps[c] = 0x20;
-        cs->collapsed[c] = discard || c != i;
-      }
-      i = end;
+    if (!collapses_here(cs, i)) {
+      i++;
+      continue;
     }
+    /* A run of collapsible white space, across whatever boxes it is in. */
+    for (end = i; end < cs->n && collapses_here(cs, end); end++) {
+      if (glayinline_lay_ws_collapse(p->cp_ws[end]) == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) continue;
+      has_segment_break = has_segment_break || glayinline_lay_css_segment_break(cs->cps[end]);
+      if (kept == SIZE_MAX) kept = end;
+    }
+    /* Nothing collapsible starts a line: not the text's, and not one after a break that is kept, whatever kept it. */
+    discard = i == 0 || (glayinline_lay_css_segment_break(cs->cps[i - 1])
+        && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[i - 1]), cs->cps[i - 1]));
+    if (kept != SIZE_MAX && has_segment_break && i > 0 && end < cs->n
+        && glayinline_lay_is_ideographic(cs->cps[i - 1]) && glayinline_lay_is_ideographic(cs->cps[end])) {
+      discard = true;
+      cs->removed_break[i - 1] = options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
+          || options->word_break != GLAYINLINE_WORD_BREAK_KEEP_ALL
+          || !glayinline_lay_keep_all_pair(cs->cps[i - 1], cs->cps[end],
+              options->line_break == GLAYINLINE_LINE_BREAK_STRICT
+                  ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL);
+    }
+    for (size_t c = i; c < end; c++) {
+      cs->cps[c] = 0x20;
+      cs->collapsed[c] = discard || c != kept;
+    }
+    i = end;
   }
   return r;
 }
@@ -1657,9 +1723,10 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           skipped++;
         }
       }
-      if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) {
+      if (cs->collapsed) {
         for (size_t i = 0; i < cs->n; i++) {
-          if (!cs->collapsed[i] || (skip && skip[i])) continue;
+          if (!cs->collapsed[i] || (skip && skip[i])
+              || glayinline_lay_ws_collapse(cs->p->cp_ws[i]) != GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) continue;
           if (!skip) skip = allocator->calloc_fn(allocator->ctx, cs->n, sizeof *skip);
           if (!skip) {
             return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
@@ -2246,9 +2313,8 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
     /* Discarded white space at the end of the text stays on the last line: the break the text ends with is after it,
      * not after the last character kept. */
     size_t kept_end = cs->n;
-    if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) {
-      while (kept_end > 0 && cs->collapsed[kept_end - 1]) kept_end--;
-    }
+    while (cs->collapsed && kept_end > 0 && cs->collapsed[kept_end - 1]
+        && glayinline_lay_ws_collapse(p->cp_ws[kept_end - 1]) == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) kept_end--;
     for (size_t i = 0; i < p->unit_count; i++) {
       Unit * u = &p->units[i];
       uint32_t last = cs->cps[u->cp_end - 1];
@@ -2274,13 +2340,14 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
           }
         }
       }
-      if (cs->collapsed && u->space && u->cp_start < cs->n && !cs->collapsed[u->cp_start]) {
+      if (cs->collapsed && u->space && u->cp_start < cs->n && !cs->collapsed[u->cp_start]
+          && glayinline_lay_spaces_collapse(glayinline_lay_unit_collapse(p, u))) {
         u->opportunity = true;
       }
       if (cs->removed_break && u->cp_end && cs->removed_break[u->cp_end - 1]) {
         u->opportunity = true;
       }
-      if (options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES && u->space) {
+      if (glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES && u->space) {
         u->opportunity = true;
       }
       if (options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
@@ -2300,7 +2367,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
                   ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL)) {
         u->opportunity = false;
       }
-      u->hard = glayinline_lay_paragraph_hard_break(p, last)
+      u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last)
           && !(last == 0x0D && u->cp_end < cs->n && glayinline_lay_css_segment_break(cs->cps[u->cp_end]));
       if (u->object) {
         const LI_InlineObject * object = p->runs[u->run].object;
@@ -2549,6 +2616,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->edge_start = in->edge_start;
     box->edge_end = in->edge_end;
     box->clone = in->clone;
+    box->ws = box_white_space(options, i + 1);
     box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
     if ((r = glayinline_lay_face_size(p, style, 0, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
         || (r = glayinline_lay_scale_metrics(box->metrics.face, style, &box->metrics, NULL, 0, error))
@@ -2607,6 +2675,7 @@ static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->comb);
   cs->allocator->free_fn(cs->allocator->ctx, cs->ori);
   cs->allocator->free_fn(cs->allocator->ctx, cs->collapsed);
+  cs->allocator->free_fn(cs->allocator->ctx, cs->span_ws);
   cs->allocator->free_fn(cs->allocator->ctx, cs->removed_break);
   cs->allocator->free_fn(cs->allocator->ctx, cs->span_cp);
   cs->allocator->free_fn(cs->allocator->ctx, cs->edge);
@@ -2659,10 +2728,14 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) {
     goto done;
   }
+  r = create_span_white_space(cs);
+  if (r != GLAYINLINE_OK) goto done;
   r = create_transform(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
   }
+  r = create_cp_white_space(cs);
+  if (r != GLAYINLINE_OK) goto done;
   r = create_collapse(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
@@ -2688,6 +2761,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) {
     goto done;
   }
+  create_wrapping(cs);
   cs->p->hang_mixed = glayinline_lay_hang_is_mixed(cs->p);
   *out = cs->p;
   cs->p = NULL;

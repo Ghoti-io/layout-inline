@@ -55,13 +55,13 @@ bool glayinline_lay_css_collapsible_space(uint32_t cp) {
   return cp == 0x20 || cp == 0x09 || glayinline_lay_css_segment_break(cp);
 }
 
-bool glayinline_lay_paragraph_hard_break(const LI_Paragraph * p, uint32_t cp) {
-  if (p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
-      || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD
-      || p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) {
+bool glayinline_lay_hard_break(GLAYINLINE_WhiteSpaceCollapse collapse, uint32_t cp) {
+  if (collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
+      || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD
+      || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) {
     return false;
   }
-  if (p->options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS) {
+  if (collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS) {
     return glayinline_lay_css_segment_break(cp);
   }
   return glayinline_lay_is_newline(cp);
@@ -505,9 +505,8 @@ bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
 }
 
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last) {
-  const bool spaces_hang = glayinline_lay_spaces_hang(p);
-
-  while (end > start && (p->units[end - 1].hard || (spaces_hang && p->units[end - 1].space))) end--;
+  while (end > start && (p->units[end - 1].hard
+      || (p->units[end - 1].space && glayinline_lay_spaces_hang(p, &p->units[end - 1])))) end--;
   if (end <= start) return false;
   *last = end - 1;
   return true;
