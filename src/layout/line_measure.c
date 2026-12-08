@@ -394,10 +394,18 @@ static bool mark_edge(const LI_Paragraph * p, size_t index, size_t lo, size_t hi
   return true;
 }
 
+/** Whether mark @p annotation stands by unit @p j: ruby by all of its base, an emphasis mark only by some. */
+static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation, size_t j) {
+  const Unit * unit = &p->units[j];
+
+  return annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+      || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
+          && !glayinline_lay_is_newline(p->cps[unit->cp_start]));
+}
+
 /**
- * What the line has to spare past the side opposite a ruby on units [lo, hi), as zero or a negative number:
- * the room from the ruby base, or from a ruby on that side, to the line's edge. An emphasis mark there
- * leaves none, since the line holds it whole.
+ * What the line has to spare past the side opposite a mark on units [lo, hi), as zero or a negative number: the
+ * room from the base, or from a mark on that side, to the line's edge.
  */
 static bool opposite_spare(const LI_Paragraph * p, bool over, size_t lo, size_t hi, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t room, int64_t * out) {
@@ -407,12 +415,14 @@ static bool opposite_spare(const LI_Paragraph * p, bool over, size_t lo, size_t 
     const PAnnotation * other = &p->annotations[i];
     const size_t from = other->unit_start > lo ? other->unit_start : lo;
     const size_t to = other->unit_end < hi ? other->unit_end : hi;
-    int64_t edge = room;
     if (other->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER || from >= to
         || glayinline_lay_annotation_over(p, other) != over) continue;
-    if (other->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
-        && !mark_edge(p, i, from, to, start, end, line_ascent, line_descent, &edge)) return false;
-    if (edge > furthest) furthest = edge;
+    for (size_t j = from; j < to; j++) {
+      int64_t edge;
+      if (!mark_on_unit(p, other, j)) continue;
+      if (!mark_edge(p, i, j, j + 1, start, end, line_ascent, line_descent, &edge)) return false;
+      if (edge > furthest) furthest = edge;
+    }
   }
   *out = furthest < room ? furthest - room : 0;
   return true;
@@ -421,8 +431,8 @@ static bool opposite_spare(const LI_Paragraph * p, bool over, size_t lo, size_t 
 /**
  * How much the marks on units [start, end) add to each side of a line.
  *
- * The line holds an emphasis mark whole. Ruby is held as CSS Ruby 3.6 has it: the line grows only when it is
- * shorter than the distance across the base and its ruby, so a ruby may stand in what the line before or after
+ * As CSS Ruby 3.6 has it for ruby, and CSS Text Decoration 4 for emphasis marks: the line grows only when it is
+ * shorter than the distance across the base and its marks, so a mark may stand in what the line before or after
  * has to spare.
  */
 static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
@@ -441,13 +451,11 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
     /* Ruby is one box over its base; each emphasis mark stands by its own character. */
     while (lo < hi) {
       const size_t next = ruby ? hi : lo + 1;
-      const Unit * unit = &p->units[lo];
-      if (ruby || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
-              && !glayinline_lay_is_newline(p->cps[unit->cp_start]))) {
-        int64_t past, spare = 0;
+      if (mark_on_unit(p, annotation, lo)) {
+        int64_t past, spare;
         if (!mark_edge(p, i, lo, next, start, end, line_ascent, line_descent, &past)) return false;
         past -= over ? room_over : room_under;
-        if (ruby && !opposite_spare(p, !over, lo, next, start, end, line_ascent, line_descent,
+        if (!opposite_spare(p, !over, lo, next, start, end, line_ascent, line_descent,
                 over ? room_under : room_over, &spare)) return false;
         past += spare;
         if (past > *growth) *growth = past;

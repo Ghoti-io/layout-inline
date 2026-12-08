@@ -335,11 +335,11 @@ its own style, can keep its base range indivisible with `group_break`, and is
 placed against the rendered line. A mark stands against the content area of the
 text it marks: ruby tracks on one base stack outward in the order given, and an
 emphasis mark stands outside any ruby on the same side. A line grows by the furthest any
-mark needs on each side; marked ranges beside each other do not add up. It holds an
-emphasis mark whole, half-leading included. Ruby follows CSS Ruby 1 section 3.6: the line
+mark needs on each side; marked ranges beside each other do not add up. Ruby follows CSS Ruby 1 section 3.6: the line
 grows only when it is shorter than the distance from the far side of the ruby over a base
 to the far side of the ruby under it (or of the base, on a side without), so that lines
-with equal ruby do not overlap. A ruby can therefore stand outside its own line box, in
+with equal ruby do not overlap. Emphasis marks follow the same rule, as CSS Text Decoration 4
+says their effect on line height is that of ruby text. A ruby can therefore stand outside its own line box, in
 the spare half-leading of the line before or after, and above the first line of a
 paragraph. With ruby on one side this agrees with Firefox 153; with ruby on both sides
 Firefox lets each use the whole of the leading, so that equal lines overlap, and Chromium

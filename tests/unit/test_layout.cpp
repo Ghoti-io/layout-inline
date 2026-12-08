@@ -1273,9 +1273,12 @@ TEST(LayoutAnnotation, MarksGrowALineByTheFurthestOneAndOnlyPastItsHalfLeading) 
   // With ruby on both sides it is the two together that must fit.
   Laid both(font, {{0, ruby}}, roomy, true);
   EXPECT_NEAR(both.line.box.height, content + 2 * track, 1);
-  // An emphasis mark is held in the line whole.
-  Laid dotted(font, {{0, emphasis}}, roomy);
-  EXPECT_GT(dotted.line.box.height, between.line.box.height);
+  // Emphasis marks affect the line height as ruby does (CSS Text Decoration 4).
+  Laid dotted(font, {{0, emphasis}}, roomy), dotted_tight(font, {{0, emphasis}}, tight);
+  Laid dotted_both(font, {{0, emphasis}}, roomy, true);
+  EXPECT_EQ(dotted.line.box.height, between.line.box.height);
+  EXPECT_EQ(dotted_tight.line.box.height, short_of.line.box.height);
+  EXPECT_EQ(dotted_both.line.box.height, both.line.box.height);
 }
 
 TEST(LayoutFlow, FullWidthBandMatchesTheExistingLayout) {
