@@ -324,9 +324,52 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
   return inside;
 }
 
-/** How far each side of the line the marks on units [start, end) reach from the baseline or center. */
-static bool annotation_reach(const LI_Paragraph * p, size_t start, size_t end,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * over_reach, int64_t * under_reach) {
+/** The distance from the baseline or center to the far side of one mark's piece over units [lo, hi). */
+static bool mark_edge(const LI_Paragraph * p, size_t index, size_t lo, size_t hi, size_t start, size_t end,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
+  const PAnnotation * annotation = &p->annotations[index];
+  if (!glayinline_lay_content_edge(p, lo, hi, glayinline_lay_annotation_over(p, annotation), start, end,
+          line_ascent, line_descent, out)) return false;
+  *out += glayinline_lay_annotation_inside(p, index, lo, hi) + annotation->ascent + annotation->descent;
+  return true;
+}
+
+/**
+ * What the line has to spare past the side opposite a ruby on units [lo, hi), as zero or a negative number:
+ * the room from the ruby base, or from a ruby on that side, to the line's edge. An emphasis mark there
+ * leaves none, since the line holds it whole.
+ */
+static bool opposite_spare(const LI_Paragraph * p, bool over, size_t lo, size_t hi, size_t start, size_t end,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t room, int64_t * out) {
+  int64_t furthest;
+  if (!glayinline_lay_content_edge(p, lo, hi, over, start, end, line_ascent, line_descent, &furthest)) return false;
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * other = &p->annotations[i];
+    const size_t from = other->unit_start > lo ? other->unit_start : lo;
+    const size_t to = other->unit_end < hi ? other->unit_end : hi;
+    int64_t edge = room;
+    if (other->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER || from >= to
+        || glayinline_lay_annotation_over(p, other) != over) continue;
+    if (other->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+        && !mark_edge(p, i, from, to, start, end, line_ascent, line_descent, &edge)) return false;
+    if (edge > furthest) furthest = edge;
+  }
+  *out = furthest < room ? furthest - room : 0;
+  return true;
+}
+
+/**
+ * How much the marks on units [start, end) add to each side of a line.
+ *
+ * The line holds an emphasis mark whole. Ruby is held as CSS Ruby 3.6 has it: the line grows only when it is
+ * shorter than the distance across the base and its ruby, so a ruby may stand in what the line before or after
+ * has to spare.
+ */
+static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * over_growth, int64_t * under_growth) {
+  const int64_t half = ((int64_t)line_ascent + line_descent) / 2;
+  const int64_t room_over = p->vertical ? half : line_ascent;
+  const int64_t room_under = p->vertical ? half : line_descent;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * annotation = &p->annotations[i];
     const bool ruby = annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
@@ -334,17 +377,20 @@ static bool annotation_reach(const LI_Paragraph * p, size_t start, size_t end,
     const size_t hi = annotation->unit_end < end ? annotation->unit_end : end;
     if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) continue;
     const bool over = glayinline_lay_annotation_over(p, annotation);
-    int64_t * reach = over ? over_reach : under_reach;
+    int64_t * growth = over ? over_growth : under_growth;
     /* Ruby is one box over its base; each emphasis mark stands by its own character. */
     while (lo < hi) {
       const size_t next = ruby ? hi : lo + 1;
       const Unit * unit = &p->units[lo];
       if (ruby || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
               && !glayinline_lay_is_newline(p->cps[unit->cp_start]))) {
-        int64_t edge;
-        if (!glayinline_lay_content_edge(p, lo, next, over, start, end, line_ascent, line_descent, &edge)) return false;
-        edge += glayinline_lay_annotation_inside(p, i, lo, next) + annotation->ascent + annotation->descent;
-        if (edge > *reach) *reach = edge;
+        int64_t past, spare = 0;
+        if (!mark_edge(p, i, lo, next, start, end, line_ascent, line_descent, &past)) return false;
+        past -= over ? room_over : room_under;
+        if (ruby && !opposite_spare(p, !over, lo, next, start, end, line_ascent, line_descent,
+                over ? room_under : room_over, &spare)) return false;
+        past += spare;
+        if (past > *growth) *growth = past;
       }
       lo = next;
     }
@@ -511,11 +557,12 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     bool any = false;
     add_box_struts(p, start, end, true, &state, &any);
   }
-  /* Marks grow the line only where they reach past what it already holds: the greatest reach on each
-   * side, not the sum of the marked ranges. */
+  /* The greatest growth on each side, not the sum over the marked ranges. */
   if (annotation_on_line) {
-    int64_t over = 0, under = 0, beside = 0;
-    if (!annotation_reach(p, start, end, state.ascent, state.descent, &over, &under)) state.invalid = true;
+    int64_t grow_over = 0, grow_under = 0, beside = 0;
+    if (!annotation_growth(p, start, end, state.ascent, state.descent, &grow_over, &grow_under)) {
+      state.invalid = true;
+    }
     for (size_t i = 0; i < p->annotation_count; i++) {
       const PAnnotation * annotation = &p->annotations[i];
       if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
@@ -523,10 +570,6 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         beside += (int64_t)annotation->ascent + annotation->descent;
       }
     }
-    const int64_t room_over = p->vertical ? ((int64_t)state.ascent + state.descent) / 2 : state.ascent;
-    const int64_t room_under = p->vertical ? ((int64_t)state.ascent + state.descent) / 2 : state.descent;
-    int64_t grow_over = over > room_over ? over - room_over : 0;
-    const int64_t grow_under = under > room_under ? under - room_under : 0;
     grow_over += beside;
     if (state.ascent + grow_over > INT32_MAX || state.descent + grow_under > INT32_MAX) state.invalid = true;
     else {

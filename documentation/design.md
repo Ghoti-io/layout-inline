@@ -334,11 +334,16 @@ UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
 its own style, can keep its base range indivisible with `group_break`, and is
 placed against the rendered line. A mark stands against the content area of the
 text it marks: ruby tracks on one base stack outward in the order given, and an
-emphasis mark stands outside any ruby on the same side. A line grows only where its
-furthest mark on a side reaches past what the line already holds there, half-leading
-included; marked ranges beside each other do not add up. A mark is not let into a
-neighboring line's half-leading, as Chromium does: that is the block layout's to
-decide. Over/under tracks contribute to line metrics and
+emphasis mark stands outside any ruby on the same side. A line grows by the furthest any
+mark needs on each side; marked ranges beside each other do not add up. It holds an
+emphasis mark whole, half-leading included. Ruby follows CSS Ruby 1 section 3.6: the line
+grows only when it is shorter than the distance from the far side of the ruby over a base
+to the far side of the ruby under it (or of the base, on a side without), so that lines
+with equal ruby do not overlap. A ruby can therefore stand outside its own line box, in
+the spare half-leading of the line before or after, and above the first line of a
+paragraph. With ruby on one side this agrees with Firefox 153; with ruby on both sides
+Firefox lets each use the whole of the leading, so that equal lines overlap, and Chromium
+154 grows the line earlier than either. Over/under tracks contribute to line metrics and
 emit `GLAYINLINE_LineAnnotation` runs and boxes in the paragraph coordinate frame.
 Nested descriptors are copied and emitted recursively, including on breakable
 ruby. When a breakable ruby range crosses lines, annotation text is split at

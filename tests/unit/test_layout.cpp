@@ -1182,7 +1182,7 @@ TEST(LayoutAnnotation, WrappedSameSideRubyStacksOnlyEmittedFragments) {
 
 /** The first line of "日本語" with these marks over or under its characters, at a line height multiple. */
 static GLAYINLINE_Line markedLine(const Font & font, const std::vector<std::pair<size_t, uint32_t>> & marks,
-    double line_height, GLAYINLINE_Layout * layout, GLAYINLINE_Paragraph ** paragraph) {
+    double line_height, GLAYINLINE_Layout * layout, GLAYINLINE_Paragraph ** paragraph, bool also_under = false) {
   static const GFNT_Face * faces[1];
   faces[0] = font.face;
   const std::string text = "日本語";
@@ -1206,6 +1206,10 @@ static GLAYINLINE_Line markedLine(const Font & font, const std::vector<std::pair
       track.text_length = 3;
     }
     tracks.push_back(track);
+    if (also_under) {
+      track.position = GLAYINLINE_ANNOTATION_UNDER;
+      tracks.push_back(track);
+    }
   }
   GLAYINLINE_TextSpan span{};
   span.length = text.size();
@@ -1229,8 +1233,9 @@ TEST(LayoutAnnotation, MarksGrowALineByTheFurthestOneAndOnlyPastItsHalfLeading) 
     GLAYINLINE_Layout layout{};
     GLAYINLINE_Paragraph * paragraph = nullptr;
     GLAYINLINE_Line line{};
-    Laid(const Font & f, const std::vector<std::pair<size_t, uint32_t>> & marks, double height) {
-      line = markedLine(f, marks, height, &layout, &paragraph);
+    Laid(const Font & f, const std::vector<std::pair<size_t, uint32_t>> & marks, double height,
+        bool also_under = false) {
+      line = markedLine(f, marks, height, &layout, &paragraph, also_under);
     }
     ~Laid() {
       glayinline_layout_free(&layout);
@@ -1256,6 +1261,21 @@ TEST(LayoutAnnotation, MarksGrowALineByTheFurthestOneAndOnlyPastItsHalfLeading) 
   EXPECT_EQ(tall.line.baseline - (tall.line.annotations[0].box.y + track),
       one.line.baseline - (one.line.annotations[0].box.y + track))
       << "the ruby stays against its base, not against the top of the line";
+
+  // CSS Ruby 3.6: no growth while the line is as tall as the base and its ruby together, although the ruby then
+  // stands above the line box.
+  const double content = plain.line.box.height;
+  const double roomy = (content + 1.5 * track) / kSize, tight = (content + 0.5 * track) / kSize;
+  Laid between(font, {{0, ruby}}, roomy), short_of(font, {{0, ruby}}, tight);
+  EXPECT_NEAR(between.line.box.height, content + 1.5 * track, 1);
+  EXPECT_LT(between.line.annotations[0].box.y, between.line.box.y);
+  EXPECT_NEAR(short_of.line.box.height, content + track, 1);
+  // With ruby on both sides it is the two together that must fit.
+  Laid both(font, {{0, ruby}}, roomy, true);
+  EXPECT_NEAR(both.line.box.height, content + 2 * track, 1);
+  // An emphasis mark is held in the line whole.
+  Laid dotted(font, {{0, emphasis}}, roomy);
+  EXPECT_GT(dotted.line.box.height, between.line.box.height);
 }
 
 TEST(LayoutFlow, FullWidthBandMatchesTheExistingLayout) {
