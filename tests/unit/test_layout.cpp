@@ -31,6 +31,7 @@
 #include <vector>
 
 #include <ghoti.io/font/outline.h>
+#include <ghoti.io/unicode/char.h>
 #include <ghoti.io/layout-inline/layout.h>
 
 #include "../../src/layout/engine.h"
@@ -13085,5 +13086,99 @@ TEST(LayoutRubyOverhang, ABoxHoldingSeveralBasesSpansTheOuterColumns) {
     else {
       EXPECT_EQ(line.boxes[0].pos + line.boxes[0].size, line.extent) << "the box ends with the paragraph's text";
     }
+  }
+}
+
+TEST(SegmentBreak, TheRuleRemovesABreakOnlyWhereItsCasesSay) {
+  const auto removed = [](uint32_t a, uint32_t b, GLAYINLINE_ContentLanguage l = GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED) {
+    return glayinline_segment_break_removed(a, b, l);
+  };
+  EXPECT_TRUE(removed(0x200B, 'a')) << "a zero width space on either side";
+  EXPECT_TRUE(removed('a', 0x200B));
+  EXPECT_TRUE(removed(0x65E5, 0x672C)) << "two ideographs";
+  EXPECT_TRUE(removed(0x3042, 0x30A2)) << "hiragana and katakana";
+  EXPECT_TRUE(removed(0xFF21, 0x65E5)) << "a fullwidth letter is Fullwidth";
+  EXPECT_TRUE(removed(0xFF71, 0x65E5)) << "a halfwidth katakana is Halfwidth";
+  EXPECT_FALSE(removed(0xAC00, 0xAC01)) << "Hangul is Wide but keeps its spaces";
+  EXPECT_FALSE(removed(0xAC00, 0x65E5));
+  EXPECT_FALSE(removed('a', 'b'));
+  EXPECT_FALSE(removed('a', 0x65E5)) << "one side is not East Asian";
+  EXPECT_FALSE(removed(0x1F600, 0x65E5)) << "an emoji counts as Ambiguous";
+  // Ambiguous punctuation beside a wide character: removed only in Chinese or Japanese text.
+  EXPECT_FALSE(removed(0x2026, 0x65E5));
+  EXPECT_TRUE(removed(0x2026, 0x65E5, GLAYINLINE_CONTENT_LANGUAGE_JAPANESE));
+  EXPECT_TRUE(removed(0x65E5, 0x2026, GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED));
+  EXPECT_FALSE(removed(0x2026, 0x65E5, GLAYINLINE_CONTENT_LANGUAGE_KOREAN));
+  EXPECT_FALSE(removed(0x00E9, 0x65E5, GLAYINLINE_CONTENT_LANGUAGE_JAPANESE)) << "an Ambiguous letter is not P or S";
+  EXPECT_FALSE(removed(0x2026, 0xAC00, GLAYINLINE_CONTENT_LANGUAGE_JAPANESE)) << "the other side is Hangul";
+}
+
+TEST(SegmentBreak, SpaceDiscardingSetFollowsItsRuleForEveryBlock) {
+  // Appendix F lists the blocks of Unicode 13.0; a block added later is in the set when at least half of what it
+  // holds is Han, Hiragana, Katakana or Yi. Derived here from the UCD the library is built on.
+  const std::vector<std::pair<uint32_t, uint32_t>> listed = {
+      {0x2E80, 0x2EFF}, {0x2F00, 0x2FDF}, {0x2FF0, 0x2FFF}, {0x3000, 0x303F}, {0x3040, 0x309F}, {0x30A0, 0x30FF},
+      {0x3130, 0x318F}, {0x3190, 0x319F}, {0x31C0, 0x31EF}, {0x31F0, 0x31FF}, {0x3300, 0x33FF}, {0x3400, 0x4DBF},
+      {0x4E00, 0x9FFF}, {0xA000, 0xA48F}, {0xA490, 0xA4CF}, {0xF900, 0xFAFF}, {0xFE10, 0xFE1F}, {0xFE30, 0xFE4F},
+      {0xFE50, 0xFE6F}, {0xFF00, 0xFFEF}, {0x1B000, 0x1B0FF}, {0x1B100, 0x1B12F}, {0x1B130, 0x1B16F},
+      {0x20000, 0x2A6DF}, {0x2A700, 0x2B73F}, {0x2B740, 0x2B81F}, {0x2B820, 0x2CEAF}, {0x2CEB0, 0x2EBEF},
+      {0x2F800, 0x2FA1F}, {0x30000, 0x3134F}};
+  // Blocks of Unicode 13.0 or earlier that the rule would take but the list does not: the list decides for them.
+  const std::vector<uint32_t> older = {0x16FE0};   // Ideographic Symbols and Punctuation (9.0)
+  const auto in_list = [&](uint32_t cp) {
+    for (const auto & r : listed) {
+      if (cp >= r.first && cp <= r.second) return true;
+    }
+    return false;
+  };
+  uint32_t start = 0, assigned = 0, cjk = 0;
+  GUNI_Block current = guni_block(0);
+  for (uint32_t cp = 0; cp <= 0x110000; ++cp) {
+    const GUNI_Block block = cp < 0x110000 ? guni_block(cp) : current;
+    if (cp == 0x110000 || block != current) {
+      const bool by_rule = current != GUNI_BLOCK_NO_BLOCK && assigned && 2 * cjk >= assigned
+          && std::find(older.begin(), older.end(), start) == older.end();
+      const bool expected = in_list(start) || by_rule;
+      for (uint32_t c = start; c < cp; ++c) {
+        if (glayinline_space_discarding(c) != expected) {
+          ADD_FAILURE() << std::hex << "U+" << c << " in the block from U+" << start;
+          break;
+        }
+      }
+      start = cp;
+      assigned = cjk = 0;
+      current = block;
+    }
+    if (cp == 0x110000) break;
+    if (guni_general_category(cp) != GUNI_GC_UNASSIGNED) {
+      ++assigned;
+      const GUNI_Script s = guni_script(cp);
+      if (s == GUNI_SCRIPT_HAN || s == GUNI_SCRIPT_HIRAGANA || s == GUNI_SCRIPT_KATAKANA || s == GUNI_SCRIPT_YI) ++cjk;
+    }
+  }
+}
+
+TEST(SegmentBreak, AParagraphAppliesTheRule) {
+  Font font({0x65E5, 0x672C, 0xAC00, 0x200B, 'a', ' '});
+  const GFNT_Face * faces[] = {font.face};
+  struct Case {
+    const char * text;
+    size_t glyphs;   // the line's glyphs with an advance: the break is a space or nothing (U+200B has none)
+  };
+  for (const Case & c : std::vector<Case>{{"\xE6\x97\xA5\n\xE6\x9C\xAC", 2}, {"\xEA\xB0\x80\n\xEA\xB0\x80", 3},
+           {"a\xE2\x80\x8B\na", 2}, {"a\na", 3}, {"a\n\xE6\x97\xA5", 3}}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    Para para(c.text, {font.face}, o);
+    (void)faces;
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    size_t glyphs = 0;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; ++r) {
+      for (size_t g = 0; g < para.layout.lines[0].runs[r].glyph_count; ++g) {
+        glyphs += para.layout.lines[0].runs[r].glyphs[g].advance != 0;
+      }
+    }
+    EXPECT_EQ(glyphs, c.glyphs) << c.text;
   }
 }

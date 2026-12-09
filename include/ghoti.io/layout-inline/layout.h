@@ -626,6 +626,29 @@ typedef enum GLAYINLINE_EmphasisMarkKind {
 GLAYINLINE_API bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count);
 
 /**
+ * @brief Whether a collapsible segment break between @p before and @p after is removed rather than made a space.
+ *
+ * The pinned css-text-4 leaves this to the user agent; this is the rule its editors proposed (kept in the draft's
+ * source, cut from the published text), which the library takes as its own and applies in every paragraph and every
+ * annotation, so that a caller (a block ellipsis, a ruby container's white space) can apply the same one. In order:
+ * removed when either side is U+200B ZERO WIDTH SPACE (which stays); when both sides are in the space-discarding
+ * character set (css-text-4 Appendix F, with the blocks its rule adds after Unicode 13.0); when both sides have an East
+ * Asian Width of Fullwidth, Wide or Halfwidth and neither is Hangul; and, for Chinese or Japanese content, when one
+ * side is punctuation or a symbol (P*, S*) of Ambiguous width and the other is Fullwidth, Wide or Halfwidth and not
+ * Hangul. An emoji of Wide or Neutral width counts as Ambiguous. Otherwise the break becomes a space. @p before and
+ * @p after are the characters on either side once the white space around the break is collapsed away; @p language
+ * is the content language of the text the break is in.
+ */
+GLAYINLINE_API bool glayinline_segment_break_removed(uint32_t before, uint32_t after, GLAYINLINE_ContentLanguage language);
+
+/**
+ * @brief Whether @p cp is in css-text-4's space-discarding character set (Appendix F): the blocks it lists for Unicode
+ * 13.0, and those added since whose initial contents are at least half Han, Hiragana, Katakana or Yi (under the pinned
+ * Unicode 17.0: Kana Extended-B and CJK Unified Ideographs Extensions H, I and J).
+ */
+GLAYINLINE_API bool glayinline_space_discarding(uint32_t cp);
+
+/**
  * @brief Ruby text or emphasis marks attached to a byte range in the paragraph.
  *
  * Ranges use UTF-8 byte offsets and must end on character boundaries. Siblings must be disjoint

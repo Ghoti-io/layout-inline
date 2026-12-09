@@ -1173,6 +1173,14 @@ static bool collapses_here(const CreateState * cs, size_t i) {
 }
 
 /** Mark the whitespace that white-space collapsing removes. */
+/** The content language of the span that code point @p cp is in. */
+static GLAYINLINE_ContentLanguage break_language(const CreateState * cs, size_t cp) {
+  size_t span = 0;
+
+  while (span + 1 < cs->span_count && cs->span_cp[span + 1] <= cp) span++;
+  return cs->span_count ? cs->spans[span].style.content_language : GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED;
+}
+
 static GLAYINLINE_Result create_collapse(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * options = cs->options;
@@ -1222,7 +1230,7 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     discard = i == 0 || (glayinline_lay_css_segment_break(cs->cps[i - 1])
         && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[i - 1]), cs->cps[i - 1]));
     if (kept != SIZE_MAX && has_segment_break && i > 0 && end < cs->n
-        && glayinline_lay_is_ideographic(cs->cps[i - 1]) && glayinline_lay_is_ideographic(cs->cps[end])) {
+        && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, kept))) {
       discard = true;
       cs->removed_break[i - 1] = options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
           || options->word_break != GLAYINLINE_WORD_BREAK_KEEP_ALL

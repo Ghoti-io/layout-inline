@@ -739,7 +739,13 @@ where they were, and `preserve-spaces` treats the spaces at a line's end as
 The added `break-spaces` value preserves each space, includes line-end spaces in line and intrinsic
 widths, and allows a break after each preserved space; Chromium compares line geometry and
 min-content width for both. `normal` and `nowrap` collapse whitespace sequences and segment breaks;
-`normal` also removes a segment break between ideographs. `pre-line` collapses spaces while
+A collapsible segment break is removed, not made a space, by one rule, `glayinline_segment_break_removed()`, in
+every paragraph and every annotation: the pinned css-text-4 leaves it to the user agent, and the library takes the
+rule its editors proposed (kept in the draft's source and cut from the published text): either side U+200B; both sides
+in the space-discarding set (Appendix F, with the blocks its own rule adds after Unicode 13.0, exported as
+`glayinline_space_discarding()` and held to the UCD by `SpaceDiscardingSetFollowsItsRuleForEveryBlock`); both East
+Asian Width F, W or H and neither Hangul; or, in Chinese or Japanese content (the span's `content_language`),
+Ambiguous P* or S* beside F, W or H that is not Hangul. An emoji of W or N width counts as Ambiguous. `pre-line` collapses spaces while
 preserving segment breaks. Chromium compares repeated spaces across a span boundary, tabs, LF/CRLF
 segment breaks, Latin and ideographic segment breaks, `nowrap` overflow, `pre-line` empty lines,
 min-content widths and vertical layout. The CRLF `pre-line` case compares which line each visible

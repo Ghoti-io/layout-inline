@@ -142,6 +142,8 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_decoration_layout_free)
 #define glayinline_emphasis_marks_unit                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_emphasis_marks_unit)
+#define glayinline_segment_break_removed GHOTIIO_LAYOUT_INLINE(glayinline_segment_break_removed)
+#define glayinline_space_discarding GHOTIIO_LAYOUT_INLINE(glayinline_space_discarding)
 #define glayinline_error_clear GHOTIIO_LAYOUT_INLINE(glayinline_error_clear)
 #define glayinline_error_dump GHOTIIO_LAYOUT_INLINE(glayinline_error_dump)
 #define glayinline_error_set GHOTIIO_LAYOUT_INLINE(glayinline_error_set)

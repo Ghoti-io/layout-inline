@@ -129,6 +129,62 @@ bool glayinline_lay_is_ideographic(uint32_t cp) {
       || (cp >= 0x20000 && cp <= 0x3FFFF);
 }
 
+/*
+ * The space-discarding character set: the blocks css-text-4's Appendix F lists for Unicode 13.0, and the blocks
+ * added since whose initially allocated contents are at least half Han, Hiragana, Katakana or Yi, as the appendix
+ * says of later versions. Under the pinned UCD (17.0) those are Kana Extended-B (14.0) and CJK Extensions H (15.0),
+ * I (15.1) and J (17.0); `SpaceDiscardingSetFollowsItsRuleForEveryBlock` derives the set from the UCD and holds this
+ * table to it.
+ */
+static const uint32_t space_discarding_blocks[][2] = {
+    {0x2E80, 0x2EFF}, {0x2F00, 0x2FDF}, {0x2FF0, 0x2FFF}, {0x3000, 0x303F}, {0x3040, 0x309F}, {0x30A0, 0x30FF},
+    {0x3130, 0x318F}, {0x3190, 0x319F}, {0x31C0, 0x31EF}, {0x31F0, 0x31FF}, {0x3300, 0x33FF}, {0x3400, 0x4DBF},
+    {0x4E00, 0x9FFF}, {0xA000, 0xA48F}, {0xA490, 0xA4CF}, {0xF900, 0xFAFF}, {0xFE10, 0xFE1F}, {0xFE30, 0xFE4F},
+    {0xFE50, 0xFE6F}, {0xFF00, 0xFFEF}, {0x1AFF0, 0x1AFFF}, {0x1B000, 0x1B0FF}, {0x1B100, 0x1B12F},
+    {0x1B130, 0x1B16F}, {0x20000, 0x2A6DF}, {0x2A700, 0x2B73F}, {0x2B740, 0x2B81F}, {0x2B820, 0x2CEAF},
+    {0x2CEB0, 0x2EBEF}, {0x2EBF0, 0x2EE5F}, {0x2F800, 0x2FA1F}, {0x30000, 0x3134F}, {0x31350, 0x323AF},
+    {0x323B0, 0x3347F},
+};
+
+bool glayinline_space_discarding(uint32_t cp) {
+  for (size_t i = 0; i < sizeof space_discarding_blocks / sizeof space_discarding_blocks[0]; i++) {
+    if (cp >= space_discarding_blocks[i][0] && cp <= space_discarding_blocks[i][1]) return true;
+  }
+  return false;
+}
+
+/** Fullwidth, Wide or Halfwidth, with an emoji of Wide or Neutral width taken as Ambiguous. */
+static bool east_asian_wide(uint32_t cp) {
+  const GUNI_EastAsianWidth w = guni_east_asian_width(cp);
+
+  if ((w == GUNI_EAW_WIDE || w == GUNI_EAW_NEUTRAL) && guni_has_property(cp, GUNI_PROP_EMOJI)) return false;
+  return w == GUNI_EAW_FULLWIDTH || w == GUNI_EAW_WIDE || w == GUNI_EAW_HALFWIDTH;
+}
+
+static bool east_asian_ambiguous(uint32_t cp) {
+  const GUNI_EastAsianWidth w = guni_east_asian_width(cp);
+
+  return w == GUNI_EAW_AMBIGUOUS
+      || ((w == GUNI_EAW_WIDE || w == GUNI_EAW_NEUTRAL) && guni_has_property(cp, GUNI_PROP_EMOJI));
+}
+
+static bool wide_not_hangul(uint32_t cp) {
+  return east_asian_wide(cp) && guni_script(cp) != GUNI_SCRIPT_HANGUL;
+}
+
+bool glayinline_segment_break_removed(uint32_t before, uint32_t after, GLAYINLINE_ContentLanguage language) {
+  if (before == 0x200B || after == 0x200B) return true;
+  if (glayinline_space_discarding(before) && glayinline_space_discarding(after)) return true;
+  if (wide_not_hangul(before) && wide_not_hangul(after)) return true;
+  if (language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE || language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED
+      || language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL) {
+    const uint32_t ps = GUNI_GC_MASK_P | GUNI_GC_MASK_S;
+    if (east_asian_ambiguous(before) && (guni_general_category_mask(before) & ps) && wide_not_hangul(after)) return true;
+    if (east_asian_ambiguous(after) && (guni_general_category_mask(after) & ps) && wide_not_hangul(before)) return true;
+  }
+  return false;
+}
+
 /** CSS Text's ideograph class for text-autospace (narrower than justification's measured set). */
 static bool autospace_ideograph(uint32_t cp) {
   return (cp >= 0x3041 && cp <= 0x30FF
