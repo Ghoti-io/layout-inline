@@ -326,11 +326,15 @@ testing.
 CSS Overflow 4's block overflow ellipsis (`block-ellipsis` under `line-clamp`) is content, "an anonymous inline whose
 parent is the block container's root inline box", so it is laid out as content in two steps. The caller lays the
 paragraph out without it, as `stable`; `glayinline_layout_block_ellipsis_cut()` gives the byte on the clamp line where
-the mark goes: the last soft wrap opportunity (not one `overflow-wrap` adds or `nowrap` removes, not a hyphenation point)
-at which the text from the line's start, its spaces before the mark counted since they no longer end the line, and the
-mark fit the line's room, or the line's start when none does. The caller inserts the mark's text there as an isolated
+the mark goes: at the last soft wrap opportunity (not one `overflow-wrap` adds or `nowrap` removes, not a hyphenation
+point) at which the text from the line's start and the mark fit the line's room, or the line's start when none does.
+The spaces before the opportunity that would hang are removed before insertion (the specification applies white space
+phase II first, and removes the spaces "at the end of the line that would hang"), so they are not measured and the mark
+goes before them; laid out again they follow the mark and hang at the line's end, which is how they are removed (a
+`break-spaces` space does not hang, so it is content, measured, and before the mark). The caller inserts the mark's text there as an isolated
 box in the root's style and lays out again with `block_ellipsis_box` and `block_ellipsis_line_start`: lines before end
-where they did (a line with room for the mark does not take it), the clamp line ends exactly after the box (not a
+where they did (a line with room for the mark does not take it), the clamp line ends after the box and the hanging
+spaces after it (not a
 forced break: it is justified, and is not the last line for `text-align-last`), and what the mark displaced and the
 rest follow as ordinary lines, reported, for `continue: collapse`. White space, hanging, justification, initial letters
 and `text-fit` then treat the mark as the content it is. The cut measures the text as the breaker does, so the marked

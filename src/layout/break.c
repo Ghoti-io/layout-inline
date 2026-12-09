@@ -61,6 +61,14 @@ int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
   return p->tab_width - remainder + u->ruby_added + edges;
 }
 
+/** Past the spaces at @p at that would hang at a line's end: what css-overflow-4 removes before a block ellipsis. */
+static size_t past_hanging_spaces(const LI_Paragraph * p, size_t at) {
+  while (at < p->unit_count && !p->units[at].hard && p->units[at].space && glayinline_lay_spaces_hang(p, &p->units[at])) {
+    at++;
+  }
+  return at;
+}
+
 /** The width of a unit measured from the line start (the legacy tab origin). */
 int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos) {
   return glayinline_lay_eff_width_at(p, u, pos, 0);
@@ -95,7 +103,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   if (p->ell_box_hi) {
     /* The block ellipsis: its line ends exactly after the box, and the lines before it end by that line's start. */
     if (start == p->ell_line_unit || (start > p->ell_line_unit && start < p->ell_box_hi)) {
-      result.end = p->ell_box_hi;
+      /* The spaces the cut put after the mark hang at this line's end, which removes them (css-text-4 phase II). */
+      result.end = past_hanging_spaces(p, p->ell_box_hi);
       return result;
     }
     if (start < p->ell_line_unit && limit > p->ell_line_unit) {
@@ -762,9 +771,11 @@ size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t star
 }
 
 /**
- * The block ellipsis cut on the line [start, end): the last soft wrap opportunity (not an overflow-wrap one, not a
- * hyphenation point) at which the units from @p start, with their spaces (nothing hangs before the mark), and
- * @p reserve fit @p room; @p start when none does.
+ * The block ellipsis cut on the line [start, end): at the last soft wrap opportunity (not an overflow-wrap one, not a
+ * hyphenation point) at which the units from @p start and @p reserve fit @p room, the unit the mark goes before. The
+ * spaces before the opportunity that would hang at a line's end are not measured: css-overflow-4 removes them before
+ * the mark goes in, so the mark goes before them, and the line that holds it ends past them (they hang after it).
+ * @p start when no opportunity leaves room.
  */
 size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
     int64_t room, int64_t reserve) {
@@ -774,7 +785,10 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     const Unit * u = &p->units[x - 1];
     if (u->hard) break;
     if (!u->opportunity && x < p->unit_count) continue;
-    if (units_width(p, start, x, tab_origin) + reserve <= room) best = x;
+    size_t content_end = x;
+    while (content_end > start && p->units[content_end - 1].space
+        && glayinline_lay_spaces_hang(p, &p->units[content_end - 1])) content_end--;
+    if (units_width(p, start, content_end, tab_origin) + reserve <= room) best = content_end;
     else break;
   }
   return best;

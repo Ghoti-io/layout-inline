@@ -13755,9 +13755,10 @@ size_t clamp_with_mark(const Font & font, const std::string & text, double size,
   return cut;
 }
 
-double mark_pos(const GLAYINLINE_Line & line) {
+/** Where the run that starts at @p at (the mark) is put. */
+double mark_pos(const GLAYINLINE_Line & line, size_t at) {
   for (size_t r = 0; r < line.run_count; r++) {
-    if (line.runs[r].glyph_count && line.runs[r].end == line.end) return line.runs[r].pos;
+    if (line.runs[r].glyph_count && line.runs[r].start == at) return line.runs[r].pos;
   }
   ADD_FAILURE() << "no mark run";
   return -1;
@@ -13785,25 +13786,28 @@ TEST(LayoutBlockEllipsis, EveryCharacterDisplacedLeavesTheMarkAloneWithTheStrut)
 }
 
 TEST(LayoutBlockEllipsis, TheLineEndsAfterTheMarkAtTheWidthTheCutMeasured) {
-  // Layout's case (b): "XX XX XX XX" in 2400, clamped at line 1: the mark fits after "XX XX " (1600 and 640), whose
-  // last space does not hang, since the mark follows it. Unjustified, the mark stands where the cut measured; the
-  // line ends just after it, and the displaced "XX XX" follows.
+  // Layout's case (b): "XX XX XX XX" in 2400, clamped at line 1: the mark fits after "XX XX" (1440 and 640). The
+  // space after "XX XX" would hang at the line's end, so css-overflow-4 removes it before the mark goes in: the mark
+  // goes before it, and it hangs after the mark at the end of the line, which ends past it. Unjustified, the mark
+  // stands where the cut measured, and the displaced "XX XX" follows.
   Font font({'X', 'M', ' '});
   std::unique_ptr<Para> para;
   size_t cut = clamp_with_mark(font, "XX XX XX XX", kSize, kSize, 2400, 0, {}, para);
-  EXPECT_EQ(cut, 6u);
+  EXPECT_EQ(cut, 5u);
   ASSERT_GE(para->layout.line_count, 2u);
   EXPECT_EQ(para->layout.lines[0].end, 8u);
-  EXPECT_EQ(mark_pos(para->layout.lines[0]), 1600);
+  EXPECT_EQ(mark_pos(para->layout.lines[0], cut), 1440);
+  EXPECT_EQ(para->layout.lines[0].extent, 2080);
   EXPECT_EQ(para->layout.lines[1].start, 8u);
-  // Justified, the line is not the last, so its 160 of slack goes to its two spaces, 80 each; none inside the mark.
+  // Justified, the line is not the last, so its 320 of slack goes to its one space; none inside the mark, and none to
+  // the space that hangs.
   GLAYINLINE_ParagraphOptions o{};
   o.align = GLAYINLINE_ALIGN_JUSTIFY;
   cut = clamp_with_mark(font, "XX XX XX XX", kSize, kSize, 2400, 0, o, para);
-  EXPECT_EQ(cut, 6u);
+  EXPECT_EQ(cut, 5u);
   const GLAYINLINE_Line & line = para->layout.lines[0];
   EXPECT_TRUE(line.justified);
-  EXPECT_EQ(mark_pos(line), 1760);
+  EXPECT_EQ(mark_pos(line, cut), 1760);
   EXPECT_EQ(line.end, 8u);
 }
 
@@ -13813,11 +13817,11 @@ TEST(LayoutBlockEllipsis, TheCutAndTheMarkedLineAgreeOnAFirstLineInAnotherStyle)
   Font font({'X', 'M', ' '});
   std::unique_ptr<Para> para;
   // At 1.5 the size a letter is 480 and a space 240; the mark at the ordinary size is 640. In 3100: "XX XX XX" is
-  // 3360, so line 1 is "XX XX "; the mark fits after it (2400 and 640 in 3100).
+  // 3360, so line 1 is "XX XX "; the mark fits after "XX XX" (2160 and 640 in 3100).
   const size_t cut = clamp_with_mark(font, "XX XX XX XX", kSize * 3 / 2, kSize, 3100, 0, {}, para);
-  EXPECT_EQ(cut, 6u);
+  EXPECT_EQ(cut, 5u);
   EXPECT_EQ(para->layout.lines[0].end, 8u);
-  EXPECT_EQ(mark_pos(para->layout.lines[0]), 2400);
+  EXPECT_EQ(mark_pos(para->layout.lines[0], cut), 2160);
 }
 
 TEST(LayoutBlockEllipsis, TheLinesBeforeTheMarkedOneEndWhereTheyDid) {
@@ -13825,13 +13829,13 @@ TEST(LayoutBlockEllipsis, TheLinesBeforeTheMarkedOneEndWhereTheyDid) {
   Font font({'X', 'M', ' '});
   std::unique_ptr<Para> para;
   const size_t cut = clamp_with_mark(font, "XX XX XX XX XX XX", kSize, kSize, 2400, 1, {}, para);
-  EXPECT_EQ(cut, 15u);
+  EXPECT_EQ(cut, 14u);
   const GLAYINLINE_Layout & l = para->layout;
   ASSERT_EQ(l.line_count, 3u);
   EXPECT_EQ(l.lines[0].end, 9u);
   EXPECT_EQ(l.lines[1].start, 9u);
   EXPECT_EQ(l.lines[1].end, 17u);
-  EXPECT_EQ(mark_pos(l.lines[1]), 1600);
+  EXPECT_EQ(mark_pos(l.lines[1], cut), 1440);
   EXPECT_EQ(l.lines[2].start, 17u);
 }
 
@@ -13905,4 +13909,52 @@ TEST(InitialLetterAlign, TheAlignmentPointsAreTheOnesTheLetterIsSizedBetween) {
   EXPECT_EQ(glayinline_initial_letter_alignment_points(&a.body, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 0, &over, &under, nullptr), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(glayinline_initial_letter_alignment_points(&a.body, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 3, nullptr, &under, nullptr), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(glayinline_initial_letter_alignment_points(nullptr, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 3, &over, &under, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutBlockEllipsis, AnAnnotationIsNotGivenTheBaseTextsMark) {
+  // The mark's box belongs to the base text. Each annotation's text is a paragraph of its own and must not be given
+  // the mark (it would name a box its text does not have, and the annotation would be refused).
+  Font font({'X', 'M', ' '});
+  GLAYINLINE_TextSpan span = plain_span(font, 2);
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 2, "M", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  std::unique_ptr<Para> para;
+  EXPECT_EQ(clamp_with_mark(font, "XX XX XX XX", kSize, kSize, 2400, 0, o, para), 5u);
+  ASSERT_EQ(para->created, GLAYINLINE_OK);
+  ASSERT_GE(para->layout.line_count, 2u);
+  EXPECT_EQ(para->layout.lines[0].end, 8u);
+  EXPECT_EQ(para->layout.lines[0].annotation_count, 1u);
+}
+
+TEST(LayoutBlockEllipsis, TheSpacesBeforeTheMarkAreRemovedNotMeasured) {
+  // Layout's "aaaa bbbb cccc" at line-clamp 2: in 1600, "XXXX" and "…" (1280 and 320) fill line 2 exactly. Measured
+  // with the space after "XXXX" (160), they would not fit, and the mark would stand alone. The space is removed
+  // (it would hang), so the mark follows "XXXX"; the space then hangs after the mark, and the next line starts at
+  // "XXXX", with no space left to begin it.
+  Font font({'X', ' ', 0x2026});
+  std::unique_ptr<Para> para;
+  const size_t cut = clamp_with_mark(font, "XXXX XXXX XXXX", kSize, kSize, 1600, 1, {}, para, "\xE2\x80\xA6", 1);
+  EXPECT_EQ(cut, 9u);
+  const GLAYINLINE_Layout & l = para->layout;
+  ASSERT_EQ(l.line_count, 3u);
+  EXPECT_EQ(l.lines[1].start, 5u);
+  EXPECT_EQ(l.lines[1].end, 13u);
+  EXPECT_EQ(mark_pos(l.lines[1], cut), 1280);
+  EXPECT_EQ(l.lines[1].extent, 1600);
+  EXPECT_EQ(l.lines[2].start, 13u);
+  EXPECT_EQ(l.lines[2].extent, 1280);
+}
+
+TEST(LayoutBlockEllipsis, APreservedSpaceThatDoesNotHangIsMeasuredAndKept) {
+  // Under `break-spaces` a space does not hang, so it is content: measured, and the mark goes after it.
+  Font font({'X', ' ', 0x2026});
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
+  std::unique_ptr<Para> para;
+  const size_t cut = clamp_with_mark(font, "XXXX XXXX XXXX", kSize, kSize, 1800, 0, o, para, "\xE2\x80\xA6", 1);
+  EXPECT_EQ(cut, 5u);
+  EXPECT_EQ(mark_pos(para->layout.lines[0], cut), 1440);
 }

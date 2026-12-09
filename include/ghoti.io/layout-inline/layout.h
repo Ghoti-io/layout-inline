@@ -997,8 +997,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * text, or 0 for none. The caller lays the paragraph out without the mark (as `text-wrap-style: stable`), finds
    * where the mark goes on the line it clamps at with ::glayinline_layout_block_ellipsis_cut(), inserts the mark's text
    * there as this box (isolated for bidi, in the root's style, its line height 0), and lays out again. Then the lines
-   * before end where they did, the line that starts at @p block_ellipsis_line_start ends exactly after the box (a
-   * break that is not a forced one: the line is still justified, and is not the last for `text-align-last`), and
+   * before end where they did, the line that starts at @p block_ellipsis_line_start ends after the box and the spaces
+   * after it that hang (those the cut put after the mark, which hanging removes) (a break that is not a forced one: the line is still justified, and is not the last for `text-align-last`), and
    * the text after the box (what the mark displaced, then the rest) is wrapped on the lines after it and reported, as
    * `continue: collapse` needs. Lines are broken as `stable`. With the box at the line's start (no soft wrap
    * opportunity left room for the mark), the line holds the mark and the strut alone.
@@ -2245,10 +2245,11 @@ typedef struct GLAYINLINE_HiddenCluster {
  * @brief Where CSS Overflow 4's block overflow ellipsis goes on a line: the first step of
  *   ::GLAYINLINE_ParagraphOptions::block_ellipsis_box.
  *
- * On @p line of a layout made without the mark, gives the byte of the last soft wrap opportunity at which the line's
- * text from its start, with the spaces before that opportunity (they do not hang: the mark follows them), and a mark
- * of @p mark_advance together fit the line's room. Opportunities that `overflow-wrap` adds and those `nowrap` takes away
- * are not used, nor hyphenation points, and no glyph is cut. With no such opportunity it is the line's start: the
+ * On @p line of a layout made without the mark, gives the byte to insert the mark at: at the last soft wrap opportunity
+ * at which the line's text from its start and a mark of @p mark_advance together fit the line's room. The spaces
+ * before the opportunity that would hang at a line's end are removed before the mark goes in (css-overflow-4), so they
+ * are not measured and the byte is before them; in the layout with the mark they hang after it at the line's end.
+ * Opportunities that `overflow-wrap` adds and those `nowrap` takes away are not used, nor hyphenation points, and no glyph is cut. With no such opportunity it is the line's start: the
  * mark then stands alone with the strut and every character of the line is displaced. The width is the one the
  * layout with the mark gives that text (the same measure), so its line ends at the same place.
  *
