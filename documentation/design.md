@@ -1323,10 +1323,14 @@ case of it. The full contract is in the header; what is decided here:
   marked as not yet generic across writing systems (its ISSUE); this is its generalisation, and the Appendix's fallback
   values are used where a face has no table. `border-box` is not built: it takes the letter box's border edges, which the
   caller owns. No pinned browser ships these, so the cases are written from the text. Which alignment a script wants is the
-  UA stylesheet's (`ideographic` for zh, ja, ko; `hanging` for the Indic languages), and so the caller's.
+  UA stylesheet's (`ideographic` for zh, ja, ko; `hanging` for the Indic languages), and so the caller's. An atomic initial
+  letter (an inline-block or an image) is sized and placed by its caller, whose box edges are its alignment points:
+  `glayinline_initial_letter_alignment_points()` gives the body's over point on the first line and under point on the
+  last, down from the first line box's top, computed by the same code that sizes a text letter, so the two cannot disagree.
 - **`initial-letter-wrap`** is `glayinline_initial_letter_exclusion()`, from the letter's own layout: how wide the exclusion
   is beside a band of the body. `none` is the margin box's width; `grid` that width up to a multiple of the caller's
-  `1ic + letter-spacing`; `length` the width plus an explicit adjustment on the first line; `all`, and `first` on the first
+  `1ic + letter-spacing`; `length` the width plus an explicit adjustment on the first line (none when a space follows the
+  letter, since a length "behaves the same as first"); `all`, and `first` on the first
   line unless a space (Zs) follows the letter, the start-most place clear of the letter's outline: the rightmost reach of
   the face's outline into the band (flattened in sixteen steps a curve and sampled in sixteen along a segment, so a margin's kink where an edge enters the band is found to a sixteenth of the segment), `shape-margin` added round it as a disc, the
   letter's start margin before it, clipped by the margin box. A band the outline does not touch is 0, so the caller asks of

@@ -12120,6 +12120,11 @@ TEST(InitialLetterWrap, LengthMovesTheFirstLineByTheExplicitAdjustmentAndNotTheR
   EXPECT_EQ(w.width(100, 50, false), 340);
   w.o.adjust = -1000;
   EXPECT_EQ(w.width(100, 50, true), 0) << "a line cannot start before its own start";
+  // css-inline-3: a length "behaves the same as first", which is none when a Zs follows the letter.
+  w.o.adjust = -100;
+  w.o.followed_by_space = true;
+  EXPECT_EQ(w.width(100, 50, true), 340);
+  EXPECT_EQ(w.width(100, 50, false), 340);
 }
 
 TEST(InitialLetterWrap, AllFollowsTheOutlinePlusTheShapeMarginClippedToTheMarginBox) {
@@ -13844,4 +13849,38 @@ TEST(LayoutBlockEllipsis, ALineBeforeWithRoomForTheMarkDoesNotTakeIt) {
   EXPECT_EQ(l.lines[1].start, 3u);
   EXPECT_EQ(l.lines[1].end, 6u);
   EXPECT_EQ(l.lines[2].start, 6u);
+}
+
+TEST(InitialLetterAlign, TheAlignmentPointsAreTheOnesTheLetterIsSizedBetween) {
+  // For every alignment, a letter sized between the points spans exactly under - over, with its under point on the
+  // body's under point: what an atomic letter's caller puts its box edges on.
+  AlignedLetter a({{"hang", 700}, {"icfb", -120}, {"icft", 880}}, {}, "deva");
+  for (int k = 0; k <= GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING; k++) {
+    const auto align = (GLAYINLINE_InitialLetterAlign)k;
+    double over = -1, under = -1;
+    ASSERT_EQ(glayinline_initial_letter_alignment_points(&a.body, align, 1000, 700, 3, &over, &under, nullptr), GLAYINLINE_OK);
+    double letter_over = 0, letter_under = 0;
+    // The letter's own points per em: one line of it at its own size, a pitch of an em (no leading, since its
+    // ascent and descent are an em).
+    double one_over = 0, one_under = 0;
+    ASSERT_EQ(glayinline_initial_letter_alignment_points(&a.letter, align, kSize, 0, 1, &one_over, &one_under, nullptr), GLAYINLINE_OK);
+    letter_over = -one_over / kSize;
+    letter_under = one_under / kSize;
+    const auto b = a.box(align, 1000, 700, 3);
+    EXPECT_NEAR(b.size * (letter_over + letter_under), under - over, 1e-6) << k;
+    EXPECT_NEAR(b.baseline + letter_under * b.size, under, 1e-6) << k;
+  }
+  double over = 0, under = 0;
+  // Spelled out: hanging is the body's hang baseline (0.7 em) on line 1 and its baseline on line 3.
+  ASSERT_EQ(glayinline_initial_letter_alignment_points(&a.body, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 3, &over, &under, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(over, 700 - 0.7 * kSize, 1e-9);
+  EXPECT_NEAR(under, 700 + 2000, 1e-9);
+  // Leading is the half-leading edges: line 1's top and line 3's bottom.
+  ASSERT_EQ(glayinline_initial_letter_alignment_points(&a.body, GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING, 1000, 0.8 * kSize + 180, 3, &over, &under, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(over, 0, 1e-9);
+  EXPECT_NEAR(under, 3000, 1e-9);
+  EXPECT_EQ(glayinline_initial_letter_alignment_points(&a.body, (GLAYINLINE_InitialLetterAlign)4, 1000, 700, 3, &over, &under, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_initial_letter_alignment_points(&a.body, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 0, &over, &under, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_initial_letter_alignment_points(&a.body, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 3, nullptr, &under, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_initial_letter_alignment_points(nullptr, GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING, 1000, 700, 3, &over, &under, nullptr), GLAYINLINE_ERR_INVALID);
 }

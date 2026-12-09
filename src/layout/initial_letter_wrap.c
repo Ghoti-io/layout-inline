@@ -287,7 +287,8 @@ static GLAYINLINE_Result initial_letter_exclusion_inner(const GLAYINLINE_Layout 
       }
       return GLAYINLINE_OK;
     case GLAYINLINE_INITIAL_LETTER_WRAP_LENGTH:
-      *width = first_line ? (full + options->adjust > 0 ? full + options->adjust : 0) : full;
+      /* css-inline-3: a length "behaves the same as first", so a space after the letter makes it none. */
+      *width = first_line && !options->followed_by_space ? (full + options->adjust > 0 ? full + options->adjust : 0) : full;
       return GLAYINLINE_OK;
     case GLAYINLINE_INITIAL_LETTER_WRAP_FIRST:
       if (!first_line || options->followed_by_space) {

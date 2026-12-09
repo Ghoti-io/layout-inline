@@ -1952,6 +1952,23 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLA
     const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
     size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
 
+/**
+ * @brief Where the root inline box's alignment points for @p align lie, for an initial letter the caller aligns itself
+ *   (an atomic one: an inline-block or an image, whose box edges are the letter's points).
+ *
+ * The points are those ::glayinline_initial_letter_box_aligned() puts the letter's on: @p over is the body's over point on
+ * the first line and @p under its under point on line @p lines, each down from the top of the first line box. For `leading`
+ * they are the half-leading edges. An atomic letter spanning @p lines lines is `under - over` tall and its top is at
+ * @p over; one that sinks fewer lines has its bottom on the under point of line `sink`, `(lines - sink) * pitch` above.
+ *
+ * @param pitch, first_baseline, lines As for ::glayinline_initial_letter_box().
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a missing argument, an unknown @p align, a number that is not
+ *   finite or is out of range, a style with no face), or the font's error reading a face.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_TextStyle * body,
+    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
+    GLAYINLINE_Error * error);
+
 /** @brief CSS Inline 3's `initial-letter-wrap`. */
 typedef enum GLAYINLINE_InitialLetterWrap {
   GLAYINLINE_INITIAL_LETTER_WRAP_NONE = 0, ///< The margin box's whole width beside every line.
@@ -1971,7 +1988,7 @@ typedef struct GLAYINLINE_InitialLetterWrapOptions {
   double shape_margin;   ///< `shape-margin`, which expands the outline for FIRST and ALL; not negative.
   double grid;           ///< For GRID: `1ic` plus the `letter-spacing` of the containing block, more than zero.
   double adjust;         ///< For LENGTH: how far the first line moves; negative pulls it in under the letter.
-  bool followed_by_space; ///< For FIRST: the first typographic character unit after the letter has general category Zs.
+  bool followed_by_space; ///< For FIRST and LENGTH (which behave as NONE then): the first typographic character unit after the letter has general category Zs.
 } GLAYINLINE_InitialLetterWrapOptions;
 
 /**

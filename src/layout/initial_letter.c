@@ -106,32 +106,33 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   return GLAYINLINE_OK;
 }
 
-static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_TextStyle * body,
-    const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
-  double body_over, body_under, letter_over, letter_under, size;
-  GLAYINLINE_Result r;
-
-  glayinline_error_clear(error);
-  if (!body || !letter || !out) {
-    return GLAYINLINE_ERR_INVALID;
-  }
+/** Check the body's side of an alignment: the align, the pitch, the first baseline, the size, the lines and a face. */
+static GLAYINLINE_Result body_args_valid(const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch,
+    double first_baseline, size_t lines, GLAYINLINE_Error * error) {
   if ((unsigned)align > GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's alignment is not known");
   }
   if (!isfinite(pitch) || !(pitch > 0) || !isfinite(first_baseline) || first_baseline < 0 || !isfinite(body->size)
-      || !(body->size > 0) || lines < 1 || lines > LETTER_LINES_MAX || sink > lines) {
+      || !(body->size > 0) || lines < 1 || lines > LETTER_LINES_MAX) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
-  if (!sink) {
-    sink = lines;
-  }
-  if (!body->faces || !body->face_count || !body->faces[0] || !letter->faces || !letter->face_count || !letter->faces[0]) {
+  if (!body->faces || !body->face_count || !body->faces[0]) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's style has no face");
   }
-  if ((r = align_ratios(body, align, &body_over, &body_under, error)) != GLAYINLINE_OK
-      || (r = align_ratios(letter, align, &letter_over, &letter_under, error)) != GLAYINLINE_OK) {
+  return GLAYINLINE_OK;
+}
+
+/**
+ * The body's over point's height above its baseline and under point's depth below it, in pixels; for `leading` each widened
+ * by the half-leading of a line of @p pitch. One measure for the letter's size and for an atomic letter's caller.
+ */
+static GLAYINLINE_Result body_points(const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch,
+    double * over, double * under, GLAYINLINE_Error * error) {
+  double body_over, body_under;
+  GLAYINLINE_Result r;
+
+  if ((r = align_ratios(body, align, &body_over, &body_under, error)) != GLAYINLINE_OK) {
     return r;
   }
   body_over *= body->size;
@@ -142,6 +143,67 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_TextS
 
     body_over += half_leading;
     body_under += half_leading;
+  }
+  *over = body_over;
+  *under = body_under;
+  return GLAYINLINE_OK;
+}
+
+static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_TextStyle * body,
+    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
+    GLAYINLINE_Error * error) {
+  double body_over, body_under;
+  GLAYINLINE_Result r;
+
+  glayinline_error_clear(error);
+  if (!body || !over || !under) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK
+      || (r = body_points(body, align, pitch, &body_over, &body_under, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *over = first_baseline - body_over;
+  *under = first_baseline + (double)(lines - 1) * pitch + body_under;
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_TextStyle * body,
+    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error,
+      initial_letter_alignment_points_inner(body, align, pitch, first_baseline, lines, over, under, &found), &found);
+}
+
+static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_TextStyle * body,
+    const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
+    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
+  double body_over, body_under, letter_over, letter_under, size;
+  GLAYINLINE_Result r;
+
+  glayinline_error_clear(error);
+  if (!body || !letter || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  if (sink > lines) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "an initial letter's lines, pitch, baseline or body size is out of range");
+  }
+  if (!sink) {
+    sink = lines;
+  }
+  if (!body->faces || !body->face_count || !body->faces[0] || !letter->faces || !letter->face_count || !letter->faces[0]) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's style has no face");
+  }
+  if ((r = body_points(body, align, pitch, &body_over, &body_under, error)) != GLAYINLINE_OK
+      || (r = align_ratios(letter, align, &letter_over, &letter_under, error)) != GLAYINLINE_OK) {
+    return r;
   }
   if (!(letter_over + letter_under > 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
