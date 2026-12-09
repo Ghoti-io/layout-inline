@@ -1432,6 +1432,21 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   limit; every advance is still a whole number of units (it is a multiple of *k*). A length of whole caller units is
   then exact, which is what a CSS pixel length needs. When no such *k* is near (an em of 127 px on a 1000-unit face
   would need 127,000 units), the power of two stands and a length rounds to the grid as before.
+  **The exact condition.** With *u* the first face's units per em, *size* the first span's em, *H* the largest em in the
+  paragraph, and *k*₀ = 2^*j*: the scale is *u*·*k* / *size* for the first whole *k* with *k*₀ < *k* ≤ *k*₀ + 4096 such
+  that *u*·*k* / *size* is a whole number in IEEE double arithmetic and *H*·*u*·*k* / *size* ≤ 65,536 (four times
+  16,384, 256 px at 64 units to the pixel); if *k*₀ itself gives a whole scale it is used, and if no *k* qualifies
+  *k*₀ stands. For a whole-pixel size *n* on a face of *u* units, with *d* = *n* / gcd(*n*, *u*), that is a *k* that is
+  a multiple of *d*, so it exists when the first multiple of *d* above *k*₀ gives an em of at most 65,536 units
+  (*n* = 127 on 1000: *d* = 127, em ≥ 127,000, so it does not; *n* = 30: *d* = 3, *k* = 3 or a multiple, em 3000 to
+  the cap, so it does). A size that is not a finite binary fraction of a pixel (0.1) is not whole in double
+  arithmetic for any *k* and keeps the power of two. **What stays inexact is bounded:** a length given in caller units
+  is rounded to the nearest step, an error of at most half a step, which is at most 1/2048 of the paragraph's
+  smallest em (the scale puts that em at 1024 steps or more); results lie on the same grid and a result given back
+  is the same *n* (the grid statement above). This is a documented precision limit and not a planned change: a
+  wider unit would raise every range limit in this section (2^30 steps, 31-bit sums) with it, and the caller
+  can make a length exact at such a size by giving it as a multiple of the step `glayinline_paragraph_resolution()`
+  returns.
 - **The grid.** A length goes in as *n* = round-half-away(*v* × *s*) and comes out as *n* / *s*: results lie on
   a grid of step 1/*s*, which `glayinline_paragraph_resolution()` returns, at most 1/1024 of the smallest em
   for ems within a factor of 16. A length that came out (a line's width, the max-content width), given back,
