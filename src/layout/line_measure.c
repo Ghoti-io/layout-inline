@@ -335,8 +335,21 @@ static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
   return true;
 }
 
+bool glayinline_lay_inter_character_span(const LI_Paragraph * p, const PAnnotation * annotation, size_t start,
+    size_t end, GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * top, int64_t * bottom) {
+  const size_t lo = annotation->unit_start > start ? annotation->unit_start : start;
+  const size_t hi = annotation->unit_end < end ? annotation->unit_end : end;
+  int64_t over, under;
+  if (lo >= hi || !glayinline_lay_content_edge(p, lo, hi, true, start, end, line_ascent, line_descent, &over)
+      || !glayinline_lay_content_edge(p, lo, hi, false, start, end, line_ascent, line_descent, &under)) return false;
+  const int64_t base = over + under, height = annotation->advance > base ? annotation->advance : base;
+  if (annotation->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START) *top = -over;
+  else *top = -over + (base - height) / 2;
+  *bottom = *top + height;
+  return true;
+}
+
 bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * annotation) {
-  if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) return true;
   const bool under = annotation->descriptor.position == GLAYINLINE_ANNOTATION_UNDER;
   /* Ruby follows the writing mode's over side, which sideways-lr puts on the left. */
   return annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR
@@ -636,18 +649,25 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   /* The greatest growth on each side, not the sum over the marked ranges. */
   if (annotation_on_line) {
-    int64_t grow_over = 0, grow_under = 0, beside = 0;
+    int64_t grow_over = 0, grow_under = 0;
     if (!annotation_growth(p, start, end, state.ascent, state.descent, &grow_over, &grow_under)) {
       state.invalid = true;
     }
+    /* An inter-character annotation is an inline block beside its base, as tall as the base's content box or its own
+     * column if that is longer, from the base's top or about its center (css-ruby-1): the line holds it. */
     for (size_t i = 0; i < p->annotation_count; i++) {
       const PAnnotation * annotation = &p->annotations[i];
-      if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
-          && annotation->unit_end > start && annotation->unit_start < end) {
-        beside += (int64_t)annotation->ascent + annotation->descent;
+      int64_t top, bottom;
+      if (annotation->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
+          || annotation->unit_end <= start || annotation->unit_start >= end) continue;
+      if (!glayinline_lay_inter_character_span(p, annotation, start, end, state.ascent, state.descent, &top,
+              &bottom)) {
+        state.invalid = true;
+        continue;
       }
+      if (-top - state.ascent > grow_over) grow_over = -top - state.ascent;
+      if (bottom - state.descent > grow_under) grow_under = bottom - state.descent;
     }
-    grow_over += beside;
     if (state.ascent + grow_over > INT32_MAX || state.descent + grow_under > INT32_MAX) state.invalid = true;
     else {
       state.ascent += (GFNT_F26Dot6)grow_over;

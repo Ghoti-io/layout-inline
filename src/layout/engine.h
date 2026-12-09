@@ -195,7 +195,7 @@ typedef struct LI_Annotation {
   size_t base_start;
   size_t base_end;
   GLAYINLINE_AnnotationKind kind;
-  GLAYINLINE_AnnotationPosition position; ///< INTER_CHARACTER requires vertical writing mode.
+  GLAYINLINE_AnnotationPosition position; ///< INTER_CHARACTER only in horizontal text: the conversion made it OVER in a column.
   LI_TextStyle style;
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
   size_t text_length; ///< Explicit UTF-8 byte length; required for ruby and STRING marks.
@@ -500,6 +500,7 @@ typedef struct LI_LineAnnotation {
   GLAYINLINE_AnnotationKind kind;
   GLAYINLINE_AnnotationPosition position;
   size_t annotation_index; ///< Index in the descriptor list for this paragraph (or parent track).
+  bool vertical;           ///< As the public field.
   const struct LI_LineAnnotation * children; ///< Nested annotation tracks, in descriptor order.
   size_t child_count;
 } LI_LineAnnotation;

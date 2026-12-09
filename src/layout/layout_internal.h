@@ -97,6 +97,7 @@ typedef struct {
   GFNT_F26Dot6 width, base_width, ruby_added;
   /** The part of ruby_added before the unit's content, logically; the rest is after it. */
   GFNT_F26Dot6 ruby_lead;
+  GFNT_F26Dot6 inter_after;    // of ruby_added: the inter-character annotations' columns right of it
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   GFNT_F26Dot6 line_lead, line_trail;   // cloned edges: the room a line that starts, or ends, at this unit takes besides
@@ -589,6 +590,19 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
 void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options);
+/**
+ * Where inter-character annotation @p annotation's box lies across a line of units [start, end), from the baseline
+ * (negative above it): from the top of its base's content box there, or centered on it, and as tall as that box or its
+ * own column if that is longer (css-ruby-1, "Inter-character Ruby Layout").
+ */
+bool glayinline_lay_inter_character_span(const LI_Paragraph * p, const PAnnotation * annotation, size_t start,
+    size_t end, GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * top, int64_t * bottom);
+/** The unit an inter-character annotation is spliced in after: its base's rightmost. */
+size_t glayinline_lay_inter_character_unit(const LI_Paragraph * p, const PAnnotation * a);
+/** The thickness of an inter-character annotation's column: the room it takes along the base's line. */
+GFNT_F26Dot6 glayinline_lay_inter_character_width(const PAnnotation * a);
+/** Set an inter-character annotation's text in a `vertical-rl` column. */
+void glayinline_lay_annotation_writing_mode(const LI_Annotation * a, LI_ParagraphOptions * options);
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
 /** The room one unit of a ruby base takes before and after its content of the base's @p extra, by `ruby-align`. */

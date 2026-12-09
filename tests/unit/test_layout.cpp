@@ -1037,9 +1037,13 @@ TEST(LayoutAnnotation, RejectsRangesInsideUtf8AndOverlappingSiblings) {
   EXPECT_EQ(unsupported_merge.created, GLAYINLINE_ERR_INVALID);
 
   siblings[0].merge = false;
-  siblings[0].position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+  siblings[0].position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;   // ruby's only: no emphasis mark is inter-character
+  siblings[0].kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  siblings[0].mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
   Para unsupported_position("ABC", {font.face}, options);
   EXPECT_EQ(unsupported_position.created, GLAYINLINE_ERR_INVALID);
+  siblings[0].kind = GLAYINLINE_ANNOTATION_RUBY;
+  siblings[0].mark_kind = GLAYINLINE_EMPHASIS_MARK_DEFAULT;
 
   GLAYINLINE_Annotation child = ruby;
   child.base_start = 0;
@@ -14271,4 +14275,178 @@ TEST(LayoutBidiFragments, EveryAllocationFailureWithFragmentsIsReportedAndNothin
     glayinline_paragraph_free(p);
     EXPECT_EQ(failing.live(), 0u) << fail << " leaked";
   }
+}
+
+namespace {
+/** A paragraph "ABC" (or Hebrew) with these annotations on it, laid out unbounded. */
+struct InterCharacter {
+  Font font{latin_and_hebrew()};
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_Annotation> annotations;
+  GLAYINLINE_TextSpan span{};
+  explicit InterCharacter(size_t length) {
+    span.length = length;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  GLAYINLINE_Annotation & add(size_t start, size_t end, const char * text, GLAYINLINE_AnnotationAlign align,
+      GLAYINLINE_AnnotationPosition position = GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
+    GLAYINLINE_Annotation a{};
+    a.base_start = start;
+    a.base_end = end;
+    a.kind = GLAYINLINE_ANNOTATION_RUBY;
+    a.position = position;
+    a.style = span.style;
+    a.style.size = kSize / 2;
+    a.text = text;
+    a.text_length = strlen(text);
+    a.align = align;
+    annotations.push_back(a);
+    return annotations.back();
+  }
+  GLAYINLINE_ParagraphOptions options() const {
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = annotations.data();
+    o.annotation_count = annotations.size();
+    return o;
+  }
+};
+
+/** Where the glyph of byte @p cluster begins along line 0. */
+double pen_of(const GLAYINLINE_Layout & layout, uint32_t cluster) {
+  for (size_t k = 0; k < layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = layout.lines[0].runs[k];
+    for (size_t g = 0; g < run.glyph_count; g++) {
+      if (run.glyphs[g].cluster == cluster) return run.glyphs[g].pen_x;
+    }
+  }
+  return NAN;
+}
+}  // namespace
+
+TEST(LayoutRubyInterCharacter, AColumnRightOfItsBaseTakesItsWidthInTheLine) {
+  // css-ruby-1, "Inter-character Ruby Layout": spliced into the base level right of its base, as an inline block,
+  // `vertical-rl`; what follows moves along by the column's width.
+  InterCharacter plain(3), ruby(3);
+  ruby.add(0, 1, "xy", GLAYINLINE_ANNOTATION_ALIGN_START);
+  Para base("ABC", {plain.span}, plain.options());
+  Para para("ABC", {ruby.span}, ruby.options());
+  ASSERT_EQ(base.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(base.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 1u);
+  const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+  EXPECT_EQ(a.position, GLAYINLINE_ANNOTATION_INTER_CHARACTER);
+  EXPECT_TRUE(a.vertical);
+  const double width = a.box.width;
+  EXPECT_GT(width, 0);
+  EXPECT_NEAR(line.extent - base.layout.lines[0].extent, width, 1e-6);
+  EXPECT_NEAR(a.box.x, pen_of(base.layout, 1), 1e-6);   // where B was: right after A
+  EXPECT_NEAR(pen_of(para.layout, 1), pen_of(base.layout, 1) + width, 1e-6);
+  // Its text is a column inside the box: each glyph's pen goes down it, and stays across from its middle.
+  for (size_t r = 0; r < a.run_count; r++) {
+    for (size_t g = 0; g < a.runs[r].glyph_count; g++) {
+      const GLAYINLINE_PlacedGlyph & glyph = a.runs[r].glyphs[g];
+      EXPECT_GE(glyph.pen_y, a.box.y - 1e-6);
+      EXPECT_LE(glyph.pen_y, a.box.y + a.box.height + 1e-6);
+      EXPECT_GE(glyph.x, a.box.x - 1e-6);
+      EXPECT_LE(glyph.x, a.box.x + a.box.width + 1e-6);
+    }
+  }
+}
+
+TEST(LayoutRubyInterCharacter, ItIsAsTallAsTheBaseFromItsTopOrItsCenter) {
+  // A short annotation is as tall as the base's content box, at it, whichever its alignment. A long one is as long
+  // as its text: from the base's top under `ruby-align: start`, else about the base's center, the line holding it.
+  InterCharacter s_short(3), c_short(3), s_long(3), c_long(3), plain(3);
+  s_short.add(0, 1, "x", GLAYINLINE_ANNOTATION_ALIGN_START);
+  c_short.add(0, 1, "x", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  s_long.add(0, 1, "xxxxxxxxxxxx", GLAYINLINE_ANNOTATION_ALIGN_START);
+  c_long.add(0, 1, "xxxxxxxxxxxx", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  Para base("ABC", {plain.span}, plain.options());
+  Para a1("ABC", {s_short.span}, s_short.options()), a2("ABC", {c_short.span}, c_short.options());
+  Para b1("ABC", {s_long.span}, s_long.options()), b2("ABC", {c_long.span}, c_long.options());
+  for (Para * p : {&base, &a1, &a2, &b1, &b2}) ASSERT_EQ(p->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & plain_line = base.layout.lines[0];
+  const GLAYINLINE_Rect & s1 = a1.layout.lines[0].annotations[0].box, & s2 = a2.layout.lines[0].annotations[0].box;
+  const GLAYINLINE_Rect & l1 = b1.layout.lines[0].annotations[0].box, & l2 = b2.layout.lines[0].annotations[0].box;
+  // Short: the base's content box, at the same place for both.
+  EXPECT_NEAR(s1.y, s2.y, 1e-6);
+  EXPECT_NEAR(s1.height, s2.height, 1e-6);
+  EXPECT_NEAR(s1.y - a1.layout.lines[0].baseline, plain_line.box.y - plain_line.baseline + (plain_line.box.height
+      - s1.height) / 2, plain_line.box.height);   // within the line
+  EXPECT_NEAR(a1.layout.lines[0].box.height, plain_line.box.height, 1e-6);   // the line does not grow
+  // Long: taller than the short, top-anchored under start, centered otherwise.
+  EXPECT_GT(l1.height, s1.height);
+  EXPECT_NEAR(l1.height, l2.height, 1e-6);
+  EXPECT_NEAR(l1.y - b1.layout.lines[0].baseline, s1.y - a1.layout.lines[0].baseline, 1e-6);
+  EXPECT_NEAR(l2.y + l2.height / 2 - b2.layout.lines[0].baseline, s2.y + s2.height / 2 - a2.layout.lines[0].baseline,
+      1);
+  // The line holds it: below the base under start, on both sides centered.
+  EXPECT_GT(b1.layout.lines[0].descent, plain_line.descent);
+  EXPECT_NEAR(b1.layout.lines[0].ascent, plain_line.ascent, 1e-6);
+  EXPECT_GT(b2.layout.lines[0].descent, plain_line.descent);
+  EXPECT_GT(b2.layout.lines[0].ascent, plain_line.ascent);
+  for (const GLAYINLINE_Layout * l : {&b1.layout, &b2.layout}) {
+    const GLAYINLINE_Rect & box = l->lines[0].annotations[0].box;
+    EXPECT_GE(box.y, l->lines[0].box.y - 1e-6);
+    EXPECT_LE(box.y + box.height, l->lines[0].box.y + l->lines[0].box.height + 1e-6);
+  }
+}
+
+TEST(LayoutRubyInterCharacter, LevelsStackRightwardAndInterlinearRubyCentersOnTheBaseAlone) {
+  InterCharacter plain(3), ruby(3);
+  ruby.add(0, 1, "x", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.add(0, 1, "WWWWWW", GLAYINLINE_ANNOTATION_ALIGN_CENTER, GLAYINLINE_ANNOTATION_OVER);
+  ruby.add(0, 1, "y", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  Para base("ABC", {plain.span}, plain.options());
+  Para para("ABC", {ruby.span}, ruby.options());
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(base.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 3u);
+  const GLAYINLINE_Rect & first = line.annotations[0].box, & over = line.annotations[1].box,
+      & second = line.annotations[2].box;
+  EXPECT_NEAR(second.x, first.x + first.width, 1e-6);
+  EXPECT_NEAR(pen_of(para.layout, 1), second.x + second.width, 1e-6);
+  // The interlinear level is centered on A and its own room, not on the columns: the columns start where that ends.
+  const double a_start = pen_of(para.layout, 0);
+  EXPECT_NEAR(over.x + over.width / 2, (a_start + first.x) / 2, 1);
+}
+
+TEST(LayoutRubyInterCharacter, ItGoesRightOfARightToLeftBaseToo) {
+  // Right of the base whatever way it reads: after alef, which is the rightmost of the Hebrew.
+  InterCharacter ruby(4);
+  ruby.add(0, 2, "x", GLAYINLINE_ANNOTATION_ALIGN_START);
+  Para para("\xD7\x90\xD7\x91", {ruby.span}, ruby.options());
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 1u);
+  const GLAYINLINE_Rect & box = line.annotations[0].box;
+  EXPECT_NEAR(box.x + box.width, line.offset + line.extent, 1e-6);   // at the line's right end, after alef
+  InterCharacter plain(4);
+  Para base("\xD7\x90\xD7\x91", {plain.span}, plain.options());
+  ASSERT_EQ(base.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_NEAR(line.extent, base.layout.lines[0].extent + box.width, 1e-6);
+  EXPECT_NEAR(box.x, base.layout.lines[0].offset + base.layout.lines[0].extent, 1e-6);
+  EXPECT_LT(pen_of(para.layout, 0), box.x);
+  EXPECT_LT(pen_of(para.layout, 2), pen_of(para.layout, 0));
+}
+
+TEST(LayoutRubyInterCharacter, NoLineBreakComesBetweenItAndItsBase) {
+  // Wrapped one letter to a line: the column stays on A's line, and the line is as long as both.
+  InterCharacter ruby(5);
+  ruby.add(0, 1, "x", GLAYINLINE_ANNOTATION_ALIGN_START);
+  Para para("A B C", {ruby.span}, ruby.options());
+  ASSERT_EQ(para.lay(1), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 3u);
+  ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+  EXPECT_EQ(para.layout.lines[1].annotation_count, 0u);
+  const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+  EXPECT_NEAR(a.box.x + a.box.width, para.layout.lines[0].offset + para.layout.lines[0].extent, 1e-6);
 }

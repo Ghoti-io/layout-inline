@@ -285,6 +285,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
   glayinline_lay_annotation_white_space(&annotation->descriptor, &options);
+  glayinline_lay_annotation_writing_mode(&annotation->descriptor, &options);
   options.text_indent = 0;
   options.hanging_indent = false;
   r = copy_annotation_slice(annotation->shaped, byte_start, byte_end, &children, &child_count);
@@ -362,10 +363,7 @@ static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnota
     const bool over = glayinline_lay_annotation_over(p, source);
     const int64_t extent = (int64_t)source_line->ascent + source_line->descent;
     int64_t value;
-    if (source->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
-      value = (int64_t)base_line->baseline + base_line->ascent;
-    }
-    else if (vertical) {
+    if (vertical) {
       value = over ? (int64_t)base_line->baseline + outward : (int64_t)base_line->baseline - outward - extent;
     }
     else {
@@ -392,6 +390,7 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
   out->kind = source->descriptor.kind;
   out->position = source->descriptor.position;
   out->annotation_index = index;
+  out->vertical = vertical;
   out->run_count = source_line->run_count;
   LI_LineRun * runs = allocator->calloc_fn(allocator->ctx,
       out->run_count ? out->run_count : 1, sizeof *runs);
@@ -473,6 +472,57 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
   return GLAYINLINE_OK;
 }
 
+size_t glayinline_lay_inter_character_unit(const LI_Paragraph * p, const PAnnotation * a) {
+  const bool rtl = (p->runs[p->units[a->unit_start].run].level & 1) != 0;
+  return rtl ? a->unit_start : a->unit_end - 1;
+}
+
+/**
+ * Place an inter-character annotation (css-ruby-1, "Inter-character Ruby Layout"): its column right of its base, after
+ * the columns of the levels before it on that base, in the room the base left for them; its box from the top of the
+ * base's content box (`ruby-align: start`) or centered on it, at least as tall; and its text at the box's top, or
+ * centered in it. The shifts are those of a column's text.
+ */
+static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAnnotation * source, size_t index,
+    const LI_Line * base_line, size_t base_start, size_t base_end, const LI_Line * column, GFNT_F26Dot6 * along,
+    GFNT_F26Dot6 * across, GFNT_F26Dot6 * dx, GFNT_F26Dot6 * dy, LI_Rect * box) {
+  GFNT_F26Dot6 lo = 0, hi = 0;
+  int64_t before = 0, total = 0, top, bottom;
+  size_t line_lo = 0, line_hi;
+
+  if (!line_base_extent(base_line, base_start, base_end, false, &lo, &hi)) hi = base_line->offset;
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * other = &p->annotations[i];
+    if (other->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY
+        || other->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
+        || other->cp_start != source->cp_start || other->cp_end != source->cp_end) continue;
+    total += glayinline_lay_inter_character_width(other);
+    if (i < index) before += glayinline_lay_inter_character_width(other);
+  }
+  while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
+  for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
+      line_hi++) {}
+  if (!glayinline_lay_inter_character_span(p, source, line_lo, line_hi, base_line->ascent, base_line->descent, &top,
+          &bottom)) return GLAYINLINE_ERR_LIMIT;
+  const int64_t left = (int64_t)hi - total + before;
+  const int64_t width = glayinline_lay_inter_character_width(source), height = bottom - top;
+  const int64_t box_top = (int64_t)base_line->baseline + top;
+  const int64_t text_top = box_top
+      + (source->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START ? 0 : (height - column->extent) / 2);
+  /* A column's glyphs are centered on its axis, which is its baseline. */
+  const int64_t axis = left + width / 2;
+  const int64_t shift_along = text_top - column->offset, shift_x = axis - column->baseline;
+  if (left < INT32_MIN || left > INT32_MAX - width || box_top < INT32_MIN || box_top > INT32_MAX - height
+      || height > INT32_MAX || shift_along < INT32_MIN || shift_along > INT32_MAX
+      || shift_x < INT32_MIN || shift_x > INT32_MAX) return GLAYINLINE_ERR_LIMIT;
+  *box = (LI_Rect){(GFNT_F26Dot6)left, (GFNT_F26Dot6)box_top, (GFNT_F26Dot6)width, (GFNT_F26Dot6)height};
+  *along = (GFNT_F26Dot6)shift_along;
+  *across = (GFNT_F26Dot6)axis;
+  *dx = (GFNT_F26Dot6)shift_x;
+  *dy = (GFNT_F26Dot6)shift_along;
+  return GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PAnnotation * source,
     size_t index, LI_Line * base_line, size_t base_start, size_t base_end,
     size_t base_cp_start, size_t base_cp_end,
@@ -490,7 +540,9 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       && (p->runs[p->units[source->unit_start].run].level & 1);
   GLAYINLINE_Result r;
 
-  if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+  const bool inter = source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+      && source->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER && !vertical;
+  if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && !inter
       && (base_cp_start != source->cp_start || base_cp_end != source->cp_end)) {
     size_t byte_first, byte_last;
     if (!ruby_fragment_text_range(source, base_cp_start, base_cp_end,
@@ -510,6 +562,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
     glayinline_lay_annotation_white_space(&source->descriptor, &options);
+    glayinline_lay_annotation_writing_mode(&source->descriptor, &options);
     options.text_indent = 0;
     options.hanging_indent = false;
     r = copy_annotation_slice(source->shaped, byte_first, byte_last,
@@ -539,6 +592,13 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     goto done;
   }
   source_line = &shaped.lines[0];
+  if (inter) {
+    r = place_inter_character(p, source, index, base_line, base_start, base_end, source_line, &shift_along,
+        &shift_across, &dx, &dy, &out->box);
+    if (r != GLAYINLINE_OK) goto done;
+    vertical = true;   // its text is a column, moved as one
+    goto placed;
+  }
   r = annotation_same_side_extent(p, source, index, base_cp_start, base_cp_end,
       &same_side_before, error);
   if (r != GLAYINLINE_OK) {
@@ -547,6 +607,13 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (!line_base_extent(base_line, base_start, base_end, vertical, &lo, &hi)) {
     lo = vertical ? base_line->offset : base_line->offset;
     hi = lo;
+  }
+  else if (!vertical) {
+    /* An inter-character annotation's column after the base is not the base. */
+    for (size_t u = 0; u < p->unit_count; u++) {
+      const Unit * unit = &p->units[u];
+      if (unit->inter_after && unit->cp_start >= base_cp_start && unit->cp_start < base_cp_end) hi -= unit->inter_after;
+    }
   }
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
     /* The base's room includes what the ruby hangs over its neighbors, which the base gave back. */
@@ -613,6 +680,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     dx = (GFNT_F26Dot6)dx64;
     dy = (GFNT_F26Dot6)dy64;
   }
+placed:
   if (source_line->ink.width > 0 && source_line->ink.height > 0) {
     LI_Rect ink = source_line->ink;
     const int64_t ink_x = (int64_t)ink.x + dx;
@@ -740,9 +808,15 @@ GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI
           while (cp_start < cp_end && p->cp_byte[cp_start + 1] <= line->start) cp_start++;
           while (cp_end > cp_start && p->cp_byte[cp_end - 1] >= line->end) cp_end--;
           size_t fragment_start, fragment_end;
+          const bool inter = annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+          if (inter) {
+            /* Whole, on the line that holds the base's rightmost unit, which it is spliced in after. */
+            const size_t at = p->cp_byte[p->units[glayinline_lay_inter_character_unit(p, annotation)].cp_start];
+            if (at < line->start || at >= line->end) continue;
+          }
           const bool full_group = annotation->descriptor.group_break
               || (cp_start == annotation->cp_start && cp_end == annotation->cp_end);
-          if (!full_group && !ruby_fragment_text_range(annotation, cp_start, cp_end,
+          if (!full_group && !inter && !ruby_fragment_text_range(annotation, cp_start, cp_end,
                   &fragment_start, &fragment_end)) continue;
           size_t base_start = full_group ? first : p->cp_byte[cp_start];
           size_t base_end = full_group ? last : p->cp_byte[cp_end];

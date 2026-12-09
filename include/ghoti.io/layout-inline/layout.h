@@ -669,7 +669,16 @@ typedef struct GLAYINLINE_Annotation {
   size_t base_start;
   size_t base_end;
   GLAYINLINE_AnnotationKind kind;
-  GLAYINLINE_AnnotationPosition position; ///< INTER_CHARACTER requires vertical writing mode.
+  /**
+   * Its side. ::GLAYINLINE_ANNOTATION_INTER_CHARACTER is for ruby only (css-ruby-1): in a vertical paragraph, or in
+   * an inter-character annotation's own text, it has the effect of `over` and is reported as that; in horizontal text
+   * the annotation is set `vertical-rl` in a column of its own spliced in right of its base (after the columns of the
+   * inter-character levels before it there), which the line's measure counts and no line break comes between. The
+   * column is as tall as the base's content box, or as its text if that is longer: from the content box's top under
+   * ::GLAYINLINE_ANNOTATION_ALIGN_START, else centered on it, the text at the column's top or centered in it alike.
+   * ::GLAYINLINE_LineAnnotation::box is the column, and its runs are a column's (::GLAYINLINE_LineAnnotation::vertical).
+   */
+  GLAYINLINE_AnnotationPosition position;
   GLAYINLINE_TextStyle style;
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
   /**
@@ -1262,6 +1271,8 @@ typedef struct GLAYINLINE_LineAnnotation {
   GLAYINLINE_AnnotationKind kind;
   GLAYINLINE_AnnotationPosition position;
   size_t annotation_index; ///< Index in the descriptor list for this paragraph (or parent track).
+  /** Its text is set in a column: any annotation of vertical text, and an inter-character one in horizontal text. */
+  bool vertical;
   const struct GLAYINLINE_LineAnnotation * children; ///< Nested annotation tracks, in descriptor order.
   size_t child_count;
 } GLAYINLINE_LineAnnotation;

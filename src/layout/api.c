@@ -436,7 +436,11 @@ static void annotations_free(const GLAYINLINE_Allocator * a, LI_Annotation * ite
   }
 }
 
-static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation * in, size_t count,
+/**
+ * @p vertical: the annotations are of text set in columns: a vertical paragraph's, or an inter-character annotation's,
+ * which is set `vertical-rl`. There `inter-character` has the effect of `over` (css-ruby-1), and is made `over` here.
+ */
+static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation * in, size_t count, bool vertical,
     LI_Annotation ** out) {
   LI_Annotation * items;
 
@@ -473,12 +477,17 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].white_space = in[i].white_space;
     items[i].child_count = in[i].child_count;
     if ((r = style_in(c, &in[i].style, &items[i].style)) != GLAYINLINE_OK
-        || (r = annotations_in(c, in[i].children, in[i].child_count, &children)) != GLAYINLINE_OK) {
+        || (r = annotations_in(c, in[i].children, in[i].child_count,
+                vertical || in[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER, &children)) != GLAYINLINE_OK) {
       items[i].children = children;
       annotations_free(c->allocator, items, i + 1);
       return r;
     }
     items[i].children = children;
+    if (vertical && items[i].kind == GLAYINLINE_ANNOTATION_RUBY
+        && items[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
+      items[i].position = GLAYINLINE_ANNOTATION_OVER;
+    }
     /* An annotation's text is not an element's content: it has no box edges. */
   }
   /* `ruby-position: alternate` (CSS Ruby 1): a level of ruby on one base (a sibling with the same range) is on the
@@ -710,7 +719,8 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         r = GLAYINLINE_ERR_INVALID;
       }
       else {
-        r = annotations_in(&c, options->annotations, options->annotation_count, &annotations);
+        r = annotations_in(&c, options->annotations, options->annotation_count,
+            options->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB, &annotations);
         o.annotations = annotations;
       }
     }
@@ -895,6 +905,7 @@ static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_Li
     a->kind = in[i].kind;
     a->position = in[i].position;
     a->annotation_index = in[i].annotation_index;
+    a->vertical = in[i].vertical;
     a->child_count = in[i].child_count;
     a->runs = runs_out(c, in[i].runs, in[i].run_count);
     a->children = annotations_out(c, in[i].children, in[i].child_count);

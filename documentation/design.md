@@ -419,8 +419,15 @@ of the interlinear level before it, and inter-character levels are skipped; afte
 under. Neither is for emphasis marks. `ruby-position: alternate` has an oracle in Firefox 158.0.1 and none in Chromium
 156 (it drops the declaration: `CSS.supports` is false and the computed value stays `over`). Firefox lays out
 `alternate` as over, under, over for three levels; `alternate under` as under, over, under; and an `alternate` level
-after an `under` one as over. The library gives the same sides for those cases, which its tests hold. That inter-character levels are skipped has no oracle: Firefox 158.0.1 rejects `inter-character` too (in a vertical paragraph `CSS.supports('ruby-position','inter-character')` is false and the computed value stays `alternate`), so the case rests on the specification's sentence alone. Inter-character positioning is supported only for
-vertical writing, on the right side of the base. A base narrower
+after an `under` one as over. The library gives the same sides for those cases, which its tests hold. That inter-character levels are skipped has no oracle: Firefox 158.0.1 rejects `inter-character` too (in a vertical paragraph `CSS.supports('ruby-position','inter-character')` is false and the computed value stays `alternate`), so the case rests on the specification's sentence alone. `inter-character` (css-ruby-1, "Inter-character Ruby
+Layout") is ruby's only. In a vertical paragraph, and in an inter-character annotation's own text, it has the effect of
+`over` and is made `over` at conversion, so it is an interlinear level `alternate` goes on from. In horizontal text the
+annotation is set `vertical-rl` and spliced into the base level as an inline block right of its base's rightmost unit
+(its logical first in right-to-left text): its column's thickness is room after that unit's last glyph, which the
+breaker measures and no break comes between, and the levels on one base stack rightward. Its box is as tall as the
+base's content box, or as its text where that is longer, from the box's top under `ruby-align: start` and centered on
+it otherwise, the text at the column's top or centered in it alike; the line grows to hold it. An interlinear level on
+the same base is placed over the base without the columns. A base narrower
 than its ruby takes the whole difference as room around its content, placed as `ruby-align` says (CSS Ruby 1 section
 4.3): after it for `start`; half before and half after for `center`, and for `space-between` on a base of one unit;
 between the units for `space-between`; and an equal share around each unit for `space-around`. That room is reported

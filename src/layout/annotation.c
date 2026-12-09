@@ -100,6 +100,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (a->merge_auto && (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->merge))
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY && a->mark_kind != GLAYINLINE_EMPHASIS_MARK_DEFAULT)
         || (a->kind == GLAYINLINE_ANNOTATION_EMPHASIS && a->child_count)
+        || (a->kind == GLAYINLINE_ANNOTATION_EMPHASIS && a->position == GLAYINLINE_ANNOTATION_INTER_CHARACTER)
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY ? (a->text_length && !a->text)
                : text_mark ? (!a->text || !a->text_length) : (a->text || a->text_length))
         || (a->child_count && !a->children)) return false;
@@ -152,6 +153,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
   glayinline_lay_annotation_white_space(a, &options);
+  glayinline_lay_annotation_writing_mode(a, &options);
   options.text_indent = 0;
   options.hanging_indent = false;
   options.annotations = NULL;
@@ -210,6 +212,42 @@ void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_Paragraph
   }
 }
 
+void glayinline_lay_annotation_writing_mode(const LI_Annotation * a, LI_ParagraphOptions * options) {
+  /* An inter-character annotation is set `vertical-rl` (css-ruby-1); it is one only in horizontal text, `over` having
+   * taken its place in a column. */
+  if (a->kind == GLAYINLINE_ANNOTATION_RUBY && a->position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
+    options->writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  }
+}
+
+GFNT_F26Dot6 glayinline_lay_inter_character_width(const PAnnotation * a) {
+  const int64_t width = (int64_t)a->ascent + a->descent;
+  return width < 0 ? 0 : width > INT32_MAX / 4 ? INT32_MAX / 4 : (GFNT_F26Dot6)width;
+}
+
+static bool inter_character(const PAnnotation * a) {
+  return a->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+}
+
+/**
+ * An inter-character annotation is spliced into the base level right of its base, as an inline block (css-ruby-1,
+ * "Inter-character Ruby Layout"): its column's thickness is room after the base's rightmost unit, which no line break
+ * comes between. Levels on one base stack rightward, each a column of its own.
+ */
+static void reserve_inter_character(LI_Paragraph * p, const PAnnotation * a) {
+  if (a->unit_end <= a->unit_start) return;
+  const bool rtl = (p->runs[p->units[a->unit_start].run].level & 1) != 0;
+  Unit * unit = &p->units[rtl ? a->unit_start : a->unit_end - 1];
+  const GFNT_F26Dot6 width = glayinline_lay_inter_character_width(a);
+  if (width <= 0 || unit->g_hi <= unit->g_lo) return;
+  /* The glyphs are placed left to right: the room goes after the rightmost, and none of it before the first. */
+  p->glyphs[unit->g_hi - 1].advance += width;
+  unit->width += width;
+  unit->ruby_added += width;
+  if (rtl) unit->ruby_lead += width;   // read from the right, it is the unit's lead
+  unit->inter_after += width;
+}
+
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error) {
   size_t shown = 0, spaces = 0;
@@ -246,11 +284,6 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
     return r;
   }
   for (size_t i = 0; i < count; i++) {
-    /* A hidden annotation is still checked as any other: hiding it does not make it valid. */
-    if (items[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER && !p->vertical) {
-      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, items[i].base_start, GFNT_GLYPH_NONE,
-          "inter-character ruby position requires vertical writing mode");
-    }
     shown += !annotation_hidden(text, &items[i]);
   }
   if (shown == count) return create_annotations_shown(p, items, count, error);
@@ -353,11 +386,6 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     const char * text = source->text;
     GLAYINLINE_Result r;
 
-    if (source->position == GLAYINLINE_ANNOTATION_INTER_CHARACTER && !p->vertical) {
-      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, source->base_start, GFNT_GLYPH_NONE,
-          "inter-character ruby position requires vertical writing mode");
-    }
-
     annotation->descriptor = *source;
     if (!glayinline_lay_annotation_byte_cp(p, source->base_start, &annotation->cp_start)
         || !glayinline_lay_annotation_byte_cp(p, source->base_end, &annotation->cp_end)) {
@@ -429,6 +457,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.annotation_count = source->child_count;
     options.boxes = NULL;   // the boxes are of the base text
     options.box_count = 0;
+    glayinline_lay_annotation_writing_mode(source, &options);
     r = glayinline_engine_paragraph_create(annotation->text, text_length, &span, 1, &options,
         allocator, &annotation->shaped, &child_error);
     if (r != GLAYINLINE_OK) {
@@ -477,10 +506,14 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
   for (size_t i = 0; i < p->annotation_count; i++) {
     PAnnotation * a = &p->annotations[i];
     if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY) continue;
+    if (a->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
+      reserve_inter_character(p, a);
+      continue;
+    }
     bool first = true;
     GFNT_F26Dot6 base_width = 0, target = 0;
     for (size_t j = 0; j < i; j++) {
-      if (p->annotations[j].descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+      if (p->annotations[j].descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && !inter_character(&p->annotations[j])
           && p->annotations[j].cp_start == a->cp_start && p->annotations[j].cp_end == a->cp_end) {
         first = false;
         break;
@@ -491,14 +524,14 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     target = base_width;
     for (size_t j = i; j < p->annotation_count; j++) {
       PAnnotation * b = &p->annotations[j];
-      if (b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && b->cp_start == a->cp_start
+      if (b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && !inter_character(b) && b->cp_start == a->cp_start
           && b->cp_end == a->cp_end && b->advance > target) target = b->advance;
     }
     if (target > base_width) {
       GFNT_F26Dot6 auto_target = base_width;
       for (size_t j = i; j < p->annotation_count; j++) {
         PAnnotation * b = &p->annotations[j];
-        if (b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && b->cp_start == a->cp_start
+        if (b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && !inter_character(b) && b->cp_start == a->cp_start
             && b->cp_end == a->cp_end
             && b->descriptor.overhang == GLAYINLINE_RUBY_OVERHANG_AUTO
             && b->advance > auto_target) auto_target = b->advance;
@@ -506,7 +539,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
       if (auto_target == target) {
         for (size_t j = i; j < p->annotation_count; j++) {
           PAnnotation * b = &p->annotations[j];
-          if (b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && b->cp_start == a->cp_start
+          if (b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && !inter_character(b) && b->cp_start == a->cp_start
               && b->cp_end == a->cp_end) b->break_extra = target - base_width;
         }
       }

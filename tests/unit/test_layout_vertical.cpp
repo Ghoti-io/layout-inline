@@ -1074,7 +1074,8 @@ TEST(LayoutVertical, RubyAndEmphasisTracksUseTheColumnCrossAxis) {
   }
 }
 
-TEST(LayoutVertical, InterCharacterRubyUsesTheOuterSideOfTheColumn) {
+// css-ruby-1: in a vertical paragraph `inter-character` has the effect of `over`, in every vertical mode.
+TEST(LayoutVertical, InterCharacterRubyInAColumnIsOver) {
   Font font;
   const GFNT_Face * faces[] = {font.face};
   const std::string text = kJi;
@@ -1108,9 +1109,25 @@ TEST(LayoutVertical, InterCharacterRubyUsesTheOuterSideOfTheColumn) {
         << mode;
     ASSERT_EQ(layout.line_count, 1u) << mode;
     ASSERT_EQ(layout.lines[0].annotation_count, 1u) << mode;
-    const GLAYINLINE_Line & line = layout.lines[0];
-    EXPECT_GE(line.annotations[0].box.x, line.box.x + line.box.width) << mode;
-    EXPECT_GT(line.annotations[0].box.width, 0) << mode;
+    GLAYINLINE_Annotation over = ruby;
+    over.position = GLAYINLINE_ANNOTATION_OVER;
+    options.annotations = &over;
+    GLAYINLINE_Paragraph * over_paragraph = nullptr;
+    GLAYINLINE_Layout over_layout{};
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
+        &over_paragraph, nullptr), GLAYINLINE_OK) << mode;
+    ASSERT_EQ(glayinline_paragraph_layout(over_paragraph, GLAYINLINE_UNBOUNDED, &over_layout, nullptr), GLAYINLINE_OK)
+        << mode;
+    const GLAYINLINE_LineAnnotation & a = layout.lines[0].annotations[0], & b = over_layout.lines[0].annotations[0];
+    EXPECT_EQ(a.position, GLAYINLINE_ANNOTATION_OVER) << mode;
+    EXPECT_TRUE(a.vertical) << mode;
+    EXPECT_EQ(a.box.x, b.box.x) << mode;
+    EXPECT_EQ(a.box.y, b.box.y) << mode;
+    EXPECT_EQ(a.box.width, b.box.width) << mode;
+    EXPECT_EQ(a.box.height, b.box.height) << mode;
+    EXPECT_EQ(layout.lines[0].box.width, over_layout.lines[0].box.width) << mode;
+    glayinline_layout_free(&over_layout);
+    glayinline_paragraph_free(over_paragraph);
     glayinline_layout_free(&layout);
     glayinline_paragraph_free(paragraph);
   }
@@ -1637,8 +1654,8 @@ int main(int argc, char ** argv) {
   return RUN_ALL_TESTS();
 }
 
-// `ruby-position: alternate` skips inter-character levels: a level after only those is the first interlinear one.
-TEST(LayoutVertical, AlternateRubyAfterAnInterCharacterLevelStartsOver) {
+// In a column `inter-character` is `over` (css-ruby-1), so it is an interlinear level `alternate` goes on from.
+TEST(LayoutVertical, AlternateRubyAfterAnInterCharacterLevelInAColumnGoesOnFromOver) {
   Font font;
   const GFNT_Face * faces[] = {font.face};
   const std::string text = std::string(kJi) + kHon;
@@ -1670,9 +1687,9 @@ TEST(LayoutVertical, AlternateRubyAfterAnInterCharacterLevelStartsOver) {
       &paragraph, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(layout.lines[0].annotation_count, 3u);
-  EXPECT_EQ(layout.lines[0].annotations[0].position, GLAYINLINE_ANNOTATION_INTER_CHARACTER);
-  EXPECT_EQ(layout.lines[0].annotations[1].position, GLAYINLINE_ANNOTATION_OVER);
-  EXPECT_EQ(layout.lines[0].annotations[2].position, GLAYINLINE_ANNOTATION_UNDER);
+  EXPECT_EQ(layout.lines[0].annotations[0].position, GLAYINLINE_ANNOTATION_OVER);
+  EXPECT_EQ(layout.lines[0].annotations[1].position, GLAYINLINE_ANNOTATION_UNDER);
+  EXPECT_EQ(layout.lines[0].annotations[2].position, GLAYINLINE_ANNOTATION_OVER);
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
 }
