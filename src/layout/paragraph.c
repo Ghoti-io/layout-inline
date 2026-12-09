@@ -1091,6 +1091,14 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
         "annotation ranges or descriptors are invalid");
     return r;
   }
+  for (size_t i = 0; i < options->annotation_count; i++) {
+    const size_t b = options->annotations[i].base_box;
+    if (b && (b > options->box_count || options->boxes[b - 1].start > options->annotations[i].base_start
+            || options->boxes[b - 1].end < options->annotations[i].base_end)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, options->annotations[i].base_start, GFNT_GLYPH_NONE,
+          "an annotation's base box is not a box over its base");
+    }
+  }
   p->length = cs->n;
   p->cps = cs->cps;
   cs->cps_owned = true;

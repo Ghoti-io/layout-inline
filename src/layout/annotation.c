@@ -103,7 +103,8 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (a->kind == GLAYINLINE_ANNOTATION_EMPHASIS && a->position == GLAYINLINE_ANNOTATION_INTER_CHARACTER)
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY ? (a->text_length && !a->text)
                : text_mark ? (!a->text || !a->text_length) : (a->text || a->text_length))
-        || (a->child_count && !a->children)) return false;
+        || (a->child_count && !a->children)
+        || (a->base_box && (depth || a->kind != GLAYINLINE_ANNOTATION_RUBY))) return false;
     if (a->merge && !((i && annotation_merge_compatible(&items[i - 1], a))
             || (i + 1 < count && annotation_merge_compatible(a, &items[i + 1])))) return false;
     for (size_t j = 0; j < i; j++) {
@@ -539,6 +540,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
         part->index = items[j].index;
         part->base_start = items[j].base_start;
         part->base_end = items[j].base_end;
+        part->base_box = items[j].base_box;
         part->text_start = at;
         memcpy(annotation->text + at, items[j].text, items[j].text_length);
         at += items[j].text_length;
@@ -749,7 +751,7 @@ static bool ruby_may_hang_over(const LI_Paragraph * p, const PAnnotation * head,
     if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || a->cp_start != head->cp_start
         || a->cp_end != head->cp_end) continue;
     const bool over = glayinline_lay_annotation_over(p, a);
-    if (!glayinline_lay_content_edge(p, head->unit_start, head->unit_end, over, head->unit_start, head->unit_end,
+    if (!glayinline_lay_base_edge(p, a, head->unit_start, head->unit_end, over, head->unit_start, head->unit_end,
             0, 0, &of_base)
         || !glayinline_lay_content_edge(p, neighbor, neighbor + 1, over, neighbor, neighbor + 1, 0, 0,
             &of_neighbor)

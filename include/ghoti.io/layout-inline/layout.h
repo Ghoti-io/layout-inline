@@ -710,6 +710,16 @@ typedef struct GLAYINLINE_Annotation {
    */
   bool hidden;
   /**
+   * 1 + the index in GLAYINLINE_ParagraphOptions::boxes of the inline box that is this ruby's base (its `rb`; an
+   * anonymous base is given a box of its own, without edges, whose parent is the ruby's box); 0 for none. Its
+   * content must cover the base range. The annotation stands
+   * against the box's content area, where `vertical-align` puts the box, as well as against the base's text: the
+   * base container holds its bases' margin boxes (css-ruby-1 "Block-axis Interlinear Layout"), so text in the base
+   * moved toward the annotation takes it with it, and text moved away leaves it against the box. Ruby only, and not
+   * in children, whose bases are in their parent's text.
+   */
+  size_t base_box;
+  /**
    * Inter-annotation white space (css-ruby-1 2.2): the white space between two annotations of a level, as in
    * `<rt>World</rt> <rt>Wide</rt>`, paired in a column of its own with the base range it is over: the inter-base
    * white space between the two bases, or where there is none, an empty base (a zero-advance `break_transparent`

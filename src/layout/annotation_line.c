@@ -698,7 +698,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
         line_hi++) {}
     while (unit_lo < p->unit_count && p->units[unit_lo].cp_end <= base_cp_start) unit_lo++;
     for (unit_hi = unit_lo; unit_hi < p->unit_count && p->units[unit_hi].cp_start < base_cp_end; unit_hi++) {}
-    if (!glayinline_lay_content_edge(p, unit_lo, unit_hi, glayinline_lay_annotation_over(p, source),
+    if (!glayinline_lay_base_edge(p, source, unit_lo, unit_hi, glayinline_lay_annotation_over(p, source),
             line_lo, line_hi, base_line->ascent, base_line->descent, &edge)) {
       r = GLAYINLINE_ERR_LIMIT;
       goto done;

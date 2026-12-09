@@ -123,6 +123,7 @@ typedef struct {
   size_t index;
   size_t base_start, base_end;
   size_t text_start, text_end;
+  size_t base_box;
 } PMergePart;
 
 /** A measured annotation; its text is shaped in a child paragraph at creation. */
@@ -705,6 +706,14 @@ bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * 
  */
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
     size_t line_lo, size_t line_hi,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
+
+/**
+ * As glayinline_lay_content_edge, for the base of @p annotation on units [@p unit_lo, @p unit_hi): its text, and the
+ * content area of each of its base boxes over them, where the line puts the box.
+ */
+bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t unit_lo,
+    size_t unit_hi, bool over, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
 
 /**

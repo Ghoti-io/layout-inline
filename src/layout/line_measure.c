@@ -206,6 +206,8 @@ void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, s
 }
 
 static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation, size_t j);
+static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t anchor, size_t lo,
+    size_t hi, bool over, int64_t * out);
 
 /**
  * Take into @p top and @p bottom the marks on text that moves with box @p anchor on the line [lo, hi), from the
@@ -230,6 +232,14 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
       const int64_t edge = (at_top ? (p->vertical ? half : run->ascent) + at : (p->vertical ? half : run->descent) - at)
           + glayinline_lay_annotation_inside(p, i, from, to) + annotation->ascent + annotation->descent;
+      int64_t * side = at_top ? top : bottom;
+      if (edge > *side) *side = edge;
+    }
+    int64_t reach = INT64_MIN;
+    anchored_base_edge(p, annotation, anchor, from, to, over, &reach);
+    if (reach != INT64_MIN) {
+      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, from, to) + annotation->ascent
+          + annotation->descent;
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
     }
@@ -372,8 +382,11 @@ bool glayinline_lay_inter_character_span(const LI_Paragraph * p, const PAnnotati
   const size_t lo = annotation->unit_start > start ? annotation->unit_start : start;
   const size_t hi = annotation->unit_end < end ? annotation->unit_end : end;
   int64_t over, under;
-  if (lo >= hi || !glayinline_lay_content_edge(p, lo, hi, true, start, end, line_ascent, line_descent, &over)
-      || !glayinline_lay_content_edge(p, lo, hi, false, start, end, line_ascent, line_descent, &under)) return false;
+  if (lo >= hi
+      || !glayinline_lay_base_edge(p, annotation, lo, hi, true, start, end, line_ascent, line_descent, &over)
+      || !glayinline_lay_base_edge(p, annotation, lo, hi, false, start, end, line_ascent, line_descent, &under)) {
+    return false;
+  }
   const int64_t base = over + under, height = annotation->advance > base ? annotation->advance : base;
   if (annotation->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START) *top = -over;
   else *top = -over + (base - height) / 2;
@@ -413,6 +426,54 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
   return true;
 }
 
+/** How far box @p index's content area reaches on side @p over from a baseline @p shift above the one measured from. */
+static int64_t box_edge(const LI_Paragraph * p, size_t index, bool over, int64_t shift) {
+  const PRun * m = &p->boxes[index - 1].metrics;
+  if (p->vertical) {
+    const int64_t half = ((int64_t)m->ascent + m->descent) / 2;
+    const int64_t toward = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? -shift : shift;
+    return over ? half + toward : half - toward;
+  }
+  return over ? (int64_t)m->ascent + shift : (int64_t)m->descent - shift;
+}
+
+/** Base box @p k of @p annotation (a part's, if it is merged) when it is over units [lo, hi), else 0. */
+static size_t base_box_on(const LI_Paragraph * p, const PAnnotation * annotation, size_t k, size_t lo, size_t hi) {
+  const bool merged = annotation->part_count != 0;
+  const size_t b = merged ? annotation->parts[k].base_box : annotation->descriptor.base_box;
+  const size_t start = merged ? annotation->parts[k].base_start : annotation->descriptor.base_start;
+  const size_t end = merged ? annotation->parts[k].base_end : annotation->descriptor.base_end;
+  return b && b <= p->box_count && lo < hi && start < p->cp_byte[p->units[hi - 1].cp_end]
+      && p->cp_byte[p->units[lo].cp_start] < end ? b : 0;
+}
+
+bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t unit_lo,
+    size_t unit_hi, bool over, size_t line_lo, size_t line_hi,
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
+  if (!glayinline_lay_content_edge(p, unit_lo, unit_hi, over, line_lo, line_hi, line_ascent, line_descent, out)) {
+    return false;
+  }
+  for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
+    const size_t b = base_box_on(p, annotation, k, unit_lo, unit_hi);
+    if (!b) continue;
+    const int64_t edge = box_edge(p, b, over,
+        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent));
+    if (edge > *out) *out = edge;
+  }
+  return true;
+}
+
+/** As glayinline_lay_base_edge for what moves with top- or bottom-aligned box @p anchor, from its baseline. */
+static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t anchor, size_t lo,
+    size_t hi, bool over, int64_t * out) {
+  for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
+    const size_t b = base_box_on(p, annotation, k, lo, hi);
+    if (!b || (b != anchor && p->boxes[b - 1].anchor != anchor)) continue;
+    const int64_t edge = box_edge(p, b, over, b == anchor ? 0 : p->boxes[b - 1].offset);
+    if (edge > *out) *out = edge;
+  }
+}
+
 int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi) {
   const PAnnotation * self = &p->annotations[index];
   const bool over = glayinline_lay_annotation_over(p, self);
@@ -434,7 +495,7 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
 static bool mark_edge(const LI_Paragraph * p, size_t index, size_t lo, size_t hi, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
   const PAnnotation * annotation = &p->annotations[index];
-  if (!glayinline_lay_content_edge(p, lo, hi, glayinline_lay_annotation_over(p, annotation), start, end,
+  if (!glayinline_lay_base_edge(p, annotation, lo, hi, glayinline_lay_annotation_over(p, annotation), start, end,
           line_ascent, line_descent, out)) return false;
   *out += glayinline_lay_annotation_inside(p, index, lo, hi) + annotation->ascent + annotation->descent;
   return true;

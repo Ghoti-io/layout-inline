@@ -475,6 +475,7 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].mark_kind = in[i].mark_kind;
     items[i].filled = in[i].filled;
     items[i].hidden = in[i].hidden;
+    items[i].base_box = in[i].base_box;
     items[i].white_space = in[i].white_space;
     items[i].child_count = in[i].child_count;
     if ((r = style_in(c, &in[i].style, &items[i].style)) != GLAYINLINE_OK

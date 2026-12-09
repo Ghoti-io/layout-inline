@@ -423,7 +423,11 @@ requires) when every annotation's text fits within the advance of its base, and 
 choice is made once at creation, from the annotation's advance on one line. A merged annotation is one text and one
 track; its `parts` say which sibling's text is where in it (its descriptor index, the part of its base on the line, and
 the box its glyphs take along the track, as thick as the track), so each `rt` can still be drawn and hit as itself. A
-line annotation's `annotation_index` is always the caller's, whatever was hidden or merged before it.
+line annotation's `annotation_index` is always the caller's, whatever was hidden or merged before it. An annotation
+given its `base_box` (the `rb`) stands against that box's content area where `vertical-align` puts it, as well as
+against the base's text: the base container holds its bases' margin boxes (css-ruby-1 "Block-axis Interlinear
+Layout"), so base text moved toward the annotation takes it along and text moved away leaves it against the box. A
+merged track clears each sibling's box, and a box aligned to the line's top or bottom is aligned by the ruby on it.
 `ruby-position: alternate`
 (`GLAYINLINE_ANNOTATION_ALTERNATE`, `_ALTERNATE_UNDER`) is resolved at creation for each level, the siblings with one
 base range in order: the first interlinear level is over (under for `alternate under`), a later one is the opposite
