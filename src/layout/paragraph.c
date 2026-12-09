@@ -913,6 +913,12 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
           "the spans do not tile the text");
     }
   }
+  if (options->block_ellipsis_box && (options->block_ellipsis_box > options->box_count || !options->boxes
+          || options->boxes[options->block_ellipsis_box - 1].start >= options->boxes[options->block_ellipsis_box - 1].end
+          || options->block_ellipsis_line_start > options->boxes[options->block_ellipsis_box - 1].start)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, options->block_ellipsis_line_start, GFNT_GLYPH_NONE,
+        "the block ellipsis box is not a box with text at or after its line's start");
+  }
   return validate_boxes(spans, span_count, options, length, error);
 }
 
@@ -1144,6 +1150,36 @@ static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
  * Take away the places a line may break at where the text does not wrap: after a space, as the box that holds the space
  * says, and elsewhere as the nearest common ancestor of the two characters' boxes says (CSS Text 3 section 5.1).
  */
+/** The unit that starts at @p byte, or the unit count at the text's end; SIZE_MAX when @p byte is inside a unit. */
+static size_t unit_at_byte(const LI_Paragraph * p, size_t byte) {
+  size_t u = 0;
+
+  while (u < p->unit_count && p->cp_byte[p->units[u].cp_start] < byte) u++;
+  if (u < p->unit_count) return p->cp_byte[p->units[u].cp_start] == byte ? u : SIZE_MAX;
+  return byte == p->cp_byte[p->length] ? u : SIZE_MAX;
+}
+
+/** Find the block ellipsis box's units and its line's (ParagraphOptions.block_ellipsis_box); lines are then stable. */
+static GLAYINLINE_Result create_block_ellipsis(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * o = cs->options;
+
+  if (!o->block_ellipsis_box) return GLAYINLINE_OK;
+  const LI_InlineBox * box = &o->boxes[o->block_ellipsis_box - 1];
+  const size_t lo = unit_at_byte(p, box->start), hi = unit_at_byte(p, box->end);
+  const size_t line = unit_at_byte(p, o->block_ellipsis_line_start);
+  if (lo == SIZE_MAX || hi == SIZE_MAX || line == SIZE_MAX || hi <= lo || line > lo) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
+        "the block ellipsis box or its line's start is not at a character boundary, or holds nothing shaped");
+  }
+  p->ell_box_lo = lo;
+  p->ell_box_hi = hi;
+  p->ell_line_unit = line;
+  /* css-overflow-4: under a clamp the lines are first laid out as stable. */
+  if (p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_AUTO) p->options.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
+  return GLAYINLINE_OK;
+}
+
 static void create_wrapping(CreateState * cs) {
   LI_Paragraph * p = cs->p;
 
@@ -2802,6 +2838,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
     goto done;
   }
   create_wrapping(cs);
+  r = create_block_ellipsis(cs);
+  if (r != GLAYINLINE_OK) goto done;
   cs->p->hang_mixed = glayinline_lay_hang_is_mixed(cs->p);
   *out = cs->p;
   cs->p = NULL;

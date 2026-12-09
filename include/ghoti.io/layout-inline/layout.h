@@ -993,6 +993,20 @@ typedef struct GLAYINLINE_ParagraphOptions {
   const GLAYINLINE_InlineBox * boxes;
   size_t box_count; ///< How many.
   /**
+   * CSS Overflow 4's block overflow ellipsis as content: 1 + the index in @p boxes of the box that holds the mark's
+   * text, or 0 for none. The caller lays the paragraph out without the mark (as `text-wrap-style: stable`), finds
+   * where the mark goes on the line it clamps at with ::glayinline_layout_block_ellipsis_cut(), inserts the mark's text
+   * there as this box (isolated for bidi, in the root's style, its line height 0), and lays out again. Then the lines
+   * before end where they did, the line that starts at @p block_ellipsis_line_start ends exactly after the box (a
+   * break that is not a forced one: the line is still justified, and is not the last for `text-align-last`), and
+   * the text after the box (what the mark displaced, then the rest) is wrapped on the lines after it and reported, as
+   * `continue: collapse` needs. Lines are broken as `stable`. With the box at the line's start (no soft wrap
+   * opportunity left room for the mark), the line holds the mark and the strut alone.
+   */
+  size_t block_ellipsis_box;
+  /** With @p block_ellipsis_box: the first byte of the line the mark is on, as the layout without the mark gave it. */
+  size_t block_ellipsis_line_start;
+  /**
    * Indent the first line from its start edge (CSS `text-indent`: the right edge in a right-to-left
    * paragraph); negative outdents. With hanging_indent, indent every later line instead.
    */
@@ -2210,6 +2224,24 @@ typedef struct GLAYINLINE_HiddenCluster {
  * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a line not in @p layout, an edge or advance not finite, @p high
  *   below @p low, an advance negative, mismatched inputs).
  */
+/**
+ * @brief Where CSS Overflow 4's block overflow ellipsis goes on a line: the first step of
+ *   ::GLAYINLINE_ParagraphOptions::block_ellipsis_box.
+ *
+ * On @p line of a layout made without the mark, gives the byte of the last soft wrap opportunity at which the line's
+ * text from its start, with the spaces before that opportunity (they do not hang: the mark follows them), and a mark
+ * of @p mark_advance together fit the line's room. Opportunities that `overflow-wrap` adds and those `nowrap` takes away
+ * are not used, nor hyphenation points, and no glyph is cut. With no such opportunity it is the line's start: the
+ * mark then stands alone with the strut and every character of the line is displaced. The width is the one the
+ * layout with the mark gives that text (the same measure), so its line ends at the same place.
+ *
+ * @param mark_advance The mark's length along the line, from laying it out on its own; finite and not negative.
+ * @param byte Receives the byte to insert the mark at.
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a line not in @p layout, a bad advance, mismatched inputs).
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_block_ellipsis_cut(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t line, double mark_advance, size_t * byte);
+
 GLAYINLINE_API GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_Layout * layout, size_t line, const GLAYINLINE_TextOverflowOptions * options,
     GLAYINLINE_TextOverflowEdge * low_edge, GLAYINLINE_TextOverflowEdge * high_edge, GLAYINLINE_HiddenCluster * hidden,

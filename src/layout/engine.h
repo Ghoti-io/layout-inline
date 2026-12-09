@@ -287,6 +287,8 @@ typedef struct LI_ParagraphOptions {
   const LI_TextStyle * strut_style;
   const LI_InlineBox * boxes; ///< Copied during creation.
   size_t box_count;
+  size_t block_ellipsis_box;        ///< As the public option.
+  size_t block_ellipsis_line_start; ///< As the public option.
   /** Indent the first line in 26.6 pixels; with hanging_indent, indent every later line instead. */
   GFNT_F26Dot6 text_indent;
   bool hanging_indent;

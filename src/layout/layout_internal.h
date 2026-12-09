@@ -195,6 +195,9 @@ struct LI_Paragraph {
   size_t glyph_count;
   Unit * units;
   size_t unit_count;
+  /* The block ellipsis box (ParagraphOptions.block_ellipsis_box): its units [ell_box_lo, ell_box_hi), and the unit its
+   * line starts at; ell_box_hi is 0 for none. */
+  size_t ell_box_lo, ell_box_hi, ell_line_unit;
   PAnnotation * annotations;
   size_t annotation_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span
@@ -462,6 +465,8 @@ bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, 
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
+size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
+    int64_t room, int64_t reserve);
 void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, size_t kept, size_t limit,
     GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened);
 size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, GFNT_F26Dot6 width,

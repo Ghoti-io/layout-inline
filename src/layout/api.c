@@ -642,6 +642,8 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
       o.strut_style = &li_strut;
     }
     o.box_count = options->box_count;
+    o.block_ellipsis_box = options->block_ellipsis_box;
+    o.block_ellipsis_line_start = options->block_ellipsis_line_start;
     if (r == GLAYINLINE_OK && options->box_count && options->boxes) {
       li_boxes = options->box_count <= SIZE_MAX / sizeof *li_boxes
           ? allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *li_boxes) : NULL;
@@ -2127,5 +2129,28 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
     high_edge->mark_pos = high_edge->marked ? at : 0;
   }
   *count = s.count;
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_layout_block_ellipsis_cut(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t line, double mark_advance, size_t * byte) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  GFNT_F26Dot6 mark;
+
+  if (!e || !byte || line >= e->line_count || not_finite(mark_advance) || mark_advance < 0
+      || to26(mark_advance, paragraph->scale, false, &mark) != GLAYINLINE_OK) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  const LI_Paragraph * p = paragraph->engine;
+  const LI_Line * l = &e->lines[line];
+  const bool vertical = e->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+  size_t start = 0, end;
+
+  while (start < p->unit_count && p->cp_byte[p->units[start].cp_start] < l->start) start++;
+  for (end = start; end < p->unit_count && p->cp_byte[p->units[end].cp_start] < l->end; end++) {}
+  const int64_t room = vertical ? l->box.height : l->box.width;
+  const int64_t origin = p->options.tabs_from_container ? (vertical ? l->box.y : l->box.x) : 0;
+  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, origin, room, mark);
+  *byte = cut < p->unit_count ? p->cp_byte[p->units[cut].cp_start] : p->cp_byte[p->length];
   return GLAYINLINE_OK;
 }

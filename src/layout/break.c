@@ -91,6 +91,18 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     GFNT_F26Dot6 * cand_fit) {
   BreakResult result = {limit, false};
   size_t i = start;
+
+  if (p->ell_box_hi) {
+    /* The block ellipsis: its line ends exactly after the box, and the lines before it end by that line's start. */
+    if (start == p->ell_line_unit || (start > p->ell_line_unit && start < p->ell_box_hi)) {
+      result.end = p->ell_box_hi;
+      return result;
+    }
+    if (start < p->ell_line_unit && limit > p->ell_line_unit) {
+      limit = p->ell_line_unit;
+      result.end = limit;
+    }
+  }
   /* A line that starts inside a cloned element repeats that element's start edge. */
   GFNT_F26Dot6 total = start < p->unit_count ? p->units[start].line_lead : 0, fit = 0;
   size_t emergency_at = 0;
@@ -283,16 +295,12 @@ static size_t count_group_lines(const LI_Paragraph * p, size_t start, size_t end
   return lines;
 }
 
-/** Width of a candidate line, excluding collapsed hanging spaces and its forced break unit. */
-static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t end,
-    bool hyphenate, int64_t tab_origin, int64_t available) {
+/** The width of the units [start, content_end) set from a line's start: its cloned lead edge, autospace, the
+ *  text-spacing trims, and what ruby gives back to its neighbors; nothing is taken off the end. */
+static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_end, int64_t tab_origin) {
   int64_t width = 0;
   int64_t pos = 0;
-  size_t content_end = end;
 
-  if (content_end > start && p->units[content_end - 1].hard) content_end--;
-  while (content_end > start && p->units[content_end - 1].space
-      && glayinline_lay_spaces_hang(p, &p->units[content_end - 1])) content_end--;
   if (content_end > start) {
     /* The cloned edges that a line repeats where it starts and where it ends inside an element. */
     width = pos = p->units[start].line_lead;
@@ -332,6 +340,19 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
       pos -= taken;
     }
   }
+  return width;
+}
+
+/** Width of a candidate line, excluding collapsed hanging spaces and its forced break unit. */
+static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t end,
+    bool hyphenate, int64_t tab_origin, int64_t available) {
+  int64_t width = 0;
+  size_t content_end = end;
+
+  if (content_end > start && p->units[content_end - 1].hard) content_end--;
+  while (content_end > start && p->units[content_end - 1].space
+      && glayinline_lay_spaces_hang(p, &p->units[content_end - 1])) content_end--;
+  width = units_width(p, start, content_end, tab_origin);
   if (content_end > start) width += p->units[content_end - 1].line_trail;
   if (hyphenate && content_end > start && p->units[content_end - 1].hyphen) {
     const Unit * unit = &p->units[content_end - 1];
@@ -738,4 +759,23 @@ size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t star
   const int64_t tab_origin = p->options.tabs_from_container ? band.start : 0;
   while (end > start && balanced_line_width(p, start, end, false, tab_origin, band.width) + reserve > band.width) end--;
   return end;
+}
+
+/**
+ * The block ellipsis cut on the line [start, end): the last soft wrap opportunity (not an overflow-wrap one, not a
+ * hyphenation point) at which the units from @p start, with their spaces (nothing hangs before the mark), and
+ * @p reserve fit @p room; @p start when none does.
+ */
+size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
+    int64_t room, int64_t reserve) {
+  size_t best = start;
+
+  for (size_t x = start + 1; x <= end && x <= p->unit_count; x++) {
+    const Unit * u = &p->units[x - 1];
+    if (u->hard) break;
+    if (!u->opportunity && x < p->unit_count) continue;
+    if (units_width(p, start, x, tab_origin) + reserve <= room) best = x;
+    else break;
+  }
+  return best;
 }

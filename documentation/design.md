@@ -323,6 +323,20 @@ line's `start`, the bytes between being the ones that were cut. It needs a width
 `GLAYINLINE_LineRun` with `ellipsis` set, stands for no bytes and is not a box for hit
 testing.
 
+CSS Overflow 4's block overflow ellipsis (`block-ellipsis` under `line-clamp`) is content, "an anonymous inline whose
+parent is the block container's root inline box", so it is laid out as content in two steps. The caller lays the
+paragraph out without it, as `stable`; `glayinline_layout_block_ellipsis_cut()` gives the byte on the clamp line where
+the mark goes: the last soft wrap opportunity (not one `overflow-wrap` adds or `nowrap` removes, not a hyphenation point)
+at which the text from the line's start, its spaces before the mark counted since they no longer end the line, and the
+mark fit the line's room, or the line's start when none does. The caller inserts the mark's text there as an isolated
+box in the root's style and lays out again with `block_ellipsis_box` and `block_ellipsis_line_start`: lines before end
+where they did (a line with room for the mark does not take it), the clamp line ends exactly after the box (not a
+forced break: it is justified, and is not the last line for `text-align-last`), and what the mark displaced and the
+rest follow as ordinary lines, reported, for `continue: collapse`. White space, hanging, justification, initial letters
+and `text-fit` then treat the mark as the content it is. The cut measures the text as the breaker does, so the marked
+line holds what the cut measured (`LayoutBlockEllipsis`). Lines under a block ellipsis are broken as `stable`;
+css-overflow-4's rebalancing after the cut is not done for it (it is for `max_lines`, below).
+
 `overflow_ellipsis` cuts the line, so it changes layout. CSS Overflow 4 says `text-overflow` affects rendering only,
 and `glayinline_layout_text_overflow()` is that form: on a finished layout, given a line, the visible area's two edges
 along it (which a scroller moves) and, for each edge, whether a mark goes there and its length (the caller lays the
