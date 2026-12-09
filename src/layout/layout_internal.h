@@ -180,6 +180,10 @@ struct LI_Paragraph {
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
   size_t * span_cp;            // span_count + 1: the code point each span starts at
+  /* Per span, the level its isolate initiator and PDI resolved to (UAX #9 X5a-X6a), or ISO_NONE for a span that is
+   * not an isolate; NULL when no span is. Reordering a line keeps them between an isolate and its neighbors (BD13). */
+  uint8_t * iso_level;
+#define ISO_NONE 0xFF
   size_t span_count;
   uint8_t para_level;
   bool hang_mixed;             // hanging-punctuation is on and some unit is at a level other than the paragraph's
@@ -351,6 +355,7 @@ typedef struct {
 typedef struct {
   const GLAYINLINE_Allocator * allocator;
   size_t * starts, * order, * cand_at;
+  size_t * aug_slice;                // per line: the reorder's entries, a slice or SIZE_MAX for an isolate's mark
   size_t * box_of, * seg_of;         // per line: its line box and its segment's index in it (a flow's)
   BoxOnLine * boxes_on_line;         // per inline box, scratch for one line at a time
   size_t * boxes_found;

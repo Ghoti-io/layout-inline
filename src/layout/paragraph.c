@@ -520,6 +520,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->owned_features);
   allocator->free_fn(allocator->ctx, p->styles);
   allocator->free_fn(allocator->ctx, p->span_cp);
+  allocator->free_fn(allocator->ctx, p->iso_level);
   allocator->free_fn(allocator->ctx, p->ideographic_advance);
   allocator->free_fn(allocator->ctx, p->runs);
   allocator->free_fn(allocator->ctx, p->glyphs);
@@ -1513,12 +1514,28 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
     }
   }
   r = paragraph_levels(allocator, wrapped, wrapper, total, dir, wlevels, &cs->p->para_level);
+  allocator->free_fn(allocator->ctx, cs->p->iso_level);
+  cs->p->iso_level = NULL;
   if (r == GUNI_OK) {
     for (size_t sp = 0; sp < cs->span_count; sp++) {
       const size_t lo = cs->span_cp[sp];
       const size_t hi = cs->span_cp[sp + 1];
+      const GLAYINLINE_UnicodeBidi ub = spans[sp].style.unicode_bidi;
 
       memcpy(cs->levels + lo, wlevels + home[sp], hi - lo);
+      if (hi > lo && (ub == GLAYINLINE_UNICODE_BIDI_ISOLATE || ub == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE
+              || ub == GLAYINLINE_UNICODE_BIDI_PLAINTEXT)) {
+        if (!cs->p->iso_level) {
+          cs->p->iso_level = allocator->calloc_fn(allocator->ctx, cs->span_count, 1);
+          if (!cs->p->iso_level) {
+            r = GUNI_ERR_OOM;
+            break;
+          }
+          memset(cs->p->iso_level, ISO_NONE, cs->span_count);
+        }
+        /* The initiator is the first wrapper; an isolate-override's second is the override inside it. */
+        cs->p->iso_level[sp] = wlevels[home[sp] - (ub == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE ? 2 : 1)];
+      }
     }
   }
   allocator->free_fn(allocator->ctx, home);

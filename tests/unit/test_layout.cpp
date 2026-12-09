@@ -6931,6 +6931,28 @@ TEST(LayoutBidiSpan, AnIsolateKeepsTheNeutralsInsideItAndOutsideApart) {
   }
 }
 
+TEST(LayoutBidiSpan, AnIsolatesContentIsNotOrderedWithTheHigherLevelTextBesideIt) {
+  // A right-to-left paragraph: "ABCD" at level 2, then an isolate holding "E" (level 4 inside its initiator's level
+  // 1). The initiator stands between them at level 1 (UAX #9 X5a-X6a, BD13), so reordering reverses "ABCD" and "E"
+  // apart, and the isolate comes before "ABCD" visually, as text that follows it in a right-to-left line does.
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  Para para("ABCDE", bidi_spans(faces, {4, 1}, 1, GLAYINLINE_UNICODE_BIDI_ISOLATE, GLAYINLINE_SPAN_DIRECTION_PARAGRAPH), o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(cluster_levels(para.layout)[0], 2);
+  EXPECT_EQ(cluster_levels(para.layout)[4], 4);
+  EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{4, 0, 1, 2, 3}));
+  // An embedding is not an isolate: its controls are removed (X9), and the two runs are reversed as one.
+  Para embedded("ABCDE", bidi_spans(faces, {4, 1}, 1, GLAYINLINE_UNICODE_BIDI_EMBED, GLAYINLINE_SPAN_DIRECTION_RTL), o);
+  ASSERT_EQ(embedded.created, GLAYINLINE_OK);
+  ASSERT_EQ(embedded.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(cluster_levels(embedded.layout)[4], 4);
+  EXPECT_EQ(visual_clusters(embedded.layout), (std::vector<uint32_t>{0, 1, 2, 3, 4}));
+}
+
 TEST(LayoutBidiSpan, AnIsolateOverrideIsAnOverrideThatDoesNotLeak) {
   Font font(latin_and_hebrew());
   const GFNT_Face * faces[] = {font.face};

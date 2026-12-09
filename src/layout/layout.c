@@ -76,6 +76,7 @@ typedef struct {
   BoxOnLine * boxes_on_line;     // one per inline box, all unused between lines
   size_t * boxes_found;          // the boxes of this line, as indices
   size_t * box_chain, * box_tokens;
+  size_t * aug_slice;            // the reorder's entries: a slice, or SIZE_MAX for an isolate's initiator or PDI
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
@@ -115,9 +116,10 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       sizeof *state->starts);
   state->slices = allocator->calloc_fn(allocator->ctx, p->unit_count + 1,
       sizeof *state->slices);
-  state->order = allocator->calloc_fn(allocator->ctx, p->unit_count + 1,
+  /* Room for a mark between every two slices of a line: an isolate's initiator or PDI (build_line_slices). */
+  state->order = allocator->calloc_fn(allocator->ctx, 2 * p->unit_count + 4,
       sizeof *state->order);
-  state->slice_levels = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, 1);
+  state->slice_levels = allocator->calloc_fn(allocator->ctx, 2 * p->unit_count + 4, 1);
   state->ew = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, sizeof *state->ew);
   state->tabadv = allocator->calloc_fn(allocator->ctx, p->glyph_count + 1,
       sizeof *state->tabadv);
@@ -148,11 +150,12 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->box_chain = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->box_chain);
   state->box_tokens = allocator->calloc_fn(allocator->ctx, 2 * p->empty_count + 1, sizeof *state->box_tokens);
   state->seg_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->seg_of);
+  state->aug_slice = allocator->calloc_fn(allocator->ctx, 2 * p->unit_count + 4, sizeof *state->aug_slice);
   if (!state->starts || !state->slices || !state->order || !state->slice_levels
       || !state->ew || !state->tabadv || !state->ruby_reclaim || !state->spacing_trim || !state->gjf
       || !state->hyphened || !state->gk
       || !state->kres || !state->cand_at || !state->cand_fit || !state->band_starts
-      || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of
+      || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of || !state->aug_slice
       || !state->boxes_on_line || !state->boxes_found
       || !state->box_chain || !state->box_tokens) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
@@ -263,6 +266,7 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->box_chain);
   allocator->free_fn(allocator->ctx, state->box_tokens);
   allocator->free_fn(allocator->ctx, state->seg_of);
+  allocator->free_fn(allocator->ctx, state->aug_slice);
   allocator->free_fn(allocator->ctx, state->slices);
   allocator->free_fn(allocator->ctx, state->order);
   allocator->free_fn(allocator->ctx, state->slice_levels);
@@ -755,11 +759,42 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->advance = 0;
     slice->edge_left = slice->edge_right = 0;
   }
-  for (size_t k = 0; k < ns; k++) state->levels[k] = state->slices[k].level;
-  if (ns && guni_bidi_reorder(state->levels, ns, state->order, p->unit_count + 1) != GUNI_OK) {
+  /* An isolate's initiator and PDI keep its content apart from the text beside it in reordering (UAX #9 BD13, L2):
+   * they are put back between two slices of different spans, at their own level, and dropped from the order. */
+  size_t na = 0;
+  for (size_t k = 0; k < ns; k++) {
+    if (p->iso_level && k) {
+      const Slice * a = &state->slices[k - 1], * b = &state->slices[k];
+      const size_t sa = a->u_lo != SIZE_MAX ? a->pr->span : SIZE_MAX, sb = b->u_lo != SIZE_MAX ? b->pr->span : SIZE_MAX;
+      if (sa != SIZE_MAX && sb != SIZE_MAX && sa != sb) {
+        if (p->iso_level[sa] != ISO_NONE) {
+          state->aug_slice[na] = SIZE_MAX;
+          state->levels[na++] = p->iso_level[sa];
+        }
+        if (p->iso_level[sb] != ISO_NONE) {
+          state->aug_slice[na] = SIZE_MAX;
+          state->levels[na++] = p->iso_level[sb];
+        }
+      }
+    }
+    state->aug_slice[na] = k;
+    state->levels[na++] = state->slices[k].level;
+  }
+  if (ns && guni_bidi_reorder(state->levels, na, state->order, 2 * p->unit_count + 4) != GUNI_OK) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
         "the line could not be put in visual order");
   }
+  if (na != ns) {
+    size_t v = 0;
+    for (size_t i = 0; i < na; i++) {
+      const size_t k = state->aug_slice[state->order[i]];
+      if (k != SIZE_MAX) state->order[v++] = k;
+    }
+  }
+  else {
+    for (size_t i = 0; i < ns; i++) state->order[i] = state->aug_slice[state->order[i]];
+  }
+  for (size_t k = 0; k < ns; k++) state->levels[k] = state->slices[k].level;
   if (p->box_count) place_box_edges(state, ns);
   line->start = ua < p->unit_count ? p->cp_byte[p->units[ua].cp_start] : p->cp_byte[p->length];
   line->end = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end] : line->start;
@@ -967,7 +1002,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
         &hy_run, &ell_run, &line_state, line_top, &reshape, state->boxes_on_line, state->boxes_found,
-        state->box_chain, state->box_tokens
+        state->box_chain, state->box_tokens, state->aug_slice
       };
 
       r = build_line_slices(&build, error);
