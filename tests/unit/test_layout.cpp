@@ -12981,3 +12981,28 @@ TEST(LayoutForcedBreak, AKeptSegmentBreakHasNoAdvance) {
     }
   }
 }
+
+TEST(LayoutScale, ALengthOfWholeCallerUnitsIsExactOnAnyEmSize) {
+  // Five letters of a 30 px em with 2 px between each: 5 * (30 + 2) = 160, not 159.975 on a grid that holds 2 px as
+  // 1.995. The grid is a whole number of steps to the pixel whatever the em, so the advances stay whole as well.
+  Font font(latin());
+  for (int size : {30, 13, 14, 15, 17, 18, 22, 24, 26, 28, 30, 36, 45, 60, 100}) {
+    for (int spacing : {1, 2, 3, 4, 5}) {
+      GLAYINLINE_TextSpan span{};
+      span.length = 5;
+      const GFNT_Face * faces[1] = {font.face};
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = size;
+      span.style.letter_spacing = spacing;
+      GLAYINLINE_Paragraph * p = nullptr;
+      GLAYINLINE_Layout l{};
+      ASSERT_EQ(glayinline_paragraph_create("AAAAA", 5, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &l, nullptr), GLAYINLINE_OK);
+      const double expected = 5.0 * (size / 2.0 + spacing);  // a letter is half an em
+      EXPECT_NEAR(l.lines[0].box.width, expected, 1e-9) << size << " " << spacing;
+      glayinline_layout_free(&l);
+      glayinline_paragraph_free(p);
+    }
+  }
+}

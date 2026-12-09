@@ -135,7 +135,23 @@ static double choose_scale(double size, double upem, double lo, double hi) {
   if (j > jcap) {
     j = jcap;
   }
-  return times_pow2(upem, j) / size;
+  /* A power of two makes every advance whole, but a length of whole caller units is then whole only when size
+   * divides upem * 2^j (a 30 px em on 1000 units is 66.67 per pixel, so 2 px is 133 and the sum of five is 0.025 px
+   * short). Any whole k does as well for the advances, so take the first k from 2^j up, while the largest em is at
+   * most four times the usual cap, that makes the scale a whole number of units per caller unit; none, keep the
+   * power of two. */
+  const double base = times_pow2(upem, j) / size;
+  if (base != (double)(int64_t)base && jcap >= 0 && j >= 0 && j < 30) {
+    const double k0 = times_pow2(1.0, j);
+    for (double k = k0 + 1.0; k <= k0 + 4096.0 && hi * upem * k / size <= 4.0 * API_MAX_EM; k += 1.0) {
+      const double scale = upem * k / size;
+
+      if (scale == (double)(int64_t)scale) {
+        return scale;
+      }
+    }
+  }
+  return base;
 }
 
 /* -------------------------------------------------------------------------------------- conversions */

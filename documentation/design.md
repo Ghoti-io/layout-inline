@@ -1422,6 +1422,13 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   factor of 16 of each other has its smallest em at 1024 to 2048 units; one with a span far smaller than the
   rest (0.001 beside 16) keeps the large ems' range and rounds the small span on its grid instead. *j* is
   negative only for a face of more than 16,384 units per em at 256 px, which then is not exact.
+  **A whole number of units to the caller's unit.** *s* is as above when upem × 2^*j* / *size* is whole already
+  (every power-of-two size on a 1000 or 2048 face). Otherwise (a 30 px em on 1000 units is 66.67 to the pixel, so a
+  2 px spacing would be 133 and five of them 0.025 px short of 10) the scale is upem × *k* / *size* for the first
+  whole *k* above 2^*j* that makes it a whole number, provided the largest em stays within four times the 256 px
+  limit; every advance is still a whole number of units (it is a multiple of *k*). A length of whole caller units is
+  then exact, which is what a CSS pixel length needs. When no such *k* is near (an em of 127 px on a 1000-unit face
+  would need 127,000 units), the power of two stands and a length rounds to the grid as before.
 - **The grid.** A length goes in as *n* = round-half-away(*v* × *s*) and comes out as *n* / *s*: results lie on
   a grid of step 1/*s*, which `glayinline_paragraph_resolution()` returns, at most 1/1024 of the smallest em
   for ems within a factor of 16. A length that came out (a line's width, the max-content width), given back,
