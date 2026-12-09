@@ -395,7 +395,10 @@ sides of a character cannot meet. It does not hang past a line's start or end, o
 text, across a change of bidirectional level, or over a neighbor whose content area reaches further toward the ruby
 than the base's does (CSS Ruby 1 section 5.1 allows no collision). The base gives back the room it hung, in line
 breaking and in placement alike, and the annotation stays aligned over its base. Chromium 154 limits overhang the same
-way; Firefox 153 does not overhang. An annotation over a base of no width (a character with no advance) hangs
+way; Firefox 153 does not overhang. An empty annotation (a ruby with no text) is nothing along the line and keeps its track
+across it, which is also how an empty annotation container is given (css-ruby-1 sizes either as if it held one empty
+annotation). An empty base is an inline object of no advance with `break_transparent`, since a base range cannot be
+empty (`LayoutRubyEmpty`). An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
 piece reaches as far as the annotation does on that side, whether the box holds one base, several, or text beside

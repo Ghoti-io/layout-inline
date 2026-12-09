@@ -100,7 +100,8 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (a->merge_auto && (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->merge))
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY && a->mark_kind != GLAYINLINE_EMPHASIS_MARK_DEFAULT)
         || (a->kind == GLAYINLINE_ANNOTATION_EMPHASIS && a->child_count)
-        || (text_mark ? (!a->text || !a->text_length) : (a->text || a->text_length))
+        || (a->kind == GLAYINLINE_ANNOTATION_RUBY ? (a->text_length && !a->text)
+               : text_mark ? (!a->text || !a->text_length) : (a->text || a->text_length))
         || (a->child_count && !a->children)) return false;
     if (a->merge && !((i && annotation_merge_compatible(&items[i - 1], a))
             || (i + 1 < count && annotation_merge_compatible(a, &items[i + 1])))) return false;

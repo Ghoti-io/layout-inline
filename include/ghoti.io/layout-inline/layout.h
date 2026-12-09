@@ -666,7 +666,13 @@ typedef struct GLAYINLINE_Annotation {
   GLAYINLINE_AnnotationPosition position; ///< INTER_CHARACTER requires vertical writing mode.
   GLAYINLINE_TextStyle style;
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
-  size_t text_length; ///< Explicit UTF-8 byte length; required for ruby and STRING marks.
+  /**
+   * Explicit UTF-8 byte length; required for STRING marks. A ruby of length 0 (and @p text NULL or not) is an empty
+   * annotation, which is also what an empty annotation container is: nothing along the line, with its track over the
+   * base as for any annotation (css-ruby-1 "Block-axis Interlinear Layout"). An empty base is not a range: give an
+   * inline object of no advance with `break_transparent` as the base.
+   */
+  size_t text_length;
   GLAYINLINE_AnnotationAlign align;
   bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children): `ruby-merge: merge`.
   /**

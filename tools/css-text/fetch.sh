@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# Fetch the Editors' Draft of CSS Text Module Level 4 that this library follows
+# Fetch the Editors' Drafts this library follows (CSS Text 4, CSS Ruby 1, CSS Overflow 4 and CSS Text
+# Decoration 4)
 # and verify it by its SHA-256. It is the Bikeshed source (Overview.bs) of
 # w3c/csswg-drafts at one commit: an Editors' Draft page changes, a commit does
 # not. Nothing is built from it; the tests and design.md quote it, so that a
@@ -40,3 +41,6 @@ fetch() {
 }
 
 fetch css-text-4 9be828d156e80cabd0e1a8be8efee1282b531581480f6168e364c8022ab9b715
+fetch css-ruby-1 fdafe93b5fb3758f0bbbef8eadeb6e0ce2b43b05dc733b41b81ff1bd8bf215b6
+fetch css-overflow-4 a0d0dbb6c9e9697cef9adf91c5deb68e6481f2f46e1109c0df5cf13c66bae857
+fetch css-text-decor-4 db3f0c5f70d39229833dbee04c3d09a4df422c321350a87311dbc5bdf0761a8f

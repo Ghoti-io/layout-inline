@@ -13182,3 +13182,61 @@ TEST(SegmentBreak, AParagraphAppliesTheRule) {
     EXPECT_EQ(glyphs, c.glyphs) << c.text;
   }
 }
+
+TEST(LayoutRubyEmpty, AnEmptyAnnotationTakesNoRoomAndKeepsItsTrack) {
+  // css-ruby-1: an annotation container with no content is sized as if it held one empty annotation. It is nothing
+  // along the line, so the base is set as plain text; across it, the empty annotation's line box still stands over
+  // the base, as an annotation of text would.
+  Font font({0x4E00, 0x4E8C});
+  const GLAYINLINE_TextSpan span = plain_span(font, 9);
+  Para plain("一二一", {span});
+  ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  GLAYINLINE_Annotation empty = ruby_over(span, 3, 6, "", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  empty.text = nullptr;
+  empty.text_length = 0;
+  GLAYINLINE_Annotation text = ruby_over(span, 3, 6, "二", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  empty.style.size = text.style.size = kSize / 2;
+  for (const GLAYINLINE_Annotation * a : {&empty, &text}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = a;
+    o.annotation_count = 1;
+    Para para("一二一", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.extent, plain.layout.lines[0].extent);
+    ASSERT_EQ(line.annotation_count, 1u);
+    const GLAYINLINE_LineAnnotation & got = line.annotations[0];
+    if (a == &empty) {
+      EXPECT_EQ(got.box.width, 0) << "nothing along the line";
+      EXPECT_EQ(got.box.x, kLetter + kLetter / 2) << "at the middle of its base";
+    }
+    EXPECT_GT(got.box.height, 0);
+  }
+  // The heights agree: both are a line box of the annotation's style.
+}
+
+TEST(LayoutRubyEmpty, AnEmptyBaseIsAnObjectOfNoAdvanceAndTheAnnotationTakesItsWidth) {
+  // css-ruby-1 sizes a base container with no content as if it held one empty base. The base text cannot hold an
+  // empty range, so the caller gives an inline object of no advance (that does not take part in breaking): the
+  // annotation stands between the neighbors and takes its own width, hanging over neither (as Chromium sets
+  // Y<ruby><rt>pppp</rt></ruby>Y).
+  Font font({0x4E00, 0x4E8C});
+  GLAYINLINE_InlineObject nothing{};
+  nothing.break_transparent = true;
+  GLAYINLINE_TextSpan spans[3] = {plain_span(font, 3), plain_span(font, 3), plain_span(font, 3)};
+  spans[1].style.inline_object = &nothing;
+  GLAYINLINE_Annotation ruby = ruby_over(spans[0], 3, 6, "二二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("一\xEF\xBF\xBC二", {spans[0], spans[1], spans[2]}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.extent, 4 * kLetter) << "two letters and the annotation's four half-size letters";
+  ASSERT_EQ(line.annotation_count, 1u);
+  EXPECT_EQ(line.annotations[0].box.x, kLetter);
+  EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
+}
