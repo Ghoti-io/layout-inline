@@ -151,6 +151,7 @@ typedef struct {
   int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
   GFNT_F26Dot6 edge_start, edge_end;
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
+  size_t frag_lo, frag_hi; // its entries in LI_Paragraph.box_frag_at: the units at which a new fragment of it begins
   bool clone, rtl;
   uint8_t ws;        // its white-space pair, as glayinline_lay_ws_pack() makes it
 } PBox;
@@ -165,6 +166,10 @@ typedef struct {
 struct LI_Paragraph {
   PBox * boxes;
   size_t box_count;
+  /* Where bidi reordering divides a box on an infinitely long line (CSS Writing Modes 4, 2.4.4): for each box, in
+   * PBox.frag_lo..frag_hi, the units at which a new fragment of it begins, in logical order. */
+  size_t * box_frag_at;
+  size_t box_frag_count;
   size_t * span_box; // per span: 1 + its innermost box, or 0
   PEmpty * empties;  // by unit, and in document order within one
   size_t empty_count;
@@ -359,7 +364,14 @@ typedef struct {
   bool used, hung;      // hung: it has only what hangs
   bool start, end;      // which of its edges this line draws
   size_t piece, item;   // while the pieces are made: 1 + the latest piece, and the item that was last in it
+  size_t frag, piece_frag; // the reordering fragment its latest slice is in, as edges are placed and as pieces are made
 } BoxOnLine;
+
+/** An edge a cloned box has where one of its reordering fragments meets another on a line. */
+typedef struct {
+  size_t slice, box;
+  bool left;            // on the slice's left, else its right
+} FragEdge;
 
 /** Storage and bounded scratch for one complete paragraph layout operation. */
 typedef struct {
@@ -371,6 +383,7 @@ typedef struct {
   size_t * boxes_found;
   size_t * box_chain;                // scratch: a slice's boxes, outermost first
   size_t * box_tokens;               // scratch: the empty boxes beside a slice, as openings and closings
+  FragEdge * frag_edges;             // scratch: a line's edges between reordering fragments of cloned boxes
   size_t next_unit;                   // where the text goes on after the lines
   bool * allowed;                     // a flow's: per unit boundary 0..unit_count, whether a line may end there; or NULL (any)
   bool stopped_by_budget;
@@ -399,6 +412,8 @@ typedef struct {
 bool glayinline_lay_is_newline(uint32_t cp);
 bool glayinline_lay_css_segment_break(uint32_t cp);
 bool glayinline_lay_css_collapsible_space(uint32_t cp);
+/** Which of box @p box's reordering fragments unit @p unit is in, counting from 0 (glayinline_lay_box_fragments). */
+size_t glayinline_lay_box_fragment(const LI_Paragraph * p, size_t box, size_t unit);
 /** The embedding level of the bidi paragraph code point @p cp is in: the block's, but under `plaintext` its own. */
 uint8_t glayinline_lay_level_at(const LI_Paragraph * p, size_t cp);
 /** Whether the line holding code point @p cp reads right to left: its inline base direction (CSS Text 3, 7.3). */

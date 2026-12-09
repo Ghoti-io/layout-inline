@@ -77,6 +77,8 @@ typedef struct {
   size_t * boxes_found;          // the boxes of this line, as indices
   size_t * box_chain, * box_tokens;
   size_t * aug_slice;            // the reorder's entries: a slice, or SIZE_MAX for an isolate's initiator or PDI
+  FragEdge * frag_edges;         // the edges a cloned box has between its fragments on this line
+  size_t frag_edge_count;
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
@@ -149,6 +151,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->boxes_found = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->boxes_found);
   state->box_chain = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->box_chain);
   state->box_tokens = allocator->calloc_fn(allocator->ctx, 2 * p->empty_count + 1, sizeof *state->box_tokens);
+  state->frag_edges = allocator->calloc_fn(allocator->ctx, 2 * p->box_frag_count + 1, sizeof *state->frag_edges);
   state->seg_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->seg_of);
   state->aug_slice = allocator->calloc_fn(allocator->ctx, p->unit_count + 4 + p->iso_count, sizeof *state->aug_slice);
   if (!state->starts || !state->slices || !state->order || !state->slice_levels
@@ -157,7 +160,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       || !state->kres || !state->cand_at || !state->cand_fit || !state->band_starts
       || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of || !state->aug_slice
       || !state->boxes_on_line || !state->boxes_found
-      || !state->box_chain || !state->box_tokens) {
+      || !state->box_chain || !state->box_tokens || !state->frag_edges) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
   }
@@ -284,6 +287,7 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->boxes_found);
   allocator->free_fn(allocator->ctx, state->box_chain);
   allocator->free_fn(allocator->ctx, state->box_tokens);
+  allocator->free_fn(allocator->ctx, state->frag_edges);
   allocator->free_fn(allocator->ctx, state->seg_of);
   allocator->free_fn(allocator->ctx, state->aug_slice);
   allocator->free_fn(allocator->ctx, state->slices);
@@ -363,6 +367,7 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
     for (size_t b = slice->pr->box; b; b = p->boxes[b - 1].parent) {
       BoxOnLine * on = &state->boxes_on_line[b - 1];
 
+      const size_t frag = slice->u_lo == SIZE_MAX ? 0 : glayinline_lay_box_fragment(p, b - 1, slice->u_lo);
       if (!on->used || (!slice->hang && on->hung)) {
         if (!on->used) state->boxes_found[found++] = b - 1;
         on->used = true;
@@ -370,8 +375,19 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
         on->left = on->right = at;
       }
       else if (slice->hang == on->hung) {
+        /* Where a cloned box's reordering fragments meet, each has both its edges, as the line was measured. */
+        const PBox * box = &p->boxes[b - 1];
+        if (box->clone && !slice->hang && frag != on->frag
+            && state->frag_edge_count + 2 <= 2 * p->box_frag_count) {
+          Slice * before = &state->slices[on->right], * after = &state->slices[at];
+          before->edge_right = add_edge(before->edge_right, box->rtl ? box->edge_start : box->edge_end);
+          after->edge_left = add_edge(after->edge_left, box->rtl ? box->edge_end : box->edge_start);
+          state->frag_edges[state->frag_edge_count++] = (FragEdge){on->right, b - 1, false};
+          state->frag_edges[state->frag_edge_count++] = (FragEdge){at, b - 1, true};
+        }
         on->right = at;
       }
+      on->frag = frag;
     }
   }
   for (size_t i = 0; i < found; i++) {
@@ -553,6 +569,15 @@ static size_t empty_tokens(const LI_Paragraph * p, size_t unit, bool after, size
   return n;
 }
 
+/** Whether a cloned box @p box has an edge on side @p left of slice @p at, where two of its fragments meet. */
+static bool frag_edge(const LineBuildState * state, size_t at, size_t box, bool left) {
+  for (size_t i = 0; i < state->frag_edge_count; i++) {
+    const FragEdge * e = &state->frag_edges[i];
+    if (e->slice == at && e->box == box && e->left == left) return true;
+  }
+  return false;
+}
+
 /**
  * Add one side of a slice: the edges of its boxes there, from the outside in on the left and from the inside out
  * on the right, with the empty boxes between them where each belongs. Returns where it ends.
@@ -582,7 +607,8 @@ static int64_t add_side(Pieces * out, const Slice * slice, size_t at, size_t dep
       const size_t index = chain[level];
       const BoxOnLine * on = &state->boxes_on_line[index];
       const bool start = p->boxes[index].rtl;   // which edge is its right one
-      pos = add_edge_to_pieces(out, index, false, on->used && on->right == at && (start ? on->start : on->end), pos);
+      pos = add_edge_to_pieces(out, index, false, (on->used && on->right == at && (start ? on->start : on->end))
+          || frag_edge(state, at, index, false), pos);
     }
     while (t < n && chain_depth_of(p, chain, depth, tokens[t] / 2) == level) {
       pos = add_edge_to_pieces(out, tokens[t] / 2, !(tokens[t] & 1), true, pos);
@@ -592,7 +618,8 @@ static int64_t add_side(Pieces * out, const Slice * slice, size_t at, size_t dep
       const size_t index = chain[step];
       const BoxOnLine * on = &state->boxes_on_line[index];
       const bool end = p->boxes[index].rtl;     // which edge is its left one
-      pos = add_edge_to_pieces(out, index, true, on->used && on->left == at && (end ? on->end : on->start), pos);
+      pos = add_edge_to_pieces(out, index, true, (on->used && on->left == at && (end ? on->end : on->start))
+          || frag_edge(state, at, index, true), pos);
     }
   }
   return pos;
@@ -624,6 +651,14 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     if (slice->ellipsis) continue;
     for (size_t b = slice->pr->box; b; b = p->boxes[b - 1].parent) depth++;
     for (size_t b = slice->pr->box, d = depth; b; b = p->boxes[b - 1].parent) state->box_chain[--d] = b - 1;
+    /* A box's reordering fragments are pieces of their own even where the line puts them side by side
+     * (CSS Writing Modes 4, 2.4.4). */
+    for (size_t b = slice->pr->box; b && slice->u_lo != SIZE_MAX; b = p->boxes[b - 1].parent) {
+      BoxOnLine * on = &state->boxes_on_line[b - 1];
+      const size_t frag = glayinline_lay_box_fragment(p, b - 1, slice->u_lo);
+      if (on->piece && frag != on->piece_frag) on->piece = 0;
+      on->piece_frag = frag;
+    }
     out.hanging = slice->hang;
     add_side(&out, slice, at, depth, true, (int64_t)run->pos - run->edge_before);
     if (slice->pr->box) add_to_pieces(&out, slice->pr->box, run->pos, run->advance, slice);
@@ -1022,7 +1057,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
         &hy_run, &ell_run, &line_state, line_top, &reshape, state->boxes_on_line, state->boxes_found,
-        state->box_chain, state->box_tokens, state->aug_slice
+        state->box_chain, state->box_tokens, state->aug_slice, state->frag_edges, 0
       };
 
       r = build_line_slices(&build, error);

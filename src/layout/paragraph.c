@@ -535,6 +535,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->hyphen_face);
   allocator->free_fn(allocator->ctx, p->kpoints);
   allocator->free_fn(allocator->ctx, p->boxes);
+  allocator->free_fn(allocator->ctx, p->box_frag_at);
   allocator->free_fn(allocator->ctx, p->span_box);
   allocator->free_fn(allocator->ctx, p->empties);
   allocator->free_fn(allocator->ctx, p);
@@ -2723,6 +2724,140 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
   return GLAYINLINE_OK;
 }
 
+typedef struct {
+  size_t vpos, unit;
+} VisualUnit;
+
+static int visual_unit_order(const void * a, const void * b) {
+  const VisualUnit * x = a, * y = b;
+  return x->vpos < y->vpos ? -1 : x->vpos > y->vpos;
+}
+
+/**
+ * Where bidi reordering would divide each box on an infinitely long line (CSS Writing Modes 4, 2.4.4). The units of
+ * each bidi paragraph are put in the order rule L2 of UAX #9 gives them, with the isolate controls at their own levels
+ * (as a line is reordered) and the white space that ends the paragraph at its level (L1); a box's content falls into
+ * one fragment for each run of its units that nothing outside it comes between. A forced break between two of its
+ * units ends a line, not a fragment. Returns false when memory runs out.
+ */
+static bool set_box_fragments(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+  const size_t n = p->unit_count;
+  bool mixed = false;
+
+  for (size_t k = 0; k < p->box_count; k++) p->boxes[k].frag_lo = p->boxes[k].frag_hi = 0;
+  if (!p->box_count || !n) return true;
+  for (size_t k = 1; k < n && !mixed; k++) mixed = p->runs[p->units[k].run].level != p->runs[p->units[0].run].level;
+  if (!mixed) return true;   // one level: the text is in one piece, whichever way it reads
+
+  const size_t cap = n + p->iso_count;
+  size_t * item = allocator->calloc_fn(allocator->ctx, cap, sizeof *item);   // a unit, or SIZE_MAX for a control
+  uint8_t * level = allocator->calloc_fn(allocator->ctx, cap, 1);
+  size_t * vpos = allocator->calloc_fn(allocator->ctx, n, sizeof *vpos);
+  size_t * para = allocator->calloc_fn(allocator->ctx, n, sizeof *para);
+  VisualUnit * sorted = allocator->calloc_fn(allocator->ctx, n, sizeof *sorted);
+  size_t * group = allocator->calloc_fn(allocator->ctx, n, sizeof *group);
+  size_t * found = allocator->calloc_fn(allocator->ctx, n, sizeof *found);
+  size_t found_count = 0;
+  bool ok = item && level && vpos && para && sorted && group && found;
+
+  /* Each bidi paragraph's units in visual order: vpos counts units only, across the paragraphs. */
+  for (size_t a = 0, iso = 0, seen = 0, para_index = 0; ok && a < n; para_index++) {
+    size_t b = a, m = 0;
+    while (b < n && guni_bidi_class(p->cps[p->units[b].cp_start]) != GUNI_BIDI_PARAGRAPH_SEPARATOR) b++;
+    if (b < n) b++;   // the separator ends its paragraph
+    const uint8_t base = glayinline_lay_level_at(p, p->units[a].cp_start);
+    size_t trailing = b;   // L1: the white space before the separator, or the end, is at the paragraph's level
+    while (trailing > a && (p->units[trailing - 1].space || p->units[trailing - 1].hard)) trailing--;
+    uint8_t top = 0, low_odd = UINT8_MAX;
+    for (size_t k = a; k < b; k++) {
+      while (iso < p->iso_count && p->iso_cp[iso] <= p->units[k].cp_start) {
+        if (p->iso_cp[iso] >= p->units[a].cp_start) {
+          item[m] = SIZE_MAX;
+          level[m++] = k >= trailing ? base : p->iso_level[iso];
+        }
+        iso++;
+      }
+      item[m] = k;
+      level[m++] = k >= trailing ? base : p->runs[p->units[k].run].level;
+      para[k] = para_index;
+    }
+    for (size_t i = 0; i < m; i++) {
+      if (level[i] > top) top = level[i];
+      if ((level[i] & 1) && level[i] < low_odd) low_odd = level[i];
+    }
+    for (uint8_t at = top; low_odd != UINT8_MAX && at >= low_odd; at--) {
+      for (size_t i = 0; i < m;) {
+        if (level[i] < at) {
+          i++;
+          continue;
+        }
+        size_t j = i;
+        while (j < m && level[j] >= at) j++;
+        for (size_t x = i, y = j - 1; x < y; x++, y--) {
+          const size_t t = item[x];
+          const uint8_t l = level[x];
+          item[x] = item[y];
+          level[x] = level[y];
+          item[y] = t;
+          level[y] = l;
+        }
+        i = j;
+      }
+    }
+    for (size_t i = 0; i < m; i++) {
+      if (item[i] != SIZE_MAX) vpos[item[i]] = seen++;
+    }
+    a = b;
+  }
+  /* Each box's fragments: its units sorted by place, grouped where the places run on without a gap. */
+  for (size_t k = 0; ok && k < p->box_count; k++) {
+    PBox * box = &p->boxes[k];
+    const size_t first = box->first - 1, count = box->last - box->first + 1;
+    if (!box->first) continue;
+    for (size_t u = 0; u < count; u++) sorted[u] = (VisualUnit){vpos[first + u], first + u};
+    qsort(sorted, count, sizeof *sorted, visual_unit_order);
+    for (size_t u = 0, g = 0; u < count; u++) {
+      if (u && sorted[u].vpos != sorted[u - 1].vpos + 1) g++;
+      group[sorted[u].unit] = g;
+    }
+    box->frag_lo = found_count;
+    for (size_t u = first + 1; u < first + count; u++) {
+      if (group[u] != group[u - 1] && para[u] == para[u - 1]) found[found_count++] = u;
+    }
+    box->frag_hi = found_count;
+  }
+  if (ok && found_count) {
+    p->box_frag_at = allocator->calloc_fn(allocator->ctx, found_count, sizeof *p->box_frag_at);
+    if (!p->box_frag_at) ok = false;
+    else memcpy(p->box_frag_at, found, found_count * sizeof *found);
+    p->box_frag_count = ok ? found_count : 0;
+  }
+  if (!ok || !found_count) {
+    for (size_t k = 0; k < p->box_count; k++) p->boxes[k].frag_lo = p->boxes[k].frag_hi = 0;
+  }
+  allocator->free_fn(allocator->ctx, item);
+  allocator->free_fn(allocator->ctx, level);
+  allocator->free_fn(allocator->ctx, vpos);
+  allocator->free_fn(allocator->ctx, para);
+  allocator->free_fn(allocator->ctx, sorted);
+  allocator->free_fn(allocator->ctx, group);
+  allocator->free_fn(allocator->ctx, found);
+  return ok;
+}
+
+size_t glayinline_lay_box_fragment(const LI_Paragraph * p, size_t box, size_t unit) {
+  const PBox * b = &p->boxes[box];
+  size_t lo = b->frag_lo, hi = b->frag_hi;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (p->box_frag_at[mid] <= unit) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - b->frag_lo;
+}
+
 /**
  * Give the first unit of each box's content its start edge and the last its end edge, and to the other units of
  * a cloned box what a line that starts or ends at them repeats. Boxes with no unit are placed after.
@@ -2737,12 +2872,20 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
       box->last = k + 1;
     }
   }
+  if (!set_box_fragments(cs)) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
+  }
   for (size_t k = 0; k < p->unit_count; k++) {
     int64_t before = 0, after = 0, lead = 0, trail = 0, left = 0, right = 0;
 
     for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
-      const bool begins = box->first == k + 1, ends = box->last == k + 1;
+      /* A cloned box has both edges on each of its reordering fragments (CSS Break 3, `box-decoration-break`). */
+      const size_t index = (size_t)(box - p->boxes);
+      const bool begins = box->first == k + 1
+          || (box->clone && glayinline_lay_box_fragment(p, index, k) != glayinline_lay_box_fragment(p, index, k - 1));
+      const bool ends = box->last == k + 1
+          || (box->clone && glayinline_lay_box_fragment(p, index, k) != glayinline_lay_box_fragment(p, index, k + 1));
 
       if (begins) {
         before += box->edge_start;

@@ -14171,3 +14171,104 @@ TEST(LayoutBidiBox, ABoxsOverrideGoesOnPastAForcedBreakInsideIt) {
   EXPECT_EQ(line_clusters(para.layout, 0).front(), (std::pair<uint32_t, int>{0, 2}));
   EXPECT_EQ(line_clusters(para.layout, 1).front(), (std::pair<uint32_t, int>{5, 2}));
 }
+
+/** "a b" then, in a box, "b" and Hebrew alef bet, then Hebrew gimel dalet and a period outside it: on one line the
+ * reordering puts gimel dalet between the box's "b" and its Hebrew (CSS Writing Modes 4, 2.4.4). */
+struct FragmentedBox {
+  Font font{latin_and_hebrew()};
+  const GFNT_Face * faces[1] = {font.face};
+  std::string text = "a b\xD7\x90\xD7\x91 \xD7\x92\xD7\x93.";
+  std::vector<GLAYINLINE_TextSpan> spans;
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  explicit FragmentedBox(bool clone) {
+    spans = bidi_spans(faces, {2, 5, 6}, 0, GLAYINLINE_UNICODE_BIDI_NORMAL, GLAYINLINE_SPAN_DIRECTION_PARAGRAPH);
+    boxes = {box_of(spans[1], 0, 2, 7, 64, 128, clone)};
+  }
+  GLAYINLINE_ParagraphOptions options() const {
+    GLAYINLINE_ParagraphOptions o{};
+    o.direction = GFNT_BIDI_LTR;
+    o.boxes = boxes.data();
+    o.box_count = boxes.size();
+    return o;
+  }
+};
+
+TEST(LayoutBidiFragments, ACloneBoxHasBothEdgesOnEachOfItsReorderingFragments) {
+  FragmentedBox slice(false), clone(true);
+  Para sliced(slice.text, slice.spans, slice.options());
+  Para cloned(clone.text, clone.spans, clone.options());
+  ASSERT_EQ(sliced.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(cloned.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & s = sliced.layout.lines[0], & c = cloned.layout.lines[0];
+  ASSERT_EQ(s.box_count, 2u);
+  ASSERT_EQ(c.box_count, 2u);
+  // Sliced: the start edge on the left fragment, the end edge on the right one.
+  EXPECT_TRUE(s.boxes[0].start_edge);
+  EXPECT_FALSE(s.boxes[0].end_edge);
+  EXPECT_FALSE(s.boxes[1].start_edge);
+  EXPECT_TRUE(s.boxes[1].end_edge);
+  // Cloned: both on each, and the line is as much longer as the two edges it repeats, measured as it is drawn.
+  for (size_t k = 0; k < 2; k++) {
+    EXPECT_TRUE(c.boxes[k].start_edge) << k;
+    EXPECT_TRUE(c.boxes[k].end_edge) << k;
+  }
+  EXPECT_NEAR(c.extent - s.extent, 64 + 128, 1e-6);
+  EXPECT_NEAR(c.boxes[0].size - s.boxes[0].size, 128, 1e-6);
+  EXPECT_NEAR(c.boxes[1].size - s.boxes[1].size, 64, 1e-6);
+  // The box's text sits inside its pieces' edges: the second piece starts its glyphs one start edge in.
+  double hebrew = 1e9;
+  for (size_t k = 0; k < c.run_count; k++) {
+    if (c.runs[k].start >= 3 && c.runs[k].end <= 7) hebrew = std::min(hebrew, c.runs[k].pos);
+  }
+  EXPECT_NEAR(hebrew - c.boxes[1].pos, 64, 1e-6);
+}
+
+TEST(LayoutBidiFragments, FragmentsALineBreakPutsSideBySideAreStillTwoPieces) {
+  // Narrow enough that the line breaks after the box: "a b" and the Hebrew alef bet now meet on the line, but they
+  // are two fragments of the box all the same, as on an infinitely long line.
+  for (bool clone : {false, true}) {
+    FragmentedBox box(clone);
+    Para wide(box.text, box.spans, box.options());
+    ASSERT_EQ(wide.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    double width = wide.layout.lines[0].extent;
+    size_t lines = 1;
+    std::unique_ptr<Para> para;
+    while (width > 0 && lines < 2) {
+      width -= 8;
+      para = std::make_unique<Para>(box.text, box.spans, box.options());
+      ASSERT_EQ(para->lay(width), GLAYINLINE_OK);
+      lines = para->layout.line_count;
+    }
+    ASSERT_EQ(lines, 2u) << clone;
+    const GLAYINLINE_Line & first = para->layout.lines[0];
+    ASSERT_EQ(first.end, 8u) << clone;
+    ASSERT_EQ(first.box_count, 2u) << clone;
+    EXPECT_NEAR(first.boxes[0].pos + first.boxes[0].size, first.boxes[1].pos, 1e-6) << clone;
+    EXPECT_TRUE(first.boxes[0].start_edge) << clone;
+    EXPECT_EQ(first.boxes[0].end_edge, clone);
+    EXPECT_EQ(first.boxes[1].start_edge, clone);
+    EXPECT_TRUE(first.boxes[1].end_edge) << clone;
+  }
+}
+
+TEST(LayoutBidiFragments, EveryAllocationFailureWithFragmentsIsReportedAndNothingLeaks) {
+  FragmentedBox box(true);
+  const GLAYINLINE_ParagraphOptions o = box.options();
+  size_t requests = SIZE_MAX;
+  for (size_t fail = SIZE_MAX; fail == SIZE_MAX || fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(box.text.data(), box.text.size(), box.spans.data(),
+        box.spans.size(), &o, failing.get(), &p, nullptr);
+    if (r == GLAYINLINE_OK) r = glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &l, nullptr);
+    if (fail == SIZE_MAX) {
+      EXPECT_EQ(r, GLAYINLINE_OK);
+      requests = failing.requests();
+    }
+    EXPECT_TRUE(r == GLAYINLINE_OK || r == GLAYINLINE_ERR_OOM) << fail << ": " << r;
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+    EXPECT_EQ(failing.live(), 0u) << fail << " leaked";
+  }
+}

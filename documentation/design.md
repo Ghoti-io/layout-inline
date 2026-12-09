@@ -1078,7 +1078,15 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   the line it ends on, so a right-to-left box wrapped in a left-to-right paragraph has its right edge on the first of the
   two. Where reordering breaks a box into pieces on a line, the left edge is outside the leftmost and the right edge
   outside the rightmost. Chromium 154 and Firefox 153 do the same; CSS Writing Modes 4 section 2.4.5 words this by the
-  parent's direction, which neither follows. A `box-decoration-break: clone` edge repeats per line, not per piece.
+  parent's direction, which neither follows.
+- **Reordering fragments** (CSS Writing Modes 4, 2.4.4). A box is in fragments where text outside it would come between
+  parts of it on an infinitely long line: each bidi paragraph's units are put in UAX #9 L2 order once, at creation, with
+  the isolate controls at their levels and the white space before the paragraph's end at its level (L1), and each box
+  keeps the units at which a new fragment of it begins. Each fragment is a `BoxPiece` of its own, even on a line where
+  breaking puts two side by side. Under `box-decoration-break: clone` each fragment also has both edges, as the
+  property's definition says (CSS Break 3): the units on either side of a fragment boundary carry the end and start
+  edge in measuring, and the line draws them where the two fragments meet. Under `slice` a fragment boundary has no
+  edge.
 - **After a space that hangs.** A box's end edge after a collapsible space at a line's end stays against the text before
   it (the space is removed and the edge is not), and is part of the line's extent, but it does not count in whether the
   line fits: it hangs as the space does, so the line can be as much wider than the room as the edge. In the middle of a line

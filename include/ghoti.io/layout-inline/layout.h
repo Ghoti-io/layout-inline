@@ -539,7 +539,9 @@ typedef struct GLAYINLINE_InlineBox {
   /** As @p edge_start, at its inline end: on the line the content ends on, outside the piece furthest to that side. */
   double edge_end;
   /**
-   * `box-decoration-break: clone`: both edges are repeated on every line the box is broken over. Otherwise
+   * `box-decoration-break: clone`: both edges are repeated on every line the box is broken over, and on each
+   * fragment bidirectional reordering divides it into (the parts that text outside it would come between on an
+   * infinitely long line, CSS Writing Modes 4 2.4.4), where they are measured as well as drawn. Otherwise
    * (`slice`) the start edge is on the line its content begins on and the end edge on the line it ends on. A part
    * of a box that has no edge on one side (one split around a block, or the rest of a `::first-line` twin) gives
    * 0 for that side.
