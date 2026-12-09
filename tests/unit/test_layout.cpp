@@ -13994,6 +13994,75 @@ TEST(LayoutBlockEllipsis, BalancedLinesAreRebalancedAfterTheMarkGoesIn) {
   EXPECT_EQ(l.lines[2].start, 15u);
 }
 
+TEST(LayoutBlockEllipsis, BalancedLinesAreRebalancedAfterTheMarkGoesInWhenLaidInBoxes) {
+  // Layout's case (28.1): the test above, laid out by glayinline_paragraph_layout_boxes in boxes 3000 wide.
+  Font font({'X', ' ', 0x2026});
+  const std::string text = "XX XX XX XX XXXXXXXX XX";
+  GLAYINLINE_ParagraphOptions stable{}, balance{};
+  stable.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
+  balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 3000}}; };
+  for (const GLAYINLINE_ParagraphOptions * second : {&stable, &balance}) {
+    std::unique_ptr<Para> para;
+    const size_t cut = clamp_with_mark(font, text, kSize, kSize, 3000, 1, stable, para, "\xE2\x80\xA6", 1, second);
+    EXPECT_EQ(cut, 11u);
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para->p, &o, &l, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(l.line_count, 3u);
+    const bool balanced = second == &balance;
+    EXPECT_EQ(l.lines[0].end, balanced ? 6u : 9u) << balanced;
+    EXPECT_EQ(l.lines[1].end, 15u) << balanced << ": the line that holds the mark still ends after it";
+    EXPECT_EQ(l.lines[2].start, 15u) << balanced;
+    glayinline_layout_free(&l);
+    // And against a band for each line.
+    FlowBands bands;
+    bands.offset = false;
+    bands.width = 3000;
+    GLAYINLINE_LineConstraint constraint{&bands, flow_band};
+    ASSERT_EQ(glayinline_paragraph_layout_flow(para->p, &constraint, &l, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(l.line_count, 3u);
+    EXPECT_EQ(l.lines[0].end, balanced ? 6u : 9u) << balanced << " in bands";
+    EXPECT_EQ(l.lines[1].end, 15u) << balanced << " in bands";
+    EXPECT_EQ(l.lines[2].start, 15u) << balanced << " in bands";
+    glayinline_layout_free(&l);
+  }
+}
+
+TEST(LayoutBlockEllipsis, WhatFollowsTheMarkIsNotBalancedWithWhatIsKept) {
+  // Clamped at its first line, "XX XX XX XX" in 3000 keeps "XX XX XX…" and lays out "XX" after it. Balanced with
+  // that, the two lines would be "XX XX" and "XX…XX", the mark off the line that holds it: what is kept is balanced by
+  // itself, a line alone, in every way of laying it out.
+  Font font({'X', ' ', 0x2026});
+  const std::string text = "XX XX XX XX";
+  GLAYINLINE_ParagraphOptions stable{}, balance{};
+  stable.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
+  balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  std::unique_ptr<Para> para;
+  const size_t cut = clamp_with_mark(font, text, kSize, kSize, 3000, 0, stable, para, "\xE2\x80\xA6", 1, &balance);
+  EXPECT_EQ(cut, 8u);
+  const size_t kept = cut + 3 + 1;   // the mark and the space after it
+  ASSERT_GE(para->layout.line_count, 2u);
+  EXPECT_EQ(para->layout.lines[0].end, kept);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 3000}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para->p, &o, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_GE(l.line_count, 2u);
+  EXPECT_EQ(l.lines[0].end, kept) << "in boxes";
+  glayinline_layout_free(&l);
+  FlowBands bands;
+  bands.offset = false;
+  bands.width = 3000;
+  GLAYINLINE_LineConstraint constraint{&bands, flow_band};
+  ASSERT_EQ(glayinline_paragraph_layout_flow(para->p, &constraint, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_GE(l.line_count, 2u);
+  EXPECT_EQ(l.lines[0].end, kept) << "in bands";
+  glayinline_layout_free(&l);
+}
+
 TEST(LayoutBidiBox, ABoxsUnicodeBidiWrapsAllItsContentOnce) {
   // An override on a box over two spans orders the Hebrew of both left to right as one: the box's formatting
   // characters go round all its content, not round each span.

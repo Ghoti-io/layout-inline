@@ -199,10 +199,33 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
  * How uneven a group's lines are: the variance of their advances, or for `balance` that of the space left in each line
  * (its room less its advance), which differs where the lines have unequal room (an indent, boxes of other widths).
  */
+/**
+ * Whether the lines are balanced: under `balance`, or (css-overflow-4) under a block ellipsis whose paragraph asked for
+ * it, which was made stable at creation so the cut is found first and what is kept is balanced after.
+ */
+static bool wrap_balance(const LI_Paragraph * p) {
+  return p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE || (p->ell_balance && p->ell_box_hi);
+}
+
+/**
+ * The line of @p starts that holds the block ellipsis when it is rebalanced, and where it ends; SIZE_MAX when none is.
+ * What is kept ends with that line, so it ends the group that holds it, and nothing after it is rebalanced.
+ */
+static size_t wrap_mark_line(const LI_Paragraph * p, const size_t * starts, size_t count, size_t * end) {
+  if (!p->ell_balance || !p->ell_box_hi) return SIZE_MAX;
+  for (size_t i = 0; i < count; i++) {
+    if (starts[i] == p->ell_line_unit) {
+      *end = starts[i + 1];
+      return i;
+    }
+  }
+  return SIZE_MAX;
+}
+
 static uint64_t flow_wrap_score(const LI_Paragraph * p, const int64_t * advances, const int64_t * room, size_t count) {
   int64_t scaled[FLOW_WRAP_LINES_MAX], total = 0, largest = 0;
   uint64_t score = 0;
-  const bool space_left = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
+  const bool space_left = wrap_balance(p);
 
   for (size_t i = 0; i < count; i++) {
     scaled[i] = space_left ? room[i] - advances[i] : advances[i];
@@ -238,7 +261,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
     uint64_t score = flow_wrap_score(p, search->path_advances, room, search->target_lines);
     /* Equally even: for balance the later, which has the earlier lines the longer. */
     if (!search->found || score < search->best_score
-        || (score == search->best_score && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE)) {
+        || (score == search->best_score && wrap_balance(p))) {
       search->found = true;
       search->best_score = score;
       search->best_end_top = top;
@@ -438,7 +461,7 @@ static bool dp_step(FlowWrapSearch * search, size_t start, size_t end, size_t sl
 }
 
 static uint64_t dp_term(const FlowWrapSearch * search, const DpStep * step) {
-  const int64_t scaled = search->paragraph->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
+  const int64_t scaled = wrap_balance(search->paragraph)
       ? step->room - step->advance : step->advance;
   /* The sum of squares: the lines' total is the group's nearly whatever the breaks, so it has the minimum the variance
    * has. Scaled down so that ten of them stay inside uint64_t. */
@@ -452,7 +475,7 @@ static uint64_t dp_term(const FlowWrapSearch * search, const DpStep * step) {
 static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top) {
   const LI_Paragraph * p = search->paragraph;
   const size_t left = search->target_lines - slot;
-  const bool balance = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
+  const bool balance = wrap_balance(p);
   DpEntry * entry;
   uint64_t best = DP_NONE;
   size_t best_end = 0, last_end;
@@ -566,10 +589,11 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
   GFNT_F26Dot6 * old_band_starts = NULL, * old_band_widths = NULL, * old_tops = NULL;
   bool changed = false, failed = false;
   size_t first_line = 0, group_start = 0;
+  /* css-overflow-4: as glayinline_lay_boxes_wrap_optimize, what is kept is one group ending with the mark's line. */
+  size_t mark_end = SIZE_MAX;
+  const size_t mark_line = wrap_mark_line(p, state->starts, count, &mark_end);
 
-  if ((p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_BALANCE
-          && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY)
-      || count < 2) return;
+  if ((!wrap_balance(p) && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY) || count < 2) return;
   old_starts = allocator->calloc_fn(allocator->ctx, count + 1, sizeof *old_starts);
   old_hyphened = allocator->calloc_fn(allocator->ctx, count, sizeof *old_hyphened);
   old_band_starts = allocator->calloc_fn(allocator->ctx, count, sizeof *old_band_starts);
@@ -593,6 +617,8 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
 
     while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
     if (group_end < p->unit_count) group_end++;
+    const bool marked = mark_line != SIZE_MAX && mark_line >= first_line && mark_end <= group_end;
+    if (marked) group_end = mark_end;
     while (after_group < count && old_starts[after_group] < group_end) after_group++;
     group_lines = after_group - first_line;
     if (!group_lines || group_lines > FLOW_WRAP_LINES_MAX) {
@@ -601,6 +627,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
         failed = true;
         break;
       }
+      if (marked) break;
       group_start = group_end;
       first_line = after_group;
       continue;
@@ -668,6 +695,11 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     else if (changed) {
       failed = true;
       break;
+    }
+    if (marked) {
+      /* A line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
+      if (state->starts[mark_line] > p->ell_box_lo) failed = true;
+      break;   // what follows the mark is not kept
     }
     group_start = group_end;
     first_line = after_group;
@@ -878,10 +910,19 @@ static bool boxes_heights_kept(const FlowWrapSearch * search, const size_t * sta
 void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state) {
   const size_t count = state->line_count;
   size_t first_line = 0, group_start = 0;
+  /* css-overflow-4: under a block ellipsis, what is kept (through the line that holds it) is rebalanced after the
+   * mark goes in, as one group that ends with that line; the mark is content of it. */
+  size_t mark_end = SIZE_MAX;
+  const size_t mark_line = wrap_mark_line(p, state->starts, count, &mark_end);
+  const bool balance = wrap_balance(p);
 
-  if ((p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_BALANCE
-          && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY)
-      || count < 2) return;
+  if ((!balance && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY) || count < 2) return;
+  size_t stable_starts[FLOW_WRAP_LINES_MAX + 1];
+  bool stable_hyphened[FLOW_WRAP_LINES_MAX + 1];
+  if (mark_line != SIZE_MAX && mark_line <= FLOW_WRAP_LINES_MAX) {
+    memcpy(stable_starts, state->starts, (mark_line + 1) * sizeof *stable_starts);
+    memcpy(stable_hyphened, state->hyphened, (mark_line + 1) * sizeof *stable_hyphened);
+  }
   while (group_start < p->unit_count && first_line < count) {
     size_t group_end = group_start, after_group = first_line, group_lines;
     FlowWrapSearch search = {0};
@@ -891,10 +932,13 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
 
     while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
     if (group_end < p->unit_count) group_end++;
+    const bool marked = mark_line != SIZE_MAX && mark_line >= first_line && mark_end <= group_end;
+    if (marked) group_end = mark_end;
     while (after_group < count && state->starts[after_group] < group_end) after_group++;
     group_lines = after_group - first_line;
     /* A group too long to search keeps its greedy lines; one the flow stopped inside is not covered by any other. */
     if (!group_lines || group_lines > FLOW_WRAP_LINES_MAX) {
+      if (marked) return;
       group_start = group_end;
       first_line = after_group;
       continue;
@@ -929,7 +973,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
         }
       }
     }
-    if (usable && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
+    if (usable && balance
         && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
       /* The optimum is found by dynamic programming, with no node budget to spend, unless it breaks a box's height. */
       BoxesPlace place = {&search, 0};
@@ -963,6 +1007,14 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
           state->hyphened[first_line + i] = search.best_hyphened[i];
         }
       }
+    }
+    if (marked) {
+      /* A line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
+      if (state->starts[mark_line] > p->ell_box_lo && mark_line <= FLOW_WRAP_LINES_MAX) {
+        memcpy(state->starts, stable_starts, (mark_line + 1) * sizeof *stable_starts);
+        memcpy(state->hyphened, stable_hyphened, (mark_line + 1) * sizeof *stable_hyphened);
+      }
+      return;   // what follows the mark is not kept
     }
     group_start = group_end;
     first_line = after_group;
