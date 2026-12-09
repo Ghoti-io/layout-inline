@@ -470,7 +470,14 @@ paragraph's white space collapses it is one space, not removed as a line's end; 
 its annotation with it: the annotation is placed against its base's glyphs where they are, which is one answer to
 css-ruby-1 3.3's open issue on how far `vertical-align` moves ruby boxes (`LayoutRubyShifted`). The line holds it
 where it goes; a box aligned to the line's top or bottom is aligned by its extent with the marks on its text, so its
-ruby is at the line's edge rather than past it. An annotation over a base of no width (a character with no advance) hangs
+ruby is at the line's edge rather than past it. An annotation's own `vertical-align` (on its style) moves it from
+the baseline of its annotation container's strut, the annotation's style unmoved. The annotations of one level of
+one ruby (the bases' `base_box`es have one parent; a level is an annotation's place outward on its side over its
+base) share one track as thick as the union of theirs, each on the track's baseline and moved by its own shift
+(`LayoutRubyTrack`): the annotation container holds its annotations' margin boxes and stands against the base
+container (css-ruby-1 "Block-axis Interlinear Layout"). The union is taken over the whole ruby, so a ruby broken
+across lines keeps the track's thickness on each line, even where the annotation that made it thicker is on another.
+An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
 piece reaches as far as the annotation does on that side, whether the box holds one base, several, or text beside

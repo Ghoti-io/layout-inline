@@ -80,6 +80,69 @@ static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annota
   return a->merge && b->merge && annotation_mergeable(a, b);
 }
 
+/**
+ * The ruby box whose base annotation @p a is over: its base box's parent, or 0 where it was given no base box. The
+ * paragraph's boxes are made after its annotations, so this reads the given ones.
+ */
+static size_t ruby_of(const LI_Paragraph * p, const PAnnotation * a) {
+  const size_t b = a->part_count ? a->parts[0].base_box : a->descriptor.base_box;
+  return a->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+      && a->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER && b && b <= p->options.box_count
+      && p->options.boxes ? p->options.boxes[b - 1].parent : 0;
+}
+
+/**
+ * Give the annotations of one level of one ruby one track (Issue 4987 (b)): the annotation container holds its
+ * annotations' margin boxes and stands against the base container (css-ruby-1 "Block-axis Interlinear Layout"), so
+ * annotations over the ruby's bases, each moved by its own `vertical-align` from the track's baseline, share the
+ * union of their extents. A ruby is known by its bases' boxes, whose parent it is; a level is an annotation's place
+ * among those on its side over its base, counting outward.
+ */
+static void track_levels(LI_Paragraph * p) {
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    PAnnotation * a = &p->annotations[i];
+    a->track_ruby = ruby_of(p, a);
+    a->track_level = 0;
+    for (size_t j = 0; a->track_ruby && j < i; j++) {
+      const PAnnotation * b = &p->annotations[j];
+      a->track_level += b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+          && b->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
+          && b->cp_start == a->cp_start && b->cp_end == a->cp_end
+          && glayinline_lay_annotation_over(p, b) == glayinline_lay_annotation_over(p, a);
+    }
+  }
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    if (!a->track_ruby) continue;
+    const bool over = glayinline_lay_annotation_over(p, a);
+    GFNT_F26Dot6 ascent = a->ascent, descent = a->descent;
+    bool first = true;
+    for (size_t j = 0; j < p->annotation_count; j++) {
+      const PAnnotation * b = &p->annotations[j];
+      if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
+          || glayinline_lay_annotation_over(p, b) != over) continue;
+      first = first && j >= i;
+      if (b->ascent > ascent) ascent = b->ascent;
+      if (b->descent > descent) descent = b->descent;
+    }
+    if (!first) continue;   // its track was set with the first of the level
+    for (size_t j = i; j < p->annotation_count; j++) {
+      PAnnotation * b = &p->annotations[j];
+      if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
+          || glayinline_lay_annotation_over(p, b) != over) continue;
+      b->track_ascent = ascent - b->ascent;
+      b->track_descent = descent - b->descent;
+    }
+    for (size_t j = i; j < p->annotation_count; j++) {
+      PAnnotation * b = &p->annotations[j];
+      if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
+          || glayinline_lay_annotation_over(p, b) != over) continue;
+      b->ascent = ascent;
+      b->descent = descent;
+    }
+  }
+}
+
 bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
   if (depth > 64 || (count && !items)) return false;
@@ -154,6 +217,8 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
   glayinline_lay_annotation_white_space(a, &options);
+  LI_TextStyle strut_style;
+  glayinline_lay_annotation_strut(a, &options, &strut_style);
   glayinline_lay_annotation_writing_mode(a, &options);
   options.text_indent = 0;
   options.hanging_indent = false;
@@ -211,6 +276,18 @@ void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_Paragraph
     options->white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
     options->no_wrap = true;
   }
+}
+
+void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOptions * options, LI_TextStyle * storage) {
+  if (a->kind != GLAYINLINE_ANNOTATION_RUBY
+      || (a->style.alignment == GLAYINLINE_ALIGNMENT_BASELINE
+          && a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_NONE)) return;
+  *storage = a->style;
+  storage->alignment = GLAYINLINE_ALIGNMENT_BASELINE;
+  storage->baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
+  storage->baseline_shift_value = 0;
+  options->strut = true;
+  options->strut_style = storage;
 }
 
 void glayinline_lay_annotation_writing_mode(const LI_Annotation * a, LI_ParagraphOptions * options) {
@@ -562,6 +639,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
     glayinline_lay_annotation_white_space(source, &options);
+    LI_TextStyle strut_style;
+    glayinline_lay_annotation_strut(source, &options, &strut_style);
     options.text_indent = 0;
     options.hanging_indent = false;
     options.annotations = source->children;
@@ -612,6 +691,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     i = group_end - 1;
   }
   p->annotation_count = out_i;
+  track_levels(p);
   /* css-ruby-1, "Breaking Within Bases": a line breaks within a base only where every annotation over it can be broken
    * too, at a soft wrap opportunity within it; none is in an inter-character annotation. A forced break still breaks. */
   for (size_t i = 0; i < p->annotation_count; i++) {

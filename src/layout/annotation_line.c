@@ -283,6 +283,8 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
   glayinline_lay_annotation_white_space(&annotation->descriptor, &options);
+  LI_TextStyle strut_style;
+  glayinline_lay_annotation_strut(&annotation->descriptor, &options, &strut_style);
   glayinline_lay_annotation_writing_mode(&annotation->descriptor, &options);
   options.text_indent = 0;
   options.hanging_indent = false;
@@ -358,15 +360,18 @@ static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnota
     shift_along = (GFNT_F26Dot6)along;
   }
   {
+    /* The annotation's own line, in its level's track: the track's baseline is its own (Issue 4987 (b)). */
     const bool over = glayinline_lay_annotation_over(p, source);
-    const int64_t extent = (int64_t)source_line->ascent + source_line->descent;
+    const int64_t ascent = (int64_t)source_line->ascent + source->track_ascent;
+    const int64_t descent = (int64_t)source_line->descent + source->track_descent;
+    const int64_t extent = ascent + descent;
     int64_t value;
     if (vertical) {
       value = over ? (int64_t)base_line->baseline + outward : (int64_t)base_line->baseline - outward - extent;
     }
     else {
-      value = over ? (int64_t)base_line->baseline - outward - source_line->descent
-                   : (int64_t)base_line->baseline + outward + source_line->ascent;
+      value = over ? (int64_t)base_line->baseline - outward - descent
+                   : (int64_t)base_line->baseline + outward + ascent;
     }
     if (value < INT32_MIN || value > INT32_MAX) {
       return GLAYINLINE_ERR_LIMIT;
@@ -613,6 +618,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
     glayinline_lay_annotation_white_space(&source->descriptor, &options);
+    LI_TextStyle strut_style;
+    glayinline_lay_annotation_strut(&source->descriptor, &options, &strut_style);
     glayinline_lay_annotation_writing_mode(&source->descriptor, &options);
     options.text_indent = 0;
     options.hanging_indent = false;
@@ -711,13 +718,17 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     goto done;
   }
   {
-    const int64_t cross_extent = (int64_t)source_line->ascent + source_line->descent;
+    const int64_t ascent = (int64_t)source_line->ascent + source->track_ascent;
+    const int64_t descent = (int64_t)source_line->descent + source->track_descent;
+    const int64_t cross_extent = ascent + descent;
     const int64_t box_x = vertical ? shift_across : lo;
-    const int64_t box_y = vertical ? lo : (int64_t)shift_across - source_line->ascent;
+    const int64_t box_y = vertical ? lo : (int64_t)shift_across - ascent;
     const int64_t box_width = vertical ? cross_extent : source_line->extent;
     const int64_t box_height = vertical ? source_line->extent : cross_extent;
-    /* In a column the annotation's line box goes where its box is, so its axis is as far into it as in that line. */
-    const int64_t dx64 = vertical ? (int64_t)shift_across - source_line->box.x : shift_along;
+    /* In a column the annotation's line box goes where its box is, so its axis is as far into it as in that line,
+     * past what its track has beyond it on the near side. */
+    const int64_t near = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? source->track_ascent : source->track_descent;
+    const int64_t dx64 = vertical ? (int64_t)shift_across + near - source_line->box.x : shift_along;
     const int64_t dy64 = vertical ? shift_along : (int64_t)shift_across - source_line->baseline;
     if (cross_extent < 0 || box_x < INT32_MIN || box_x > INT32_MAX
         || box_y < INT32_MIN || box_y > INT32_MAX || box_width < 0 || box_width > INT32_MAX

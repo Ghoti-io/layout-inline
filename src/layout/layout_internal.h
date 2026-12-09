@@ -137,6 +137,9 @@ typedef struct {
   size_t cp_start, cp_end;
   size_t unit_start, unit_end;
   GFNT_F26Dot6 advance, ascent, descent, break_extra;
+  /* How much of ascent and descent is the shared track's, past the annotation's own line (track_levels). */
+  GFNT_F26Dot6 track_ascent, track_descent;
+  size_t track_ruby, track_level;   // the ruby box it is over (0 for none) and its level on its side there
   GFNT_F26Dot6 alternate_advance, alternate_ascent, alternate_descent;
 } PAnnotation;
 
@@ -599,6 +602,13 @@ GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph 
 bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
+/**
+ * Give the line of annotation @p a the strut of its annotation container where the annotation is moved by its own
+ * `vertical-align`, so that it is moved from that strut's baseline (in @p storage, which must outlive the call that
+ * creates the paragraph); else leave @p options as they are.
+ */
+void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOptions * options, LI_TextStyle * storage);
+
 void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options);
 /**
  * Where inter-character annotation @p annotation's box lies across a line of units [start, end), from the baseline

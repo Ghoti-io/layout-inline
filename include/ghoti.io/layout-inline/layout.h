@@ -715,8 +715,10 @@ typedef struct GLAYINLINE_Annotation {
    * content must cover the base range. The annotation stands
    * against the box's content area, where `vertical-align` puts the box, as well as against the base's text: the
    * base container holds its bases' margin boxes (css-ruby-1 "Block-axis Interlinear Layout"), so text in the base
-   * moved toward the annotation takes it with it, and text moved away leaves it against the box. Ruby only, and not
-   * in children, whose bases are in their parent's text.
+   * moved toward the annotation takes it with it, and text moved away leaves it against the box. Annotations of one
+   * level whose base boxes have one parent (one ruby) share one track, as thick as the union of theirs, each moved
+   * off its baseline by the alignment and baseline shift of its own style. Ruby only, and not in children, whose
+   * bases are in their parent's text.
    */
   size_t base_box;
   /**

@@ -14867,3 +14867,58 @@ TEST(LayoutRubyBaseBox, AMergedAnnotationStandsAgainstEachSiblingsBaseBox) {
   EXPECT_EQ(reach(-shift, 0), still - shift);
   EXPECT_EQ(reach(-shift, 2), still);
 }
+
+TEST(LayoutRubyTrack, TheAnnotationsOfALevelOfOneRubyShareATrackEachMovedByItsOwnShift) {
+  // Issue 4987 (b): <ruby><rb>XX</rb><rt style='vertical-align: S'>pp</rt><rb>XX</rb><rt>pp</rt></ruby>. The
+  // annotation container holds its annotations' margin boxes (css-ruby-1 "Block-axis Interlinear Layout"): both rt
+  // are in one track as thick as the union of theirs, on one baseline, the first moved off it by its own shift.
+  // Rubies apart, or annotations not given their bases' boxes, each keep a track of their own.
+  Font font({'X', 'Y', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 1), two = plain_span(font, 2);
+  const double s = kSize / 4;
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL}) {
+    for (double shift : {s, -s}) {
+      for (int apart = 0; apart < 3; apart++) {   // one ruby; two rubies; no base boxes
+        const bool vertical = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+        std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two, 0, 1, 5), box_of(two, 1, 1, 3), box_of(two, 1, 3, 5)};
+        if (apart == 1) {
+          boxes = {box_of(two, 0, 1, 3), box_of(two, 1, 1, 3), box_of(two, 0, 3, 5), box_of(two, 3, 3, 5)};
+        }
+        GLAYINLINE_Annotation ruby[2] = {ruby_over(two, 1, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                         ruby_over(two, 3, 5, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+        for (auto & r : ruby) r.style.size = kSize / 2;
+        ruby[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+        ruby[0].style.baseline_shift_value = shift;
+        ruby[0].base_box = apart == 2 ? 0 : 2;
+        ruby[1].base_box = apart == 2 ? 0 : apart == 1 ? 4 : 3;
+        GLAYINLINE_ParagraphOptions o = boxed(boxes);
+        o.writing_mode = mode;
+        o.annotations = ruby;
+        o.annotation_count = 2;
+        Para para("YXXXXY", {one, two, two, one}, o);
+        ASSERT_EQ(para.created, GLAYINLINE_OK);
+        ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+        const GLAYINLINE_Line & l = para.layout.lines[0];
+        ASSERT_EQ(l.annotation_count, 2u);
+        const GLAYINLINE_LineAnnotation & a = l.annotations[0], & b = l.annotations[1];
+        const std::string what = std::to_string(mode) + " " + std::to_string(shift) + " " + std::to_string(apart);
+        // Across the line: the box's near and far sides, and where each annotation's glyphs are.
+        const double a_lo = vertical ? a.box.x : a.box.y, a_size = vertical ? a.box.width : a.box.height;
+        const double b_lo = vertical ? b.box.x : b.box.y, b_size = vertical ? b.box.width : b.box.height;
+        const double a_at = vertical ? a.runs[0].glyphs[0].x : a.runs[0].glyphs[0].y;
+        const double b_at = vertical ? b.runs[0].glyphs[0].x : b.runs[0].glyphs[0].y;
+        const double toward = vertical ? shift : -shift;   // where the shift moves glyphs: right, or up
+        if (!apart) {
+          EXPECT_EQ(a_lo, b_lo) << what;
+          EXPECT_EQ(a_size, b_size) << what;
+          EXPECT_EQ(a_at - b_at, toward) << what;
+          EXPECT_EQ(b_size, kSize / 2 + s) << what;
+        }
+        else {
+          EXPECT_NE(a_size, b_size) << what;
+          EXPECT_EQ(b_size, kSize / 2) << what;
+        }
+      }
+    }
+  }
+}
