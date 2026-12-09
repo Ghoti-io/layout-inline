@@ -1693,3 +1693,114 @@ TEST(LayoutVertical, AlternateRubyAfterAnInterCharacterLevelInAColumnGoesOnFromO
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
 }
+
+// A column's annotation is drawn in its box: each glyph's pen is on the column's axis, which is inside the box (its
+// middle for upright glyphs, whose thickness is even on both sides), not on the box's edge. Nested ruby in it too.
+TEST(LayoutVertical, AnAnnotationsGlyphsAreOnTheAxisOfItsBox) {
+  Font font;
+  const GFNT_Face * faces[] = {font.face};
+  const std::string text = kJi;
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = text.size();
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style.faces = faces;
+  ruby.style.face_count = 1;
+  ruby.style.size = px(40);
+  ruby.text = "に";
+  ruby.text_length = std::strlen(ruby.text);
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  for (GLAYINLINE_AnnotationPosition position : {GLAYINLINE_ANNOTATION_OVER, GLAYINLINE_ANNOTATION_UNDER}) {
+    for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR,
+        GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+      ruby.position = position;
+      GLAYINLINE_ParagraphOptions options{};
+      options.writing_mode = mode;
+      options.text_orientation = GLAYINLINE_ORIENT_MIXED;
+      options.annotations = &ruby;
+      options.annotation_count = 1;
+      GLAYINLINE_Paragraph * paragraph = nullptr;
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr,
+          &paragraph, nullptr), GLAYINLINE_OK) << mode;
+      ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK)
+          << mode;
+      ASSERT_EQ(layout.lines[0].annotation_count, 1u) << mode;
+      const GLAYINLINE_LineAnnotation & a = layout.lines[0].annotations[0];
+      ASSERT_GT(a.run_count, 0u) << mode;
+      for (size_t r = 0; r < a.run_count; r++) {
+        for (size_t g = 0; g < a.runs[r].glyph_count; g++) {
+          const double pen = a.runs[r].glyphs[g].pen_x;
+          EXPECT_GT(pen, a.box.x) << mode << " " << position;
+          EXPECT_LT(pen, a.box.x + a.box.width) << mode << " " << position;
+          if (a.runs[r].orientation == GLAYINLINE_ORIENT_RUN_UPRIGHT) {
+            EXPECT_DOUBLE_EQ(pen, a.box.x + a.box.width / 2) << mode << " " << position;
+          }
+        }
+      }
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(paragraph);
+    }
+  }
+}
+
+// Layout's case (28.4): a ruby nested in a column's annotation goes beyond that annotation's text, on its outer side,
+// inside its grown track, not across it.
+TEST(LayoutVertical, NestedRubyInAColumnGoesBeyondItsParentsText) {
+  Font font;
+  const GFNT_Face * faces[] = {font.face};
+  const std::string text = std::string(kJi) + kJi;
+  GLAYINLINE_Annotation ruby{}, nested{};
+  ruby.base_start = 0;
+  ruby.base_end = text.size();
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style.faces = faces;
+  ruby.style.face_count = 1;
+  ruby.style.size = px(40);
+  ruby.text = "にほに";
+  ruby.text_length = std::strlen(ruby.text);
+  nested = ruby;
+  nested.base_start = 3;   // ほ
+  nested.base_end = 6;
+  nested.style.size = px(24);
+  nested.text = "に";
+  nested.text_length = std::strlen(nested.text);
+  ruby.children = &nested;
+  ruby.child_count = 1;
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  GLAYINLINE_ParagraphOptions options{};
+  options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+  GLAYINLINE_Paragraph * paragraph = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr, &paragraph,
+      nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.lines[0].annotation_count, 1u);
+  const GLAYINLINE_LineAnnotation & outer = layout.lines[0].annotations[0];
+  ASSERT_EQ(outer.child_count, 1u);
+  const GLAYINLINE_LineAnnotation & child = outer.children[0];
+  ASSERT_GT(outer.run_count, 0u);
+  ASSERT_GT(outer.runs[0].glyph_count, 0u);
+  const double axis = outer.runs[0].glyphs[0].pen_x, half = px(40) / 2;
+  EXPECT_GE(child.box.x, axis + half - 1e-6) << "right of the parent's text";
+  EXPECT_GE(child.box.x, outer.box.x - 1e-6);
+  EXPECT_LE(child.box.x + child.box.width, outer.box.x + outer.box.width + 1e-6) << "inside the parent's track";
+  EXPECT_GE(axis - half, outer.box.x - 1e-6);
+  ASSERT_GT(child.run_count, 0u);
+  const double child_axis = child.runs[0].glyphs[0].pen_x;
+  EXPECT_DOUBLE_EQ(child_axis, child.box.x + child.box.width / 2);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(paragraph);
+}

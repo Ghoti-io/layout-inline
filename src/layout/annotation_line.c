@@ -412,7 +412,7 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
     runs[ri].glyphs = glyphs;
     for (size_t gi = 0; gi < in->glyph_count; gi++) {
       glyphs[gi] = in->glyphs[gi];
-      const int64_t pen_x = vertical ? shift_across : (int64_t)glyphs[gi].pen_x + shift_along;
+      const int64_t pen_x = vertical ? (int64_t)glyphs[gi].pen_x + dx : (int64_t)glyphs[gi].pen_x + shift_along;
       const int64_t pen_y = vertical ? (int64_t)glyphs[gi].pen_y + shift_along : shift_across;
       const int64_t glyph_x = vertical
           ? (int64_t)glyphs[gi].x + dx : (int64_t)glyphs[gi].x + shift_along;
@@ -509,9 +509,9 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
   const int64_t box_top = (int64_t)base_line->baseline + top;
   const int64_t text_top = box_top
       + (source->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START ? 0 : (height - column->extent) / 2);
-  /* A column's glyphs are centered on its axis, which is its baseline. */
-  const int64_t axis = left + width / 2;
-  const int64_t shift_along = text_top - column->offset, shift_x = axis - column->baseline;
+  /* The column's line box goes where the box is; its glyphs are centered on its axis, its baseline, inside it. */
+  const int64_t axis = left + (int64_t)column->baseline - column->box.x;
+  const int64_t shift_along = text_top - column->offset, shift_x = left - column->box.x;
   if (left < INT32_MIN || left > INT32_MAX - width || box_top < INT32_MIN || box_top > INT32_MAX - height
       || height > INT32_MAX || shift_along < INT32_MIN || shift_along > INT32_MAX
       || shift_x < INT32_MIN || shift_x > INT32_MAX) return GLAYINLINE_ERR_LIMIT;
@@ -665,7 +665,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     const int64_t box_y = vertical ? lo : (int64_t)shift_across - source_line->ascent;
     const int64_t box_width = vertical ? cross_extent : source_line->extent;
     const int64_t box_height = vertical ? source_line->extent : cross_extent;
-    const int64_t dx64 = vertical ? (int64_t)shift_across - source_line->baseline : shift_along;
+    /* In a column the annotation's line box goes where its box is, so its axis is as far into it as in that line. */
+    const int64_t dx64 = vertical ? (int64_t)shift_across - source_line->box.x : shift_along;
     const int64_t dy64 = vertical ? shift_along : (int64_t)shift_across - source_line->baseline;
     if (cross_extent < 0 || box_x < INT32_MIN || box_x > INT32_MAX
         || box_y < INT32_MIN || box_y > INT32_MAX || box_width < 0 || box_width > INT32_MAX
