@@ -205,6 +205,37 @@ void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, s
   *end = lo >= n ? p->empty_count : hi < n ? p->units[hi].empty_lo : p->trail_empty_lo;
 }
 
+static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation, size_t j);
+
+/**
+ * Take into @p top and @p bottom the marks on text that moves with box @p anchor on the line [lo, hi), from the
+ * anchor's baseline: a box aligned to the line's top or bottom is aligned by all that moves with it, its ruby and
+ * emphasis marks too, or the line could not hold them however it grew.
+ */
+static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi, int64_t * top,
+    int64_t * bottom) {
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * annotation = &p->annotations[i];
+    const size_t from = annotation->unit_start > lo ? annotation->unit_start : lo;
+    const size_t to = annotation->unit_end < hi ? annotation->unit_end : hi;
+    if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER || from >= to) continue;
+    const bool over = glayinline_lay_annotation_over(p, annotation);
+    /* In a column the over side is the ascent's, but in sideways-lr, which is placed mirrored. */
+    const bool at_top = over != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
+    for (size_t j = from; j < to; j++) {
+      const PRun * run = &p->runs[p->units[j].run];
+      if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run)
+          || !mark_on_unit(p, annotation, j)) continue;
+      const int64_t at = run_offset(p, run);
+      const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
+      const int64_t edge = (at_top ? (p->vertical ? half : run->ascent) + at : (p->vertical ? half : run->descent) - at)
+          + glayinline_lay_annotation_inside(p, i, from, to) + annotation->ascent + annotation->descent;
+      int64_t * side = at_top ? top : bottom;
+      if (edge > *side) *side = edge;
+    }
+  }
+}
+
 /** The top and bottom of what moves with box @p anchor on the line [lo, hi), from the anchor's baseline. */
 static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi,
     int64_t * top, int64_t * bottom) {
@@ -234,6 +265,7 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
       if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
     }
   }
+  anchored_marks(p, anchor, lo, hi, top, bottom);
 }
 
 /** Where box @p index's baseline is above the line's. */
@@ -418,12 +450,15 @@ static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation,
 }
 
 /**
- * What the line has to spare past the side opposite a mark on units [lo, hi), as zero or a negative number: the
- * room from the base, or from a mark on that side, to the line's edge.
+ * What the line has to spare on side @p over, as zero or a negative number: the room from the furthest of its content
+ * and of the marks on that side to the line's edge. It is the whole line's, not the room past the marked base alone:
+ * text beside the base (a base moved by `vertical-align`, a mark on another base) fills what the base leaves, and a
+ * mark standing in it would cross the line beside it.
  */
-static bool opposite_spare(const LI_Paragraph * p, bool over, size_t lo, size_t hi, size_t start, size_t end,
+static bool opposite_spare(const LI_Paragraph * p, bool over, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t room, int64_t * out) {
   int64_t furthest;
+  const size_t lo = start, hi = end;
   if (!glayinline_lay_content_edge(p, lo, hi, over, start, end, line_ascent, line_descent, &furthest)) return false;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * other = &p->annotations[i];
@@ -454,6 +489,9 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
   const int64_t half = ((int64_t)line_ascent + line_descent) / 2;
   const int64_t room_over = p->vertical ? half : line_ascent;
   const int64_t room_under = p->vertical ? half : line_descent;
+  int64_t spare_over, spare_under;
+  if (!opposite_spare(p, true, start, end, line_ascent, line_descent, room_over, &spare_over)
+      || !opposite_spare(p, false, start, end, line_ascent, line_descent, room_under, &spare_under)) return false;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * annotation = &p->annotations[i];
     const bool ruby = annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
@@ -466,12 +504,10 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
     while (lo < hi) {
       const size_t next = ruby ? hi : lo + 1;
       if (mark_on_unit(p, annotation, lo)) {
-        int64_t past, spare;
+        int64_t past;
         if (!mark_edge(p, i, lo, next, start, end, line_ascent, line_descent, &past)) return false;
         past -= over ? room_over : room_under;
-        if (!opposite_spare(p, !over, lo, next, start, end, line_ascent, line_descent,
-                over ? room_under : room_over, &spare)) return false;
-        past += spare;
+        past += over ? spare_under : spare_over;
         if (past > *growth) *growth = past;
       }
       lo = next;

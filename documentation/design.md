@@ -380,7 +380,9 @@ which takes no room along the line and joins nothing (`LayoutRubyEmphasis`). A l
 mark needs on each side; marked ranges beside each other do not add up. Ruby follows CSS Ruby 1 section 3.6: the line
 grows only when it is shorter than the distance from the far side of the ruby over a base
 to the far side of the ruby under it (or of the base, on a side without), so that lines
-with equal ruby do not overlap. Emphasis marks follow the same rule, as CSS Text Decoration 4
+with equal ruby do not overlap. What the ruby may stand in on its own side is what the line leaves past all of its
+content on the other: text beside the base (a base moved by `vertical-align`, ruby under another base) fills what the
+base leaves there, and a ruby standing in that room would cross the line beside it. Emphasis marks follow the same rule, as CSS Text Decoration 4
 says their effect on line height is that of ruby text. A ruby can therefore stand outside its own line box, in
 the spare half-leading of the line before or after, and above the first line of a
 paragraph. With ruby on one side this agrees with Firefox 153; with ruby on both sides
@@ -452,7 +454,9 @@ have none. It is never auto-hidden, and it is set as white space in the middle o
 paragraph's white space collapses it is one space, not removed as a line's end; otherwise it is kept as given
 (`LayoutRubyWhiteSpace`). A base moved by `vertical-align` (an alignment or a baseline shift on its style) takes
 its annotation with it: the annotation is placed against its base's glyphs where they are, which is one answer to
-css-ruby-1 3.3's open issue on how far `vertical-align` moves ruby boxes (`LayoutRubyShifted`). An annotation over a base of no width (a character with no advance) hangs
+css-ruby-1 3.3's open issue on how far `vertical-align` moves ruby boxes (`LayoutRubyShifted`). The line holds it
+where it goes; a box aligned to the line's top or bottom is aligned by its extent with the marks on its text, so its
+ruby is at the line's edge rather than past it. An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
 piece reaches as far as the annotation does on that side, whether the box holds one base, several, or text beside

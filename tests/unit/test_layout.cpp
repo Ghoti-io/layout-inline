@@ -14519,3 +14519,43 @@ TEST(LayoutRubyInterCharacter, NoLineBreakComesBetweenItAndItsBase) {
   const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
   EXPECT_NEAR(a.box.x + a.box.width, para.layout.lines[0].offset + para.layout.lines[0].extent, 1e-6);
 }
+
+TEST(LayoutRubyShifted, TheLineHoldsTheRubyOfAShiftedOrAlignedBase) {
+  // Layout's case (28.3): Y<ruby style='vertical-align: ...'>XX<rt>pp</rt></ruby>Y. The ruby moves with its base, and
+  // the line holds it: what the base leaves on its other side is filled by the Y beside it, so it is no room the ruby
+  // may stand in (a line beside this one would be crossed); and a base aligned to the line's top or bottom is aligned
+  // with its ruby, or no growth of the line would hold it.
+  Font font({'X', 'Y', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 1), two = plain_span(font, 2);
+  struct Case { GLAYINLINE_BaselineShift shift; double value; GLAYINLINE_AnnotationPosition position; double height; };
+  const Case cases[] = {
+      {GLAYINLINE_BASELINE_SHIFT_NONE, 0, GLAYINLINE_ANNOTATION_OVER, 960},
+      {GLAYINLINE_BASELINE_SHIFT_LENGTH, kSize * 3 / 4, GLAYINLINE_ANNOTATION_OVER, 1440},   // 20 + 15 + 10 px
+      {GLAYINLINE_BASELINE_SHIFT_LENGTH, -kSize * 3 / 4, GLAYINLINE_ANNOTATION_UNDER, 1440},
+      {GLAYINLINE_BASELINE_SHIFT_TOP, 0, GLAYINLINE_ANNOTATION_OVER, 960},
+      {GLAYINLINE_BASELINE_SHIFT_BOTTOM, 0, GLAYINLINE_ANNOTATION_UNDER, 960},
+      {GLAYINLINE_BASELINE_SHIFT_TOP, 0, GLAYINLINE_ANNOTATION_UNDER, 960},
+      {GLAYINLINE_BASELINE_SHIFT_BOTTOM, 0, GLAYINLINE_ANNOTATION_OVER, 960},
+  };
+  for (const Case & c : cases) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two, 0, 1, 3)};
+    boxes[0].style.baseline_shift = c.shift;
+    boxes[0].style.baseline_shift_value = c.value;
+    GLAYINLINE_Annotation ruby = ruby_over(two, 1, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.position = c.position;
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("YXXY", {one, two, one}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    ASSERT_EQ(l.annotation_count, 1u);
+    const GLAYINLINE_Rect & a = l.annotations[0].box;
+    const std::string what = std::to_string(c.shift) + " " + std::to_string(c.value) + " " + std::to_string(c.position);
+    EXPECT_GE(a.y, l.box.y) << what;
+    EXPECT_LE(a.y + a.height, l.box.y + l.box.height) << what;
+    EXPECT_EQ(l.box.height, c.height) << what;
+  }
+}
