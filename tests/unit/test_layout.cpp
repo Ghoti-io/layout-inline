@@ -13601,3 +13601,83 @@ TEST(LayoutRubyShifted, ARubyBaseMovedByVerticalAlignTakesItsAnnotationWithIt) {
   EXPECT_EQ(gap(GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_SUPER, 0), still);
   EXPECT_EQ(gap(GLAYINLINE_ALIGNMENT_MIDDLE, GLAYINLINE_BASELINE_SHIFT_NONE, 0), still);
 }
+
+TEST(LayoutRubyEmphasis, EmphasisMarksOverRubyGoOutsideIt) {
+  // css-text-decor-4: where ruby is drawn on the emphasis marks' side, the marks go outside the ruby. "ABCD" with
+  // ruby over "BC" and marks over all four: the marks over B and C are beyond the ruby, the others beside it as
+  // they would be with no ruby.
+  Font font({'A', 'B', 'C', 'D', 0x2022}, true);
+  GLAYINLINE_TextSpan span = plain_span(font, 4);
+  GLAYINLINE_Annotation items[2] = {ruby_over(span, 1, 3, "DA", GLAYINLINE_ANNOTATION_ALIGN_CENTER), {}};
+  items[0].style.size = kSize / 2;
+  GLAYINLINE_Annotation & emphasis = items[1];
+  emphasis.base_start = 0;
+  emphasis.base_end = 4;
+  emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+  emphasis.style = span.style;
+  emphasis.style.size = kSize / 2;
+  emphasis.mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+  emphasis.filled = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = items;
+  o.annotation_count = 2;
+  Para para("ABCD", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  const GLAYINLINE_LineAnnotation * ruby = nullptr;
+  std::vector<const GLAYINLINE_LineAnnotation *> marks;
+  for (size_t i = 0; i < line.annotation_count; i++) {
+    if (line.annotations[i].kind == GLAYINLINE_ANNOTATION_RUBY) ruby = &line.annotations[i];
+    else marks.push_back(&line.annotations[i]);
+  }
+  ASSERT_NE(ruby, nullptr);
+  ASSERT_EQ(marks.size(), 4u);
+  for (const GLAYINLINE_LineAnnotation * m : marks) {
+    const bool over_ruby = m->base_start >= 1 && m->base_end <= 3;
+    if (over_ruby) {
+      EXPECT_LE(m->box.y + m->box.height, ruby->box.y) << m->base_start;
+    }
+  }
+  EXPECT_EQ(marks[0]->box.y, marks[3]->box.y);
+}
+
+TEST(LayoutRubyEmphasis, EmptyAndHiddenRubyPutTheMarksOutsideThemToo) {
+  // css-text-decor-4: "This includes auto-hidden and empty ruby annotations". The marks over the bases of an empty or
+  // a hidden ruby are where they are over a ruby with text.
+  Font font({'A', 'B', 'C', 'D', 0x2022}, true);
+  GLAYINLINE_TextSpan span = plain_span(font, 4);
+  auto mark_y = [&](const char * text, bool hidden) {
+    GLAYINLINE_Annotation items[2] = {ruby_over(span, 1, 3, text, GLAYINLINE_ANNOTATION_ALIGN_CENTER), {}};
+    items[0].style.size = kSize / 2;
+    items[0].hidden = hidden;
+    GLAYINLINE_Annotation & emphasis = items[1];
+    emphasis.base_start = 0;
+    emphasis.base_end = 4;
+    emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+    emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+    emphasis.style = span.style;
+    emphasis.style.size = kSize / 2;
+    emphasis.mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+    emphasis.filled = true;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = items;
+    o.annotation_count = 2;
+    Para para("ABCD", {span}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    for (size_t i = 0; i < line.annotation_count; i++) {
+      if (line.annotations[i].kind == GLAYINLINE_ANNOTATION_EMPHASIS && line.annotations[i].base_start == 1) {
+        return line.annotations[i].box.y - line.baseline;
+      }
+    }
+    ADD_FAILURE() << "no mark over B";
+    return 0.0;
+  };
+  const double shown = mark_y("DA", false);
+  EXPECT_EQ(mark_y("", false), shown);
+  EXPECT_EQ(mark_y("DA", true), shown);
+  EXPECT_EQ(mark_y("BC", false), shown);   // auto-hidden
+}

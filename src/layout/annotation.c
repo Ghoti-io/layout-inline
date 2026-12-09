@@ -109,7 +109,9 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
       const LI_Annotation * b = &items[j];
       const bool disjoint = a->base_end <= b->base_start || b->base_end <= a->base_start;
       const bool coincident = a->base_start == b->base_start && a->base_end == b->base_end;
-      if (!disjoint && !coincident) return false;
+      /* Emphasis marks are per cluster, so emphasis may cross a ruby's base edges (css-text-decor-4 sets marks and
+       * ruby over one text); annotations of one kind nest only by coinciding. */
+      if (!disjoint && !coincident && a->kind == b->kind) return false;
     }
     if (!glayinline_lay_annotation_tree_valid(a->children, a->child_count,
             a->text_length, 0, a->text_length, depth + 1)) return false;
@@ -188,6 +190,15 @@ static bool annotation_hidden(const char * text, const LI_Annotation * a) {
 static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
     GLAYINLINE_Error * error);
 
+/** Whether emphasis marks on ruby @p i's side cover any of its base. */
+static bool under_emphasis(const LI_Annotation * items, size_t count, size_t i) {
+  for (size_t j = 0; j < count; j++) {
+    if (items[j].kind == GLAYINLINE_ANNOTATION_EMPHASIS && items[j].position == items[i].position
+        && items[j].base_start < items[i].base_end && items[i].base_start < items[j].base_end) return true;
+  }
+  return false;
+}
+
 void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options) {
   /* Its text is one space already where white space collapses (glayinline_lay_create_annotations()); preserved and
    * not wrapping (it is laid out on one line anyway), its spaces neither collapse nor hang as a line's end. */
@@ -241,11 +252,25 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
     shown += !annotation_hidden(text, &items[i]);
   }
   if (shown == count) return create_annotations_shown(p, items, count, error);
-  /* A hidden annotation is left out: what was beside it is now apart, since merging needs bases that touch. */
+  /* A hidden annotation is left out: what was beside it is now apart, since merging needs bases that touch. Under
+   * emphasis marks on its side it is kept as an empty one instead, which takes no room along the line and joins
+   * nothing, so that the marks go outside it as they do outside a shown one (css-text-decor-4: "This includes
+   * auto-hidden and empty ruby annotations"). */
+  for (size_t i = 0; i < count; i++) shown += annotation_hidden(text, &items[i]) && under_emphasis(items, count, i);
   kept = shown ? p->allocator->malloc_fn(p->allocator->ctx, shown * sizeof *kept) : NULL;
   if (shown && !kept) return GLAYINLINE_ERR_OOM;
   for (size_t i = 0, k = 0; i < count; i++) {
     if (!annotation_hidden(text, &items[i])) kept[k++] = items[i];
+    else if (under_emphasis(items, count, i)) {
+      kept[k] = items[i];
+      kept[k].text = NULL;
+      kept[k].text_length = 0;
+      kept[k].hidden = false;
+      kept[k].merge = kept[k].merge_auto = false;
+      kept[k].children = NULL;
+      kept[k].child_count = 0;
+      k++;
+    }
   }
   r = create_annotations_shown(p, kept, shown, error);
   if (kept) p->allocator->free_fn(p->allocator->ctx, kept);

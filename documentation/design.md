@@ -351,7 +351,10 @@ UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
 its own style, can keep its base range indivisible with `group_break`, and is
 placed against the rendered line. A mark stands against the content area of the
 text it marks: ruby tracks on one base stack outward in the order given, and an
-emphasis mark stands outside any ruby on the same side. A line grows by the furthest any
+emphasis mark stands outside any ruby on the same side. Emphasis may cross a ruby's base edges (marks over four
+characters, ruby over two of them); annotations of one kind still nest only by coinciding. As css-text-decor-4 says,
+the marks stand outside an empty or hidden ruby too: a hidden one under marks on its side is kept as an empty ruby,
+which takes no room along the line and joins nothing (`LayoutRubyEmphasis`). A line grows by the furthest any
 mark needs on each side; marked ranges beside each other do not add up. Ruby follows CSS Ruby 1 section 3.6: the line
 grows only when it is shorter than the distance from the far side of the ruby over a base
 to the far side of the ruby under it (or of the base, on a side without), so that lines
