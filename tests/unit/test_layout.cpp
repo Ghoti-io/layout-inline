@@ -9008,6 +9008,9 @@ GLAYINLINE_InlineBox box_of(const GLAYINLINE_TextSpan & span, size_t parent, siz
   box.start = start;
   box.end = end;
   box.style = span.style;
+  /* A box opens no embedding unless a test gives it one: the span's own stays the span's. */
+  box.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_NORMAL;
+  box.style.direction = GLAYINLINE_SPAN_DIRECTION_PARAGRAPH;
   box.edge_start = edge_start;
   box.edge_end = edge_end;
   box.clone = clone;
@@ -13985,4 +13988,64 @@ TEST(LayoutBlockEllipsis, BalancedLinesAreRebalancedAfterTheMarkGoesIn) {
   EXPECT_EQ(l.lines[1].end, 15u) << "the line that holds the mark still ends after it";
   EXPECT_EQ(mark_pos(l.lines[1], cut), 1440);
   EXPECT_EQ(l.lines[2].start, 15u);
+}
+
+TEST(LayoutBidiBox, ABoxsUnicodeBidiWrapsAllItsContentOnce) {
+  // An override on a box over two spans orders the Hebrew of both left to right as one: the box's formatting
+  // characters go round all its content, not round each span.
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  const std::string text = "A\xD7\x90\xD7\x91\xD7\x92" "B";   // A, alef bet, gimel, B
+  std::vector<GLAYINLINE_TextSpan> spans = bidi_spans(faces, {1, 4, 2, 1}, 0, GLAYINLINE_UNICODE_BIDI_NORMAL,
+      GLAYINLINE_SPAN_DIRECTION_PARAGRAPH);
+  {
+    Para plain(text, spans, o);
+    ASSERT_EQ(plain.created, GLAYINLINE_OK);
+    ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(visual_clusters(plain.layout), (std::vector<uint32_t>{0, 5, 3, 1, 7}));
+  }
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, 1, 7)};
+  boxes[0].style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+  boxes[0].style.direction = GLAYINLINE_SPAN_DIRECTION_LTR;
+  o.boxes = boxes.data();
+  o.box_count = 1;
+  Para para(text, spans, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{0, 1, 3, 5, 7}));
+  // Nested: a right-to-left override in a child box over gimel alone reverses only it, inside the outer one.
+  boxes.push_back(box_of(spans[2], 1, 5, 7));
+  boxes[1].style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE;
+  boxes[1].style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
+  o.boxes = boxes.data();
+  o.box_count = 2;
+  Para nested(text, spans, o);
+  ASSERT_EQ(nested.created, GLAYINLINE_OK);
+  ASSERT_EQ(nested.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(visual_clusters(nested.layout), (std::vector<uint32_t>{0, 1, 3, 5, 7}));
+  EXPECT_EQ(cluster_levels(nested.layout)[5], 5);   // LRO 2, then RLI 3 and RLO 5 inside it
+}
+
+TEST(LayoutBidiBox, AnIsolateBoxIsOrderedApartFromTheHigherLevelTextBesideIt) {
+  // As for a span (UAX #9 BD13): in a right-to-left paragraph, "ABCD" at level 2, then a box isolate over two spans
+  // "E" and "F" (level 4 inside its initiator's level 1): the isolate comes before "ABCD" visually, as one.
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  std::vector<GLAYINLINE_TextSpan> spans = bidi_spans(faces, {4, 1, 1}, 0, GLAYINLINE_UNICODE_BIDI_NORMAL,
+      GLAYINLINE_SPAN_DIRECTION_PARAGRAPH);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, 4, 6)};
+  boxes[0].style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE;
+  boxes[0].style.direction = GLAYINLINE_SPAN_DIRECTION_PARAGRAPH;
+  o.boxes = boxes.data();
+  o.box_count = 1;
+  Para para("ABCDEF", spans, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(cluster_levels(para.layout)[0], 2);
+  EXPECT_EQ(cluster_levels(para.layout)[4], 4);
+  EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{4, 5, 0, 1, 2, 3}));
 }

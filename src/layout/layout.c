@@ -116,10 +116,10 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       sizeof *state->starts);
   state->slices = allocator->calloc_fn(allocator->ctx, p->unit_count + 1,
       sizeof *state->slices);
-  /* Room for a mark between every two slices of a line: an isolate's initiator or PDI (build_line_slices). */
-  state->order = allocator->calloc_fn(allocator->ctx, 2 * p->unit_count + 4,
+  /* Room for every isolate initiator and PDI besides the slices of a line (build_line_slices). */
+  state->order = allocator->calloc_fn(allocator->ctx, p->unit_count + 4 + p->iso_count,
       sizeof *state->order);
-  state->slice_levels = allocator->calloc_fn(allocator->ctx, 2 * p->unit_count + 4, 1);
+  state->slice_levels = allocator->calloc_fn(allocator->ctx, p->unit_count + 4 + p->iso_count, 1);
   state->ew = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, sizeof *state->ew);
   state->tabadv = allocator->calloc_fn(allocator->ctx, p->glyph_count + 1,
       sizeof *state->tabadv);
@@ -150,7 +150,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->box_chain = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->box_chain);
   state->box_tokens = allocator->calloc_fn(allocator->ctx, 2 * p->empty_count + 1, sizeof *state->box_tokens);
   state->seg_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->seg_of);
-  state->aug_slice = allocator->calloc_fn(allocator->ctx, 2 * p->unit_count + 4, sizeof *state->aug_slice);
+  state->aug_slice = allocator->calloc_fn(allocator->ctx, p->unit_count + 4 + p->iso_count, sizeof *state->aug_slice);
   if (!state->starts || !state->slices || !state->order || !state->slice_levels
       || !state->ew || !state->tabadv || !state->ruby_reclaim || !state->spacing_trim || !state->gjf
       || !state->hyphened || !state->gk
@@ -782,24 +782,25 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
    * they are put back between two slices of different spans, at their own level, and dropped from the order. */
   size_t na = 0;
   for (size_t k = 0; k < ns; k++) {
-    if (p->iso_level && k) {
-      const Slice * a = &state->slices[k - 1], * b = &state->slices[k];
-      const size_t sa = a->u_lo != SIZE_MAX ? a->pr->span : SIZE_MAX, sb = b->u_lo != SIZE_MAX ? b->pr->span : SIZE_MAX;
-      if (sa != SIZE_MAX && sb != SIZE_MAX && sa != sb) {
-        if (p->iso_level[sa] != ISO_NONE) {
-          state->aug_slice[na] = SIZE_MAX;
-          state->levels[na++] = p->iso_level[sa];
-        }
-        if (p->iso_level[sb] != ISO_NONE) {
-          state->aug_slice[na] = SIZE_MAX;
-          state->levels[na++] = p->iso_level[sb];
-        }
+    if (p->iso_count && k && state->slices[k - 1].u_lo != SIZE_MAX && state->slices[k].u_lo != SIZE_MAX) {
+      const Slice * b = &state->slices[k];
+      const size_t at = p->units[b->u_lo].cp_start;
+      size_t lo = 0, hi = p->iso_count;
+      while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (p->iso_cp[mid] < at) lo = mid + 1;
+        else hi = mid;
+      }
+      /* L1: among the white space that ends the line they are at the paragraph's level, as it is. */
+      for (; lo < p->iso_count && p->iso_cp[lo] == at; lo++) {
+        state->aug_slice[na] = SIZE_MAX;
+        state->levels[na++] = b->hang ? p->para_level : p->iso_level[lo];
       }
     }
     state->aug_slice[na] = k;
     state->levels[na++] = state->slices[k].level;
   }
-  if (ns && guni_bidi_reorder(state->levels, na, state->order, 2 * p->unit_count + 4) != GUNI_OK) {
+  if (ns && guni_bidi_reorder(state->levels, na, state->order, p->unit_count + 4 + p->iso_count) != GUNI_OK) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
         "the line could not be put in visual order");
   }

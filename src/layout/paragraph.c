@@ -520,6 +520,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->owned_features);
   allocator->free_fn(allocator->ctx, p->styles);
   allocator->free_fn(allocator->ctx, p->span_cp);
+  allocator->free_fn(allocator->ctx, p->iso_cp);
   allocator->free_fn(allocator->ctx, p->iso_level);
   allocator->free_fn(allocator->ctx, p->ideographic_advance);
   allocator->free_fn(allocator->ctx, p->runs);
@@ -1417,36 +1418,80 @@ static GUNI_Result paragraph_levels(const GLAYINLINE_Allocator * allocator, cons
   return r;
 }
 
+/** One wrapping character a span or box stands for, at the code point it goes before. */
+typedef struct BidiWrap {
+  size_t cp;       ///< The text's code point it goes before (the text's length for after the end).
+  unsigned rank;   ///< At one place: closers before openers; inner closers first, outer openers first.
+  size_t key;      ///< Order within a rank.
+  uint32_t code;
+} BidiWrap;
+
+static int bidi_wrap_order(const void * a, const void * b) {
+  const BidiWrap * x = a, * y = b;
+  if (x->cp != y->cp) return x->cp < y->cp ? -1 : 1;
+  if (x->rank != y->rank) return x->rank < y->rank ? -1 : 1;
+  return x->key < y->key ? -1 : x->key > y->key ? 1 : 0;
+}
+
+/** The characters CSS Writing Modes 3 (2.2) says `unicode-bidi` stands for: up to two before the text, two after. */
+static size_t bidi_wrap_codes(GLAYINLINE_UnicodeBidi ub, GLAYINLINE_SpanDirection direction, bool para_rtl,
+    uint32_t open[2], uint32_t close[2]) {
+  const bool rtl = direction == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH ? para_rtl : direction == GLAYINLINE_SPAN_DIRECTION_RTL;
+  switch (ub) {
+    case GLAYINLINE_UNICODE_BIDI_EMBED: open[0] = rtl ? 0x202B : 0x202A; close[0] = 0x202C; return 1;
+    case GLAYINLINE_UNICODE_BIDI_OVERRIDE: open[0] = rtl ? 0x202E : 0x202D; close[0] = 0x202C; return 1;
+    case GLAYINLINE_UNICODE_BIDI_ISOLATE: open[0] = rtl ? 0x2067 : 0x2066; close[0] = 0x2069; return 1;
+    case GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE:
+      open[0] = rtl ? 0x2067 : 0x2066;
+      open[1] = rtl ? 0x202E : 0x202D;
+      close[0] = 0x202C;   // the override closes first, inside the isolate
+      close[1] = 0x2069;
+      return 2;
+    case GLAYINLINE_UNICODE_BIDI_PLAINTEXT: open[0] = 0x2068; close[0] = 0x2069; return 1;
+    default: return 0;
+  }
+}
+
+static bool bidi_isolate_code(uint32_t cp) {
+  return cp == 0x2066 || cp == 0x2067 || cp == 0x2068 || cp == 0x2069;
+}
+
 /**
- * The bidirectional levels of the text. A span with a `unicode-bidi` other than `normal` is wrapped, for the
- * algorithm only, in the formatting characters CSS Writing Modes 3 (2.2) says it stands for; the levels of the
- * wrapping characters are dropped, so the levels returned are those of the text.
+ * Resolve the bidi levels, with each span's and each inline box's `unicode-bidi` given to the algorithm in the
+ * formatting characters CSS Writing Modes 3 (2.2) says it stands for: a box's round all its content, nested boxes and
+ * spans inside it. The levels of the wrapping characters are dropped, so the levels returned are those of the text;
+ * an isolate's initiator and PDI are kept with their place and level (LI_Paragraph.iso_cp) for reordering lines.
  */
 static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_BidiDirection dir) {
   const LI_TextSpan * spans = cs->spans;
+  const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
-  size_t extra = 0;
-  size_t total;
-  uint32_t * wrapped;
-  uint8_t * wlevels;
-  size_t at = 0;
+  LI_Paragraph * p = cs->p;
+  const size_t cap = 4 * (cs->span_count + options->box_count);
+  size_t count = 0;
   bool para_rtl = dir == GUNI_BIDI_RTL;
-  GUNI_Result r;
+  GUNI_Result r = GUNI_OK;
 
+  allocator->free_fn(allocator->ctx, p->iso_cp);
+  allocator->free_fn(allocator->ctx, p->iso_level);
+  p->iso_cp = NULL;
+  p->iso_level = NULL;
+  p->iso_count = 0;
+  bool any = false;
   for (size_t sp = 0; sp < cs->span_count; sp++) {
-    const GLAYINLINE_UnicodeBidi ub = spans[sp].style.unicode_bidi;
-
-    if (ub != GLAYINLINE_UNICODE_BIDI_NORMAL && cs->span_cp[sp + 1] > cs->span_cp[sp]) {
-      extra += ub == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE ? 4 : 2;
-    }
+    any = any || (spans[sp].style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL && cs->span_cp[sp + 1] > cs->span_cp[sp]);
   }
-  if (!extra) {
-    return paragraph_levels(allocator, text, NULL, cs->n, dir, cs->levels, &cs->p->para_level);
+  for (size_t b = 0; b < options->box_count; b++) {
+    any = any || (options->boxes[b].style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL
+        && options->boxes[b].end > options->boxes[b].start);
+  }
+  if (!any) {
+    return paragraph_levels(allocator, text, NULL, cs->n, dir, cs->levels, &p->para_level);
   }
   if (dir == GUNI_BIDI_AUTO) {
     // The direction of a span that follows the paragraph's is the one the text alone has.
     uint8_t first;
-    uint8_t * scratch = allocator->calloc_fn(allocator->ctx, cs->n, 1);
+    uint8_t * scratch = allocator->calloc_fn(allocator->ctx, cs->n ? cs->n : 1, 1);
 
     if (!scratch) {
       return GUNI_ERR_OOM;
@@ -1458,91 +1503,85 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
     }
     para_rtl = (first & 1) != 0;
   }
-  total = cs->n + extra;
-  wrapped = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapped);
-  wlevels = allocator->calloc_fn(allocator->ctx, total, 1);
-  bool * wrapper = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapper);
-
-  if (!wrapped || !wlevels || !wrapper) {
-    allocator->free_fn(allocator->ctx, wrapper);
-    allocator->free_fn(allocator->ctx, wrapped);
-    allocator->free_fn(allocator->ctx, wlevels);
-    return GUNI_ERR_OOM;
-  }
-  // `home[sp]` is where the span's text begins in the wrapped text.
-  size_t * home = allocator->calloc_fn(allocator->ctx, cs->span_count, sizeof *home);
-
-  if (!home) {
-    allocator->free_fn(allocator->ctx, wrapper);
-    allocator->free_fn(allocator->ctx, wrapped);
-    allocator->free_fn(allocator->ctx, wlevels);
-    return GUNI_ERR_OOM;
-  }
+  BidiWrap * wraps = allocator->calloc_fn(allocator->ctx, cap, sizeof *wraps);
+  if (!wraps) return GUNI_ERR_OOM;
   for (size_t sp = 0; sp < cs->span_count; sp++) {
     const LI_TextStyle * st = &spans[sp].style;
-    const size_t lo = cs->span_cp[sp];
-    const size_t hi = cs->span_cp[sp + 1];
-    const bool rtl = st->direction == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH ? para_rtl
-        : st->direction == GLAYINLINE_SPAN_DIRECTION_RTL;
-    uint32_t open = 0, open2 = 0;
-
-    switch (hi > lo ? st->unicode_bidi : GLAYINLINE_UNICODE_BIDI_NORMAL) {
-      case GLAYINLINE_UNICODE_BIDI_EMBED: open = rtl ? 0x202B : 0x202A; break;
-      case GLAYINLINE_UNICODE_BIDI_OVERRIDE: open = rtl ? 0x202E : 0x202D; break;
-      case GLAYINLINE_UNICODE_BIDI_ISOLATE: open = rtl ? 0x2067 : 0x2066; break;
-      case GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE:
-        open = rtl ? 0x2067 : 0x2066;
-        open2 = rtl ? 0x202E : 0x202D;
-        break;
-      case GLAYINLINE_UNICODE_BIDI_PLAINTEXT: open = 0x2068; break;
-      default: break;
-    }
-    if (open) {
-      wrapper[at] = true;
-      wrapped[at++] = open;
-    }
-    if (open2) {
-      wrapper[at] = true;
-      wrapped[at++] = open2;
-    }
-    home[sp] = at;
-    memcpy(wrapped + at, text + lo, (hi - lo) * sizeof *wrapped);
-    at += hi - lo;
-    // The PDI that closes an isolate also closes the override inside it.
-    if (open) {
-      wrapper[at] = true;
-      wrapped[at++] = (open == 0x202A || open == 0x202B || open == 0x202D || open == 0x202E) ? 0x202C : 0x2069;
+    uint32_t open[2], close[2];
+    const size_t n = cs->span_cp[sp + 1] > cs->span_cp[sp]
+        ? bidi_wrap_codes(st->unicode_bidi, st->direction, para_rtl, open, close) : 0;
+    for (size_t k = 0; k < n; k++) {
+      wraps[count++] = (BidiWrap){cs->span_cp[sp], 3, k, open[k]};
+      wraps[count++] = (BidiWrap){cs->span_cp[sp + 1], 0, k, close[k]};
     }
   }
-  r = paragraph_levels(allocator, wrapped, wrapper, total, dir, wlevels, &cs->p->para_level);
-  allocator->free_fn(allocator->ctx, cs->p->iso_level);
-  cs->p->iso_level = NULL;
-  if (r == GUNI_OK) {
-    for (size_t sp = 0; sp < cs->span_count; sp++) {
-      const size_t lo = cs->span_cp[sp];
-      const size_t hi = cs->span_cp[sp + 1];
-      const GLAYINLINE_UnicodeBidi ub = spans[sp].style.unicode_bidi;
+  if (options->box_count) {
+    /* A box's bytes are span boundaries: its code points are those of the spans it starts and ends at. */
+    size_t * span_byte = allocator->calloc_fn(allocator->ctx, cs->span_count + 1, sizeof *span_byte);
+    if (!span_byte) {
+      allocator->free_fn(allocator->ctx, wraps);
+      return GUNI_ERR_OOM;
+    }
+    for (size_t sp = 0; sp < cs->span_count; sp++) span_byte[sp + 1] = span_byte[sp] + spans[sp].length;
+    for (size_t b = 0; b < options->box_count; b++) {
+      const LI_InlineBox * box = &options->boxes[b];
+      uint32_t open[2], close[2];
+      const size_t n = box->end > box->start ? bidi_wrap_codes(box->style.unicode_bidi, box->style.direction, para_rtl,
+          open, close) : 0;
+      if (!n) continue;
+      size_t lo = 0, hi = 0;
+      while (lo < cs->span_count && span_byte[lo] < box->start) lo++;
+      while (hi < cs->span_count && span_byte[hi] < box->end) hi++;
+      for (size_t k = 0; k < n; k++) {
+        wraps[count++] = (BidiWrap){cs->span_cp[lo], 2, 2 * b + k, open[k]};
+        wraps[count++] = (BidiWrap){cs->span_cp[hi], 1, 2 * (options->box_count - b) + k, close[k]};
+      }
+    }
+    allocator->free_fn(allocator->ctx, span_byte);
+  }
+  qsort(wraps, count, sizeof *wraps, bidi_wrap_order);
 
-      memcpy(cs->levels + lo, wlevels + home[sp], hi - lo);
-      if (hi > lo && (ub == GLAYINLINE_UNICODE_BIDI_ISOLATE || ub == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE
-              || ub == GLAYINLINE_UNICODE_BIDI_PLAINTEXT)) {
-        if (!cs->p->iso_level) {
-          cs->p->iso_level = allocator->calloc_fn(allocator->ctx, cs->span_count, 1);
-          if (!cs->p->iso_level) {
-            r = GUNI_ERR_OOM;
-            break;
-          }
-          memset(cs->p->iso_level, ISO_NONE, cs->span_count);
-        }
-        /* The initiator is the first wrapper; an isolate-override's second is the override inside it. */
-        cs->p->iso_level[sp] = wlevels[home[sp] - (ub == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE ? 2 : 1)];
+  const size_t total = cs->n + count;
+  uint32_t * wrapped = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapped);
+  uint8_t * wlevels = allocator->calloc_fn(allocator->ctx, total, 1);
+  bool * wrapper = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapper);
+  size_t * home = allocator->calloc_fn(allocator->ctx, cs->n + 1, sizeof *home);   // each code point's place
+  size_t * wrap_at = allocator->calloc_fn(allocator->ctx, count + 1, sizeof *wrap_at);   // each wrapper's place
+  size_t isolates = 0;
+
+  if (!wrapped || !wlevels || !wrapper || !home || !wrap_at) r = GUNI_ERR_OOM;
+  for (size_t i = 0, w = 0, at = 0; r == GUNI_OK && i <= cs->n; i++) {
+    while (w < count && wraps[w].cp == i) {
+      wrapper[at] = true;
+      wrap_at[w] = at;
+      isolates += bidi_isolate_code(wraps[w].code);
+      wrapped[at++] = wraps[w++].code;
+    }
+    if (i < cs->n) {
+      home[i] = at;
+      wrapped[at++] = text[i];
+    }
+  }
+  if (r == GUNI_OK) r = paragraph_levels(allocator, wrapped, wrapper, total, dir, wlevels, &p->para_level);
+  if (r == GUNI_OK) {
+    for (size_t i = 0; i < cs->n; i++) cs->levels[i] = wlevels[home[i]];
+    if (isolates) {
+      p->iso_cp = allocator->calloc_fn(allocator->ctx, isolates, sizeof *p->iso_cp);
+      p->iso_level = allocator->calloc_fn(allocator->ctx, isolates, 1);
+      if (!p->iso_cp || !p->iso_level) r = GUNI_ERR_OOM;
+      for (size_t w = 0; r == GUNI_OK && w < count; w++) {
+        if (!bidi_isolate_code(wraps[w].code)) continue;
+        p->iso_cp[p->iso_count] = wraps[w].cp;
+        p->iso_level[p->iso_count++] = wlevels[wrap_at[w]];
       }
     }
   }
+  allocator->free_fn(allocator->ctx, wrap_at);
   allocator->free_fn(allocator->ctx, home);
   allocator->free_fn(allocator->ctx, wrapper);
   allocator->free_fn(allocator->ctx, wrapped);
   allocator->free_fn(allocator->ctx, wlevels);
+  allocator->free_fn(allocator->ctx, wraps);
   return r;
 }
 

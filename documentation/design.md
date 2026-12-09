@@ -569,8 +569,14 @@ CSS Writing Modes 3 2.2 defines them, by wrapping the span's text in the formatt
 `isolate-override`: an isolate round an override; `plaintext`: FSI and PDI) in the text the bidirectional
 algorithm is given; the characters are never in the text the caller sees and the levels returned are those
 of the span's own text. A span with no `direction` of its own takes the paragraph's, and in a paragraph of
-automatic direction that is the direction the text has alone. Spans are flat, so the nesting is the spans'
-order, not a tree. `direction` with `normal` has no effect. Which runs result is the algorithm's; the unit tests
+automatic direction that is the direction the text has alone. An inline box's style carries the same two
+properties for the whole element: its characters go round all its content, nested boxes and spans inside it, so
+`<span dir=rtl>a<b>b</b>c</span>` is one embedding, not three. Where several meet at one place, closers come
+before openers, an inner box's closer before its parent's and a parent's opener before its child's, and a span's
+own inside its boxes'. An isolate's initiator and PDI also stay in the line when it is reordered, at the level
+they resolved to (the paragraph's among the white space that ends a line, L1): they keep an isolate apart from
+higher-level text beside it (BD13), which reversing the text's levels alone would not. `direction` with `normal`
+has no effect. Which runs result is the algorithm's; the unit tests
 pin the order and the levels of each value. Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
 the other axis. Soft hyphens follow Chromium (measured, `make check-oracle-css`): the hyphen a line
 ends in is upright on its vertical advance in a `vertical-rl` or `vertical-lr` column with orientation

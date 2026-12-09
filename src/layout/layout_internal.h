@@ -180,10 +180,12 @@ struct LI_Paragraph {
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
   size_t * span_cp;            // span_count + 1: the code point each span starts at
-  /* Per span, the level its isolate initiator and PDI resolved to (UAX #9 X5a-X6a), or ISO_NONE for a span that is
-   * not an isolate; NULL when no span is. Reordering a line keeps them between an isolate and its neighbors (BD13). */
+  /* Every isolate initiator and PDI that a span's or box's unicode-bidi stands for, in text order: the code point it
+   * goes before and the level it resolved to (UAX #9 X5a-X6a). Reordering a line keeps them between an isolate and
+   * its neighbors (BD13); NULL when there are none. */
+  size_t * iso_cp;
   uint8_t * iso_level;
-#define ISO_NONE 0xFF
+  size_t iso_count;
   size_t span_count;
   uint8_t para_level;
   bool hang_mixed;             // hanging-punctuation is on and some unit is at a level other than the paragraph's

@@ -515,12 +515,16 @@ typedef struct GLAYINLINE_InlineBox {
   size_t parent; ///< 1 + the index of the box that holds this one, which is earlier in the array; 0 for none.
   size_t start;  ///< The first byte of its content.
   size_t end;    ///< One past the last; equal to @p start for an empty box.
-  /** Its faces, size, line height, line-metrics policy, locations, alignment and baseline shift. */
+  /**
+   * Its faces, size, line height, line-metrics policy, locations, alignment and baseline shift; and its
+   * `unicode-bidi` and `direction` (::GLAYINLINE_TextStyle::unicode_bidi, `direction`), which open one embedding,
+   * isolate or override round all its content, nested boxes and spans included, as a span's do round its text.
+   */
   GLAYINLINE_TextStyle style;
   /**
    * The box's own `direction`, which says what side its start and end edges are on, whatever way its text reads:
    * ::GFNT_BIDI_LTR (0, CSS's initial value), ::GFNT_BIDI_RTL, or ::GFNT_BIDI_AUTO for the paragraph's. It does
-   * not affect how the text is ordered.
+   * not affect how the text is ordered (the style's `unicode_bidi` and `direction` do).
    */
   GFNT_BidiDirection direction;
   /**
