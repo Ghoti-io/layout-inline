@@ -547,6 +547,7 @@ GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph 
 bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
+void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options);
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
 /** The room one unit of a ruby base takes before and after its content of the base's @p extra, by `ruby-align`. */

@@ -147,6 +147,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.max_lines = 0;
   options.ellipsis = NULL;
   options.annotation_text = true;
+  glayinline_lay_annotation_white_space(a, &options);
   options.text_indent = 0;
   options.hanging_indent = false;
   options.annotations = NULL;
@@ -178,7 +179,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
 
 /** Whether ruby @p a is hidden: asked to be, or its text is its base's (css-ruby-1 "Hiding Annotations"). */
 static bool annotation_hidden(const char * text, const LI_Annotation * a) {
-  if (a->kind != GLAYINLINE_ANNOTATION_RUBY) return false;
+  if (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->white_space) return false;
   if (a->hidden) return true;
   return a->text_length == a->base_end - a->base_start && a->text_length
       && memcmp(a->text, text + a->base_start, a->text_length) == 0;
@@ -187,12 +188,50 @@ static bool annotation_hidden(const char * text, const LI_Annotation * a) {
 static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
     GLAYINLINE_Error * error);
 
+void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options) {
+  /* Its text is one space already where white space collapses (glayinline_lay_create_annotations()); preserved and
+   * not wrapping (it is laid out on one line anyway), its spaces neither collapse nor hang as a line's end. */
+  if (a->white_space) {
+    options->white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    options->no_wrap = true;
+  }
+}
+
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error) {
-  size_t shown = 0;
+  size_t shown = 0, spaces = 0;
   LI_Annotation * kept;
   GLAYINLINE_Result r;
 
+  for (size_t i = 0; i < count; i++) {
+    if (!items[i].white_space) continue;
+    bool only_space = items[i].text_length > 0;
+    for (size_t b = 0; b < items[i].text_length; b++) {
+      const char c = items[i].text[b];
+      only_space = only_space && (c == ' ' || c == '\t' || c == '\n' || c == '\r');
+    }
+    if (items[i].kind != GLAYINLINE_ANNOTATION_RUBY || !only_space || items[i].child_count) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, items[i].base_start, GFNT_GLYPH_NONE,
+          "inter-annotation white space is a ruby of white space only, with no children");
+    }
+    spaces += items[i].text_length != 1 || items[i].text[0] != ' ';   /* not already one space */
+  }
+  if (spaces && glayinline_lay_spaces_collapse(p->options.white_space_collapse)) {
+    /* Collapsing white space inside a line of annotations leaves one space. */
+    LI_Annotation * one = p->allocator->malloc_fn(p->allocator->ctx, count * sizeof *one);
+
+    if (!one) return GLAYINLINE_ERR_OOM;
+    for (size_t i = 0; i < count; i++) {
+      one[i] = items[i];
+      if (one[i].white_space) {
+        one[i].text = " ";
+        one[i].text_length = 1;
+      }
+    }
+    r = glayinline_lay_create_annotations(p, text, one, count, error);
+    p->allocator->free_fn(p->allocator->ctx, one);
+    return r;
+  }
   for (size_t i = 0; i < count; i++) {
     /* A hidden annotation is still checked as any other: hiding it does not make it valid. */
     if (items[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER && !p->vertical) {
@@ -275,6 +314,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
       merged_source = *source;
       merged_source.base_end = items[group_end - 1].base_end;
       merged_source.text_length = merged_text_length;
+      merged_source.white_space = false;   /* a joined text is set as text, its white space already one space */
       source = &merged_source;
     }
     PAnnotation * annotation = &p->annotations[out_i];
@@ -353,6 +393,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.max_lines = 0;
     options.ellipsis = NULL;
     options.annotation_text = true;
+    glayinline_lay_annotation_white_space(source, &options);
     options.text_indent = 0;
     options.hanging_indent = false;
     options.annotations = source->children;

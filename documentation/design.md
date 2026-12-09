@@ -414,7 +414,11 @@ auto-hidden) is left out before anything is measured: its base is plain text, a 
 merging does not join across it, which is css-ruby-1's "as if ... an intervening inline" (`LayoutRubyHidden`). An empty annotation (a ruby with no text) is nothing along the line and keeps its track
 across it, which is also how an empty annotation container is given (css-ruby-1 sizes either as if it held one empty
 annotation). An empty base is an inline object of no advance with `break_transparent`, since a base range cannot be
-empty (`LayoutRubyEmpty`). An annotation over a base of no width (a character with no advance) hangs
+empty (`LayoutRubyEmpty`). Inter-annotation white space (css-ruby-1 2.2, the space in `<rt>World</rt> <rt>Wide</rt>`)
+is a ruby with `white_space` over the inter-base white space it pairs with, or over an empty base where the bases
+have none. It is never auto-hidden, and it is set as white space in the middle of a line of annotations: where the
+paragraph's white space collapses it is one space, not removed as a line's end; otherwise it is kept as given
+(`LayoutRubyWhiteSpace`). An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
 piece reaches as far as the annotation does on that side, whether the box holds one base, several, or text beside

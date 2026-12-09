@@ -209,6 +209,7 @@ typedef struct LI_Annotation {
   GLAYINLINE_EmphasisMarkKind mark_kind;
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
   bool hidden; ///< `visibility: collapse`; see the public descriptor.
+  bool white_space; ///< Intra-level white space; see the public descriptor.
 } LI_Annotation;
 
 /** @brief One inline box, as ::GLAYINLINE_InlineBox. */

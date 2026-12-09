@@ -13515,3 +13515,55 @@ TEST(LayoutBalanceClamp, TheLinesAClampKeepsAreBrokenStablyThenBalanced) {
     EXPECT_TRUE(para.layout.lines[1].truncated);
   }
 }
+
+TEST(LayoutRubyWhiteSpace, InterAnnotationWhiteSpaceIsAColumnOfItsOwn) {
+  // <rb>W</rb> <rb>W</rb> with <rt>AB</rt> <rt>BA</rt>: the space between the annotations is paired with the space
+  // between the bases. As a plain ruby it would be hidden (its text is its base's) or, collapsing, set as the end of
+  // a line, which is nothing; as inter-annotation white space it is one space of the annotation's size.
+  Font font({'W', 'A', 'B', ' '});
+  GLAYINLINE_TextSpan span = plain_span(font, 3);
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  for (const char * between : {" ", "\n\t ", "  "}) {
+    GLAYINLINE_Annotation rubies[3] = {
+        ruby_over(span, 0, 1, "AB", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 1, 2, between, GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 2, 3, "BA", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    for (GLAYINLINE_Annotation & r : rubies) r.style.size = kSize / 2;
+    rubies[1].white_space = true;
+    o.annotations = rubies;
+    o.annotation_count = 3;
+    Para para("W W", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << between;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.annotation_count, 3u) << between;
+    // A space is a quarter em: 80 at half size.
+    EXPECT_EQ(line.annotations[1].box.width, kLetter / 4) << between;
+  }
+  // Preserved, the white space is kept as it is: two spaces.
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  {
+    GLAYINLINE_Annotation rubies[3] = {
+        ruby_over(span, 0, 1, "AB", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 1, 2, "  ", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 2, 3, "BA", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    for (GLAYINLINE_Annotation & r : rubies) r.style.size = kSize / 2;
+    rubies[1].white_space = true;
+    o.annotations = rubies;
+    Para para("W W", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 3u);
+    EXPECT_EQ(para.layout.lines[0].annotations[1].box.width, kLetter / 2);
+  }
+  // Text that is not white space, or children, is refused.
+  {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 1, 2, " A", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.white_space = true;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("W W", {span}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
+  }
+}
