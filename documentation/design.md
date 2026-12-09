@@ -576,7 +576,12 @@ before openers, an inner box's closer before its parent's and a parent's opener 
 own inside its boxes'. An isolate's initiator and PDI also stay in the line when it is reordered, at the level
 they resolved to (the paragraph's among the white space that ends a line, L1): they keep an isolate apart from
 higher-level text beside it (BD13), which reversing the text's levels alone would not. `direction` with `normal`
-has no effect. Which runs result is the algorithm's; the unit tests
+has no effect. The block's own `unicode-bidi` (`GLAYINLINE_ParagraphOptions::unicode_bidi`) applies to each of its
+bidi paragraphs: `bidi-override` and `isolate-override` override them all, as an LRO or RLO opened again after every
+separator would; `plaintext` gives each its own base level from its first strong character (P2 and P3, without HL1),
+and each line takes its paragraph's direction for `start` and `end` alignment, `text-indent` and hanging punctuation
+(CSS Text 3, 7.3), or the line before's where its paragraph has no strong character (`GLAYINLINE_Line::rtl`);
+`embed` and `isolate` do nothing on a block. Which runs result is the algorithm's; the unit tests
 pin the order and the levels of each value. Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
 the other axis. Soft hyphens follow Chromium (measured, `make check-oracle-css`): the hyphen a line
 ends in is upright on its vertical advance in a `vertical-rl` or `vertical-lr` column with orientation
@@ -1081,7 +1086,8 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   what Chromium 156 does, measured with a monospace font by sweeping the container's width across the threshold.
 - **A forced break ends the bidirectional paragraph** (UAX #9, rule P1), as in Chromium: neutrals and inline objects
   before a preserved newline resolve against the end of their own line, not the next line's text. Every paragraph keeps the
-  first one's direction, and a span's `unicode-bidi` is opened again after the break.
+  first one's direction (under a block's `plaintext`, its own), and a span's or box's `unicode-bidi` is opened again after
+  the break.
 - **A start edge at what hangs.** A box that begins with a forced break, or with the space a line wraps at, has its start
   edge on that line, on the run of the break or the space itself (Chromium 154). An end edge after what hangs stays
   against the text before it, unless its box starts in what hangs.

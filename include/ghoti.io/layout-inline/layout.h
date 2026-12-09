@@ -1062,6 +1062,22 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * more than zero when given.
    */
   double css_px_per_unit;
+  /**
+   * The block container's own CSS `unicode-bidi` (CSS Writing Modes 4, 2.2), with @p direction as its `direction`.
+   * On a block only two values do anything, and they apply to each of its bidi paragraphs (the text between
+   * paragraph separators: a preserved newline, a forced break):
+   *
+   * - ::GLAYINLINE_UNICODE_BIDI_OVERRIDE and ::GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE override the order of every
+   *   character in it, as an LRO or RLO at its start would.
+   * - ::GLAYINLINE_UNICODE_BIDI_PLAINTEXT gives it the direction of its own first strong character (UAX #9 P2 and
+   *   P3, without HL1), and a line takes that paragraph's direction for its alignment, `text-indent` and hanging
+   *   punctuation (CSS Text 3, 7.3); one in a paragraph with no strong character takes the line before's, or
+   *   @p direction's for the first line. ::GLAYINLINE_Line::rtl says which.
+   *
+   * `normal`, `embed` and `isolate` change nothing. The block's `direction` stays @p direction everywhere else
+   * (the side multiple columns start from, and a box's `direction` of ::GFNT_BIDI_AUTO).
+   */
+  GLAYINLINE_UnicodeBidi unicode_bidi;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */
@@ -1307,6 +1323,12 @@ typedef struct GLAYINLINE_Line {
   size_t box_index;       ///< In a flow: the line box it is in. Lines in one box share a block position and thickness; 0 outside a flow.
   size_t segment;         ///< In a flow: its segment's index in the box, in the order the segments lie along the line.
   bool last;              ///< The paragraph's last line, or one that ends at a forced break: what `text-align-last` applies to.
+  /**
+   * Its inline base direction is right to left: what its `start` and `end` alignment, `text-indent` and hanging
+   * punctuation are measured from (CSS Text 3, 7.3). The paragraph's direction, except under a block's
+   * ::GLAYINLINE_UNICODE_BIDI_PLAINTEXT (::GLAYINLINE_ParagraphOptions::unicode_bidi).
+   */
+  bool rtl;
   GLAYINLINE_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const GLAYINLINE_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;

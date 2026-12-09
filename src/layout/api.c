@@ -644,6 +644,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.box_count = options->box_count;
     o.block_ellipsis_box = options->block_ellipsis_box;
     o.block_ellipsis_line_start = options->block_ellipsis_line_start;
+    o.unicode_bidi = options->unicode_bidi;
     if (r == GLAYINLINE_OK && options->box_count && options->boxes) {
       li_boxes = options->box_count <= SIZE_MAX / sizeof *li_boxes
           ? allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *li_boxes) : NULL;
@@ -958,6 +959,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     l->box_index = s->box_index;
     l->segment = s->segment;
     l->last = s->last;
+    l->rtl = s->rtl;
     l->ink = rect_out(s->ink, p->scale);
     l->annotation_count = s->annotation_count;
     l->runs = runs_out(&c, s->runs, s->run_count);

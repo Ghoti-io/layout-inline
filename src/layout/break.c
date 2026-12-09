@@ -262,7 +262,7 @@ bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t star
   /* The indent is from the start edge (CSS Text 3, 8.1): the band's far end in a right-to-left
    * paragraph, where narrowing the band moves that edge and the near one stays. Bands are in the
    * line's logical frame; sideways-lr is turned after alignment. */
-  const bool rtl = (p->para_level & 1) != 0;
+  const bool rtl = glayinline_lay_unit_rtl(p, start_unit);
   int64_t start = (int64_t)band->start + (rtl ? 0 : p->options.text_indent);
   int64_t width = (int64_t)band->width - p->options.text_indent;
   if (band->width == LI_LAYOUT_UNBOUNDED && p->options.text_indent < 0) {

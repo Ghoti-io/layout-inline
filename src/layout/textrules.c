@@ -537,7 +537,7 @@ static size_t hang_visual_end(const LI_Paragraph * p, size_t a, size_t b, unsign
 bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p) {
   if (!p->options.hanging_punctuation) return false;
   for (size_t j = 0; j < p->unit_count; j++) {
-    if (hang_level(p, j) != p->para_level) return true;
+    if (hang_level(p, j) != glayinline_lay_level_at(p, p->units[j].cp_start)) return true;
   }
   return false;
 }
@@ -546,7 +546,7 @@ bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p) {
 static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_side) {
   const Unit * unit = &p->units[k];
 
-  return end_side == !(p->para_level & 1) ? unit->edge_right : unit->edge_left;
+  return end_side == !glayinline_lay_unit_rtl(p, k) ? unit->edge_right : unit->edge_left;
 }
 
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
@@ -625,8 +625,8 @@ int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t en
   }
   left = hang_visual_end(p, start, end, odd_floor, lowest, false);
   right = hang_visual_end(p, start, end, odd_floor, lowest, true);
-  su = (p->para_level & 1) ? right : left;
-  eu = (p->para_level & 1) ? left : right;
+  su = glayinline_lay_unit_rtl(p, start) ? right : left;
+  eu = glayinline_lay_unit_rtl(p, start) ? left : right;
   /* The first formatted line only: an opening mark at the start edge, with nothing between it and the edge. */
   if (start == 0 && (p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST)
       && hang_opening(hang_cp(p, &p->units[su])) && hang_facing_edge(p, su, false) == 0

@@ -14049,3 +14049,125 @@ TEST(LayoutBidiBox, AnIsolateBoxIsOrderedApartFromTheHigherLevelTextBesideIt) {
   EXPECT_EQ(cluster_levels(para.layout)[4], 4);
   EXPECT_EQ(visual_clusters(para.layout), (std::vector<uint32_t>{4, 5, 0, 1, 2, 3}));
 }
+
+/** The clusters of line @p li in visual order, and the level of each. */
+static std::vector<std::pair<uint32_t, int>> line_clusters(const GLAYINLINE_Layout & layout, size_t li) {
+  std::vector<std::pair<uint32_t, int>> out;
+  for (size_t k = 0; k < layout.lines[li].run_count; k++) {
+    const GLAYINLINE_LineRun & run = layout.lines[li].runs[k];
+    for (size_t g = 0; g < run.glyph_count; g++) out.push_back({run.glyphs[g].cluster, run.level});
+  }
+  return out;
+}
+
+/** Where cluster @p cluster comes in line @p li's visual order. */
+static size_t visual_index(const GLAYINLINE_Layout & layout, size_t li, uint32_t cluster) {
+  const auto all = line_clusters(layout, li);
+  for (size_t i = 0; i < all.size(); i++) if (all[i].first == cluster) return i;
+  return SIZE_MAX;
+}
+
+/** Where line @p li's text begins along it: its first run's place. */
+static double line_left(const GLAYINLINE_Layout & layout, size_t li) {
+  double left = 1e9;
+  for (size_t k = 0; k < layout.lines[li].run_count; k++) left = std::min(left, layout.lines[li].runs[k].pos);
+  return left;
+}
+
+TEST(LayoutBidiBlock, PlaintextGivesEachBidiParagraphAndItsLinesTheirOwnDirection) {
+  // CSS Writing Modes 4 (2.2) and CSS Text 3 (7.3): under a block's `plaintext`, the Hebrew paragraph is right to left
+  // whatever the block's direction, so its line starts at the right; the digits after it have no strong character,
+  // so their line takes the line before's direction.
+  Font font(latin_and_hebrew());
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  o.align = GLAYINLINE_ALIGN_START;
+  const std::string text = "AB\n\xD7\x90\xD7\x91 !\n12";
+  {
+    Para plain(text, {font.face}, o);
+    ASSERT_EQ(plain.created, GLAYINLINE_OK);
+    ASSERT_EQ(plain.lay(64000), GLAYINLINE_OK);
+    ASSERT_EQ(plain.layout.line_count, 3u);
+    for (size_t li = 0; li < 3; li++) {
+      EXPECT_FALSE(plain.layout.lines[li].rtl);
+      EXPECT_NEAR(line_left(plain.layout, li), 0, 1e-6);
+    }
+    EXPECT_GT(visual_index(plain.layout, 1, 8), visual_index(plain.layout, 1, 3));   // "!" right: the paragraph is LTR
+  }
+  o.unicode_bidi = GLAYINLINE_UNICODE_BIDI_PLAINTEXT;
+  Para para(text, {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(64000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 3u);
+  EXPECT_FALSE(para.layout.lines[0].rtl);
+  EXPECT_TRUE(para.layout.lines[1].rtl);
+  EXPECT_TRUE(para.layout.lines[2].rtl);
+  EXPECT_NEAR(line_left(para.layout, 0), 0, 1e-6);
+  EXPECT_GT(line_left(para.layout, 1), 900);
+  EXPECT_GT(line_left(para.layout, 2), 900);
+  // "!" at the left: it resolves to the paragraph's own level, 1.
+  EXPECT_LT(visual_index(para.layout, 1, 8), visual_index(para.layout, 1, 3));
+  EXPECT_EQ(line_clusters(para.layout, 1).front().second, 1);
+  // "12" is a paragraph of level 0 (P3), set left to right on a right-to-left line.
+  EXPECT_EQ(line_clusters(para.layout, 2).front(), (std::pair<uint32_t, int>{10, 0}));
+}
+
+TEST(LayoutBidiBlock, ABlocksOverrideOrdersEveryBidiParagraphOfIt) {
+  // `bidi-override` on a left-to-right block reads the Hebrew in logical order on both sides of a forced break: the
+  // override is opened again in each bidi paragraph, as CSS's control characters reopened after a separator would be.
+  Font font(latin_and_hebrew());
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  const std::string text = "\xD7\x90\xD7\x91\n\xD7\x92\xD7\x93";
+  {
+    Para plain(text, {font.face}, o);
+    ASSERT_EQ(plain.created, GLAYINLINE_OK);
+    ASSERT_EQ(plain.lay(64000), GLAYINLINE_OK);
+    ASSERT_EQ(plain.layout.line_count, 2u);
+    EXPECT_EQ(line_clusters(plain.layout, 1).front().first, 7u);
+  }
+  o.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+  Para para(text, {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(64000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(line_clusters(para.layout, 0).front(), (std::pair<uint32_t, int>{0, 2}));
+  EXPECT_EQ(line_clusters(para.layout, 1).front(), (std::pair<uint32_t, int>{5, 2}));
+  EXPECT_FALSE(para.layout.lines[1].rtl);
+  // `isolate-override` on a block is the same; `embed` and `isolate` do nothing there.
+  o.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE;
+  Para isolated(text, {font.face}, o);
+  ASSERT_EQ(isolated.lay(64000), GLAYINLINE_OK);
+  EXPECT_EQ(line_clusters(isolated.layout, 1).front(), (std::pair<uint32_t, int>{5, 2}));
+  o.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE;
+  Para nothing(text, {font.face}, o);
+  ASSERT_EQ(nothing.lay(64000), GLAYINLINE_OK);
+  EXPECT_EQ(line_clusters(nothing.layout, 1).front().first, 7u);
+  // A value past the last is refused.
+  o.unicode_bidi = (GLAYINLINE_UnicodeBidi)99;
+  Para bad(text, {font.face}, o);
+  EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutBidiBox, ABoxsOverrideGoesOnPastAForcedBreakInsideIt) {
+  // The box's LRO is still open at the newline, so it is opened again after it (CSS Writing Modes 4, 2.4.2): the
+  // Hebrew after the break is in logical order too.
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_LTR;
+  const std::string text = "\xD7\x90\xD7\x91\n\xD7\x92\xD7\x93";
+  std::vector<GLAYINLINE_TextSpan> spans = bidi_spans(faces, {9}, 0, GLAYINLINE_UNICODE_BIDI_NORMAL,
+      GLAYINLINE_SPAN_DIRECTION_PARAGRAPH);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[0], 0, 0, 9)};
+  boxes[0].style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+  boxes[0].style.direction = GLAYINLINE_SPAN_DIRECTION_LTR;
+  o.boxes = boxes.data();
+  o.box_count = 1;
+  Para para(text, spans, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(64000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(line_clusters(para.layout, 0).front(), (std::pair<uint32_t, int>{0, 2}));
+  EXPECT_EQ(line_clusters(para.layout, 1).front(), (std::pair<uint32_t, int>{5, 2}));
+}

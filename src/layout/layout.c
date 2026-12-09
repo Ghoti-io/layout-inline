@@ -634,7 +634,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     Slice alone;
 
     memset(&alone, 0, sizeof alone);
-    alone.level = p->para_level;
+    alone.level = glayinline_lay_level_at(p, p->length);
     alone.u_lo = alone.u_hi = p->unit_count;
     out.hanging = false;
     add_side(&out, &alone, SIZE_MAX, 0, !(alone.level & 1), 0);
@@ -687,7 +687,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
     bool hang = j >= state->hang_from;
-    uint8_t level = hang ? p->para_level : run->level;
+    uint8_t level = hang ? glayinline_lay_level_at(p, unit->cp_start) : run->level;
     Slice * slice = ns ? &state->slices[ns - 1] : NULL;
 
     if (state->reshape && next_window < state->reshape->count && state->reshape->w[next_window].first == j) {
@@ -770,7 +770,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->ellipsis = true;
     slice->u_lo = slice->u_hi = SIZE_MAX;
     slice->hyphen = false;
-    slice->level = p->para_level;
+    slice->level = glayinline_lay_level_at(p, ua < p->unit_count ? p->units[ua].cp_start : p->length);
     slice->hang = false;
     slice->g_lo = 0;
     slice->g_hi = state->ellipsis_count;
@@ -794,7 +794,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       /* L1: among the white space that ends the line they are at the paragraph's level, as it is. */
       for (; lo < p->iso_count && p->iso_cp[lo] == at; lo++) {
         state->aug_slice[na] = SIZE_MAX;
-        state->levels[na++] = b->hang ? p->para_level : p->iso_level[lo];
+        state->levels[na++] = b->hang ? glayinline_lay_level_at(p, at) : p->iso_level[lo];
       }
     }
     state->aug_slice[na] = k;
@@ -842,7 +842,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
 
 /** Record the phase results and apply physical alignment to every line. */
 static void layout_process_finish(LayoutState * state, const LI_Paragraph * p,
-    GFNT_F26Dot6 width, bool vertical, bool para_rtl, PGlyph * spool,
+    GFNT_F26Dot6 width, bool vertical, PGlyph * spool,
     size_t spool_len, size_t spool_cap, size_t run_used, size_t glyph_used,
     bool truncated, GFNT_F26Dot6 y, GFNT_F26Dot6 widest) {
   state->spool = spool;
@@ -854,12 +854,12 @@ static void layout_process_finish(LayoutState * state, const LI_Paragraph * p,
   state->y = y;
   state->widest = widest;
   state->ink = glayinline_lay_align_lines(p, state->lines, state->line_count,
-      state->band_starts, state->band_widths, width, widest, y, para_rtl, vertical);
+      state->band_starts, state->band_widths, width, widest, y, vertical);
 }
 
 /** Run measurement, justification, visual-run construction, placement, then alignment. */
 static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
-    bool vertical, bool para_rtl, LayoutState * state, GLAYINLINE_Error * error) {
+    bool vertical, LayoutState * state, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
   size_t * starts = state->starts, * order = state->order;
   Slice * slices = state->slices;
@@ -1072,6 +1072,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     line->box_index = state->box_of[li];
     line->segment = state->seg_of[li];
     line->last = ub >= p->unit_count || (ub > ua && p->units[ub - 1].hard);
+    line->rtl = glayinline_lay_unit_rtl(p, ua);
     line->offset = line_state.start_offset - placement.lead;
     if (ua == p->unit_count && p->trail_empty_width > 0) line->extent = p->trail_empty_width;
     if (line->extent > widest) {
@@ -1085,7 +1086,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     }
   }
   allocator->free_fn(allocator->ctx, box_ascent);
-  layout_process_finish(state, p, width, vertical, para_rtl, spool, spool_len,
+  layout_process_finish(state, p, width, vertical, spool, spool_len,
       spool_cap, run_used, glyph_used, any_truncated, y, widest);
   return r;
 
@@ -1113,7 +1114,6 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
   const LI_LineConstraint * constraint = spec ? spec->band : NULL;
   const bool flow = spec != NULL;
   LI_FlowSpec local;
-  bool para_rtl;
   const bool vertical = p ? p->vertical : false;
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
@@ -1160,7 +1160,6 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
     }
     spec = &local;
   }
-  para_rtl = (p->para_level & 1) != 0;
   state.allocator = p->allocator;
   r = layout_state_allocate(&state, p, flow ? LI_LAYOUT_UNBOUNDED : width,
       spec, error);
@@ -1178,7 +1177,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
   if (state.more) {
     state.next_unit = state.starts[state.line_count];
   }
-  r = layout_process_lines(p, flow ? 0 : width, vertical, para_rtl, &state, error);
+  r = layout_process_lines(p, flow ? 0 : width, vertical, &state, error);
   if (r != GLAYINLINE_OK) goto done;
   r = glayinline_lay_add_line_annotations(p, state.lines, state.line_count, error);
   if (r != GLAYINLINE_OK) goto done;

@@ -186,6 +186,13 @@ struct LI_Paragraph {
   size_t * iso_cp;
   uint8_t * iso_level;
   size_t iso_count;
+  /* Under a block's `unicode-bidi: plaintext`, each bidi paragraph (one per paragraph separator, and one after the
+   * last): the code point it starts at, the level P2 and P3 gave it, and whether its lines read right to left (its own
+   * direction, or the paragraph before's when it has no strong character). NULL otherwise: every line is the block's. */
+  size_t * bp_cp;
+  uint8_t * bp_level;
+  bool * bp_rtl;
+  size_t bp_count;
   size_t span_count;
   uint8_t para_level;
   bool hang_mixed;             // hanging-punctuation is on and some unit is at a level other than the paragraph's
@@ -392,6 +399,12 @@ typedef struct {
 bool glayinline_lay_is_newline(uint32_t cp);
 bool glayinline_lay_css_segment_break(uint32_t cp);
 bool glayinline_lay_css_collapsible_space(uint32_t cp);
+/** The embedding level of the bidi paragraph code point @p cp is in: the block's, but under `plaintext` its own. */
+uint8_t glayinline_lay_level_at(const LI_Paragraph * p, size_t cp);
+/** Whether the line holding code point @p cp reads right to left: its inline base direction (CSS Text 3, 7.3). */
+bool glayinline_lay_rtl_at(const LI_Paragraph * p, size_t cp);
+/** As glayinline_lay_rtl_at, for the line that starts at unit @p unit (or the end of the text). */
+bool glayinline_lay_unit_rtl(const LI_Paragraph * p, size_t unit);
 bool glayinline_lay_hard_break(GLAYINLINE_WhiteSpaceCollapse collapse, uint32_t cp);
 bool glayinline_lay_word_break_letter(uint32_t cp, GUNI_LineBreakTailoring tailoring);
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring);
@@ -685,8 +698,7 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
 void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t slice_count);
 LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size_t line_count,
     const GFNT_F26Dot6 * band_starts, const GFNT_F26Dot6 * band_widths,
-    GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent,
-    bool para_rtl, bool vertical);
+    GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent, bool vertical);
 
 /* flow_wrap.c */
 void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,

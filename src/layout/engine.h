@@ -325,6 +325,7 @@ typedef struct LI_ParagraphOptions {
    * breaks whatever its white-space (css-ruby-1 "Suppress line breaks"). Never set by a caller.
    */
   bool annotation_text;
+  GLAYINLINE_UnicodeBidi unicode_bidi; ///< As the public option.
 } LI_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */
@@ -541,6 +542,7 @@ typedef struct LI_Line {
   size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).
   size_t segment;         ///< Its segment's index in the box, in the order the segments lie along the line.
   bool last;              ///< The paragraph's last line, or one that ends at a forced break.
+  bool rtl;               ///< Its inline base direction is right to left.
   LI_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const LI_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;

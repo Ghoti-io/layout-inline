@@ -522,6 +522,9 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->span_cp);
   allocator->free_fn(allocator->ctx, p->iso_cp);
   allocator->free_fn(allocator->ctx, p->iso_level);
+  allocator->free_fn(allocator->ctx, p->bp_cp);
+  allocator->free_fn(allocator->ctx, p->bp_level);
+  allocator->free_fn(allocator->ctx, p->bp_rtl);
   allocator->free_fn(allocator->ctx, p->ideographic_advance);
   allocator->free_fn(allocator->ctx, p->runs);
   allocator->free_fn(allocator->ctx, p->glyphs);
@@ -865,6 +868,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
     size_t span_count, const LI_ParagraphOptions * options, GLAYINLINE_Error * error) {
   (void)text;
   if ((unsigned)options->direction > GFNT_BIDI_AUTO
+      || (unsigned)options->unicode_bidi > GLAYINLINE_UNICODE_BIDI_PLAINTEXT
       || (unsigned)options->align > GLAYINLINE_ALIGN_JUSTIFY
       || (unsigned)options->align_last > GLAYINLINE_ALIGN_LAST_JUSTIFY
       || (unsigned)options->overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
@@ -1373,18 +1377,38 @@ static GLAYINLINE_Result create_styles(CreateState * cs) {
 }
 
 /**
+ * UAX #9 P2 over one paragraph: 1 when its first strong character outside an isolate is left to right, 2 when it is
+ * right to left, 0 when it has none.
+ */
+static int first_strong(const uint32_t * text, size_t n) {
+  size_t depth = 0;
+  for (size_t i = 0; i < n; i++) {
+    const GUNI_BidiClass c = guni_bidi_class(text[i]);
+    if (c == GUNI_BIDI_PARAGRAPH_SEPARATOR) break;
+    if (c == GUNI_BIDI_LRI || c == GUNI_BIDI_RLI || c == GUNI_BIDI_FSI) depth++;
+    else if (c == GUNI_BIDI_PDI) depth -= depth ? 1 : 0;
+    else if (!depth && c == GUNI_BIDI_L) return 1;
+    else if (!depth && (c == GUNI_BIDI_R || c == GUNI_BIDI_AL)) return 2;
+  }
+  return 0;
+}
+
+/**
  * UAX #9 over text that may hold forced breaks: rule P1 ends a paragraph after each paragraph separator, so
  * neutrals before a preserved newline resolve against the end of their own line and not against the next one's
- * text. Every paragraph takes the first one's embedding level, CSS's direction being the element's. The CSS
- * wrapping characters marked in @p wrapper that are still open at a break are opened again after it.
+ * text. Every paragraph takes the first one's embedding level, CSS's direction being the element's, except under a
+ * block's `plaintext`, where each takes its own (P2 and P3, without HL1): then @p part_level and @p part_strong get,
+ * for each paragraph (one per separator and one after the last), its level and whether it has a strong character.
+ * The CSS wrapping characters marked in @p wrapper that are still open at a break are opened again after it.
  */
 static GUNI_Result paragraph_levels(const GLAYINLINE_Allocator * allocator, const uint32_t * text,
-    const bool * wrapper, size_t n, GUNI_BidiDirection dir, uint8_t * levels, uint8_t * para_level) {
+    const bool * wrapper, size_t n, GUNI_BidiDirection dir, bool plaintext, uint8_t * levels, uint8_t * para_level,
+    uint8_t * part_level, bool * part_strong) {
   GUNI_Result r = guni_bidi_levels_with_allocator(text, n, dir, NULL, levels, n, para_level, NULL);
-  size_t first = 0;
+  size_t first = 0, k = 0;
 
   while (first < n && guni_bidi_class(text[first]) != GUNI_BIDI_PARAGRAPH_SEPARATOR) first++;
-  if (r != GUNI_OK || first + 1 >= n) return r;
+  if (r != GUNI_OK || (!plaintext && first + 1 >= n)) return r;
 
   uint32_t * part = allocator->calloc_fn(allocator->ctx, n, sizeof *part);
   uint32_t * open = allocator->calloc_fn(allocator->ctx, n, sizeof *open);
@@ -1408,9 +1432,21 @@ static GUNI_Result paragraph_levels(const GLAYINLINE_Allocator * allocator, cons
       }
       if (guni_bidi_class(text[end++]) == GUNI_BIDI_PARAGRAPH_SEPARATOR) break;
     }
-    r = guni_bidi_levels_with_allocator(part, count, base, NULL, out, count, &level, NULL);
+    GUNI_BidiDirection own = base;
+    if (plaintext) {
+      const int strong = first_strong(part, count);
+      own = strong == 2 ? GUNI_BIDI_RTL : GUNI_BIDI_LTR;
+      part_strong[k] = strong != 0;
+    }
+    r = guni_bidi_levels_with_allocator(part, count, own, NULL, out, count, &level, NULL);
     if (r == GUNI_OK) memcpy(levels + start, out + count - (end - start), end - start);
+    if (plaintext) part_level[k] = level;
+    k++;
     start = end;
+  }
+  if (plaintext && r == GUNI_OK && (n == 0 || guni_bidi_class(text[n - 1]) == GUNI_BIDI_PARAGRAPH_SEPARATOR)) {
+    part_level[k] = 0;   // the empty paragraph after a final separator
+    part_strong[k] = false;
   }
   allocator->free_fn(allocator->ctx, part);
   allocator->free_fn(allocator->ctx, open);
@@ -1462,22 +1498,78 @@ static bool bidi_isolate_code(uint32_t cp) {
  * spans inside it. The levels of the wrapping characters are dropped, so the levels returned are those of the text;
  * an isolate's initiator and PDI are kept with their place and level (LI_Paragraph.iso_cp) for reordering lines.
  */
+static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, GUNI_BidiDirection dir,
+    bool block_override, bool plaintext, bool para_rtl, size_t cap, uint8_t * part_level, bool * part_strong);
+
 static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_BidiDirection dir) {
-  const LI_TextSpan * spans = cs->spans;
   const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   LI_Paragraph * p = cs->p;
-  const size_t cap = 4 * (cs->span_count + options->box_count);
-  size_t count = 0;
-  bool para_rtl = dir == GUNI_BIDI_RTL;
-  GUNI_Result r = GUNI_OK;
+  const size_t cap = 4 * (cs->span_count + options->box_count) + 2;
+  const bool para_rtl = dir == GUNI_BIDI_RTL;
+  GUNI_Result r;
+  /* On a block, `bidi-override` and `isolate-override` override its every bidi paragraph; `plaintext` gives each its
+   * own direction; the rest do nothing (CSS Writing Modes 4, 2.2). */
+  const bool block_override = options->unicode_bidi == GLAYINLINE_UNICODE_BIDI_OVERRIDE
+      || options->unicode_bidi == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE;
+  const bool plaintext = options->unicode_bidi == GLAYINLINE_UNICODE_BIDI_PLAINTEXT;
+  size_t parts = 1;
+  uint8_t * part_level = NULL;
+  bool * part_strong = NULL;
 
   allocator->free_fn(allocator->ctx, p->iso_cp);
   allocator->free_fn(allocator->ctx, p->iso_level);
   p->iso_cp = NULL;
   p->iso_level = NULL;
   p->iso_count = 0;
-  bool any = false;
+  allocator->free_fn(allocator->ctx, p->bp_cp);
+  allocator->free_fn(allocator->ctx, p->bp_level);
+  allocator->free_fn(allocator->ctx, p->bp_rtl);
+  p->bp_cp = NULL;
+  p->bp_level = NULL;
+  p->bp_rtl = NULL;
+  p->bp_count = 0;
+  if (plaintext) {
+    for (size_t i = 0; i < cs->n; i++) parts += guni_bidi_class(text[i]) == GUNI_BIDI_PARAGRAPH_SEPARATOR;
+    part_level = allocator->calloc_fn(allocator->ctx, parts, 1);
+    part_strong = allocator->calloc_fn(allocator->ctx, parts, sizeof *part_strong);
+    p->bp_cp = allocator->calloc_fn(allocator->ctx, parts, sizeof *p->bp_cp);
+    p->bp_level = allocator->calloc_fn(allocator->ctx, parts, 1);
+    p->bp_rtl = allocator->calloc_fn(allocator->ctx, parts, sizeof *p->bp_rtl);
+    if (!part_level || !part_strong || !p->bp_cp || !p->bp_level || !p->bp_rtl) {
+      allocator->free_fn(allocator->ctx, part_level);
+      allocator->free_fn(allocator->ctx, part_strong);
+      return GUNI_ERR_OOM;
+    }
+  }
+  r = bidi_levels_wrapped(cs, text, dir, block_override, plaintext, para_rtl, cap, part_level, part_strong);
+  if (r == GUNI_OK && plaintext) {
+    /* A line's direction is its bidi paragraph's, or the line before's where that has no strong character (CSS
+     * Text 3, 7.3); the first line's, the block's `direction`. */
+    for (size_t i = 0, k = 0; k < parts; k++) {
+      p->bp_cp[k] = i;
+      p->bp_level[k] = part_level[k];
+      p->bp_rtl[k] = part_strong[k] ? (part_level[k] & 1) != 0 : k ? p->bp_rtl[k - 1] : (p->para_level & 1) != 0;
+      while (i < cs->n && guni_bidi_class(text[i]) != GUNI_BIDI_PARAGRAPH_SEPARATOR) i++;
+      i++;
+    }
+    p->bp_count = parts;
+  }
+  allocator->free_fn(allocator->ctx, part_level);
+  allocator->free_fn(allocator->ctx, part_strong);
+  return r;
+}
+
+/** bidi_levels, once the block's own `unicode-bidi` is known. */
+static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, GUNI_BidiDirection dir,
+    bool block_override, bool plaintext, bool para_rtl, size_t cap, uint8_t * part_level, bool * part_strong) {
+  const LI_TextSpan * spans = cs->spans;
+  const LI_ParagraphOptions * options = cs->options;
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+  LI_Paragraph * p = cs->p;
+  size_t count = 0;
+  GUNI_Result r = GUNI_OK;
+  bool any = block_override;
   for (size_t sp = 0; sp < cs->span_count; sp++) {
     any = any || (spans[sp].style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL && cs->span_cp[sp + 1] > cs->span_cp[sp]);
   }
@@ -1486,7 +1578,8 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
         && options->boxes[b].end > options->boxes[b].start);
   }
   if (!any) {
-    return paragraph_levels(allocator, text, NULL, cs->n, dir, cs->levels, &p->para_level);
+    return paragraph_levels(allocator, text, NULL, cs->n, dir, plaintext, cs->levels, &p->para_level, part_level,
+        part_strong);
   }
   if (dir == GUNI_BIDI_AUTO) {
     // The direction of a span that follows the paragraph's is the one the text alone has.
@@ -1533,11 +1626,18 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
       while (lo < cs->span_count && span_byte[lo] < box->start) lo++;
       while (hi < cs->span_count && span_byte[hi] < box->end) hi++;
       for (size_t k = 0; k < n; k++) {
-        wraps[count++] = (BidiWrap){cs->span_cp[lo], 2, 2 * b + k, open[k]};
+        wraps[count++] = (BidiWrap){cs->span_cp[lo], 2, 2 * b + k + 1, open[k]};
         wraps[count++] = (BidiWrap){cs->span_cp[hi], 1, 2 * (options->box_count - b) + k, close[k]};
       }
     }
     allocator->free_fn(allocator->ctx, span_byte);
+  }
+  if (block_override) {
+    /* Outside every box and span: the first opener, the last closer. */
+    uint32_t open[2], close[2];
+    bidi_wrap_codes(GLAYINLINE_UNICODE_BIDI_OVERRIDE, GLAYINLINE_SPAN_DIRECTION_PARAGRAPH, para_rtl, open, close);
+    wraps[count++] = (BidiWrap){0, 2, 0, open[0]};
+    wraps[count++] = (BidiWrap){cs->n, 1, SIZE_MAX, close[0]};
   }
   qsort(wraps, count, sizeof *wraps, bidi_wrap_order);
 
@@ -1562,7 +1662,10 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
       wrapped[at++] = text[i];
     }
   }
-  if (r == GUNI_OK) r = paragraph_levels(allocator, wrapped, wrapper, total, dir, wlevels, &p->para_level);
+  if (r == GUNI_OK) {
+    r = paragraph_levels(allocator, wrapped, wrapper, total, dir, plaintext, wlevels, &p->para_level, part_level,
+        part_strong);
+  }
   if (r == GUNI_OK) {
     for (size_t i = 0; i < cs->n; i++) cs->levels[i] = wlevels[home[i]];
     if (isolates) {
@@ -2903,4 +3006,26 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
 done:
   create_state_free(cs);
   return r;
+}
+
+static size_t bidi_paragraph_at(const LI_Paragraph * p, size_t cp) {
+  size_t lo = 0, hi = p->bp_count;
+  while (hi - lo > 1) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (p->bp_cp[mid] <= cp) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+uint8_t glayinline_lay_level_at(const LI_Paragraph * p, size_t cp) {
+  return p->bp_count ? p->bp_level[bidi_paragraph_at(p, cp)] : p->para_level;
+}
+
+bool glayinline_lay_rtl_at(const LI_Paragraph * p, size_t cp) {
+  return p->bp_count ? p->bp_rtl[bidi_paragraph_at(p, cp)] : (p->para_level & 1) != 0;
+}
+
+bool glayinline_lay_unit_rtl(const LI_Paragraph * p, size_t unit) {
+  return glayinline_lay_rtl_at(p, unit < p->unit_count ? p->units[unit].cp_start : p->length);
 }

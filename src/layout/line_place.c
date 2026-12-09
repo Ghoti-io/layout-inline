@@ -180,8 +180,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         /* A glyph that hangs off the left edge, the start edge of a left-to-right line or the end edge of a
          * right-to-left one, is drawn before the edge it no longer takes room at. */
         if (slice->src == p->glyphs && pg->unit < p->unit_count && state->spacing_trim[pg->unit]
-            && ((state->start_hang == pg->unit + 1 && !(p->para_level & 1))
-                || (state->end_hang == pg->unit + 1 && (p->para_level & 1)))) {
+            && ((state->start_hang == pg->unit + 1 && !glayinline_lay_unit_rtl(p, pg->unit))
+                || (state->end_hang == pg->unit + 1 && glayinline_lay_unit_rtl(p, pg->unit)))) {
           origin -= state->spacing_trim[pg->unit];
         }
         placed->glyph = pg->glyph;
@@ -265,7 +265,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
 /** Apply paragraph alignment and convert a line from line-relative to physical coordinates. */
 static void align_line(const LI_Paragraph * p, LI_Line * line,
     GFNT_F26Dot6 band_start, GFNT_F26Dot6 available, GFNT_F26Dot6 block_extent,
-    bool para_rtl, bool vertical) {
+    bool vertical) {
+  const bool para_rtl = line->rtl;   // the line's own inline base direction (CSS Text 3, 7.3)
   GFNT_F26Dot6 slack = available - line->extent;
   GFNT_F26Dot6 off;
   GLAYINLINE_Align align = p->options.align;
@@ -408,8 +409,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
 /** Align every line and union the placed glyph ink boxes. */
 LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size_t line_count,
     const GFNT_F26Dot6 * band_starts, const GFNT_F26Dot6 * band_widths,
-    GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent,
-    bool para_rtl, bool vertical) {
+    GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent, bool vertical) {
   LI_Rect ink = {0, 0, 0, 0};
   bool ink_any = false;
 
@@ -418,7 +418,7 @@ LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size
 
     GFNT_F26Dot6 available = band_widths[li];
     if (default_width == LI_LAYOUT_UNBOUNDED) available = widest;
-    align_line(p, line, band_starts[li], available, block_extent, para_rtl, vertical);
+    align_line(p, line, band_starts[li], available, block_extent, vertical);
     if (line->ink.width || line->ink.height) {
       if (ink_any) {
         GFNT_F26Dot6 r1 = ink.x + ink.width, b1 = ink.y + ink.height;

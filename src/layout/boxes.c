@@ -121,7 +121,7 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
 static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, const LI_Segment * segments,
     size_t count, size_t unit, size_t limit, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
     GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
-  const bool rtl = (p->para_level & 1) != 0;
+  const bool rtl = glayinline_lay_unit_rtl(p, unit);
   size_t cursor = unit;
   size_t n = 0;
   BoxLine fallback;
