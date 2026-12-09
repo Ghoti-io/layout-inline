@@ -1977,3 +1977,154 @@ GLAYINLINE_Result glayinline_layout_text_fit(const GLAYINLINE_Paragraph * paragr
   return glayinline_engine_text_fit(paragraph->engine, e, (unsigned)mode, (unsigned)scope, limit, factors, capacity,
       count);
 }
+
+/** One cluster of a line, for `text-overflow`: a run of glyphs with one cluster value, or an inline object's run. */
+static double least(double a, double b) { return b < a ? b : a; }
+static double most(double a, double b) { return b > a ? b : a; }
+
+typedef struct {
+  size_t run, first, n, start, end;
+  double lo, hi;  /* its extent along the line */
+} OverflowCluster;
+
+/** Call @p visit on each cluster of @p line's non-hanging runs; stops at the first false. */
+static bool each_cluster(const GLAYINLINE_Line * line, bool vertical, bool (*visit)(void *, const OverflowCluster *),
+    void * ctx) {
+  for (size_t r = 0; r < line->run_count; r++) {
+    const GLAYINLINE_LineRun * run = &line->runs[r];
+    OverflowCluster c;
+
+    if (run->hanging) continue;
+    c.run = r;
+    if (run->glyph_count == 0) {
+      c.first = c.n = 0;
+      c.start = run->start;
+      c.end = run->end;
+      c.lo = run->pos;
+      c.hi = run->pos + run->advance;
+      if (!visit(ctx, &c)) return false;
+      continue;
+    }
+    for (size_t g = 0; g < run->glyph_count;) {
+      const uint32_t cluster = run->glyphs[g].cluster;
+      size_t e = g;
+
+      c.lo = INFINITY;
+      c.hi = -INFINITY;
+      for (; e < run->glyph_count && run->glyphs[e].cluster == cluster; e++) {
+        const GLAYINLINE_PlacedGlyph * gl = &run->glyphs[e];
+        const double pen = vertical ? gl->pen_y : gl->pen_x;
+        const double a = least(pen, pen + gl->advance), b = most(pen, pen + gl->advance);
+
+        c.lo = least(c.lo, a);
+        c.hi = most(c.hi, b);
+      }
+      c.first = g;
+      c.n = e - g;
+      c.start = cluster;
+      c.end = run->end;
+      for (size_t k = 0; k < run->glyph_count; k++) {
+        if (run->glyphs[k].cluster > cluster && run->glyphs[k].cluster < c.end) c.end = run->glyphs[k].cluster;
+      }
+      if (!visit(ctx, &c)) return false;
+      g = e;
+    }
+  }
+  return true;
+}
+
+typedef struct {
+  const GLAYINLINE_TextOverflowOptions * o;
+  bool low_over, high_over;
+  size_t first_byte;           /* the line's first character, which is clipped rather than hidden */
+  double low_keep, high_keep;  /* the extent of what stays visible */
+  double low_hidden, high_hidden;
+  GLAYINLINE_HiddenCluster * out;
+  size_t capacity, count;
+} OverflowScan;
+
+static bool overflow_measure(void * ctx, const OverflowCluster * c) {
+  OverflowScan * s = ctx;
+
+  s->low_over = s->low_over || c->lo < s->o->low;
+  s->high_over = s->high_over || c->hi > s->o->high;
+  if (c->start < s->first_byte) s->first_byte = c->start;
+  return true;
+}
+
+static bool overflow_hide(void * ctx, const OverflowCluster * c) {
+  OverflowScan * s = ctx;
+  const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
+  const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
+
+  if ((by_low || by_high) && c->start != s->first_byte) {
+    if (s->out && s->count < s->capacity) {
+      GLAYINLINE_HiddenCluster * h = &s->out[s->count];
+
+      h->run = c->run;
+      h->first_glyph = c->first;
+      h->glyph_count = c->n;
+      h->start = c->start;
+      h->end = c->end;
+    }
+    s->count++;
+    if (by_low) s->low_hidden = most(s->low_hidden, c->hi);
+    if (by_high) s->high_hidden = least(s->high_hidden, c->lo);
+  }
+  return true;
+}
+
+/* A kept cluster: the mark at each edge goes against the nearest one past what that edge hid (every kept one when it
+ * hid nothing). The line's first character, kept where it would have been hidden, is not what the mark goes beside. */
+static bool overflow_place(void * ctx, const OverflowCluster * c) {
+  OverflowScan * s = ctx;
+  const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
+  const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
+
+  if ((by_low || by_high) && c->start != s->first_byte) return true;
+  if (s->low_hidden == -INFINITY || c->lo >= s->low_hidden) s->low_keep = least(s->low_keep, c->lo);
+  if (s->high_hidden == INFINITY || c->hi <= s->high_hidden) s->high_keep = most(s->high_keep, c->hi);
+  return true;
+}
+
+GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t line, const GLAYINLINE_TextOverflowOptions * options,
+    GLAYINLINE_TextOverflowEdge * low_edge, GLAYINLINE_TextOverflowEdge * high_edge, GLAYINLINE_HiddenCluster * hidden,
+    size_t capacity, size_t * count) {
+  OverflowScan s;
+
+  if (!engine_layout(paragraph, layout) || !options || !count || line >= layout->line_count || not_finite(options->low)
+      || not_finite(options->high) || options->high < options->low
+      || (options->low_mark && (not_finite(options->low_advance) || options->low_advance < 0))
+      || (options->high_mark && (not_finite(options->high_advance) || options->high_advance < 0))) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  const GLAYINLINE_Line * l = &layout->lines[line];
+  const bool vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+
+  memset(&s, 0, sizeof s);
+  s.o = options;
+  s.first_byte = SIZE_MAX;
+  s.low_keep = s.high_hidden = INFINITY;
+  s.high_keep = s.low_hidden = -INFINITY;
+  s.out = hidden;
+  s.capacity = capacity;
+  each_cluster(l, vertical, overflow_measure, &s);
+  each_cluster(l, vertical, overflow_hide, &s);
+  each_cluster(l, vertical, overflow_place, &s);
+  if (low_edge) {
+    low_edge->overflows = s.low_over;
+    low_edge->marked = s.low_over && options->low_mark;
+    /* Beside what is left; with nothing left, where the hidden content ended. */
+    const double at = s.low_keep != INFINITY ? s.low_keep : s.low_hidden != -INFINITY ? s.low_hidden : options->low;
+    low_edge->mark_pos = low_edge->marked ? at - options->low_advance : 0;
+  }
+  if (high_edge) {
+    high_edge->overflows = s.high_over;
+    high_edge->marked = s.high_over && options->high_mark;
+    const double at = s.high_keep != -INFINITY ? s.high_keep : s.high_hidden != INFINITY ? s.high_hidden : options->high;
+    high_edge->mark_pos = high_edge->marked ? at : 0;
+  }
+  *count = s.count;
+  return GLAYINLINE_OK;
+}

@@ -13332,3 +13332,153 @@ TEST(LayoutRubyBreak, AForcedBreakInAnnotationTextIsASegmentBreakThatCollapses) 
     EXPECT_EQ(para.layout.lines[0].annotations[0].box.width, c.letters * kLetter / 2) << c.text;
   }
 }
+
+namespace {
+struct Overflow {
+  GLAYINLINE_Result result;
+  GLAYINLINE_TextOverflowEdge low, high;
+  std::vector<GLAYINLINE_HiddenCluster> hidden;
+};
+
+Overflow text_overflow(const Para & para, size_t line, const GLAYINLINE_TextOverflowOptions & o) {
+  Overflow out{};
+  size_t count = 0;
+  out.result = glayinline_layout_text_overflow(para.p, &para.layout, line, &o, &out.low, &out.high, nullptr, 0, &count);
+  if (out.result != GLAYINLINE_OK) return out;
+  out.hidden.resize(count);
+  size_t again = 0;
+  out.result = glayinline_layout_text_overflow(para.p, &para.layout, line, &o, &out.low, &out.high, out.hidden.data(),
+      count, &again);
+  EXPECT_EQ(again, count);
+  return out;
+}
+}  // namespace
+
+TEST(LayoutTextOverflow, AnEllipsisHidesWholeClustersAtTheEdgeAndLeavesTheLayoutAlone) {
+  // Six letters of 320 laid out unbounded, seen through 0..1000 with a mark 400 long at the high edge: every letter
+  // reaching past 600 is hidden, and the mark goes against the one left, at 320.
+  Font font({'A', 'B'});
+  Para para("ABABAB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  GLAYINLINE_TextOverflowOptions o{};
+  o.low = 0;
+  o.high = 1000;
+  o.high_mark = true;
+  o.high_advance = 400;
+  Overflow r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  EXPECT_FALSE(r.low.overflows);
+  EXPECT_FALSE(r.low.marked);
+  EXPECT_TRUE(r.high.overflows);
+  ASSERT_TRUE(r.high.marked);
+  EXPECT_EQ(r.high.mark_pos, kLetter);
+  ASSERT_EQ(r.hidden.size(), 5u);
+  for (size_t i = 0; i < 5; i++) {
+    EXPECT_EQ(r.hidden[i].start, i + 1);
+    EXPECT_EQ(r.hidden[i].end, i + 2);
+    EXPECT_EQ(r.hidden[i].glyph_count, 1u);
+  }
+  EXPECT_EQ(para.layout.lines[0].extent, 6 * kLetter);  // nothing moved
+
+  // clip and fade ask for no mark: the overflow is reported and nothing is hidden.
+  o.high_mark = false;
+  r = text_overflow(para, 0, o);
+  EXPECT_TRUE(r.high.overflows);
+  EXPECT_FALSE(r.high.marked);
+  EXPECT_TRUE(r.hidden.empty());
+
+  // Content that fits overflows nothing, a mark or not.
+  o.high = 6 * kLetter;
+  o.high_mark = true;
+  r = text_overflow(para, 0, o);
+  EXPECT_FALSE(r.high.overflows);
+  EXPECT_TRUE(r.hidden.empty());
+}
+
+TEST(LayoutTextOverflow, TheFirstCharacterIsClippedAndTheLowEdgeHidesFromItsSide) {
+  Font font({'A', 'B'});
+  Para para("ABABAB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  // A mark wider than the room: the first letter is clipped, not hidden, and every other one goes.
+  GLAYINLINE_TextOverflowOptions o{};
+  o.low = 0;
+  o.high = 200;
+  o.high_mark = true;
+  o.high_advance = 400;
+  Overflow r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  ASSERT_EQ(r.hidden.size(), 5u);
+  EXPECT_EQ(r.hidden[0].start, 1u);
+  EXPECT_EQ(r.high.mark_pos, kLetter);   // past the edge: the caller clips it
+
+  // Scrolled to 700..1920 with a mark at the low edge: letters starting before 1100 are hidden except the first, and
+  // the mark ends against the first letter left past them, at 1280.
+  o = {};
+  o.low = 700;
+  o.high = 6 * kLetter;
+  o.low_mark = true;
+  o.low_advance = 400;
+  r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  EXPECT_TRUE(r.low.marked);
+  EXPECT_FALSE(r.high.overflows);
+  ASSERT_EQ(r.hidden.size(), 3u);
+  EXPECT_EQ(r.hidden[0].start, 1u);
+  EXPECT_EQ(r.hidden[2].start, 3u);
+  EXPECT_EQ(r.low.mark_pos, 4 * kLetter - 400);
+}
+
+TEST(LayoutTextOverflow, ABadRequestIsRefused) {
+  Font font({'A', 'B'});
+  Para para("AB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  size_t count = 0;
+  GLAYINLINE_TextOverflowOptions o{};
+  o.high = 100;
+  EXPECT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 1, &o, nullptr, nullptr, nullptr, 0, &count),
+      GLAYINLINE_ERR_INVALID);
+  o.low = 200;
+  EXPECT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 0, &o, nullptr, nullptr, nullptr, 0, &count),
+      GLAYINLINE_ERR_INVALID);
+  o.low = 0;
+  o.high_mark = true;
+  o.high_advance = -1;
+  EXPECT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 0, &o, nullptr, nullptr, nullptr, 0, &count),
+      GLAYINLINE_ERR_INVALID);
+  o.high_advance = NAN;
+  EXPECT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 0, &o, nullptr, nullptr, nullptr, 0, &count),
+      GLAYINLINE_ERR_INVALID);
+  o.high_advance = 1;
+  EXPECT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 0, nullptr, nullptr, nullptr, nullptr, 0, &count),
+      GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 0, &o, nullptr, nullptr, nullptr, 0, nullptr),
+      GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutTextOverflow, InRightToLeftTextTheEndEdgeIsLowAndBytesFollowTheText) {
+  // Four Hebrew letters read right to left: the line's end is its left. A mark at the low edge hides the letters
+  // there, which are the text's last two.
+  Font font({0x05D0, 0x05D1});
+  GLAYINLINE_ParagraphOptions po{};
+  po.direction = GFNT_BIDI_RTL;
+  Para para("\xD7\x90\xD7\x91\xD7\x90\xD7\x91", {font.face}, po);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  GLAYINLINE_TextOverflowOptions o{};
+  o.low = 300;
+  o.high = 4 * kLetter;
+  o.low_mark = true;
+  o.low_advance = 300;
+  Overflow r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  ASSERT_TRUE(r.low.marked);
+  ASSERT_EQ(r.hidden.size(), 2u);
+  EXPECT_EQ(r.hidden[0].start, 6u);
+  EXPECT_EQ(r.hidden[0].end, 8u);
+  EXPECT_EQ(r.hidden[1].start, 4u);
+  EXPECT_EQ(r.hidden[1].end, 6u);
+  EXPECT_EQ(r.low.mark_pos, 2 * kLetter - 300);
+}

@@ -2132,6 +2132,77 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_text_fit(const GLAYINLINE_Par
     const GLAYINLINE_Layout * layout, GLAYINLINE_TextFitMode mode, GLAYINLINE_TextFitScope scope, double limit,
     double * factors, size_t capacity, size_t * count);
 
+/**
+ * @brief The edges of a line's visible area for CSS Overflow 4's `text-overflow`, and the marks asked for there.
+ *
+ * Coordinates are along the line in the paragraph, as ::GLAYINLINE_LineRun::pos: x in a row, y in a column. @p low is
+ * the edge with the smaller coordinate (the left of a row, the top of a column), @p high the other; a caller that
+ * scrolls moves them. Which edge a mark goes on is the caller's to say: one `text-overflow` value is the end edge
+ * (the high edge of a left-to-right row, the low edge of a right-to-left one), two are line-left and line-right.
+ */
+typedef struct GLAYINLINE_TextOverflowOptions {
+  double low;           ///< The visible area's edge at the smaller coordinate.
+  double high;          ///< At the larger: not less than @p low.
+  /** Whether content past @p low is marked (`ellipsis` or a string) rather than clipped: false for `clip` and `fade`. */
+  bool low_mark;
+  /**
+   * The mark's length along the line, from laying it out as its own paragraph in the block's style, with the
+   * paragraph's direction and `white-space-collapse: collapse` (a forced break in a string collapses whatever the
+   * white-space). Finite and not negative; read only with @p low_mark.
+   */
+  double low_advance;
+  bool high_mark;       ///< As @p low_mark, for the high edge.
+  double high_advance;  ///< As @p low_advance.
+} GLAYINLINE_TextOverflowOptions;
+
+/** @brief What `text-overflow` does at one edge of a line. */
+typedef struct GLAYINLINE_TextOverflowEdge {
+  bool overflows;  ///< Whether the line's content passes the edge (a hanging space does not count).
+  bool marked;     ///< Whether a mark goes there: the content overflows and a mark was asked for.
+  /**
+   * With @p marked, where the mark begins along the line (its smaller coordinate): immediately beside the content
+   * left visible, on the edge's side. It can lie partly past the edge when there is not room for it, and the caller
+   * clips it there, as `text-overflow` says.
+   */
+  double mark_pos;
+} GLAYINLINE_TextOverflowEdge;
+
+/** @brief One cluster `text-overflow` hides: its glyphs in one run of the line. */
+typedef struct GLAYINLINE_HiddenCluster {
+  size_t run;          ///< The run's index in ::GLAYINLINE_Line::runs.
+  size_t first_glyph;  ///< Its first glyph in the run, in visual order.
+  /** How many glyphs; 0 for an inline object's run, which is hidden whole. */
+  size_t glyph_count;
+  size_t start;        ///< The first byte of the text it stands for.
+  size_t end;          ///< One past the last.
+} GLAYINLINE_HiddenCluster;
+
+/**
+ * @brief Where CSS Overflow 4's `text-overflow` marks go on one line, and which clusters it hides, without moving anything.
+ *
+ * `text-overflow` affects rendering only, so the layout stays as it is: the caller paints the line without the hidden
+ * clusters and with each mark at its place, and clips to the edges. A mark is laid out by the caller (see
+ * ::GLAYINLINE_TextOverflowOptions::low_advance), and is isolated from the line for bidi, so it is placed as one piece.
+ *
+ * At an edge with a mark, content that overflows it hides whole clusters, from the edge inward, until what is left fits
+ * with the mark: every cluster any part of which lies within the mark's length of the edge, on its inside, or beyond.
+ * An inline object is one cluster. The line's first character or object is clipped rather than hidden. Clusters
+ * are the shaper's, which never divide a grapheme cluster and may join a ligature's. The clusters are taken in visual
+ * order, so with bidi the text hidden at an edge may be several byte ranges, one entry per cluster. An annotation
+ * track or decoration over hidden text is the caller's to leave out, by its byte range.
+ *
+ * @param line The line's index in @p layout.
+ * @param low_edge Receives what happens at the low edge; may be NULL. @param high_edge The high edge; may be NULL.
+ * @param hidden Receives the hidden clusters, in run order and then visual order, or is NULL to count only.
+ * @param capacity How many @p hidden holds. @param count Receives how many there are, which may be more than @p capacity.
+ * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a line not in @p layout, an edge or advance not finite, @p high
+ *   below @p low, an advance negative, mismatched inputs).
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t line, const GLAYINLINE_TextOverflowOptions * options,
+    GLAYINLINE_TextOverflowEdge * low_edge, GLAYINLINE_TextOverflowEdge * high_edge, GLAYINLINE_HiddenCluster * hidden,
+    size_t capacity, size_t * count);
+
 #ifdef __cplusplus
 }
 #endif

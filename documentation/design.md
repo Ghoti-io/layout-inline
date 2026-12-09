@@ -323,6 +323,15 @@ line's `start`, the bytes between being the ones that were cut. It needs a width
 `GLAYINLINE_LineRun` with `ellipsis` set, stands for no bytes and is not a box for hit
 testing.
 
+`overflow_ellipsis` cuts the line, so it changes layout. CSS Overflow 4 says `text-overflow` affects rendering only,
+and `glayinline_layout_text_overflow()` is that form: on a finished layout, given a line, the visible area's two edges
+along it (which a scroller moves) and, for each edge, whether a mark goes there and its length (the caller lays the
+mark out as its own isolated paragraph in the block's style), it reports whether the content overflows each edge,
+where each mark begins, and the clusters hidden to make room, as run and glyph ranges with their bytes. Whole clusters
+are hidden from the edge inward, an inline object counting as one; the line's first character or object is clipped
+rather than hidden; a mark with no room still goes beside what is left, and the caller clips it. Nothing moves, so hit
+testing, carets and selection are the unelided line's, as the specification asks (`LayoutTextOverflow`).
+
 **Inline boxes.** `GLAYINLINE_ParagraphOptions.boxes` is the tree of inline elements, flat in document order, each over
 whole spans. The spans style their glyphs; a box gives its strut, counted on every line that holds some of its content
 (or of a descendant's), and its alignment and baseline shift, measured against its parent's strut and carried by all
@@ -1323,7 +1332,8 @@ case of it. The full contract is in the header; what is decided here:
   so the cases are written from the text.
 - **`line-clamp`'s block-level form** (clamping by a count of lines across several paragraphs) is the caller's: it passes
   each paragraph its share as `max_lines`. `text-overflow: ellipsis` on every line is built (`overflow_ellipsis`,
-  above); `text-overflow` with a custom string is the same option with that string as `ellipsis`.
+  above); `text-overflow` with a custom string is the same option with that string as `ellipsis`. The rendering-only form that keeps the
+  geometry is `glayinline_layout_text_overflow()`.
 
 ### 2.12 The shape cross-section
 
