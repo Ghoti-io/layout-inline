@@ -418,7 +418,9 @@ empty (`LayoutRubyEmpty`). Inter-annotation white space (css-ruby-1 2.2, the spa
 is a ruby with `white_space` over the inter-base white space it pairs with, or over an empty base where the bases
 have none. It is never auto-hidden, and it is set as white space in the middle of a line of annotations: where the
 paragraph's white space collapses it is one space, not removed as a line's end; otherwise it is kept as given
-(`LayoutRubyWhiteSpace`). An annotation over a base of no width (a character with no advance) hangs
+(`LayoutRubyWhiteSpace`). A base moved by `vertical-align` (an alignment or a baseline shift on its style) takes
+its annotation with it: the annotation is placed against its base's glyphs where they are, which is one answer to
+css-ruby-1 3.3's open issue on how far `vertical-align` moves ruby boxes (`LayoutRubyShifted`). An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
 piece reaches as far as the annotation does on that side, whether the box holds one base, several, or text beside

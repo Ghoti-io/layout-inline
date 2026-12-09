@@ -13567,3 +13567,37 @@ TEST(LayoutRubyWhiteSpace, InterAnnotationWhiteSpaceIsAColumnOfItsOwn) {
     EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
   }
 }
+
+TEST(LayoutRubyShifted, ARubyBaseMovedByVerticalAlignTakesItsAnnotationWithIt) {
+  // css-ruby-1 3.3 leaves open how far vertical-align moves ruby boxes; here an annotation stays where it is against
+  // its base, however the base is moved: its distance from the base's glyphs is the same for every shift.
+  Font font({'X', 'A', 'B'});
+  GLAYINLINE_TextSpan plain = plain_span(font, 1);
+  GLAYINLINE_TextSpan base = plain_span(font, 2);
+  auto gap = [&](GLAYINLINE_Alignment alignment, GLAYINLINE_BaselineShift shift, double value) {
+    base.style.alignment = alignment;
+    base.style.baseline_shift = shift;
+    base.style.baseline_shift_value = value;
+    GLAYINLINE_Annotation ruby = ruby_over(base, 1, 3, "BA", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.style.alignment = GLAYINLINE_ALIGNMENT_BASELINE;
+    ruby.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XAB", {plain, base}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.annotation_count, 1u);
+    const double moved = line.runs[line.run_count - 1].glyphs[0].y - line.runs[0].glyphs[0].y;
+    EXPECT_EQ(moved != 0, shift != GLAYINLINE_BASELINE_SHIFT_NONE || alignment != GLAYINLINE_ALIGNMENT_BASELINE)
+        << "the base must move for the gap to show anything";
+    return line.runs[line.run_count - 1].glyphs[0].y - line.annotations[0].box.y;
+  };
+  const double still = gap(GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_NONE, 0);
+  EXPECT_EQ(gap(GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_LENGTH, 5 * 64), still);
+  EXPECT_EQ(gap(GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_LENGTH, -5 * 64), still);
+  EXPECT_EQ(gap(GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_SUPER, 0), still);
+  EXPECT_EQ(gap(GLAYINLINE_ALIGNMENT_MIDDLE, GLAYINLINE_BASELINE_SHIFT_NONE, 0), still);
+}
