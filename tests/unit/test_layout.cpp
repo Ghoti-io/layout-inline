@@ -12932,3 +12932,26 @@ TEST(LayoutBoxWhiteSpace, ABoxWithoutItsOwnPairHasItsParentsAndAnUnknownValueIsR
   Para bad("A B", {span}, o);
   EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
 }
+
+TEST(LayoutHalfLeading, AWholeNumberOfPixelsStaysWholeAtEverySize) {
+  // The ascent is 0.8 em and the descent 0.2: with a line height of two ems the half-leading is half an em, and the
+  // baseline is 1.3 em down. Whole for an even size, one the paragraph's grid does not hold exactly among them.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  for (int size = 10; size <= 120; size += 10) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2.0 * size};
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK) << size;
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &l, nullptr), GLAYINLINE_OK) << size;
+    const double step = glayinline_paragraph_resolution(p);
+    EXPECT_NEAR(l.lines[0].baseline, 1.3 * size, step) << size;
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+  }
+}

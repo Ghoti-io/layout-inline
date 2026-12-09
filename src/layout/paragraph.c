@@ -368,7 +368,10 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   /* Toward zero to whole CSS pixels. The quotient is truncated by the cast; the product is the
    * nearest engine unit to that many pixels (exact at 64 to the pixel). */
   const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
-  const double whole = (double)(int64_t)((double)(leading / 2) / css_px) * css_px;
+  /* The height and the font's metrics are each rounded to the grid, so a half-leading less than half a step short of a
+   * whole pixel is that pixel: 15 px must not become 14 because the grid holds it as 14.9999. */
+  const double half = (double)leading / 2.0;
+  const double whole = (double)(int64_t)((half + (half < 0 ? -0.5 : 0.5)) / css_px) * css_px;
   if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
   int64_t half_leading = (int64_t)(whole + (whole < 0 ? -0.5 : 0.5));
   if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
