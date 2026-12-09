@@ -317,6 +317,11 @@ typedef struct LI_ParagraphOptions {
    * line-width buckets. 0 is 64: the engine's own pixels.
    */
   double caller_scale;
+  /**
+   * Internal: the paragraph is a ruby annotation's text, whose forced line breaks are made collapsible segment
+   * breaks whatever its white-space (css-ruby-1 "Suppress line breaks"). Never set by a caller.
+   */
+  bool annotation_text;
 } LI_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */

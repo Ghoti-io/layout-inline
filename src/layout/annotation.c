@@ -146,6 +146,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
   options.ellipsis = NULL;
+  options.annotation_text = true;
   options.text_indent = 0;
   options.hanging_indent = false;
   options.annotations = NULL;
@@ -351,6 +352,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
     options.ellipsis = NULL;
+    options.annotation_text = true;
     options.text_indent = 0;
     options.hanging_indent = false;
     options.annotations = source->children;
@@ -391,10 +393,6 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
       continue;
     }
     for (size_t u = annotation->unit_start; u < annotation->unit_end; u++) {
-      if (p->units[u].hard) {
-        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, source->base_start, GFNT_GLYPH_NONE,
-            "a ruby base range contains a hard line break");
-      }
       if (source->group_break && u + 1 < annotation->unit_end) {
         p->units[u].opportunity = false;
         p->units[u].hyphen = false;

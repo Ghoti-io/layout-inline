@@ -354,7 +354,12 @@ Firefox lets each use the whole of the leading, so that equal lines overlap, and
 154 grows the line earlier than either. Over/under tracks contribute to line metrics and
 emit `GLAYINLINE_LineAnnotation` runs and boxes in the paragraph coordinate frame.
 Nested descriptors are copied and emitted recursively, including on breakable
-ruby. When a breakable ruby range crosses lines, annotation text is split at
+ruby. A forced break inside a base breaks the ruby there whether or not the base is otherwise kept
+whole (`group_break`): css-ruby-1 lets ruby break within a base wherever the base text allows, with its annotations in
+parallel, and a forced break always allows it. A forced break inside annotation text is, whatever its white-space, made
+a collapsible segment break on its own (css-ruby-1 "Suppress line breaks"): a second one straight after it is removed
+and the first is a space or nothing by `glayinline_segment_break_removed()`; the white space around it is kept or
+collapsed as its white-space says (`LayoutRubyBreak`). When a breakable ruby range crosses lines, annotation text is split at
 UTF-8 codepoint boundaries in proportion to each line fragment's base codepoint
 count; a fragment assigned zero reading codepoints has no ruby track. Nested
 ranges are clipped to the fragment and a nested ruby whose reading text maps to

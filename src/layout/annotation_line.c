@@ -281,6 +281,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
   options.ellipsis = NULL;
+  options.annotation_text = true;
   options.text_indent = 0;
   options.hanging_indent = false;
   r = copy_annotation_slice(annotation->shaped, byte_start, byte_end, &children, &child_count);
@@ -502,6 +503,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
     options.ellipsis = NULL;
+    options.annotation_text = true;
     options.text_indent = 0;
     options.hanging_indent = false;
     r = copy_annotation_slice(source->shaped, byte_first, byte_last,
@@ -663,6 +665,7 @@ GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, 
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
   options.ellipsis = NULL;
+  options.annotation_text = true;
   options.text_indent = 0;
   options.hanging_indent = false;
   options.annotations = NULL;

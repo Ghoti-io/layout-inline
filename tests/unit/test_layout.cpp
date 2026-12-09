@@ -13277,3 +13277,58 @@ TEST(LayoutRubyHidden, AHiddenAnnotationIsLeftOutAndSeparatesWhatIsBesideIt) {
     EXPECT_EQ(line.annotations[1].box.x, 2 * kLetter + kLetter / 4) << "over the third";
   }
 }
+
+TEST(LayoutRubyBreak, AForcedBreakInABaseBreaksTheRubyThere) {
+  // css-ruby-1 "Breaking Across Lines": ruby may break within a base where the base text allows it, with the
+  // annotation broken in parallel. A forced break always allows it, whether or not the base is otherwise kept whole.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  for (bool whole : {false, true}) {
+    GLAYINLINE_Annotation ruby{};
+    ruby.base_start = 0;
+    ruby.base_end = 5;
+    ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+    ruby.position = GLAYINLINE_ANNOTATION_OVER;
+    ruby.style.faces = faces;
+    ruby.style.face_count = 1;
+    ruby.style.size = kSize / 2;
+    ruby.text = "BA DC";
+    ruby.text_length = 5;
+    ruby.group_break = whole;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("AB\nCD", {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << whole;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << whole;
+    ASSERT_EQ(para.layout.line_count, 2u) << whole;
+    EXPECT_EQ(para.layout.lines[0].annotation_count, 1u) << whole;
+    EXPECT_EQ(para.layout.lines[1].annotation_count, 1u) << whole;
+    (void)faces;
+  }
+}
+
+TEST(LayoutRubyBreak, AForcedBreakInAnnotationTextIsASegmentBreakThatCollapses) {
+  // css-ruby-1 "Suppress line breaks": whatever its white-space, a forced break in an annotation is made a
+  // collapsible segment break: a space between Latin letters, nothing between ideographs, and one for two in a row.
+  Font font({'A', 'B', 0x4E00, 0x4E8C});
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  struct Case {
+    const char * text;
+    double letters;   // the annotation's width in its own characters, each half its em
+  };
+  for (const Case & c : std::vector<Case>{{"A\nB", 3}, {"A\n\nB", 3}, {"A \nB", 4}, {"\xE4\xB8\x80\n\xE4\xBA\x8C", 2}}) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 3, c.text, GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("\xE4\xB8\x80", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 1u) << c.text;
+    EXPECT_EQ(para.layout.lines[0].annotations[0].box.width, c.letters * kLetter / 2) << c.text;
+  }
+}

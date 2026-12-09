@@ -1198,13 +1198,34 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     pair = pair || (mode == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES && cs->cps[i] == 0x0D && i + 1 < cs->n
         && cs->cps[i + 1] == 0x0A);
   }
-  if (collapsing || pair) {
+  /* Annotation text: a segment break that its white-space keeps is made one that collapses, alone (the white space
+   * around it is kept as its white-space says): a second straight after one is removed, and the first is removed or
+   * made a space by the segment break rule (css-ruby-1 "Suppress line breaks"). */
+  bool suppress = false;
+  for (size_t i = 0; options->annotation_text && i < cs->n; i++) {
+    suppress = suppress || (glayinline_lay_css_segment_break(cs->cps[i])
+        && !glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i])));
+  }
+  if (collapsing || pair || suppress) {
     cs->collapsed = ALLOC(cs->collapsed, cs->n);
     cs->removed_break = ALLOC(cs->removed_break, cs->n);
     if (!cs->collapsed || !cs->removed_break) {
       return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
           "no memory for cs->collapsed whitespace flags");
     }
+  }
+  for (size_t i = 0; suppress && i < cs->n; i++) {
+    if (!glayinline_lay_css_segment_break(cs->cps[i])
+        || glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i]))) continue;
+    size_t end = i;
+    while (end < cs->n && glayinline_lay_css_segment_break(cs->cps[end])) end++;
+    const bool removed = i > 0 && end < cs->n
+        && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, i));
+    for (size_t c = i; c < end; c++) {
+      cs->cps[c] = 0x20;
+      cs->collapsed[c] = removed || c != i;
+    }
+    i = end - 1;
   }
   for (size_t i = 0; i < cs->n; i++) {
     if (glayinline_lay_ws_collapse(p->cp_ws[i]) != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) continue;
