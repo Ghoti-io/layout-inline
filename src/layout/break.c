@@ -455,6 +455,8 @@ typedef struct {
   const LI_Paragraph * p;
   size_t first_line;
   GFNT_F26Dot6 width;
+  size_t reserve_line;   ///< The line that also holds the truncation mark, or SIZE_MAX.
+  GFNT_F26Dot6 reserve;  ///< The mark's advance.
 } GroupPlace;
 
 static BalanceVerdict group_line_fits(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated,
@@ -464,7 +466,8 @@ static BalanceVerdict group_line_fits(void * ctx, size_t slot, size_t start, siz
 
   if (!glayinline_lay_indent_band(place->p, place->first_line + slot, start, &band)) band.width = place->width;
   const int64_t used = balanced_line_width(place->p, start, end, hyphenated,
-      place->p->options.tabs_from_container ? band.start : 0, band.width);
+      place->p->options.tabs_from_container ? band.start : 0, band.width)
+      + (place->first_line + slot == place->reserve_line ? place->reserve : 0);
   /* The space left in the line is what is balanced, and a line with the indent has less room: its width is reported
    * as the width plus the room it lacks against the full measure, which differs from the space left by a constant. */
   *width = used + ((int64_t)place->width - band.width);
@@ -490,6 +493,13 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     return break_lines(p, width, starts, hyphened, cand_at, cand_fit,
         band_starts, band_widths);
   }
+  /* css-overflow-4: balance under a line clamp is laid out as `stable` first; what the clamp keeps is rebalanced after
+   * the cut (glayinline_lay_rebalance_kept()). Text that the clamp does not cut is balanced as usual. */
+  if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && p->options.max_lines) {
+    lines = break_lines(p, width, starts, hyphened, cand_at, cand_fit, band_starts, band_widths);
+    if (lines > p->options.max_lines) return lines;
+    lines = 0;
+  }
   if (!p->unit_count) return break_lines(p, width, starts, hyphened, cand_at, cand_fit,
       band_starts, band_widths);
   while (group_start < p->unit_count) {
@@ -503,7 +513,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && auto_lines > 1 && auto_lines <= 10
         && auto_lines != SIZE_MAX && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
       /* The greedy lines are in place; the optimum replaces them, or they stay. */
-      GroupPlace place = {p, group_first_line, width};
+      GroupPlace place = {p, group_first_line, width, SIZE_MAX, 0};
       size_t * group_starts = starts + group_first_line;
       bool * group_hyphened = hyphened + group_first_line;
       size_t group_bounds[11];
@@ -685,4 +695,47 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     starts[lines++] = p->unit_count;
   }
   return lines;
+}
+
+/**
+ * Rebalance the first @p kept lines, which a line clamp keeps, as css-overflow-4 says for `text-wrap-style: balance`:
+ * each forced-break group among them is balanced as its own set, the last ending at @p limit (where the clamp cut the
+ * text, less what the truncation mark displaced), and the last line holding the mark (@p reserve) as well as its text.
+ * The lines are the stable ones on entry; a group that cannot be balanced keeps them.
+ */
+void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, size_t kept, size_t limit,
+    GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened) {
+  if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) return;
+  for (size_t first = 0; first < kept;) {
+    size_t last = first + 1;
+
+    while (last < kept && !(starts[last] > 0 && p->units[starts[last] - 1].hard)) last++;
+    const size_t n = last - first;
+    const size_t end = last < kept ? starts[last] : limit;
+    if (n >= 2 && n <= 10) {
+      GroupPlace place = {p, first, width, kept - 1, reserve};
+      size_t bounds[11];
+      bool hyphens[10];
+
+      memcpy(bounds, starts + first, n * sizeof *bounds);
+      memcpy(hyphens, hyphened + first, n * sizeof *hyphens);
+      if (glayinline_lay_balance_optimum(p, starts[first], end, n, group_line_fits, &place, bounds, hyphens)) {
+        memcpy(starts + first, bounds, n * sizeof *bounds);
+        memcpy(hyphened + first, hyphens, n * sizeof *hyphens);
+      }
+    }
+    first = last;
+  }
+}
+
+/** The end of the line from @p start to @p end once a mark of @p reserve is put at its end in @p room: as many of its
+ *  units as fit beside the mark. */
+size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, GFNT_F26Dot6 width,
+    GFNT_F26Dot6 reserve) {
+  LI_Band band = {0, width, 0};
+
+  if (!glayinline_lay_indent_band(p, line, start, &band)) band.width = width;
+  const int64_t tab_origin = p->options.tabs_from_container ? band.start : 0;
+  while (end > start && balanced_line_width(p, start, end, false, tab_origin, band.width) + reserve > band.width) end--;
+  return end;
 }

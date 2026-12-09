@@ -807,7 +807,9 @@ typedef enum GLAYINLINE_HangingPunctuation {
 /** @brief How soft wrap opportunities are selected, after CSS `text-wrap-style`. */
 typedef enum GLAYINLINE_TextWrapStyle {
   GLAYINLINE_TEXT_WRAP_AUTO = 0, ///< Use the ordinary greedy line breaker.
-  GLAYINLINE_TEXT_WRAP_BALANCE,  ///< Balance line lengths within short forced-break groups.
+  /** Balance line lengths within short forced-break groups. Under a clamp (::GLAYINLINE_ParagraphOptions::max_lines
+   *  cutting text off) the lines are broken stably, cut, and then what is kept is balanced, as css-overflow-4 says. */
+  GLAYINLINE_TEXT_WRAP_BALANCE,
   GLAYINLINE_TEXT_WRAP_STABLE,   ///< Keep the greedy break decisions independent of later lines.
   GLAYINLINE_TEXT_WRAP_PRETTY,   ///< Prefer balanced line lengths in short groups (Ghoti policy).
   GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE ///< Move a trailing word to a short final line when it fits.

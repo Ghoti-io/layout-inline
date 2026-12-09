@@ -788,7 +788,11 @@ these values, so its unchanged text is not used as an oracle for them.
 `GLAYINLINE_TEXT_WRAP_BALANCE` implements CSS `text-wrap-style: balance` for
 static-width paragraphs. It preserves the greedy line count for groups of up to
 ten resulting lines, balances each forced-break group independently, and uses
-the ordinary greedy breaker for longer groups.
+the ordinary greedy breaker for longer groups. Under a line clamp (`max_lines` cutting text off) it follows
+css-overflow-4: the lines are broken as `stable`, the text is cut after the last line kept and room is made for the
+truncation mark on that line, and only then is what is kept balanced, each forced-break group as its own set with the
+mark counted on the last line. The kept lines stay as many, so the clamp point does not move; balancing everything
+first and then cutting would keep less text (`LayoutBalanceClamp`).
 The Ghoti `pretty` policy uses the same bounded optimizer;
 `avoid-short-last-line` is a separate final-line adjustment: if the last line
 uses less than one third of its available measure, the breaker moves the

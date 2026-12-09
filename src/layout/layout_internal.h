@@ -462,6 +462,10 @@ bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, 
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
+void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, size_t kept, size_t limit,
+    GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened);
+size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, GFNT_F26Dot6 width,
+    GFNT_F26Dot6 reserve);
 
 /* paragraph.c */
 GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face, const GFNT_Variation * variation,

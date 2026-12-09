@@ -161,6 +161,27 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   if (!spec) {
     state->line_count = glayinline_lay_break_lines_balanced(p, width, state->starts, state->hyphened,
         state->cand_at, state->cand_fit, state->band_starts, state->band_widths);
+    const size_t kept = p->options.max_lines;
+    if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && kept && state->line_count > kept
+        && width != LI_LAYOUT_UNBOUNDED) {
+      /* css-overflow-4: the lines were broken as `stable`; cut at the clamp, make room for the mark on the last line
+       * kept, and balance what is left. */
+      GFNT_F26Dot6 mark = 0;
+      size_t limit = state->starts[kept];
+
+      if (p->ell_count) {
+        PGlyph ell_g[ELL_GLYPHS];
+        size_t ell_n = 0;
+        PRun ell_run;
+        const size_t span = p->runs[p->units[limit - 1].run].span;
+        GLAYINLINE_Result r = glayinline_lay_shape_string(p, span, p->ell, p->ell_count, ell_g, &ell_n, &mark,
+            &ell_run, -1, error);
+
+        if (r != GLAYINLINE_OK) return r;
+        limit = glayinline_lay_clamp_cut(p, kept - 1, state->starts[kept - 1], limit, width, mark);
+      }
+      glayinline_lay_rebalance_kept(p, width, kept, limit, mark, state->starts, state->hyphened);
+    }
     GFNT_F26Dot6 top = 0;
     for (size_t li = 0; li < state->line_count; li++) {
       state->line_tops[li] = top;

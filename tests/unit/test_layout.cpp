@@ -13482,3 +13482,36 @@ TEST(LayoutTextOverflow, InRightToLeftTextTheEndEdgeIsLowAndBytesFollowTheText) 
   EXPECT_EQ(r.hidden[1].end, 6u);
   EXPECT_EQ(r.low.mark_pos, 2 * kLetter - 300);
 }
+
+TEST(LayoutBalanceClamp, TheLinesAClampKeepsAreBrokenStablyThenBalanced) {
+  // css-overflow-4: balance under a line clamp lays out as stable, cuts, and balances what is kept. Seven words of two
+  // letters (a space is half a letter) in a measure of eight letters: stable lines hold three words each, so two kept
+  // lines hold six, where balancing all three lines first and then cutting would keep fewer.
+  Font font(latin_ellipsis());
+  const std::string text = "AB AB AB AB AB AB AB";
+  GLAYINLINE_ParagraphOptions o{};
+  o.max_lines = 2;
+  o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  {
+    Para para(text, {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(8 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_TRUE(para.layout.truncated);
+    EXPECT_EQ(para.layout.lines[0].end, 9u);
+    EXPECT_EQ(para.layout.lines[1].end, 18u);
+  }
+  // With a mark and a little more room (7 letters 100 of 320, still three words to a line), the last kept line is cut
+  // where the mark fits beside it ("AB AB A", 1920 and the mark's 320 in 2340), and what is kept is balanced with the
+  // mark counted on the last line: three words, and two and a letter, as even as it gets.
+  o.ellipsis = "\xE2\x80\xA6";
+  {
+    Para para(text, {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(7 * kLetter + 100), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_EQ(para.layout.lines[0].end, 9u);
+    EXPECT_EQ(para.layout.lines[1].end, 16u);
+    EXPECT_TRUE(para.layout.lines[1].truncated);
+  }
+}
