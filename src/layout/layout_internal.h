@@ -202,6 +202,7 @@ struct LI_Paragraph {
   /* The block ellipsis box (ParagraphOptions.block_ellipsis_box): its units [ell_box_lo, ell_box_hi), and the unit its
    * line starts at; ell_box_hi is 0 for none. */
   size_t ell_box_lo, ell_box_hi, ell_line_unit;
+  bool ell_balance;   // the lines were `balance` before the block ellipsis made them `stable`: rebalanced after the cut
   PAnnotation * annotations;
   size_t annotation_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span

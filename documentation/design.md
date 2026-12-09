@@ -338,8 +338,12 @@ spaces after it (not a
 forced break: it is justified, and is not the last line for `text-align-last`), and what the mark displaced and the
 rest follow as ordinary lines, reported, for `continue: collapse`. White space, hanging, justification, initial letters
 and `text-fit` then treat the mark as the content it is. The cut measures the text as the breaker does, so the marked
-line holds what the cut measured (`LayoutBlockEllipsis`). Lines under a block ellipsis are broken as `stable`;
-css-overflow-4's rebalancing after the cut is not done for it (it is for `max_lines`, below).
+line holds what the cut measured (`LayoutBlockEllipsis`). Lines under a block ellipsis are broken as `stable`; with
+`balance`, the kept lines through the one that holds the mark are then rebalanced, as css-overflow-4 says, each
+forced-break group on its own (at most ten lines, as balance is), the mark measured as content of the last; the line
+that holds the mark ends where it did, and a balance that would move the mark's line start past the mark is not
+taken. The number of lines does not change, so the clamp point is not reevaluated (the specification asks for that
+only when rebalancing makes the content taller; lines of mixed sizes could, which is not handled).
 
 `overflow_ellipsis` cuts the line, so it changes layout. CSS Overflow 4 says `text-overflow` affects rendering only,
 and `glayinline_layout_text_overflow()` is that form: on a finished layout, given a line, the visible area's two edges

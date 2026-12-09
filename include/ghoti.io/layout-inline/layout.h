@@ -1000,7 +1000,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * before end where they did, the line that starts at @p block_ellipsis_line_start ends after the box and the spaces
    * after it that hang (those the cut put after the mark, which hanging removes) (a break that is not a forced one: the line is still justified, and is not the last for `text-align-last`), and
    * the text after the box (what the mark displaced, then the rest) is wrapped on the lines after it and reported, as
-   * `continue: collapse` needs. Lines are broken as `stable`. With the box at the line's start (no soft wrap
+   * `continue: collapse` needs. Lines are broken as `stable`; with `balance` the kept lines are rebalanced after the
+   * mark goes in, as css-overflow-4 says. With the box at the line's start (no soft wrap
    * opportunity left room for the mark), the line holds the mark and the strut alone.
    */
   size_t block_ellipsis_box;

@@ -185,6 +185,25 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       }
       glayinline_lay_rebalance_kept(p, width, kept, limit, mark, state->starts, state->hyphened);
     }
+    if (p->ell_balance && p->ell_box_hi && width != LI_LAYOUT_UNBOUNDED) {
+      /* css-overflow-4: after the block ellipsis is inserted, what is kept (through the line that holds it) is
+       * rebalanced; the mark is content of that line, which still ends where it did. */
+      size_t n = 0;
+      while (n < state->line_count && state->starts[n] != p->ell_line_unit) n++;
+      if (n > 0 && n < state->line_count && n <= 10) {
+        size_t stable_starts[11];
+        bool stable_hyphened[11];
+        memcpy(stable_starts, state->starts, (n + 1) * sizeof *stable_starts);
+        memcpy(stable_hyphened, state->hyphened, (n + 1) * sizeof *stable_hyphened);
+        glayinline_lay_rebalance_kept(p, width, n + 1, n + 1 < state->line_count ? state->starts[n + 1] : p->unit_count,
+            0, state->starts, state->hyphened);
+        /* A last line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
+        if (state->starts[n] > p->ell_box_lo) {
+          memcpy(state->starts, stable_starts, (n + 1) * sizeof *stable_starts);
+          memcpy(state->hyphened, stable_hyphened, (n + 1) * sizeof *stable_hyphened);
+        }
+      }
+    }
     GFNT_F26Dot6 top = 0;
     for (size_t li = 0; li < state->line_count; li++) {
       state->line_tops[li] = top;

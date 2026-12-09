@@ -1176,7 +1176,8 @@ static GLAYINLINE_Result create_block_ellipsis(CreateState * cs) {
   p->ell_box_lo = lo;
   p->ell_box_hi = hi;
   p->ell_line_unit = line;
-  /* css-overflow-4: under a clamp the lines are first laid out as stable. */
+  /* css-overflow-4: under a clamp the lines are first laid out as stable; balance is applied after the cut. */
+  p->ell_balance = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
   if (p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_AUTO) p->options.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
   return GLAYINLINE_OK;
 }

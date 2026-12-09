@@ -13714,7 +13714,7 @@ namespace {
  *  @p mark_size, and lay out again. Returns the cut byte; @p out is laid. */
 size_t clamp_with_mark(const Font & font, const std::string & text, double size, double mark_size, double width,
     size_t line, GLAYINLINE_ParagraphOptions o, std::unique_ptr<Para> & out, const std::string & mark_text = "MM",
-    double mark_letters = 2) {
+    double mark_letters = 2, const GLAYINLINE_ParagraphOptions * second = nullptr) {
   GLAYINLINE_TextSpan plain = plain_span(font, text.size());
   plain.style.size = size;
   Para first(text, {plain}, o);
@@ -13745,6 +13745,7 @@ size_t clamp_with_mark(const Font & font, const std::string & text, double size,
   }
   static std::vector<GLAYINLINE_InlineBox> boxes;
   boxes = {box_of(mark_span, 0, cut, cut + mark_text.size())};
+  if (second) o = *second;
   o.boxes = boxes.data();
   o.box_count = 1;
   o.block_ellipsis_box = 1;
@@ -13957,4 +13958,31 @@ TEST(LayoutBlockEllipsis, APreservedSpaceThatDoesNotHangIsMeasuredAndKept) {
   const size_t cut = clamp_with_mark(font, "XXXX XXXX XXXX", kSize, kSize, 1800, 0, o, para, "\xE2\x80\xA6", 1);
   EXPECT_EQ(cut, 5u);
   EXPECT_EQ(mark_pos(para->layout.lines[0], cut), 1440);
+}
+
+TEST(LayoutBlockEllipsis, BalancedLinesAreRebalancedAfterTheMarkGoesIn) {
+  // css-overflow-4: balance under a clamp is laid out as stable, and what is kept is rebalanced after the mark is
+  // inserted. "XX XX XX XX XXXXXXXX XX" in 3000: stable, line 1 is "XX XX XX" and line 2 "XX" (the long word does
+  // not fit after it). Clamped at line 2 with "…" (320), line 2 is "XX…". Rebalanced, the kept text splits two words
+  // and two words with the mark (1440 and 1760), where stable it is 2240 and 960.
+  Font font({'X', ' ', 0x2026});
+  const std::string text = "XX XX XX XX XXXXXXXX XX";
+  GLAYINLINE_ParagraphOptions stable{}, balance{};
+  stable.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
+  balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  std::unique_ptr<Para> para;
+  size_t cut = clamp_with_mark(font, text, kSize, kSize, 3000, 1, stable, para, "\xE2\x80\xA6", 1);
+  EXPECT_EQ(cut, 11u);
+  ASSERT_GE(para->layout.line_count, 3u);
+  EXPECT_EQ(para->layout.lines[0].end, 9u) << "stable, the lines are not rebalanced";
+  EXPECT_EQ(para->layout.lines[1].end, 15u);
+  cut = clamp_with_mark(font, text, kSize, kSize, 3000, 1, stable, para, "\xE2\x80\xA6", 1, &balance);
+  EXPECT_EQ(cut, 11u);
+  const GLAYINLINE_Layout & l = para->layout;
+  ASSERT_GE(l.line_count, 3u);
+  EXPECT_EQ(l.lines[0].end, 6u);
+  EXPECT_EQ(l.lines[1].start, 6u);
+  EXPECT_EQ(l.lines[1].end, 15u) << "the line that holds the mark still ends after it";
+  EXPECT_EQ(mark_pos(l.lines[1], cut), 1440);
+  EXPECT_EQ(l.lines[2].start, 15u);
 }
