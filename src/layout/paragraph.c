@@ -2372,6 +2372,14 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       }
       u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last)
           && !(last == 0x0D && u->cp_end < cs->n && glayinline_lay_css_segment_break(cs->cps[u->cp_end]));
+      if (u->hard) {
+        /* A kept segment break ends the line and is nothing else: no advance, whatever the font has for it. */
+        u->width = u->base_width = 0;
+        for (size_t g = u->g_lo; g < u->g_hi; g++) {
+          p->glyphs[g].advance = 0;
+          p->glyphs[g].spacing = 0;
+        }
+      }
       if (u->object) {
         const LI_InlineObject * object = p->runs[u->run].object;
         u->opportunity = u->opportunity || object->break_after;

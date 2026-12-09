@@ -12882,7 +12882,7 @@ TEST(LayoutBoxWhiteSpace, SpacesAreCollapsedAsTheirBoxSaysAndAcrossBoxes) {
       {"a  b", {{0, 0, 2, kPreserve, false}}, {4}},                     // a kept space and a collapsible one
       {"a  b", {{0, 2, 4, kPreserve, false}}, {4}},
       {"a  b", {{0, 1, 3, kPreserve, false}}, {4}},                     // both kept
-      {"a\n b", {{0, 0, 2, kPreserve, false}}, {SIZE_MAX, 1}},          // none after a break that is kept
+      {"a\n b", {{0, 0, 2, kPreserve, false}}, {1, 1}},                 // none after a break that is kept
       {"a \n b c", {{0, 1, 5, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS, false}}, {1, 3}},
   };
   for (const Case & c : cases) {
@@ -12905,7 +12905,6 @@ TEST(LayoutBoxWhiteSpace, SpacesAreCollapsedAsTheirBoxSaysAndAcrossBoxes) {
     ASSERT_EQ(glayinline_paragraph_layout(p, 40 * kLetter, &layout, nullptr), GLAYINLINE_OK) << c.text;
     ASSERT_EQ(layout.line_count, c.glyphs.size()) << c.text << " " << c.boxes[0].start;
     for (size_t i = 0; i < c.glyphs.size(); ++i) {
-      if (c.glyphs[i] == SIZE_MAX) continue;   // what the break's own glyph takes is not this test's
       EXPECT_EQ(visible_glyphs(layout.lines[i]), c.glyphs[i]) << c.text << " " << c.boxes[0].start << " line " << i;
     }
     glayinline_layout_free(&layout);
@@ -12953,5 +12952,32 @@ TEST(LayoutHalfLeading, AWholeNumberOfPixelsStaysWholeAtEverySize) {
     EXPECT_NEAR(l.lines[0].baseline, 1.3 * size, step) << size;
     glayinline_layout_free(&l);
     glayinline_paragraph_free(p);
+  }
+}
+
+TEST(LayoutForcedBreak, AKeptSegmentBreakHasNoAdvance) {
+  // The font has a wide glyph for the newline, and the spans ask for letter spacing: neither is on the page.
+  Font font({'Y', 'Z', '\n'});
+  GLAYINLINE_TextSpan spans[3] = {plain_span(font, 1), plain_span(font, 1), plain_span(font, 3)};
+  for (GLAYINLINE_TextSpan & span : spans) span.style.letter_spacing = 8;
+  GLAYINLINE_InlineBox box = box_of(spans[0], 0, 1, 2);
+  box.edge_start = 40;
+  GLAYINLINE_ParagraphOptions o{};
+  o.boxes = &box;
+  o.box_count = 1;
+  Para para("Y\nZZZ", {spans[0], spans[1], spans[2]}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.box_count, 1u);
+  EXPECT_EQ(line.boxes[0].size, 40) << "its edge and nothing for what it holds";
+  EXPECT_EQ(line.extent, kLetter + 8 + 40);
+  for (size_t r = 0; r < line.run_count; ++r) {
+    for (size_t g = 0; g < line.runs[r].glyph_count; ++g) {
+      if (line.runs[r].glyphs[g].cluster == 1) {
+        EXPECT_EQ(line.runs[r].glyphs[g].advance, 0);
+      }
+    }
   }
 }

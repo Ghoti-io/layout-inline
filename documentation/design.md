@@ -334,7 +334,7 @@ others inherit, from the paragraph options at the root. Each character is collap
 box says. A run of collapsible white space crosses box boundaries and leaves one space, the first (CSS Text 3 section
 4.1.1); none is left after a break that any box kept. Where lines may break follows section 5.1: after a space, the box
 that holds the space decides whether to wrap; between two other characters, their nearest common ancestor does.
-Firefox 153 does as the section says. Chromium 154 differs where a `nowrap` paragraph holds a box that wraps: it also
+A segment break that is kept ends its line and has no advance, in the glyph, the run and any box piece. Firefox 153 does as the section says. Chromium 154 differs where a `nowrap` paragraph holds a box that wraps: it also
 breaks at the space after the box. Annotation text takes the paragraph options' pair, not its base's.
 
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
