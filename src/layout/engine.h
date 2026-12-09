@@ -210,6 +210,7 @@ typedef struct LI_Annotation {
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
   bool hidden; ///< `visibility: collapse`; see the public descriptor.
   bool white_space; ///< Intra-level white space; see the public descriptor.
+  size_t index;     ///< Its index in the caller's list, or in its parent's children.
 } LI_Annotation;
 
 /** @brief One inline box, as ::GLAYINLINE_InlineBox. */
@@ -491,6 +492,13 @@ typedef struct LI_BoxPiece {
 } LI_BoxPiece;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */
+/** @brief One of the annotations a merged one was made from, as ::GLAYINLINE_AnnotationPart. */
+typedef struct LI_AnnotationPart {
+  size_t annotation_index;
+  size_t base_start, base_end;
+  LI_Rect box;
+} LI_AnnotationPart;
+
 typedef struct LI_LineAnnotation {
   size_t base_start; ///< Base byte range; for children, offsets are in the parent annotation text.
   size_t base_end;
@@ -503,6 +511,8 @@ typedef struct LI_LineAnnotation {
   bool vertical;           ///< As the public field.
   const struct LI_LineAnnotation * children; ///< Nested annotation tracks, in descriptor order.
   size_t child_count;
+  const LI_AnnotationPart * parts; ///< As the public field.
+  size_t part_count;
 } LI_LineAnnotation;
 
 /**

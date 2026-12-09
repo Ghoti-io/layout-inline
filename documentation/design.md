@@ -420,7 +420,11 @@ request merging, have no children, and have identical style, position, alignment
 overhang, and group-breaking descriptors. `merge_auto` is `ruby-merge: auto`, by the specification's simplest
 conforming rule: a run of such siblings is laid out as separate (identical to `separate`, as the specification
 requires) when every annotation's text fits within the advance of its base, and as merged when any is wider; the
-choice is made once at creation, from the annotation's advance on one line. `ruby-position: alternate`
+choice is made once at creation, from the annotation's advance on one line. A merged annotation is one text and one
+track; its `parts` say which sibling's text is where in it (its descriptor index, the part of its base on the line, and
+the box its glyphs take along the track, as thick as the track), so each `rt` can still be drawn and hit as itself. A
+line annotation's `annotation_index` is always the caller's, whatever was hidden or merged before it.
+`ruby-position: alternate`
 (`GLAYINLINE_ANNOTATION_ALTERNATE`, `_ALTERNATE_UNDER`) is resolved at creation for each level, the siblings with one
 base range in order: the first interlinear level is over (under for `alternate under`), a later one is the opposite
 of the interlinear level before it, and inter-character levels are skipped; after that everything sees over or

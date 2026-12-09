@@ -460,6 +460,7 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     GLAYINLINE_Result r;
     LI_Annotation * children = NULL;
 
+    items[i].index = i;
     items[i].base_start = in[i].base_start;
     items[i].base_end = in[i].base_end;
     items[i].kind = in[i].kind;
@@ -813,6 +814,7 @@ typedef struct {
   size_t glyphs;
   size_t annotations;
   size_t boxes;
+  size_t parts;
 } Counts;
 
 static void count_runs(const LI_LineRun * runs, size_t n, Counts * k) {
@@ -825,6 +827,7 @@ static void count_runs(const LI_LineRun * runs, size_t n, Counts * k) {
 static void count_annotations(const LI_LineAnnotation * a, size_t n, Counts * k) {
   k->annotations += n;
   for (size_t i = 0; i < n; i++) {
+    k->parts += a[i].part_count;
     count_runs(a[i].runs, a[i].run_count, k);
     count_annotations(a[i].children, a[i].child_count, k);
   }
@@ -835,6 +838,7 @@ typedef struct {
   GLAYINLINE_PlacedGlyph * glyphs;
   GLAYINLINE_LineAnnotation * annotations;
   GLAYINLINE_BoxPiece * boxes;
+  GLAYINLINE_AnnotationPart * parts;
   double scale;
 } Cursor;
 
@@ -907,6 +911,18 @@ static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_Li
     a->annotation_index = in[i].annotation_index;
     a->vertical = in[i].vertical;
     a->child_count = in[i].child_count;
+    a->part_count = in[i].part_count;
+    if (in[i].part_count) {
+      GLAYINLINE_AnnotationPart * parts = c->parts;
+      c->parts += in[i].part_count;
+      for (size_t k = 0; k < in[i].part_count; k++) {
+        parts[k].annotation_index = in[i].parts[k].annotation_index;
+        parts[k].base_start = in[i].parts[k].base_start;
+        parts[k].base_end = in[i].parts[k].base_end;
+        parts[k].box = rect_out(in[i].parts[k].box, c->scale);
+      }
+      a->parts = parts;
+    }
     a->runs = runs_out(c, in[i].runs, in[i].run_count);
     a->children = annotations_out(c, in[i].children, in[i].child_count);
   }
@@ -918,7 +934,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * a = p->allocator;
   LayoutStorage * st;
-  Counts k = {0, 0, 0, 0};
+  Counts k = {0, 0, 0, 0, 0};
   size_t bytes;
   Cursor c;
   char * arena;
@@ -930,7 +946,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   }
   bytes = engine->line_count * sizeof(GLAYINLINE_Line) + k.runs * sizeof(GLAYINLINE_LineRun)
       + k.annotations * sizeof(GLAYINLINE_LineAnnotation) + k.boxes * sizeof(GLAYINLINE_BoxPiece)
-      + k.glyphs * sizeof(GLAYINLINE_PlacedGlyph);
+      + k.parts * sizeof(GLAYINLINE_AnnotationPart) + k.glyphs * sizeof(GLAYINLINE_PlacedGlyph);
   st = a->malloc_fn(a->ctx, sizeof *st);
   arena = st ? a->malloc_fn(a->ctx, bytes ? bytes : 1) : NULL;
   if (!st || !arena) {
@@ -943,14 +959,15 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   memset(arena, 0, bytes ? bytes : 1);
   st->engine = *engine;
   st->arena = arena;
-  /* Lines, runs, annotations and glyphs, in that order and alignment: every type is a struct of
-     pointer-aligned members except the glyphs, which come last. */
+  /* Lines, runs, annotations, box pieces, merged parts and glyphs, in that order and alignment: every type is a
+     struct of pointer-aligned members except the glyphs, which come last. */
   memset(out, 0, sizeof *out);
   out->lines = (GLAYINLINE_Line *)arena;
   c.runs = (GLAYINLINE_LineRun *)(arena + engine->line_count * sizeof(GLAYINLINE_Line));
   c.annotations = (GLAYINLINE_LineAnnotation *)((char *)c.runs + k.runs * sizeof(GLAYINLINE_LineRun));
   c.boxes = (GLAYINLINE_BoxPiece *)((char *)c.annotations + k.annotations * sizeof(GLAYINLINE_LineAnnotation));
-  c.glyphs = (GLAYINLINE_PlacedGlyph *)((char *)c.boxes + k.boxes * sizeof(GLAYINLINE_BoxPiece));
+  c.parts = (GLAYINLINE_AnnotationPart *)((char *)c.boxes + k.boxes * sizeof(GLAYINLINE_BoxPiece));
+  c.glyphs = (GLAYINLINE_PlacedGlyph *)((char *)c.parts + k.parts * sizeof(GLAYINLINE_AnnotationPart));
   c.scale = p->scale;
   for (size_t i = 0; i < engine->line_count; i++) {
     const LI_Line * s = &engine->lines[i];

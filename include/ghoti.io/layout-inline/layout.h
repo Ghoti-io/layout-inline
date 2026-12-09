@@ -1262,6 +1262,22 @@ typedef struct GLAYINLINE_LineRun {
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */
+/**
+ * @brief One of the sibling annotations a merged one was made from (`ruby-merge`), on one line.
+ *
+ * A merged annotation is one text and one track over all of their bases; its parts say whose text is where in it.
+ */
+typedef struct GLAYINLINE_AnnotationPart {
+  size_t annotation_index;  ///< The sibling's index in the descriptor list, as ::GLAYINLINE_LineAnnotation's.
+  size_t base_start;        ///< Its base's byte range, as much of it as is on this line.
+  size_t base_end;
+  /**
+   * The box its text takes in the track: along it, from the start of its first glyph to the end of its last (empty,
+   * at the track's start, where none of its text is on this line); across, the track's whole thickness.
+   */
+  GLAYINLINE_Rect box;
+} GLAYINLINE_AnnotationPart;
+
 typedef struct GLAYINLINE_LineAnnotation {
   size_t base_start; ///< Base byte range; for children, offsets are in the parent annotation text.
   size_t base_end;
@@ -1270,11 +1286,18 @@ typedef struct GLAYINLINE_LineAnnotation {
   size_t run_count;
   GLAYINLINE_AnnotationKind kind;
   GLAYINLINE_AnnotationPosition position;
-  size_t annotation_index; ///< Index in the descriptor list for this paragraph (or parent track).
+  /**
+   * Its index in the descriptor list for this paragraph (or in its parent's children): the caller's, whatever was
+   * left out (hidden) or merged before it. A merged annotation has its first sibling's, and its ::parts.
+   */
+  size_t annotation_index;
   /** Its text is set in a column: any annotation of vertical text, and an inter-character one in horizontal text. */
   bool vertical;
   const struct GLAYINLINE_LineAnnotation * children; ///< Nested annotation tracks, in descriptor order.
   size_t child_count;
+  /** For a merged annotation, the siblings it was made from whose bases are on this line, in order; else none. */
+  const GLAYINLINE_AnnotationPart * parts;
+  size_t part_count;
 } GLAYINLINE_LineAnnotation;
 
 /**

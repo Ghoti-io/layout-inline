@@ -530,9 +530,19 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     if (!annotation->text) return GLAYINLINE_ERR_OOM;
     if (group_end > i + 1) {
       size_t at = 0;
+      /* Each sibling is kept, with its base and its text in the joined text, for the boxes of a merged line track. */
+      annotation->parts = allocator->calloc_fn(allocator->ctx, group_end - i, sizeof *annotation->parts);
+      if (!annotation->parts) return GLAYINLINE_ERR_OOM;
+      annotation->part_count = group_end - i;
       for (size_t j = i; j < group_end; j++) {
+        PMergePart * part = &annotation->parts[j - i];
+        part->index = items[j].index;
+        part->base_start = items[j].base_start;
+        part->base_end = items[j].base_end;
+        part->text_start = at;
         memcpy(annotation->text + at, items[j].text, items[j].text_length);
         at += items[j].text_length;
+        part->text_end = at;
       }
       text = annotation->text;
     }

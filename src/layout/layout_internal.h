@@ -118,9 +118,18 @@ typedef struct {
   bool unsafe_before;
 } Unit;
 
+/** One of the siblings a merged annotation was made from: its descriptor, its base, and its text in the joined text. */
+typedef struct {
+  size_t index;
+  size_t base_start, base_end;
+  size_t text_start, text_end;
+} PMergePart;
+
 /** A measured annotation; its text is shaped in a child paragraph at creation. */
 typedef struct {
   LI_Annotation descriptor;
+  PMergePart * parts;   // the siblings merged into it, in order; NULL for one that is not merged
+  size_t part_count;
   char * text;
   LI_Paragraph * shaped;
   LI_Paragraph * alternate_shaped;

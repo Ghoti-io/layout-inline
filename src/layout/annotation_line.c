@@ -52,6 +52,7 @@ void glayinline_lay_free_line_annotation_tree(const GLAYINLINE_Allocator * alloc
       allocator->free_fn(allocator->ctx, (void *)runs[ri].glyphs);
     }
     allocator->free_fn(allocator->ctx, runs);
+    allocator->free_fn(allocator->ctx, (void *)annotations[ai].parts);
     glayinline_lay_free_line_annotation_tree(allocator,
         (LI_LineAnnotation *)annotations[ai].children, annotations[ai].child_count);
   }
@@ -72,8 +73,10 @@ static void free_annotation_tree(const GLAYINLINE_Allocator * allocator,
   free_annotation_runs(allocator, (LI_LineRun *)annotation->runs, annotation->run_count);
   glayinline_lay_free_line_annotation_tree(allocator, (LI_LineAnnotation *)annotation->children,
       annotation->child_count);
+  allocator->free_fn(allocator->ctx, (void *)annotation->parts);
   annotation->runs = NULL;
   annotation->children = NULL;
+  annotation->parts = NULL;
 }
 
 static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allocator,
@@ -82,8 +85,23 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
   *out = *source;
   out->runs = NULL;
   out->children = NULL;
+  out->parts = NULL;
   out->box.x += dx;
   out->box.y += dy;
+  if (source->part_count) {
+    LI_AnnotationPart * parts = allocator->calloc_fn(allocator->ctx, source->part_count, sizeof *parts);
+    if (!parts) {
+      out->run_count = 0;
+      out->child_count = 0;
+      return GLAYINLINE_ERR_OOM;
+    }
+    for (size_t k = 0; k < source->part_count; k++) {
+      parts[k] = source->parts[k];
+      parts[k].box.x += dx;
+      parts[k].box.y += dy;
+    }
+    out->parts = parts;
+  }
   LI_LineRun * runs = allocator->calloc_fn(allocator->ctx,
       source->run_count ? source->run_count : 1, sizeof *runs);
   if (!runs) return GLAYINLINE_ERR_OOM;
@@ -362,14 +380,14 @@ static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnota
 
 /** Copy the shaped annotation's runs and nested tracks into @p out, moved by the shifts. */
 static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator, const PAnnotation * source,
-    size_t index, size_t base_start, size_t base_end, const LI_Line * source_line, bool vertical,
+    size_t base_start, size_t base_end, const LI_Line * source_line, bool vertical,
     GFNT_F26Dot6 shift_along, GFNT_F26Dot6 shift_across, GFNT_F26Dot6 dx, GFNT_F26Dot6 dy,
     LI_LineAnnotation * out) {
   out->base_start = base_start;
   out->base_end = base_end;
   out->kind = source->descriptor.kind;
   out->position = source->descriptor.position;
-  out->annotation_index = index;
+  out->annotation_index = source->descriptor.index;
   out->vertical = vertical;
   out->run_count = source_line->run_count;
   LI_LineRun * runs = allocator->calloc_fn(allocator->ctx,
@@ -503,6 +521,57 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
   return GLAYINLINE_OK;
 }
 
+/**
+ * The parts of a merged annotation on this line: each sibling it was made from whose base is on it, with the box its
+ * own text takes in the merged track, across as thick as the track. @p text_offset is where the text laid out on this
+ * line begins in the merged text.
+ */
+static GLAYINLINE_Result merged_parts(const GLAYINLINE_Allocator * allocator, const PAnnotation * source,
+    size_t text_offset, size_t base_start, size_t base_end, bool vertical, LI_LineAnnotation * out) {
+  size_t count = 0;
+  for (size_t k = 0; k < source->part_count; k++) {
+    if (source->parts[k].base_start < base_end && source->parts[k].base_end > base_start) count++;
+  }
+  if (!count) return GLAYINLINE_OK;
+  LI_AnnotationPart * parts = allocator->calloc_fn(allocator->ctx, count, sizeof *parts);
+  if (!parts) return GLAYINLINE_ERR_OOM;
+  size_t n = 0;
+  for (size_t k = 0; k < source->part_count; k++) {
+    const PMergePart * in = &source->parts[k];
+    if (in->base_start >= base_end || in->base_end <= base_start) continue;
+    LI_AnnotationPart * part = &parts[n++];
+    part->annotation_index = in->index;
+    part->base_start = in->base_start > base_start ? in->base_start : base_start;
+    part->base_end = in->base_end < base_end ? in->base_end : base_end;
+    /* Along the track, where its glyphs are; with none on this line, nothing, at the track's start. */
+    int64_t lo = vertical ? out->box.y : out->box.x, hi = lo;
+    bool found = false;
+    for (size_t r = 0; r < out->run_count; r++) {
+      for (size_t g = 0; g < out->runs[r].glyph_count; g++) {
+        const LI_PlacedGlyph * glyph = &out->runs[r].glyphs[g];
+        const size_t at = (size_t)glyph->cluster + text_offset;
+        if (at < in->text_start || at >= in->text_end) continue;
+        const int64_t start = vertical ? glyph->pen_y : glyph->pen_x, end = start + glyph->advance;
+        if (!found || start < lo) lo = start;
+        if (!found || end > hi) hi = end;
+        found = true;
+      }
+    }
+    part->box = out->box;
+    if (vertical) {
+      part->box.y = (GFNT_F26Dot6)lo;
+      part->box.height = (GFNT_F26Dot6)(hi - lo);
+    }
+    else {
+      part->box.x = (GFNT_F26Dot6)lo;
+      part->box.width = (GFNT_F26Dot6)(hi - lo);
+    }
+  }
+  out->parts = parts;
+  out->part_count = n;
+  return GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PAnnotation * source,
     size_t index, LI_Line * base_line, size_t base_start, size_t base_end,
     size_t base_cp_start, size_t base_cp_end,
@@ -516,6 +585,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   GFNT_F26Dot6 lo = 0, hi = 0, target, shift_along, shift_across, dx, dy;
   int64_t same_side_before = 0;
   bool vertical = p->vertical;
+  size_t text_offset = 0;   // where the text laid out here begins in the annotation's
   bool rtl = source->unit_start < p->unit_count
       && (p->runs[p->units[source->unit_start].run].level & 1);
   GLAYINLINE_Result r;
@@ -527,6 +597,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     size_t byte_first, byte_last;
     if (!ruby_fragment_text_range(source, base_cp_start, base_cp_end,
             &byte_first, &byte_last)) return GLAYINLINE_OK;
+    text_offset = byte_first;
     LI_TextSpan span = {0};
     LI_ParagraphOptions options = p->options;
     GLAYINLINE_Error child_error;
@@ -694,8 +765,11 @@ placed:
       base_line->ink.height = (GFNT_F26Dot6)(bottom - top);
     }
   }
-  r = annotation_emit(allocator, source, index, base_start, base_end, source_line, vertical,
+  r = annotation_emit(allocator, source, base_start, base_end, source_line, vertical,
       shift_along, shift_across, dx, dy, out);
+  if (r == GLAYINLINE_OK && source->part_count) {
+    r = merged_parts(allocator, source, text_offset, base_start, base_end, vertical, out);
+  }
 done:
   glayinline_engine_layout_free(&shaped);
   glayinline_engine_paragraph_free(fragment_paragraph);

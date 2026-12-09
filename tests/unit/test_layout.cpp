@@ -14615,3 +14615,118 @@ TEST(LayoutRubyBreak, AnAnnotationIsDividedOnlyAtItsOwnOpportunitiesAndEachPiece
     }
   }
 }
+
+namespace {
+/** Ruby over each of @p bases (byte ranges) of "AB CD", with these texts, merged. */
+std::vector<GLAYINLINE_Annotation> merged_ruby(const GFNT_Face * const * faces,
+    const std::vector<std::pair<size_t, size_t>> & bases, const std::vector<const char *> & texts, bool merge) {
+  std::vector<GLAYINLINE_Annotation> ruby(bases.size());
+  for (size_t i = 0; i < bases.size(); i++) {
+    ruby[i].base_start = bases[i].first;
+    ruby[i].base_end = bases[i].second;
+    ruby[i].kind = GLAYINLINE_ANNOTATION_RUBY;
+    ruby[i].position = GLAYINLINE_ANNOTATION_OVER;
+    ruby[i].style.faces = faces;
+    ruby[i].style.face_count = 1;
+    ruby[i].style.size = kSize;
+    ruby[i].align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+    ruby[i].merge = merge;
+    ruby[i].text = texts[i];
+    ruby[i].text_length = strlen(texts[i]);
+  }
+  return ruby;
+}
+}  // namespace
+
+TEST(LayoutAnnotation, AnAnnotationsIndexIsTheCallersWhateverWasLeftOutOrMergedBeforeIt) {
+  // A hidden annotation is not laid out and merged siblings are one: neither moves the indices after them.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 1}, {1, 2}, {3, 4}, {4, 5}},
+      {"a", "b", "c", "d"}, false);
+  ruby[0].hidden = true;
+  ruby[1].merge = false;
+  ruby[2].merge = ruby[3].merge = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = ruby.data();
+  o.annotation_count = ruby.size();
+  Para para("AB CD", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 2u);
+  EXPECT_EQ(line.annotations[0].annotation_index, 1u);
+  EXPECT_EQ(line.annotations[0].part_count, 0u);
+  EXPECT_EQ(line.annotations[1].annotation_index, 2u);
+  ASSERT_EQ(line.annotations[1].part_count, 2u);
+  EXPECT_EQ(line.annotations[1].parts[0].annotation_index, 2u);
+  EXPECT_EQ(line.annotations[1].parts[1].annotation_index, 3u);
+}
+
+TEST(LayoutAnnotation, AMergedAnnotationSaysWhereEachSiblingsTextIs) {
+  // ruby-merge: one text "xyy" over "AB CD"'s "AB" and "CD": its parts are "x" over A..B and "yy" over C..D, side by
+  // side in the track, as thick as it.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 5}}, {"x", "yy"}, true);
+  for (auto & r : ruby) r.group_break = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = ruby.data();
+  o.annotation_count = ruby.size();
+  Para para("AB CD", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 1u);
+  const GLAYINLINE_LineAnnotation & merged = line.annotations[0];
+  EXPECT_EQ(merged.annotation_index, 0u);
+  ASSERT_EQ(merged.part_count, 2u);
+  const GLAYINLINE_AnnotationPart & x = merged.parts[0], & y = merged.parts[1];
+  EXPECT_EQ(x.annotation_index, 0u);
+  EXPECT_EQ(x.base_start, 0u);
+  EXPECT_EQ(x.base_end, 2u);
+  EXPECT_EQ(y.annotation_index, 1u);
+  EXPECT_EQ(y.base_start, 2u);
+  EXPECT_EQ(y.base_end, 5u);
+  EXPECT_EQ(x.box.width, kLetter);
+  EXPECT_EQ(y.box.width, 2 * kLetter);
+  EXPECT_EQ(x.box.x, merged.box.x);
+  EXPECT_EQ(y.box.x, x.box.x + x.box.width);
+  EXPECT_EQ(y.box.x + y.box.width, merged.box.x + merged.box.width);
+  for (const auto * part : {&x, &y}) {
+    EXPECT_EQ(part->box.y, merged.box.y);
+    EXPECT_EQ(part->box.height, merged.box.height);
+  }
+}
+
+TEST(LayoutAnnotation, AMergedAnnotationBrokenAcrossLinesHasThePartsWhoseBasesAreOnEach) {
+  // "ab cd" merged over "AB" and " CD", broken after "AB ": "ab " is over the first line, "cd" over the second. The
+  // first sibling is all on the first line; the second's base begins there (its space) and its text is on the second.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 5}}, {"ab ", "cd"}, true);
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = ruby.data();
+  o.annotation_count = ruby.size();
+  Para para("AB CD", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & first = para.layout.lines[0], & second = para.layout.lines[1];
+  ASSERT_EQ(first.annotation_count, 1u);
+  ASSERT_EQ(second.annotation_count, 1u);
+  ASSERT_EQ(first.annotations[0].part_count, 2u);
+  EXPECT_EQ(first.annotations[0].parts[0].annotation_index, 0u);
+  EXPECT_EQ(first.annotations[0].parts[0].box.width, 2 * kLetter + kLetter / 2);   // "ab "
+  EXPECT_EQ(first.annotations[0].parts[1].annotation_index, 1u);
+  EXPECT_EQ(first.annotations[0].parts[1].base_start, 2u);
+  EXPECT_EQ(first.annotations[0].parts[1].base_end, 3u);
+  EXPECT_EQ(first.annotations[0].parts[1].box.width, 0);
+  ASSERT_EQ(second.annotations[0].part_count, 1u);
+  const GLAYINLINE_AnnotationPart & cd = second.annotations[0].parts[0];
+  EXPECT_EQ(cd.annotation_index, 1u);
+  EXPECT_EQ(cd.base_start, 3u);
+  EXPECT_EQ(cd.base_end, 5u);
+  EXPECT_EQ(cd.box.width, 2 * kLetter);
+  EXPECT_EQ(cd.box.x, second.annotations[0].box.x);
+}
