@@ -361,16 +361,50 @@ typedef struct {
 } Pieces;
 
 /**
+ * How far box @p b's piece reaches past the text of @p slice on the left and the right, where it holds a whole ruby
+ * base or its start or its end and an annotation hangs over the neighbor there: a base spans its column, which the
+ * overhanging annotation widens (css-ruby-1 3.1.1, 5.1). A box that reaches beyond the base is not widened.
+ */
+static void piece_overhang(const LineBuildState * state, const Slice * slice, size_t b, int64_t * left,
+    int64_t * right) {
+  const LI_Paragraph * p = state->paragraph;
+  const PBox * box = &p->boxes[b - 1];
+
+  *left = *right = 0;
+  if (!slice || !p->annotation_count || !box->first || slice->u_lo == SIZE_MAX || slice->hang) return;
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    GFNT_F26Dot6 before, after;
+
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || a->unit_end <= a->unit_start
+        || box->first - 1 < a->unit_start || box->last > a->unit_end
+        || glayinline_lay_ruby_head(p, a) != a) continue;
+    const bool starts = box->first - 1 == a->unit_start && slice->u_lo <= a->unit_start
+        && a->unit_start <= slice->u_hi;
+    const bool ends = box->last == a->unit_end && slice->u_lo <= a->unit_end - 1 && a->unit_end - 1 <= slice->u_hi;
+    if (!starts && !ends) continue;
+    glayinline_lay_ruby_overhang(p, a, state->unit_start, state->unit_end, &before, &after);
+    const bool rtl = slice->level & 1;
+    if (starts) *(rtl ? right : left) += before;
+    if (ends) *(rtl ? left : right) += after;
+  }
+}
+
+/**
  * Take the next thing along the line, at @p pos and @p size long, into the piece of box @p innermost (1 + its index)
  * and of every box around it: the same piece as the thing before where that was the box's too, else a new one.
  */
-static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos, int64_t size) {
+static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos_in, int64_t size_in, const Slice * slice) {
   const LI_Paragraph * p = out->line->paragraph;
   const GLAYINLINE_Allocator * allocator = p->allocator;
 
   out->item++;
   for (size_t b = innermost; b && !out->failed; b = p->boxes[b - 1].parent) {
     BoxOnLine * on = &out->line->boxes_on_line[b - 1];
+    int64_t left, right;
+
+    piece_overhang(out->line, slice, b, &left, &right);
+    const int64_t pos = pos_in - left, size = size_in + left + right;
 
     /* A box with text on the line does not reach out to what hangs of it. */
     if (out->hanging && on->used && !on->hung) continue;
@@ -411,7 +445,7 @@ static int64_t add_edge_to_pieces(Pieces * out, size_t index, bool left, bool dr
   const int64_t size = drawn ? (start ? box->edge_start : box->edge_end) : 0;
 
   if (!drawn) return pos;
-  add_to_pieces(out, index + 1, pos, size);
+  add_to_pieces(out, index + 1, pos, size, NULL);
   const size_t at = out->line->boxes_on_line[index].piece;
   if (at && !out->failed) {
     if (start) out->items[at - 1].start_edge = true;
@@ -547,7 +581,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     for (size_t b = slice->pr->box, d = depth; b; b = p->boxes[b - 1].parent) state->box_chain[--d] = b - 1;
     out.hanging = slice->hang;
     add_side(&out, slice, at, depth, true, (int64_t)run->pos - run->edge_before);
-    if (slice->pr->box) add_to_pieces(&out, slice->pr->box, run->pos, run->advance);
+    if (slice->pr->box) add_to_pieces(&out, slice->pr->box, run->pos, run->advance, slice);
     else out.item++;   // text of no box still comes between the pieces of one
     add_side(&out, slice, at, depth, false, (int64_t)run->pos + run->advance);
   }

@@ -13006,3 +13006,51 @@ TEST(LayoutScale, ALengthOfWholeCallerUnitsIsExactOnAnyEmSize) {
     }
   }
 }
+
+TEST(LayoutRubyOverhang, AnnotationOverNothingHangsOverNothing) {
+  // The base is a character with no advance: nothing stands under the ruby, so it needs room, and takes none from
+  // its neighbors (Chromium puts the next letter a whole annotation away, not half of it).
+  Font font({0x4E00, 0x4E8C, 0x3007}, false, 0, 0, {{0x3007, 0}});
+  const GLAYINLINE_TextSpan span = plain_span(font, 9);
+  double extent[2] = {0, 0};
+  const GLAYINLINE_RubyOverhang modes[2] = {GLAYINLINE_RUBY_OVERHANG_AUTO, GLAYINLINE_RUBY_OVERHANG_NONE};
+  for (int i = 0; i < 2; ++i) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 3, 6, "二二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.overhang = modes[i];
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("一〇二", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    extent[i] = para.layout.lines[0].extent;
+  }
+  EXPECT_EQ(extent[0], extent[1]);
+  EXPECT_EQ(extent[0], 2 * kLetter + 2 * kLetter) << "the annotation's own width, between the two letters";
+}
+
+TEST(LayoutRubyOverhang, ABoxHoldingARubyBaseSpansItsColumnIncludingTheOverhang) {
+  // Eight ruby letters of a quarter size over one letter: the base is a column one letter wide plus the room the
+  // annotation needs, and half a ruby character hangs over each neighbor. The box that is the base spans all of it.
+  Font font({0x4E00, 0x4E8C});
+  GLAYINLINE_TextSpan spans[3] = {plain_span(font, 3), plain_span(font, 3), plain_span(font, 3)};
+  GLAYINLINE_InlineBox boxes[1] = {box_of(spans[1], 0, 3, 6)};
+  GLAYINLINE_Annotation ruby = ruby_over(spans[1], 3, 6, "二二二二二二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 4;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  o.boxes = boxes;
+  o.box_count = 1;
+  Para para("一二一", {spans[0], spans[1], spans[2]}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.box_count, 1u);
+  const double overhang = kSize / 4 / 2;   // half a character of the ruby
+  EXPECT_EQ(line.boxes[0].pos, kLetter - overhang);
+  EXPECT_EQ(line.boxes[0].size, 8 * (kLetter / 4)) << "the annotation's width from edge to edge: eight of its letters";
+  EXPECT_EQ(line.annotations[0].box.x, line.boxes[0].pos);
+  EXPECT_EQ(line.annotations[0].box.width, line.boxes[0].size);
+}

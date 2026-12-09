@@ -504,6 +504,9 @@ void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * he
       || head->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
       || head->unit_end <= head->unit_start) return;
   for (size_t u = head->unit_start; u < head->unit_end; u++) base_width += p->units[u].base_width;
+  /* Nothing stands under the annotation, so there is no base for it to overhang from: it sits between its
+   * neighbors, and what it needs is room, not a claim on theirs (css-ruby-1 5.1). */
+  if (base_width <= 0) return;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * a = &p->annotations[i];
     if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || a->cp_start != head->cp_start
