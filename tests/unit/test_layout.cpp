@@ -556,8 +556,10 @@ TEST(LayoutAnnotation, RubyGroupBreakingIsControlledByTheDescriptor) {
   ruby.style.faces = faces;
   ruby.style.face_count = 1;
   ruby.style.size = kSize;
-  ruby.text = "abc";
-  ruby.text_length = 3;
+  // css-ruby-1 "Breaking Within Bases": the annotation must have a soft wrap opportunity within it too; it is
+  // divided there, the pieces about in proportion to the base's ("ab " over "A ", "c" over "B").
+  ruby.text = "ab c";
+  ruby.text_length = 4;
   GLAYINLINE_ParagraphOptions options{};
   options.annotations = &ruby;
   options.annotation_count = 1;
@@ -572,8 +574,17 @@ TEST(LayoutAnnotation, RubyGroupBreakingIsControlledByTheDescriptor) {
   EXPECT_EQ(breakable.layout.lines[0].annotations[0].base_end, 2u);
   EXPECT_EQ(breakable.layout.lines[1].annotations[0].base_start, 2u);
   EXPECT_EQ(breakable.layout.lines[1].annotations[0].base_end, 3u);
+  ASSERT_EQ(breakable.layout.lines[0].annotations[0].run_count, 2u);   // "ab", then the space
   EXPECT_EQ(breakable.layout.lines[0].annotations[0].runs[0].glyph_count, 2u);
+  EXPECT_EQ(breakable.layout.lines[0].annotations[0].runs[1].glyph_count, 1u);
   EXPECT_EQ(breakable.layout.lines[1].annotations[0].runs[0].glyph_count, 1u);
+
+  ruby.text = "abc";   // no opportunity in it: the base is not broken within either
+  ruby.text_length = 3;
+  Para unbreakable("A B", {font.face}, options);
+  ASSERT_EQ(unbreakable.created, GLAYINLINE_OK);
+  ASSERT_EQ(unbreakable.lay(kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(unbreakable.layout.line_count, 1u);
 
   ruby.group_break = true;
   Para grouped("A B", {font.face}, options);
@@ -1062,8 +1073,10 @@ TEST(LayoutAnnotation, RejectsRangesInsideUtf8AndOverlappingSiblings) {
   siblings[0].group_break = false;
   siblings[0].base_start = 0;
   siblings[0].base_end = 3;
-  siblings[0].text = "ABC";
-  siblings[0].text_length = 3;
+  siblings[0].text = "AB C";   // broken after "AB ", in proportion to the base's "A " of "A B"
+  siblings[0].text_length = 4;
+  child.base_start = 3;          // over the "C", on the second line
+  child.base_end = 4;
   siblings[0].children = &child;
   siblings[0].child_count = 1;
   Para breakable_nested("A B", {font.face}, options);
@@ -1177,11 +1190,13 @@ TEST(LayoutAnnotation, WrappedSameSideRubyStacksOnlyEmittedFragments) {
     Para para("日本語", {font.face}, options);
     ASSERT_EQ(para.created, GLAYINLINE_OK);
     ASSERT_EQ(para.lay(kLetter), GLAYINLINE_OK);
+    // Each level is divided at the opportunity nearest the base's share: に, ほ and ん over 日, 本 and 語 one by one;
+    // 日本, two over three, at a third and two thirds of its text, nearest to 1 both: 日 over 日, and 本 over 語.
     ASSERT_EQ(para.layout.line_count, 3u);
-    ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
-    ASSERT_EQ(para.layout.lines[1].annotation_count, 2u);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 2u);
+    ASSERT_EQ(para.layout.lines[1].annotation_count, 1u);
     ASSERT_EQ(para.layout.lines[2].annotation_count, 2u);
-    for (size_t li = 1; li < 3; li++) {
+    for (size_t li = 0; li < 3; li += 2) {
       const GLAYINLINE_Rect first = para.layout.lines[li].annotations[0].box;
       const GLAYINLINE_Rect second = para.layout.lines[li].annotations[1].box;
       if (mode == GLAYINLINE_WRITING_HORIZONTAL_TB) {
@@ -14557,5 +14572,46 @@ TEST(LayoutRubyShifted, TheLineHoldsTheRubyOfAShiftedOrAlignedBase) {
     EXPECT_GE(a.y, l.box.y) << what;
     EXPECT_LE(a.y + a.height, l.box.y + l.box.height) << what;
     EXPECT_EQ(l.box.height, c.height) << what;
+  }
+}
+
+namespace {
+size_t annotation_glyphs(const GLAYINLINE_LineAnnotation & a) {
+  size_t n = 0;
+  for (size_t r = 0; r < a.run_count; r++) n += a.runs[r].glyph_count;
+  return n;
+}
+}  // namespace
+
+TEST(LayoutRubyBreak, AnAnnotationIsDividedOnlyAtItsOwnOpportunitiesAndEachPieceOfTheBaseHoldsItsPiece) {
+  // Layout's case (28.2): <rb>XX<br>YY</rb><rt>pppppppp</rt>. css-ruby-1 "Breaking Within Bases": an annotation is
+  // broken only at a soft wrap opportunity within it, the pieces about in proportion; "pppppppp" has none, so it stays
+  // whole, on the first piece. Each piece of the base is on a line of its own and is as wide as its piece of the
+  // annotation, as a base is as wide as its ruby: nothing hangs before the line's start.
+  Font font({'X', 'Y', 'p', ' '});
+  const GLAYINLINE_TextSpan span = plain_span(font, 5);
+  struct Case { const char * text; size_t first, second; };
+  // A first piece keeps the space it ends with.
+  for (const Case & c : std::vector<Case>{{"pppppppp", 8, 0}, {"pppp pppp", 5, 4}, {"pp pppppp", 3, 6},
+       {"pppppp pp", 7, 2}}) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 5, c.text, GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX\nYY", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(para.layout.line_count, 2u) << c.text;
+    for (size_t li = 0; li < 2; li++) {
+      const GLAYINLINE_Line & line = para.layout.lines[li];
+      const size_t want = li ? c.second : c.first;
+      ASSERT_EQ(line.annotation_count, want ? 1u : 0u) << c.text << " line " << li;
+      if (!want) continue;
+      const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+      EXPECT_EQ(annotation_glyphs(a), want) << c.text << " line " << li;
+      EXPECT_GE(a.box.x, line.offset) << c.text << " line " << li;
+      EXPECT_LE(a.box.x + a.box.width, line.offset + line.extent) << c.text << " line " << li;
+    }
   }
 }

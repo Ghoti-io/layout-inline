@@ -150,31 +150,11 @@ static bool line_base_extent(const LI_Line * line, size_t base_start, size_t bas
 
 static bool ruby_fragment_text_range(const PAnnotation * source, size_t cp_start,
     size_t cp_end, size_t * byte_start, size_t * byte_end) {
-  size_t annotation_cps = 0, at = 0;
-  while (at < source->descriptor.text_length) {
-    uint32_t cp;
-    size_t used = guni_utf8_decode(source->text + at, source->descriptor.text_length - at, &cp, NULL);
-    if (!used) return false;
-    at += used;
-    annotation_cps++;
-  }
-  const size_t base_count = source->cp_end - source->cp_start;
-  const size_t first = (cp_start - source->cp_start) * annotation_cps / base_count;
-  const size_t last = (cp_end - source->cp_start) * annotation_cps / base_count;
-  if (first == last) return false;
-  *byte_start = *byte_end = 0;
-  size_t ordinal = 0;
-  at = 0;
-  while (at < source->descriptor.text_length) {
-    if (ordinal == first) *byte_start = at;
-    if (ordinal == last) { *byte_end = at; break; }
-    uint32_t cp;
-    size_t used = guni_utf8_decode(source->text + at, source->descriptor.text_length - at, &cp, NULL);
-    if (!used) return false;
-    at += used;
-    ordinal++;
-  }
-  if (last == annotation_cps) *byte_end = source->descriptor.text_length;
+  const size_t first = glayinline_lay_annotation_split(source, cp_start);
+  const size_t last = glayinline_lay_annotation_split(source, cp_end);
+  if (first >= last) return false;
+  *byte_start = source->shaped->cp_byte[first];
+  *byte_end = source->shaped->cp_byte[last];
   return *byte_end > *byte_start;
 }
 

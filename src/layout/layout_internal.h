@@ -606,6 +606,13 @@ void glayinline_lay_annotation_writing_mode(const LI_Annotation * a, LI_Paragrap
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
 /** The room one unit of a ruby base takes before and after its content of the base's @p extra, by `ruby-align`. */
+/**
+ * Where the text of ruby annotation @p a is divided where its base is divided at code point @p base_cp: at the soft wrap
+ * opportunity in it (or its start or end) nearest to the same share of its text, the later of two as near; so text
+ * with no opportunity in it stays whole, on the first piece (css-ruby-1, "Breaking Within Bases"). A code point of the
+ * annotation's own text.
+ */
+size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp);
 void glayinline_lay_ruby_unit_space(const PAnnotation * annotation, size_t unit, GFNT_F26Dot6 extra,
     GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
 /** The first ruby on the same base as @p annotation, which sets how the base is spaced. */

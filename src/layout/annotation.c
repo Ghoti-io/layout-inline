@@ -234,6 +234,105 @@ static bool inter_character(const PAnnotation * a) {
  * "Inter-character Ruby Layout"): its column's thickness is room after the base's rightmost unit, which no line break
  * comes between. Levels on one base stack rightward, each a column of its own.
  */
+static void ruby_unit_space_in(const PAnnotation * annotation, size_t lo, size_t hi, size_t unit, GFNT_F26Dot6 extra,
+    GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
+
+/** Whether ruby annotation @p a's text may be broken across lines: it has a soft wrap opportunity within it. */
+static bool breakable_within(const PAnnotation * a) {
+  const LI_Paragraph * text = a->shaped;
+  if (!text || a->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) return false;
+  for (size_t u = 0; u < text->unit_count; u++) {
+    if ((text->units[u].opportunity || text->units[u].hard) && text->units[u].cp_end > 0
+        && text->units[u].cp_end < text->length) return true;
+  }
+  return false;
+}
+
+size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
+  const LI_Paragraph * text = a->shaped;
+  const size_t n = text ? text->length : 0, base_count = a->cp_end - a->cp_start;
+  if (!n || base_cp <= a->cp_start) return 0;
+  if (base_cp >= a->cp_end) return n;
+  /* Distances are kept times base_count, so that they are whole numbers. */
+  const uint64_t at = (uint64_t)(base_cp - a->cp_start) * n;
+  size_t best = 0;
+  uint64_t best_distance = at;
+  for (size_t u = 0; u <= text->unit_count; u++) {
+    size_t candidate;
+    if (u == text->unit_count) candidate = n;
+    else if (text->units[u].opportunity || text->units[u].hard) candidate = text->units[u].cp_end;
+    else continue;
+    if (!candidate || candidate > n) continue;
+    const uint64_t place = (uint64_t)candidate * base_count;
+    const uint64_t distance = place > at ? place - at : at - place;
+    if (distance < best_distance || (distance == best_distance && candidate > best)) {
+      best = candidate;
+      best_distance = distance;
+    }
+  }
+  return best;
+}
+
+/** The advance of annotation @p a's text from code point @p lo to @p hi, which are its units' boundaries. */
+static GFNT_F26Dot6 annotation_piece_advance(const PAnnotation * a, size_t lo, size_t hi) {
+  int64_t sum = 0;
+  if (!a->shaped) return 0;
+  for (size_t u = 0; u < a->shaped->unit_count; u++) {
+    const Unit * unit = &a->shaped->units[u];
+    if (unit->cp_start >= lo && unit->cp_end <= hi) sum += unit->width;
+  }
+  return sum > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)sum;
+}
+
+/**
+ * Reserve room for the ruby over base @p a piece by piece, where a forced break inside the base divides it: each piece
+ * of the base is on a line of its own with its piece of each level (css-ruby-1, "Breaking Within Bases"), so each is
+ * widened to its widest piece as a base is to its widest level, by the alignment over that piece. Whether a forced break
+ * is there.
+ */
+static bool reserve_ruby_pieces(LI_Paragraph * p, size_t i) {
+  const PAnnotation * a = &p->annotations[i];
+  bool divided = false;
+  for (size_t u = a->unit_start; u + 1 < a->unit_end; u++) if (p->units[u].hard) divided = true;
+  if (!divided) return false;
+  size_t lo = a->unit_start;
+  for (size_t u = a->unit_start; u < a->unit_end; u++) {
+    if (!p->units[u].hard && u + 1 < a->unit_end) continue;
+    const size_t hi = u + 1;
+    const size_t cp_lo = lo == a->unit_start ? a->cp_start : p->units[lo].cp_start;
+    const size_t cp_hi = hi == a->unit_end ? a->cp_end : p->units[hi].cp_start;
+    /* The forced break itself takes no room on its line: the piece's room is spread over what is before it. */
+    size_t room_hi = hi;
+    while (room_hi > lo && p->units[room_hi - 1].hard) room_hi--;
+    GFNT_F26Dot6 base_width = 0, target;
+    for (size_t k = lo; k < room_hi; k++) base_width += p->units[k].width;
+    target = base_width;
+    for (size_t j = i; j < p->annotation_count; j++) {
+      const PAnnotation * b = &p->annotations[j];
+      if (b->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || inter_character(b) || b->cp_start != a->cp_start
+          || b->cp_end != a->cp_end) continue;
+      const GFNT_F26Dot6 piece = annotation_piece_advance(b, glayinline_lay_annotation_split(b, cp_lo),
+          glayinline_lay_annotation_split(b, cp_hi));
+      if (piece > target) target = piece;
+    }
+    for (size_t k = lo; target > base_width && k < room_hi; k++) {
+      Unit * unit = &p->units[k];
+      const bool rtl = (p->runs[unit->run].level & 1) != 0;
+      GFNT_F26Dot6 lead, trail;
+      ruby_unit_space_in(a, lo, room_hi, k, target - base_width, &lead, &trail);
+      if (unit->g_hi > unit->g_lo) {
+        p->glyphs[unit->g_lo].advance += rtl ? trail : lead;
+        p->glyphs[unit->g_hi - 1].advance += rtl ? lead : trail;
+      }
+      unit->width += lead + trail;
+      unit->ruby_added += lead + trail;
+      unit->ruby_lead += lead;
+    }
+    lo = hi;
+  }
+  return true;
+}
+
 static void reserve_inter_character(LI_Paragraph * p, const PAnnotation * a) {
   if (a->unit_end <= a->unit_start) return;
   const bool rtl = (p->runs[p->units[a->unit_start].run].level & 1) != 0;
@@ -501,6 +600,16 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     i = group_end - 1;
   }
   p->annotation_count = out_i;
+  /* css-ruby-1, "Breaking Within Bases": a line breaks within a base only where every annotation over it can be broken
+   * too, at a soft wrap opportunity within it; none is in an inter-character annotation. A forced break still breaks. */
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || breakable_within(a)) continue;
+    for (size_t u = a->unit_start; u + 1 < a->unit_end; u++) {
+      p->units[u].opportunity = false;
+      p->units[u].hyphen = false;
+    }
+  }
   /* Reserve the full annotation advance for breaking. AUTO overhang is decided from the
    * actual rendered line below; it must never reduce this paragraph-wide reservation. */
   for (size_t i = 0; i < p->annotation_count; i++) {
@@ -520,6 +629,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
       }
     }
     if (!first) continue;
+    if (reserve_ruby_pieces(p, i)) continue;
     for (size_t u = a->unit_start; u < a->unit_end; u++) base_width += p->units[u].width;
     target = base_width;
     for (size_t j = i; j < p->annotation_count; j++) {
@@ -566,10 +676,15 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
 
 void glayinline_lay_ruby_unit_space(const PAnnotation * annotation, size_t unit, GFNT_F26Dot6 extra,
     GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
-  const size_t n = annotation->unit_end - annotation->unit_start;
+  ruby_unit_space_in(annotation, annotation->unit_start, annotation->unit_end, unit, extra, lead, trail);
+}
+
+static void ruby_unit_space_in(const PAnnotation * annotation, size_t lo, size_t hi, size_t unit, GFNT_F26Dot6 extra,
+    GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
+  const size_t n = hi - lo;
   *lead = *trail = 0;
-  if (!n || extra <= 0 || unit < annotation->unit_start || unit >= annotation->unit_end) return;
-  const size_t relative = unit - annotation->unit_start;
+  if (!n || extra <= 0 || unit < lo || unit >= hi) return;
+  const size_t relative = unit - lo;
   const bool first = relative == 0, last = relative + 1 == n;
   /* Keep the divisors wide: an annotation can cover more units than fit in GFNT_F26Dot6. */
   if (annotation->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START) {

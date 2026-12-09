@@ -395,9 +395,15 @@ whole (`group_break`): css-ruby-1 lets ruby break within a base wherever the bas
 parallel, and a forced break always allows it. A forced break inside annotation text is, whatever its white-space, made
 a collapsible segment break on its own (css-ruby-1 "Suppress line breaks"): a second one straight after it is removed
 and the first is a space or nothing by `glayinline_segment_break_removed()`; the white space around it is kept or
-collapsed as its white-space says (`LayoutRubyBreak`). When a breakable ruby range crosses lines, annotation text is split at
-UTF-8 codepoint boundaries in proportion to each line fragment's base codepoint
-count; a fragment assigned zero reading codepoints has no ruby track. Nested
+collapsed as its white-space says (`LayoutRubyBreak`). css-ruby-1 "Breaking Within Bases" allows a line to break
+within a base only where each annotation over it has a soft wrap opportunity within it (none in an inter-character
+one), so a base whose annotations cannot be broken is broken only at its forced breaks. Where a base is broken, each
+annotation over it is divided at the soft wrap opportunity in it, or its start or end, nearest to the same share of its
+text as the base's code points before the break, the later of two as near: the pieces are about in proportion, as the
+specification recommends, and annotation text with no opportunity stays whole, on the first piece. Each piece of a base
+that a forced break divides is on a line of its own, so it is widened to its widest piece of the annotations, by their
+`ruby-align` over that piece, as a whole base is to its widest annotation; nothing of it hangs before the line's start
+(layout's case: `<rb>XX<br>YY</rb><rt>pppppppp</rt>`). A fragment assigned no annotation text has no ruby track. Nested
 ranges are clipped to the fragment and a nested ruby whose reading text maps to
 no codepoints on that fragment is also omitted. A point hit on a
 top-level track maps to an edge of its base range; range rectangles cover selected
@@ -658,7 +664,7 @@ screenshots of the patch's published page (23 words and phrases in Amiri, and th
 `text-kashida-space` settings), which agree to within one tatweel at every stroke.
 
 Nested ruby survives fragmentation with its containing ruby text. Ruby text is
-currently divided among line fragments by code-point proportions; CSS Ruby
+divided among line fragments at its own soft wrap opportunities, about in proportion to the base; CSS Ruby
 recommends proportional balancing but permits user-agent choice. The Chromium
 oracle compares nested track cross-axis placement and size; for the outer nested
 track it also compares inline center. The nested child inline geometry is not
