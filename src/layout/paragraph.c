@@ -2561,7 +2561,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   if (r != GLAYINLINE_OK) {
     return r;
   }
-  r = glayinline_lay_create_annotations(p, options->annotations, options->annotation_count, error);
+  r = glayinline_lay_create_annotations(p, text, options->annotations, options->annotation_count, error);
   if (r != GLAYINLINE_OK) {
     return r;
   }

@@ -497,7 +497,7 @@ TEST(LayoutAnnotation, RubyWidensItsBaseAndProducesASeparatePaintTrack) {
   nested.kind = GLAYINLINE_ANNOTATION_RUBY;
   nested.position = GLAYINLINE_ANNOTATION_UNDER;
   nested.style = ruby.style;
-  nested.text = "A";
+  nested.text = "B";   // not its base's own text, which would hide it
   nested.text_length = 1;
   ruby.children = &nested;
   ruby.child_count = 1;
@@ -1209,7 +1209,7 @@ static GLAYINLINE_Line markedLine(const Font & font, const std::vector<std::pair
     track.style.face_count = 1;
     track.style.size = kSize / 2;
     if (kind == GLAYINLINE_ANNOTATION_RUBY) {
-      track.text = "日";
+      track.text = "本";   // over 日 or 語: a ruby of its base's own text would be hidden
       track.text_length = 3;
     }
     else {
@@ -12491,7 +12491,7 @@ TEST(LayoutBoxes, RubyAndEmphasisAreShapedWithoutTheBoxesOfTheirBase) {
   ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
   ruby.position = GLAYINLINE_ANNOTATION_OVER;
   ruby.style = span.style;
-  ruby.text = "AB CD";
+  ruby.text = "BA DC";   // not the base's own text, which would hide it
   ruby.text_length = 5;
   GLAYINLINE_Annotation emphasis{};
   emphasis.base_end = 5;
@@ -13194,7 +13194,7 @@ TEST(LayoutRubyEmpty, AnEmptyAnnotationTakesNoRoomAndKeepsItsTrack) {
   GLAYINLINE_Annotation empty = ruby_over(span, 3, 6, "", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
   empty.text = nullptr;
   empty.text_length = 0;
-  GLAYINLINE_Annotation text = ruby_over(span, 3, 6, "二", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  GLAYINLINE_Annotation text = ruby_over(span, 3, 6, "一", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
   empty.style.size = text.style.size = kSize / 2;
   for (const GLAYINLINE_Annotation * a : {&empty, &text}) {
     GLAYINLINE_ParagraphOptions o{};
@@ -13239,4 +13239,41 @@ TEST(LayoutRubyEmpty, AnEmptyBaseIsAnObjectOfNoAdvanceAndTheAnnotationTakesItsWi
   ASSERT_EQ(line.annotation_count, 1u);
   EXPECT_EQ(line.annotations[0].box.x, kLetter);
   EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
+}
+
+TEST(LayoutRubyHidden, AHiddenAnnotationIsLeftOutAndSeparatesWhatIsBesideIt) {
+  // Three bases with merged ruby; the middle one hidden. It is not laid out, its base is plain text, and the merging
+  // stops at it: the two others are each over their own base, not one annotation across all three.
+  Font font({0x4E00, 0x4E8C, 0x4E09});
+  const GLAYINLINE_TextSpan span = plain_span(font, 9);
+  const auto rubies = [&](bool hide_middle, bool auto_hide) {
+    std::vector<GLAYINLINE_Annotation> r = {ruby_over(span, 0, 3, "二", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 3, 6, auto_hide ? "二" : "三", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 6, 9, "二", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    for (auto & a : r) {
+      a.style.size = kSize / 2;
+      a.merge = true;
+    }
+    r[1].hidden = hide_middle;
+    return r;
+  };
+  for (int mode = 0; mode < 3; ++mode) {
+    std::vector<GLAYINLINE_Annotation> a = rubies(mode == 1, mode == 2);
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = a.data();
+    o.annotation_count = a.size();
+    Para para("一二三", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << mode;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    if (mode == 0) {
+      ASSERT_EQ(line.annotation_count, 1u) << "merged over the three bases";
+      EXPECT_EQ(line.annotations[0].box.width, 3 * kLetter / 2);
+      continue;
+    }
+    ASSERT_EQ(line.annotation_count, 2u) << mode;
+    EXPECT_EQ(line.annotations[0].box.width, kLetter / 2) << mode;
+    EXPECT_EQ(line.annotations[0].box.x, kLetter / 4) << "over the first base alone";
+    EXPECT_EQ(line.annotations[1].box.x, 2 * kLetter + kLetter / 4) << "over the third";
+  }
 }

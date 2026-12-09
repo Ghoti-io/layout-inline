@@ -208,6 +208,7 @@ typedef struct LI_Annotation {
   size_t child_count;
   GLAYINLINE_EmphasisMarkKind mark_kind;
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
+  bool hidden; ///< `visibility: collapse`; see the public descriptor.
 } LI_Annotation;
 
 /** @brief One inline box, as ::GLAYINLINE_InlineBox. */

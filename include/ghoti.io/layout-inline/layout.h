@@ -687,6 +687,13 @@ typedef struct GLAYINLINE_Annotation {
   size_t child_count;
   GLAYINLINE_EmphasisMarkKind mark_kind;
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
+  /**
+   * A hidden ruby annotation (css-ruby-1 "Hiding Annotations": `visibility: collapse`). It is not laid out and has no
+   * effect but to separate what is on either side: its base is set as plain text, a ruby beside it may hang over it,
+   * and ruby merging does not join across it. A ruby whose text is byte for byte its base's is hidden without this
+   * (auto-hidden). Its children are hidden with it. Ignored for emphasis.
+   */
+  bool hidden;
 } GLAYINLINE_Annotation;
 
 /** @brief Where a line's slack goes. START and END follow the paragraph's direction. */

@@ -175,8 +175,45 @@ static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * 
 static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
 
-GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const LI_Annotation * items,
+/** Whether ruby @p a is hidden: asked to be, or its text is its base's (css-ruby-1 "Hiding Annotations"). */
+static bool annotation_hidden(const char * text, const LI_Annotation * a) {
+  if (a->kind != GLAYINLINE_ANNOTATION_RUBY) return false;
+  if (a->hidden) return true;
+  return a->text_length == a->base_end - a->base_start && a->text_length
+      && memcmp(a->text, text + a->base_start, a->text_length) == 0;
+}
+
+static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
+    GLAYINLINE_Error * error);
+
+GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error) {
+  size_t shown = 0;
+  LI_Annotation * kept;
+  GLAYINLINE_Result r;
+
+  for (size_t i = 0; i < count; i++) {
+    /* A hidden annotation is still checked as any other: hiding it does not make it valid. */
+    if (items[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER && !p->vertical) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, items[i].base_start, GFNT_GLYPH_NONE,
+          "inter-character ruby position requires vertical writing mode");
+    }
+    shown += !annotation_hidden(text, &items[i]);
+  }
+  if (shown == count) return create_annotations_shown(p, items, count, error);
+  /* A hidden annotation is left out: what was beside it is now apart, since merging needs bases that touch. */
+  kept = shown ? p->allocator->malloc_fn(p->allocator->ctx, shown * sizeof *kept) : NULL;
+  if (shown && !kept) return GLAYINLINE_ERR_OOM;
+  for (size_t i = 0, k = 0; i < count; i++) {
+    if (!annotation_hidden(text, &items[i])) kept[k++] = items[i];
+  }
+  r = create_annotations_shown(p, kept, shown, error);
+  if (kept) p->allocator->free_fn(p->allocator->ctx, kept);
+  return r;
+}
+
+static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
+    GLAYINLINE_Error * error) {
   LI_Annotation * work = NULL;
   GLAYINLINE_Result r;
   bool any_auto = false;
