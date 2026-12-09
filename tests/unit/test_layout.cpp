@@ -13054,3 +13054,36 @@ TEST(LayoutRubyOverhang, ABoxHoldingARubyBaseSpansItsColumnIncludingTheOverhang)
   EXPECT_EQ(line.annotations[0].box.x, line.boxes[0].pos);
   EXPECT_EQ(line.annotations[0].box.width, line.boxes[0].size);
 }
+
+TEST(LayoutRubyOverhang, ABoxHoldingSeveralBasesSpansTheOuterColumns) {
+  // Two ruby bases side by side, one box around both: its piece starts where the first annotation does and ends
+  // where the second does. A box that holds a base and text after it takes the overhang on the base's side only.
+  Font font({0x4E00, 0x4E8C});
+  GLAYINLINE_TextSpan spans[4] = {plain_span(font, 3), plain_span(font, 3), plain_span(font, 3), plain_span(font, 3)};
+  GLAYINLINE_Annotation rubies[2] = {
+      ruby_over(spans[1], 3, 6, "二二二二二二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+      ruby_over(spans[2], 6, 9, "二二二二二二二二", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  rubies[0].style.size = rubies[1].style.size = kSize / 4;
+  for (int shape = 0; shape < 2; ++shape) {
+    GLAYINLINE_InlineBox box = shape == 0 ? box_of(spans[1], 0, 3, 9) : box_of(spans[1], 0, 3, 12);
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = rubies;
+    o.annotation_count = shape == 0 ? 2 : 1;
+    o.boxes = &box;
+    o.box_count = 1;
+    Para para("一二二一", {spans[0], spans[1], spans[2], spans[3]}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.box_count, 1u);
+    const GLAYINLINE_LineAnnotation & first = line.annotations[0];
+    EXPECT_EQ(line.boxes[0].pos, first.box.x) << shape;
+    if (shape == 0) {
+      const GLAYINLINE_LineAnnotation & second = line.annotations[1];
+      EXPECT_EQ(line.boxes[0].pos + line.boxes[0].size, second.box.x + second.box.width);
+    }
+    else {
+      EXPECT_EQ(line.boxes[0].pos + line.boxes[0].size, line.extent) << "the box ends with the paragraph's text";
+    }
+  }
+}

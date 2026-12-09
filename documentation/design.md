@@ -396,9 +396,10 @@ text, across a change of bidirectional level, or over a neighbor whose content a
 than the base's does (CSS Ruby 1 section 5.1 allows no collision). The base gives back the room it hung, in line
 breaking and in placement alike, and the annotation stays aligned over its base. Chromium 154 limits overhang the same
 way; Firefox 153 does not overhang. An annotation over a base of no width (a character with no advance) hangs
-over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that holds a
-whole ruby base, or its first or last character, spans the base's column, which the overhanging annotation widens
-(css-ruby-1 §3.1.1, §5.1): its piece reaches as far as the annotation does on that side. Tabs include ruby reservation in their position-dependent stop advance.
+over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
+ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
+piece reaches as far as the annotation does on that side, whether the box holds one base, several, or text beside
+them. Tabs include ruby reservation in their position-dependent stop advance.
 In vertical writing, `over` ruby is on the right and `under` ruby is on the left
 in both `vertical-rl` and `vertical-lr`, following CSS Ruby. A base can carry
 several tracks on either side; tracks on each side stack outward in descriptor

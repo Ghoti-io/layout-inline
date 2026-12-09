@@ -361,9 +361,11 @@ typedef struct {
 } Pieces;
 
 /**
- * How far box @p b's piece reaches past the text of @p slice on the left and the right, where it holds a whole ruby
- * base or its start or its end and an annotation hangs over the neighbor there: a base spans its column, which the
- * overhanging annotation widens (css-ruby-1 3.1.1, 5.1). A box that reaches beyond the base is not widened.
+ * How far box @p b's piece reaches past the text of @p slice on the left and the right: where the box begins with a
+ * ruby base, or ends with one, and that base's annotation hangs over the neighbor outside the box. A base spans its
+ * column, which the overhanging annotation widens (css-ruby-1 3.1.1, 5.1), and a box that begins or ends with a base
+ * holds that column whatever else it holds (several bases, or text beside them). A box that begins before the base
+ * already covers the neighbor the annotation hangs over, so nothing is added there.
  */
 static void piece_overhang(const LineBuildState * state, const Slice * slice, size_t b, int64_t * left,
     int64_t * right) {
@@ -377,7 +379,6 @@ static void piece_overhang(const LineBuildState * state, const Slice * slice, si
     GFNT_F26Dot6 before, after;
 
     if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || a->unit_end <= a->unit_start
-        || box->first - 1 < a->unit_start || box->last > a->unit_end
         || glayinline_lay_ruby_head(p, a) != a) continue;
     const bool starts = box->first - 1 == a->unit_start && slice->u_lo <= a->unit_start
         && a->unit_start <= slice->u_hi;
