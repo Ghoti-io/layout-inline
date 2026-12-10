@@ -485,8 +485,10 @@ annotation containers on each line, as thick as the annotations on that line, so
 neither thickens the track nor grows the line of another. An annotation's own content may be more than text in one style
 (`<rt>a<b>b</b><img></rt>`): `spans` over its text, with their styles and inline objects, and `boxes` over it, as a
 paragraph's, whose pieces are in the line annotation's `boxes` (`LayoutRubyContent`). Its `style` stays its
-container's: the strut its content stands on, its own `vertical-align`, and what merging compares; an annotation
-with content of its own is not merged. Where an annotation is broken across lines each piece is laid out with its
+container's: the strut its content stands on, its own `vertical-align`, and what merging compares. Merged siblings
+bring their spans and boxes into the joined text, and the merged line annotation's box pieces are its parts', each
+part's (`box_first`, `box_count`) naming boxes among its own sibling's; `ruby-merge: auto` measures each sibling with
+its own content, and one that falls back keeps its own. Where an annotation is broken across lines each piece is laid out with its
 spans and boxes cut to it: a box cut by the break has no edge at the cut (unless it is a clone), and a piece names
 its box by its index among the annotation's, through every level of nesting.
 An annotation over a base of no width (a character with no advance) hangs

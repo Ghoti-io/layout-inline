@@ -732,15 +732,14 @@ typedef struct GLAYINLINE_Annotation {
    * The annotation's own content, where it is more than text in @p style (`<rt>a<b>b</b><img></rt>`): spans over
    * @p text, as a paragraph's (styles, inline objects), their lengths summing to @p text_length; NULL and 0 for
    * @p style throughout. @p style stays the annotation container's: its strut, its own `vertical-align`, and what
-   * merging compares. Copied during creation. Ruby only, and not with @p merge or @p merge_auto.
+   * merging compares. Copied during creation. Ruby only.
    */
   const struct GLAYINLINE_TextSpan * spans;
   size_t span_count;
   /**
    * Inline boxes over @p text, as ::GLAYINLINE_ParagraphOptions::boxes over a paragraph's text (edges, struts,
    * decoration); their pieces are in ::GLAYINLINE_LineAnnotation::boxes. Where an annotation is broken across lines,
-   * a box cut by the break has no edge at the cut unless it is a clone. Copied during creation. Ruby only, and not
-   * with @p merge or @p merge_auto.
+   * a box cut by the break has no edge at the cut unless it is a clone. Copied during creation. Ruby only.
    */
   const struct GLAYINLINE_InlineBox * boxes;
   size_t box_count;
@@ -1311,6 +1310,12 @@ typedef struct GLAYINLINE_AnnotationPart {
    * at the track's start, where none of its text is on this line); across, the track's whole thickness.
    */
   GLAYINLINE_Rect box;
+  /**
+   * Its own inline boxes' pieces on this line: ::GLAYINLINE_LineAnnotation::boxes [box_first, box_first + box_count),
+   * whose ::GLAYINLINE_BoxPiece::box is an index into this sibling's own GLAYINLINE_Annotation::boxes.
+   */
+  size_t box_first;
+  size_t box_count;
 } GLAYINLINE_AnnotationPart;
 
 typedef struct GLAYINLINE_LineAnnotation {
@@ -1335,7 +1340,8 @@ typedef struct GLAYINLINE_LineAnnotation {
   size_t part_count;
   /**
    * The pieces of the annotation's own inline boxes (GLAYINLINE_Annotation::boxes) on this line, as a line's, with
-   * ::GLAYINLINE_BoxPiece::box an index into those boxes.
+   * ::GLAYINLINE_BoxPiece::box an index into those boxes. A merged annotation's are its parts' in their order, each
+   * part's an index into its own sibling's boxes (GLAYINLINE_AnnotationPart::box_first).
    */
   const struct GLAYINLINE_BoxPiece * boxes;
   size_t box_count;

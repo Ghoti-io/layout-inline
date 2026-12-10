@@ -513,6 +513,7 @@ typedef struct LI_AnnotationPart {
   size_t annotation_index;
   size_t base_start, base_end;
   LI_Rect box;
+  size_t box_first, box_count;
 } LI_AnnotationPart;
 
 typedef struct LI_LineAnnotation {

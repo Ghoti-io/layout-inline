@@ -15286,6 +15286,7 @@ TEST(LayoutRubyContent, ANestedAnnotationsBoxesKeepTheirIndicesInEachPieceOfItsB
 }
 
 TEST(LayoutRubyContent, AnAnnotationsOwnContentMustCoverItsTextAndIsRubysAlone) {
+  // Merged siblings may each have content of their own (MergedSiblingsKeepTheirSpansAndBoxesUnderTheirOwnIndices).
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};
   const GLAYINLINE_TextSpan base = plain_span(font, 4);
@@ -15312,6 +15313,138 @@ TEST(LayoutRubyContent, AnAnnotationsOwnContentMustCoverItsTextAndIsRubysAlone) 
     o.annotations = ruby;
     o.annotation_count = 2;
     Para para("ABCD", {base}, o);
-    EXPECT_EQ(para.created, wrong == NONE ? GLAYINLINE_OK : GLAYINLINE_ERR_INVALID) << wrong;
+    EXPECT_EQ(para.created, wrong == NONE || wrong == MERGED ? GLAYINLINE_OK : GLAYINLINE_ERR_INVALID) << wrong;
+  }
+}
+
+TEST(LayoutRubyContent, MergedSiblingsKeepTheirSpansAndBoxesUnderTheirOwnIndices) {
+  // ruby-merge: merge over "AB" and " CD", one with a box over its "x", the other with spans and two boxes: the merged
+  // annotation's pieces are its parts', each naming a box among its own sibling's.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_TextSpan one = plain_span(font, 1);
+  for (bool merge : {true, false}) {
+    std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 5}}, {"x", "yz"}, merge);
+    GLAYINLINE_InlineBox first[1] = {box_of(one, 0, 0, 1, 32, 0)};
+    GLAYINLINE_InlineBox second[2] = {box_of(one, 0, 0, 1), box_of(one, 0, 1, 2, 0, 32)};
+    GLAYINLINE_TextSpan spans[2] = {one, one};
+    ruby[0].boxes = first;
+    ruby[0].box_count = 1;
+    ruby[1].spans = spans;
+    ruby[1].span_count = 2;
+    ruby[1].boxes = second;
+    ruby[1].box_count = 2;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby.data();
+    o.annotation_count = ruby.size();
+    Para para("AB CD", {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << merge;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << merge;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    if (!merge) {
+      ASSERT_EQ(line.annotation_count, 2u);
+      ASSERT_EQ(line.annotations[0].box_count, 1u);
+      ASSERT_EQ(line.annotations[1].box_count, 2u);
+      EXPECT_EQ(line.annotations[1].boxes[1].box, 1u);
+      continue;
+    }
+    ASSERT_EQ(line.annotation_count, 1u);
+    const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+    EXPECT_EQ(a.box.width, 3 * kLetter + 64) << "the boxes' edges are in its width";
+    ASSERT_EQ(a.part_count, 2u);
+    ASSERT_EQ(a.box_count, 3u);
+    EXPECT_EQ(a.parts[0].box_first, 0u);
+    EXPECT_EQ(a.parts[0].box_count, 1u);
+    EXPECT_EQ(a.parts[1].box_first, 1u);
+    EXPECT_EQ(a.parts[1].box_count, 2u);
+    EXPECT_EQ(a.boxes[0].box, 0u);
+    EXPECT_EQ(a.boxes[1].box, 0u) << "the second sibling's first box";
+    EXPECT_EQ(a.boxes[2].box, 1u);
+    EXPECT_TRUE(a.boxes[0].start_edge);
+    EXPECT_TRUE(a.boxes[2].end_edge);
+    EXPECT_LT(a.boxes[0].pos, a.boxes[1].pos);
+    EXPECT_LT(a.boxes[1].pos, a.boxes[2].pos);
+  }
+}
+
+TEST(LayoutRubyContent, MergeAutoMeasuresAnAnnotationWithItsBoxesAndFallsBackKeepingThem) {
+  // ruby-merge: auto over "AB" and "CD", annotations "xy" and "zw" as wide as their bases: separate, each with its box.
+  // Edges on the second's box make it wider than its base, so they are merged, and keep their boxes in their parts.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_TextSpan two = plain_span(font, 2);
+  for (double edge : {0.0, 32.0}) {
+    std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 4}}, {"xy", "zw"}, false);
+    GLAYINLINE_InlineBox first[1] = {box_of(two, 0, 0, 2)};
+    GLAYINLINE_InlineBox second[1] = {box_of(two, 0, 0, 2, edge, edge)};
+    ruby[0].boxes = first;
+    ruby[0].box_count = 1;
+    ruby[1].boxes = second;
+    ruby[1].box_count = 1;
+    for (auto & r : ruby) r.merge_auto = true;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby.data();
+    o.annotation_count = ruby.size();
+    Para para("ABCD", {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << edge;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << edge;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    if (edge == 0) {
+      ASSERT_EQ(line.annotation_count, 2u);
+      for (size_t i = 0; i < 2; i++) {
+        ASSERT_EQ(line.annotations[i].box_count, 1u) << i;
+        EXPECT_EQ(line.annotations[i].boxes[0].box, 0u) << i;
+        EXPECT_EQ(line.annotations[i].annotation_index, i);
+      }
+      continue;
+    }
+    ASSERT_EQ(line.annotation_count, 1u) << "wider than its base with its box's edges";
+    const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+    ASSERT_EQ(a.part_count, 2u);
+    ASSERT_EQ(a.box_count, 2u);
+    EXPECT_EQ(a.parts[1].box_first, 1u);
+    EXPECT_EQ(a.parts[1].box_count, 1u);
+    EXPECT_EQ(a.boxes[1].box, 0u);
+  }
+}
+
+TEST(LayoutRubyContent, AMergedNestedAnnotationsBoxesStayItsSiblingsInEachPieceOfItsBrokenParent) {
+  // As AMergedNestedAnnotationKeepsItsPartsInEachPieceOfItsBrokenParent, each nested sibling with a box over its
+  // text: in each piece the merged ruby's pieces are its parts', each its sibling's box 0.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_TextSpan one = plain_span(font, 1, kSize / 4);
+  std::vector<GLAYINLINE_Annotation> nested = merged_ruby(faces, {{0, 1}, {1, 2}, {3, 4}, {4, 5}},
+      {"w", "x", "y", "z"}, true);
+  GLAYINLINE_InlineBox boxes[4] = {box_of(one, 0, 0, 1), box_of(one, 0, 0, 1), box_of(one, 0, 0, 1),
+      box_of(one, 0, 0, 1)};
+  for (size_t i = 0; i < 4; i++) {
+    nested[i].style.size = kSize / 4;
+    nested[i].boxes = &boxes[i];
+    nested[i].box_count = 1;
+  }
+  std::vector<GLAYINLINE_Annotation> outer = merged_ruby(faces, {{0, 5}}, {"ab cd"}, false);
+  outer[0].style.size = kSize / 2;
+  outer[0].children = nested.data();
+  outer[0].child_count = nested.size();
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = outer.data();
+  o.annotation_count = 1;
+  Para para("AB CD", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  for (size_t li = 0; li < 2; li++) {
+    const GLAYINLINE_LineAnnotation & piece = para.layout.lines[li].annotations[0];
+    ASSERT_EQ(piece.child_count, 1u) << li;
+    const GLAYINLINE_LineAnnotation & merged = piece.children[0];
+    ASSERT_EQ(merged.part_count, 2u) << li;
+    ASSERT_EQ(merged.box_count, 2u) << li;
+    for (size_t k = 0; k < 2; k++) {
+      EXPECT_EQ(merged.parts[k].annotation_index, 2 * li + k) << li;
+      EXPECT_EQ(merged.parts[k].box_first, k) << li;
+      EXPECT_EQ(merged.parts[k].box_count, 1u) << li;
+      EXPECT_EQ(merged.boxes[k].box, 0u) << li << " " << k;
+    }
   }
 }

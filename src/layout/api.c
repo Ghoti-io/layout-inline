@@ -989,6 +989,8 @@ static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_Li
         parts[k].base_start = in[i].parts[k].base_start;
         parts[k].base_end = in[i].parts[k].base_end;
         parts[k].box = rect_out(in[i].parts[k].box, c->scale);
+        parts[k].box_first = in[i].parts[k].box_first;
+        parts[k].box_count = in[i].parts[k].box_count;
       }
       a->parts = parts;
     }

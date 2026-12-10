@@ -124,6 +124,7 @@ typedef struct {
   size_t base_start, base_end;
   size_t text_start, text_end;
   size_t base_box;
+  size_t box_first, box_count;   // its boxes among the merged annotation's
 } PMergePart;
 
 /** A measured annotation; its text is shaped in a child paragraph at creation. */
@@ -131,6 +132,7 @@ typedef struct {
   LI_Annotation descriptor;
   PMergePart * parts;   // the siblings merged into it, in order; NULL for one that is not merged
   size_t part_count;
+  size_t * part_box;    // for each of a merged annotation's boxes, its index among its own sibling's; or NULL
   char * text;
   LI_Paragraph * shaped;
   LI_Paragraph * alternate_shaped;

@@ -313,6 +313,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
         /* Merged siblings: each again, over what of its base and text is in the slice, to be merged again there and
          * keep its part. A sibling with none of the text left is an empty annotation over its base. */
         size_t parts = 0;
+        glayinline_lay_annotation_content_release(allocator, copy);   // each sibling gets its own below
         for (size_t k = 0; k < source->part_count; k++) {
           const PMergePart * part = &source->parts[k];
           const size_t b0 = part->base_start > start ? part->base_start : start;
@@ -328,6 +329,48 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
           sibling->text = source->text + (t0 < t1 ? t0 : text_start);
           sibling->text_length = t0 < t1 ? t1 - t0 : 0;
           parts++;
+          if (descriptor->span_count || descriptor->box_count) {
+            /* Its spans and boxes, cut to what of its text is here, its boxes named among its own. */
+            const size_t c0 = t0 < t1 ? t0 : (text_start > part->text_start ? text_start : part->text_start);
+            LI_AnnotationContent content;
+            GLAYINLINE_Result r = glayinline_lay_annotation_content(allocator, descriptor, &copy->style, c0,
+                t0 < t1 ? t1 : c0, &content);
+            if (r != GLAYINLINE_OK) {
+              glayinline_lay_annotation_content_free(allocator, &content);
+              free_annotation_slice(allocator, annotations, written + parts - 1);
+              return r;
+            }
+            /* Only its own: a box of a sibling before or after that is empty here is not its. */
+            /* A sibling's boxes are together in the merged order, so its kept ones are too: [lo, lo + kept), and their
+             * parents, which are its own, move down by lo. */
+            size_t kept = 0, lo = 0;
+            for (size_t q = 0; q < content.box_count; q++) {
+              const size_t whole = content.from[q];
+              if (whole < part->box_first || whole >= part->box_first + part->box_count) continue;
+              if (!kept) lo = q;
+              content.boxes[kept] = content.boxes[q];
+              if (content.boxes[kept].parent) content.boxes[kept].parent -= lo;
+              content.cut[kept] = content.cut[q];
+              content.from[kept] = source->part_box ? source->part_box[whole] : whole - part->box_first;
+              kept++;
+            }
+            content.box_count = kept;
+            sibling->spans = content.spans;
+            sibling->span_count = content.span_count;
+            sibling->boxes = kept ? content.boxes : NULL;
+            sibling->box_count = kept;
+            sibling->box_from = kept ? content.from : NULL;
+            sibling->box_cut = kept ? content.cut : NULL;
+            if (!kept) {
+              allocator->free_fn(allocator->ctx, content.boxes);
+              allocator->free_fn(allocator->ctx, content.from);
+              allocator->free_fn(allocator->ctx, content.cut);
+            }
+            if (content.spans == &content.one) {
+              sibling->spans = NULL;
+              sibling->span_count = 0;
+            }
+          }
         }
         for (size_t k = 0; k < parts; k++) annotations[written + k].merge = parts > 1;
         written += parts;
@@ -708,6 +751,32 @@ static GLAYINLINE_Result merged_parts(const GLAYINLINE_Allocator * allocator, co
   }
   out->parts = parts;
   out->part_count = n;
+  if (source->part_box && out->box_count) {
+    /* The pieces of each sibling's boxes together, in its part's order, each naming its box among the sibling's. */
+    LI_BoxPiece * pieces = (LI_BoxPiece *)out->boxes;
+    LI_BoxPiece * sorted = allocator->calloc_fn(allocator->ctx, out->box_count, sizeof *sorted);
+    if (!sorted) return GLAYINLINE_ERR_OOM;
+    size_t m = 0, q = 0;
+    for (size_t k = 0; k < source->part_count; k++) {
+      const PMergePart * in = &source->parts[k];
+      const size_t first = m;
+      for (size_t b = 0; b < out->box_count; b++) {
+        const size_t whole = pieces[b].box;
+        if (whole < in->box_first || whole >= in->box_first + in->box_count) continue;
+        sorted[m] = pieces[b];
+        sorted[m].box = source->part_box[whole];
+        m++;
+      }
+      if (q < n && parts[q].annotation_index == in->index) {
+        parts[q].box_first = first;
+        parts[q].box_count = m - first;
+        q++;
+      }
+    }
+    memcpy(pieces, sorted, m * sizeof *sorted);
+    out->box_count = m;
+    allocator->free_fn(allocator->ctx, sorted);
+  }
   return GLAYINLINE_OK;
 }
 
@@ -954,12 +1023,12 @@ placed:
      * of. */
     const size_t * from = content.from ? content.from : source->descriptor.box_from;
     const unsigned char * cut = content.from ? content.cut : source->descriptor.box_cut;
-    for (size_t k = 0; from && k < out->box_count; k++) {
+    for (size_t k = 0; (from || cut) && k < out->box_count; k++) {
       LI_BoxPiece * piece = &((LI_BoxPiece *)out->boxes)[k];
       /* A box that goes on before or after this piece of the annotation has no edge here on that side. */
       if (cut && (cut[piece->box] & 1)) piece->start_edge = false;
       if (cut && (cut[piece->box] & 2)) piece->end_edge = false;
-      piece->box = from[piece->box];
+      if (from) piece->box = from[piece->box];
     }
   }
   if (r == GLAYINLINE_OK && source->part_count) {
