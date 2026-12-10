@@ -13923,6 +13923,13 @@ TEST(LayoutWrapControls, ALineValueForcesABreakAtTheEdge) {
     Para para(text, {first, second}, boxed(boxes));
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     EXPECT_TRUE(para.layout.lines[0].last) << "text-align-last applies before a forced break";
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.align_last = GLAYINLINE_ALIGN_LAST_RIGHT;
+    Para aligned(text, {first, second}, o);
+    ASSERT_EQ(aligned.lay(10 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(aligned.layout.line_count, 2u);
+    EXPECT_EQ(aligned.layout.lines[0].offset + aligned.layout.lines[0].extent, 10 * kLetter)
+        << "and is aligned by it";
   }
   {
     // After "AA": a collapsible space after the edge ends the first line, not starts the second; a preserved one

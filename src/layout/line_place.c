@@ -276,20 +276,11 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
   GFNT_F26Dot6 slack = available - line->extent;
   GFNT_F26Dot6 off;
   GLAYINLINE_Align align = p->options.align;
-  bool last = line->end == p->cp_byte[p->length];
-  size_t lo = 0, hi = p->length + 1;
+  /* The paragraph's last line, or one before a forced break: a break character's or a `wrap-*: line` edge's. */
+  const bool last = line->last;
   GFNT_F26Dot6 shift;
   GFNT_F26Dot6 across = 0;
 
-  if (!last) {
-    while (lo < hi) {
-      size_t mid = lo + (hi - lo) / 2;
-      if (p->cp_byte[mid] < line->end) lo = mid + 1;
-      else hi = mid;
-    }
-    last = lo > 0 && lo <= p->length && p->cp_byte[lo] == line->end
-        && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[lo - 1]), p->cps[lo - 1]);
-  }
   if (last && p->options.align_last != GLAYINLINE_ALIGN_LAST_AUTO) {
     switch (p->options.align_last) {
       case GLAYINLINE_ALIGN_LAST_START: align = GLAYINLINE_ALIGN_START; break;
