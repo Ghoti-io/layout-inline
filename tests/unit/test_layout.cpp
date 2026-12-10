@@ -11181,7 +11181,7 @@ TEST(TextWrapBalance, NeverAddsALineAndNeverOverflowsAndSomeAreMoreEvenThanGreed
   EXPECT_GT(moved, 20u);
 }
 
-TEST(FirstLineStop, ManyCandidatesOverTenLinesAreNotSearchedAndVerticalTextKeepsTheGreedyStop) {
+TEST(FirstLineStop, ManyCandidatesOverTenLinesAreNotSearchedAndVerticalTextBalancesAsARowDoes) {
   Font font(latin(), false, 0, 0, {{' ', 500}});
   const GFNT_Face * faces[1] = {font.face};
   auto stops = [&](size_t words, double letters, GLAYINLINE_WritingMode mode, size_t * greedy, size_t * calls,
@@ -11225,11 +11225,56 @@ TEST(FirstLineStop, ManyCandidatesOverTenLinesAreNotSearchedAndVerticalTextKeeps
   // The same many words in fewer lines are searched, so the bound above is a measurement of something.
   stops(100, 120, GLAYINLINE_WRITING_HORIZONTAL_TB, &greedy, &calls, &greedy_calls);
   EXPECT_GT(calls, 4 * greedy_calls);
-  // Vertical text keeps the greedy stop, where the same words laid horizontally move it.
+  // The words turned into a column of any vertical mode are the same lengths along it, so they stop where the row does,
+  // which is not the greedy stop: the rest of the column is laid from the block position past the first column.
   const size_t horizontal = stops(10, 30, GLAYINLINE_WRITING_HORIZONTAL_TB, &greedy, &calls, &greedy_calls);
   EXPECT_LT(horizontal, greedy);
-  const size_t vertical = stops(10, 30, GLAYINLINE_WRITING_VERTICAL_RL, &greedy, &calls, &greedy_calls);
-  EXPECT_EQ(vertical, greedy);
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR,
+           GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    EXPECT_EQ(stops(10, 30, mode, &greedy, &calls, &greedy_calls), horizontal) << mode;
+  }
+}
+
+TEST(FirstLineStop, TheRestOfAColumnIsLaidFromTheBlockPositionPastTheFirstColumn) {
+  // The room is 30 letters for the first four line thicknesses past where the flow starts, and 18 beyond: the rest laid
+  // anywhere but just past the first line would be broken in the narrower room. A column turns the row's lines, so
+  // every mode stops where the row does.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  const GFNT_Face * faces[1] = {font.face};
+  std::string text;
+  for (size_t i = 0; i < 10; ++i) text += i ? " AAAA" : "AAAA";
+  auto stop_in = [&](GLAYINLINE_WritingMode mode, std::vector<double> * tops) {
+    GLAYINLINE_TextSpan plain{}, big{};
+    plain.length = text.size();
+    plain.style.faces = faces;
+    plain.style.face_count = 1;
+    plain.style.size = kSize;
+    big = plain;
+    big.style.size = 2 * kSize;
+    GLAYINLINE_ParagraphOptions balance{};
+    balance.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    balance.writing_mode = mode;
+    Para first(text, {big}, balance), ordinary(text, {plain}, balance);
+    Room room;
+    const double start = 7000;
+    room.answer = [tops, start](double top, double, double *) {
+      tops->push_back(top);
+      return std::vector<GLAYINLINE_Segment>{{0, (top < start + 4 * 2 * kSize ? 30 : 18) * kLetter}};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    o.top = start;
+    size_t stop = 0;
+    EXPECT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+    return stop;
+  };
+  std::vector<double> row_tops;
+  const size_t row = stop_in(GLAYINLINE_WRITING_HORIZONTAL_TB, &row_tops);
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR,
+           GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    std::vector<double> tops;
+    EXPECT_EQ(stop_in(mode, &tops), row) << mode;
+    EXPECT_EQ(tops, row_tops) << "the same block positions asked, in the same order: " << mode;
+  }
 }
 
 TEST(TextWrapBalance, PrettyAndAutoPhraseKeepTheirOwnSearchAndAnIndentedFirstLineKeepsItsBand) {

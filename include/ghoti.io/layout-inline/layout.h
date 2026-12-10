@@ -1883,7 +1883,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINL
  * line's included, are the most even (the narrowest widest line, as the browsers choose) without being more in number than the
  * greedy ones; equal scores keep the later stop. The greedy stop is the answer, and *stop_byte is it, when
  * @p ordinary is not balanced, when the greedy stop ends the text, when the lines of the
- * greedy layout are more than ten (the wrap optimisation keeps greedy lines beyond that), when the text is vertical,
+ * greedy layout are more than ten (the wrap optimisation keeps greedy lines beyond that),
  * when the callback's budget is spent (::GLAYINLINE_ERR_LIMIT from a layout), and when no candidate does better.
  * It is the same stop, with the same inputs, each time.
  *

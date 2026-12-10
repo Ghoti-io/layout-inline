@@ -1880,6 +1880,18 @@ static FirstLineScore first_line_score(const GLAYINLINE_Layout * head, const GLA
   return score;
 }
 
+/** The block position past a one-line layout's line: below a row; past a column, whose x is its block position where
+ *  columns stack from the left, and is mirrored in the layout's width (the flow's block end) where they stack from the
+ *  right. */
+static double first_line_block_end(const GLAYINLINE_Layout * l) {
+  const GLAYINLINE_Line * line = &l->lines[0];
+  if (l->writing_mode == GLAYINLINE_WRITING_HORIZONTAL_TB) return line->box.y + line->box.height;
+  if (l->writing_mode == GLAYINLINE_WRITING_VERTICAL_RL || l->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_RL) {
+    return l->width - line->box.x;
+  }
+  return line->box.x + line->box.width;
+}
+
 static bool first_line_better(FirstLineScore a, FirstLineScore b) {
   return a.spread < b.spread;
 }
@@ -1915,7 +1927,7 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
   best = greedy_stop;
   r = glayinline_engine_first_line_candidates(glayinline_engine_of(first, &scale),
       glayinline_engine_of(ordinary, &scale), greedy_stop, candidates, FIRST_LINE_CANDIDATES, &count, &decided, error);
-  if (r != GLAYINLINE_OK || decided || greedy_first.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB) {
+  if (r != GLAYINLINE_OK || decided) {
     glayinline_layout_free(&greedy_first);
     if (r == GLAYINLINE_OK) *stop_byte = greedy_stop;
     return r;
@@ -1927,7 +1939,7 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
     rest.start_byte = greedy_stop;
     rest.line_base = 1;
     rest.stop_compatible = NULL;
-    rest.top = greedy_first.lines[0].box.y + greedy_first.lines[0].box.height;
+    rest.top = first_line_block_end(&greedy_first);
     r = glayinline_paragraph_layout_boxes(ordinary, &rest, &greedy_rest, error);
     if (r == GLAYINLINE_ERR_LIMIT) r = GLAYINLINE_OK, count = 0;
     if (r != GLAYINLINE_OK) {
@@ -1953,7 +1965,7 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
       t.line_base = 1;
       t.end_byte = 0;
       t.stop_compatible = NULL;
-      t.top = head.lines[0].box.y + head.lines[0].box.height;
+      t.top = first_line_block_end(&head);
       r = glayinline_paragraph_layout_boxes(ordinary, &t, &tail, error);
       if (r == GLAYINLINE_ERR_LIMIT) { r = GLAYINLINE_OK; glayinline_layout_free(&head); glayinline_layout_free(&tail); break; }
       if (r == GLAYINLINE_OK && 1 + tail.line_count <= greedy_lines) {

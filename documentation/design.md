@@ -1325,8 +1325,9 @@ case of it. The full contract is in the header; what is decided here:
     narrowest widest line, among those with no more lines than the greedy composition (equal scores keep the later
     stop). **The fallback is always the greedy stop**, which is the answer when the ordinary paragraph is not balanced, when the
     greedy stop ends the text, when the greedy composition is more than ten lines (the optimiser keeps
-    greedy lines beyond that), for vertical text, and when a layout in the search runs out of the callback's budget or room
-    (`ERR_LIMIT`: the best stop found so far is kept, which is the greedy one until a better is found). Only a budget that the
+    greedy lines beyond that), and when a layout in the search runs out of the callback's budget or room
+    (`ERR_LIMIT`: the best stop found so far is kept, which is the greedy one until a better is found). Vertical text is
+    searched as a row is, the rest laid from the block position past the first column. Only a budget that the
     greedy layouts themselves overrun is an error. `avoid-short-last-line` needs nothing here: it acts on the ordinary
     paragraph, which is the rest of the text.
   - *Balance against the browsers*, measured 2026-12-06 with the pinned images (Chromium 156.0.8078.47, Firefox 158.0.1), a
