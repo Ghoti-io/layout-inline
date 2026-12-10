@@ -381,7 +381,7 @@ bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t st
       || glayinline_lay_text_spacing_punctuation(p, &p->units[start]) != TEXT_SPACING_OPEN) return false;
   if (spacing_of(p, &p->units[start])->trim_start == GLAYINLINE_TRIM_START_TRIM) return true;
   if (spacing_of(p, &p->units[start])->trim_start != GLAYINLINE_TRIM_START_SPACE_FIRST) return false;
-  return start > 0 && !p->units[start - 1].hard;
+  return start > 0 && !glayinline_lay_ends_line(&p->units[start - 1]);
 }
 
 /** Whether an opening mark collapses against its previous character on this line. */

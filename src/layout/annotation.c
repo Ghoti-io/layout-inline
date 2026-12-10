@@ -536,11 +536,11 @@ static GFNT_F26Dot6 annotation_piece_advance(const PAnnotation * a, size_t lo, s
 static bool reserve_ruby_pieces(LI_Paragraph * p, size_t i) {
   const PAnnotation * a = &p->annotations[i];
   bool divided = false;
-  for (size_t u = a->unit_start; u + 1 < a->unit_end; u++) if (p->units[u].hard) divided = true;
+  for (size_t u = a->unit_start; u + 1 < a->unit_end; u++) if (glayinline_lay_ends_line(&p->units[u])) divided = true;
   if (!divided) return false;
   size_t lo = a->unit_start;
   for (size_t u = a->unit_start; u < a->unit_end; u++) {
-    if (!p->units[u].hard && u + 1 < a->unit_end) continue;
+    if (!glayinline_lay_ends_line(&p->units[u]) && u + 1 < a->unit_end) continue;
     const size_t hi = u + 1;
     const size_t cp_lo = lo == a->unit_start ? a->cp_start : p->units[lo].cp_start;
     const size_t cp_hi = hi == a->unit_end ? a->cp_end : p->units[hi].cp_start;

@@ -120,7 +120,7 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
   const LI_Paragraph * p = state->paragraph;
   /* The last line laid is the paragraph's last only where the text ended: a flow that stopped goes on elsewhere. */
   const bool paragraph_last = li + 1 == total_lines && ub >= p->unit_count;
-  const bool hard_last = ub > ua && p->units[ub - 1].hard;
+  const bool hard_last = ub > ua && glayinline_lay_ends_line(&p->units[ub - 1]);
   const bool align_last = paragraph_last || hard_last;
   const bool last_justify = p->options.align_last == GLAYINLINE_ALIGN_LAST_JUSTIFY
       || (p->options.align_last == GLAYINLINE_ALIGN_LAST_AUTO && p->options.justify_last);

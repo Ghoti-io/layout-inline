@@ -297,6 +297,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
     }
   }
   const size_t first_end = start + 1;
+  uint32_t line_min = UINT32_MAX;
   for (size_t end = first_end; end <= last_end && !search->exhausted; end++) {
     bool hyphenated;
     LI_Band band = {0};
@@ -305,8 +306,9 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
 
     if (left > 1) {
       const Unit * boundary = &p->units[end - 1];
-      if (boundary->hard) break;
-      if (!boundary->opportunity
+      if (glayinline_lay_ends_line(boundary)) break;
+      if (!boundary->opportunity) continue;
+      if (glayinline_lay_break_avoided(p->units, p->unit_count, end, &line_min)
           || (has_preferred && glayinline_lay_phrase_score_at(p, start, end) <= 0)) continue;
     }
     hyphenated = left > 1 && p->units[end - 1].hyphen;
@@ -516,6 +518,7 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
       }
     }
   }
+  uint32_t line_min = UINT32_MAX;
   for (size_t end = left == 1 ? search->group_end : start + 1; end <= last_end && !search->exhausted; end++) {
     DpStep step;
     bool wide;
@@ -523,8 +526,9 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
 
     if (left > 1) {
       const Unit * boundary = &p->units[end - 1];
-      if (boundary->hard) break;
-      if (!boundary->opportunity
+      if (glayinline_lay_ends_line(boundary)) break;
+      if (!boundary->opportunity) continue;
+      if (glayinline_lay_break_avoided(p->units, p->unit_count, end, &line_min)
           || (has_preferred && glayinline_lay_phrase_score_at(p, start, end) <= 0)) continue;
     }
     if (++table->measures > search->node_limit) {
@@ -655,7 +659,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     GFNT_F26Dot6 group_top;
     FlowWrapSearch search = {0};
 
-    while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
+    while (group_end < p->unit_count && !glayinline_lay_ends_line(&p->units[group_end])) group_end++;
     if (group_end < p->unit_count) group_end++;
     const bool marked = mark_line != SIZE_MAX && mark_line >= first_line && mark_end <= group_end;
     if (marked) group_end = mark_end;
@@ -777,7 +781,7 @@ void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
   measure_search.callback_limit = FLOW_AVOID_CALLBACK_LIMIT;
   while (group_start < p->unit_count && !measure_search.exhausted) {
     size_t group_end = group_start, after_group = first_line;
-    while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
+    while (group_end < p->unit_count && !glayinline_lay_ends_line(&p->units[group_end])) group_end++;
     if (group_end < p->unit_count) group_end++;
     while (after_group < state->line_count && state->starts[after_group] < group_end) after_group++;
     if (after_group - first_line >= 2) {
@@ -976,7 +980,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     int64_t old_advances[FLOW_WRAP_LINES_MAX], slots_room[FLOW_WRAP_LINES_MAX];
     bool usable = true;
 
-    while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
+    while (group_end < p->unit_count && !glayinline_lay_ends_line(&p->units[group_end])) group_end++;
     if (group_end < p->unit_count) group_end++;
     const bool marked = mark_line != SIZE_MAX && mark_line >= first_line && mark_end <= group_end;
     if (marked) group_end = mark_end;

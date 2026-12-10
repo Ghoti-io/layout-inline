@@ -69,6 +69,8 @@ typedef struct LI_InlineObject {
   int32_t baseline_shift_value;
   bool break_transparent; ///< The opportunities are those of the text without the object.
   bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
+  GLAYINLINE_WrapBreak wrap_before; ///< As ::GLAYINLINE_InlineObject::wrap_before.
+  GLAYINLINE_WrapBreak wrap_after;  ///< As ::GLAYINLINE_InlineObject::wrap_after.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   void * user; ///< Caller-owned object identity, returned on its line run.
@@ -246,6 +248,9 @@ typedef struct LI_InlineBox {
   bool no_wrap;
   bool no_strut;                     ///< As ::GLAYINLINE_InlineBox::no_strut.
   unsigned white_space_trim;         ///< As ::GLAYINLINE_InlineBox::white_space_trim.
+  GLAYINLINE_WrapBreak wrap_before;  ///< As ::GLAYINLINE_InlineBox::wrap_before.
+  GLAYINLINE_WrapBreak wrap_after;   ///< As ::GLAYINLINE_InlineBox::wrap_after.
+  GLAYINLINE_WrapInside wrap_inside; ///< As ::GLAYINLINE_InlineBox::wrap_inside.
 } LI_InlineBox;
 
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */

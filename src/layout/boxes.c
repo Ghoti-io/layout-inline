@@ -180,7 +180,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
       *height = line.measured.thickness;
     }
     cursor = br.end;
-    if (cursor >= limit || (br.end > 0 && p->units[br.end - 1].hard)) {
+    if (cursor >= limit || (br.end > 0 && glayinline_lay_ends_line(&p->units[br.end - 1]))) {
       break;
     }
   }

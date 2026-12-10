@@ -64,7 +64,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
 
     if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */
 
-    glayinline_lay_text_spacing_trims(p, j, line_start, j && !p->units[j - 1].hard, &trim_current, &trim_previous);
+    glayinline_lay_text_spacing_trims(p, j, line_start, j && !glayinline_lay_ends_line(&p->units[j - 1]), &trim_current, &trim_previous);
     if (j && !p->units[j - 1].hard && !p->units[j - 1].opportunity) {
       total += p->units[j - 1].autospace_after;
     }
@@ -139,8 +139,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     int64_t trim_current = 0, trim_previous = 0;
 
     if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a line starts inside its element */
-    glayinline_lay_text_spacing_trims(p, j, line_start, j && !p->units[j - 1].hard, &trim_current, &trim_previous);
-    if (j && !p->units[j - 1].hard) total += p->units[j - 1].autospace_after;
+    glayinline_lay_text_spacing_trims(p, j, line_start, j && !glayinline_lay_ends_line(&p->units[j - 1]), &trim_current, &trim_previous);
+    if (j && !glayinline_lay_ends_line(&p->units[j - 1])) total += p->units[j - 1].autospace_after;
     if (trim_previous) {
       total -= trim_previous;
       fit -= trim_previous;
@@ -163,7 +163,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
       return GLAYINLINE_ERR_INVALID;
     }
-    if (!u->hard && !u->space && (j + 1 == p->unit_count || p->units[j + 1].hard)) {
+    if (!u->hard && !u->space && (u->forced || j + 1 == p->unit_count || p->units[j + 1].hard)) {
       end_trim += p->hang_mixed
           ? glayinline_lay_hang_line(p, seg, j + 1, fit, LI_LAYOUT_UNBOUNDED, NULL, NULL, NULL, NULL, NULL)
           : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, fit, LI_LAYOUT_UNBOUNDED);
@@ -171,10 +171,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (fit - end_trim > widest) {
       widest = fit - end_trim;
     }
-    if ((u->hard || j + 1 == p->unit_count) && fit - end_trim + end_extra > widest) {
+    if ((glayinline_lay_ends_line(u) || j + 1 == p->unit_count) && fit - end_trim + end_extra > widest) {
       widest = fit - end_trim + end_extra;   /* the line ends here, so a cloned end edge repeats */
     }
-    if (u->hard) {
+    if (glayinline_lay_ends_line(u)) {
       end_trim = 0;
       end_extra = 0;
       total = fit = 0;

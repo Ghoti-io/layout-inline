@@ -208,6 +208,37 @@ typedef enum GLAYINLINE_BaselineShift {
 } GLAYINLINE_BaselineShift;
 
 /**
+ * @brief CSS `wrap-before` and `wrap-after` (CSS Text 4 section 5.6) on an inline box or an atomic inline.
+ *
+ * `line` forces a line break at that edge, though no character is there: the bidi paragraph goes on across it, and
+ * collapsible spaces just after it go to the end of the line it ends. A forced break propagates up through the boxes
+ * the edge is also an edge of, which is where the break is anyway. At the paragraph's start or end it does nothing.
+ * `avoid` and `avoid-line` make the break opportunity at that edge one taken only when the line has no other (see
+ * ::GLAYINLINE_WrapInside for the order among such breaks). The flex values do nothing in a line.
+ */
+typedef enum GLAYINLINE_WrapBreak {
+  GLAYINLINE_WRAP_BREAK_AUTO = 0,
+  GLAYINLINE_WRAP_BREAK_AVOID,
+  GLAYINLINE_WRAP_BREAK_AVOID_LINE,
+  GLAYINLINE_WRAP_BREAK_AVOID_FLEX,
+  GLAYINLINE_WRAP_BREAK_LINE,
+  GLAYINLINE_WRAP_BREAK_FLEX
+} GLAYINLINE_WrapBreak;
+
+/**
+ * @brief CSS `wrap-inside` (CSS Text 4 section 5.7) on an inline box.
+ *
+ * `avoid`: a break opportunity inside the box is taken only when the line has no other. Each opportunity is ranked by
+ * the number of `avoid` boxes it is inside, plus one where an edge's `wrap-before` or `wrap-after` avoids it; a line
+ * breaks at one of the lowest rank it has, so a break in an outer box is used before one in an inner box. A forced
+ * break is never avoided.
+ */
+typedef enum GLAYINLINE_WrapInside {
+  GLAYINLINE_WRAP_INSIDE_AUTO = 0,
+  GLAYINLINE_WRAP_INSIDE_AVOID
+} GLAYINLINE_WrapInside;
+
+/**
  * @brief Metrics and caller identity for an atomic U+FFFC inline object, in the caller's unit.
  *
  * The descriptor and @p user remain owned by the caller and must outlive the paragraph and its
@@ -238,6 +269,8 @@ typedef struct GLAYINLINE_InlineObject {
    */
   bool no_line_height;
   void * user; ///< Caller-owned object identity, returned on its line run.
+  GLAYINLINE_WrapBreak wrap_before; ///< CSS `wrap-before` on the object.
+  GLAYINLINE_WrapBreak wrap_after;  ///< CSS `wrap-after` on the object.
 } GLAYINLINE_InlineObject;
 
 /** @brief Source-preserving CSS text transformations for a text span. */
@@ -723,6 +756,9 @@ typedef struct GLAYINLINE_InlineBox {
   bool no_strut;
   /** CSS `white-space-trim` on the box: GLAYINLINE_WhiteSpaceTrim bits; zero is `none`. */
   unsigned white_space_trim;
+  GLAYINLINE_WrapBreak wrap_before;  ///< CSS `wrap-before` on the box.
+  GLAYINLINE_WrapBreak wrap_after;   ///< CSS `wrap-after` on the box.
+  GLAYINLINE_WrapInside wrap_inside; ///< CSS `wrap-inside` on the box.
 } GLAYINLINE_InlineBox;
 
 /** @brief Kind of annotation attached to a source-text range. */

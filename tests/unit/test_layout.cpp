@@ -13852,6 +13852,220 @@ TEST(LayoutWordSpaceTransform, AutoPhrasePutsASeparatorAtEachJapanesePhraseBound
   }
 }
 
+// ---- wrap-before, wrap-after, wrap-inside
+
+namespace {
+
+/** The byte each line after the first starts at. */
+std::vector<size_t> line_starts(const std::string & text, const std::vector<GLAYINLINE_TextSpan> & spans,
+    const GLAYINLINE_ParagraphOptions & options, double width, GLAYINLINE_Result * created = nullptr) {
+  Para para(text, spans, options);
+  std::vector<size_t> out;
+  if (created) *created = para.created;
+  if (para.created != GLAYINLINE_OK) return out;
+  EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+  for (size_t l = 1; l < para.layout.line_count; l++) out.push_back(para.layout.lines[l].start);
+  return out;
+}
+
+}  // namespace
+
+TEST(LayoutWrapControls, ALineValueForcesABreakAtTheEdge) {
+  Font font({'A', 'B', ' ', '\n'});
+  const std::string text = "AA BB";
+  const GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 2);
+  auto with = [&](size_t start, size_t end, GLAYINLINE_WrapBreak before, GLAYINLINE_WrapBreak after) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, start, end)};
+    boxes[0].wrap_before = before;
+    boxes[0].wrap_after = after;
+    return boxes;
+  };
+  const auto auto_ = GLAYINLINE_WRAP_BREAK_AUTO, line = GLAYINLINE_WRAP_BREAK_LINE;
+  {
+    const auto boxes = with(3, 5, line, auto_);
+    EXPECT_EQ(line_starts(text, {first, second}, boxed(boxes), GLAYINLINE_UNBOUNDED), std::vector<size_t>{3});
+    Para para(text, {first, second}, boxed(boxes));
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_TRUE(para.layout.lines[0].last) << "text-align-last applies before a forced break";
+  }
+  {
+    // After "AA": a collapsible space after the edge ends the first line, not starts the second; a preserved one
+    // starts the second.
+    const auto boxes = with(0, 2, auto_, line);
+    const GLAYINLINE_TextSpan aa = plain_span(font, 2), rest = plain_span(font, 3);
+    GLAYINLINE_ParagraphOptions c{};
+    c.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    EXPECT_EQ(line_starts(text, {aa, rest}, boxed(boxes, c), GLAYINLINE_UNBOUNDED), std::vector<size_t>{3});
+    EXPECT_EQ(line_starts(text, {aa, rest}, boxed(boxes), GLAYINLINE_UNBOUNDED), std::vector<size_t>{2});
+  }
+  for (const auto & boxes : {with(0, 3, line, auto_), with(3, 5, auto_, line)}) {
+    EXPECT_TRUE(line_starts(text, {first, second}, boxed(boxes), GLAYINLINE_UNBOUNDED).empty())
+        << "at the paragraph's start or end a forced break does nothing";
+  }
+  for (const auto value : {GLAYINLINE_WRAP_BREAK_AVOID_FLEX, GLAYINLINE_WRAP_BREAK_FLEX}) {
+    const auto boxes = with(3, 5, value, auto_);
+    EXPECT_TRUE(line_starts(text, {first, second}, boxed(boxes), GLAYINLINE_UNBOUNDED).empty()) << "flex values";
+  }
+  {
+    // Beside a preserved line feed there is one break, not an empty line.
+    const std::string fed = "AA\nBB";
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    const auto boxes = with(3, 5, line, auto_);
+    EXPECT_EQ(line_starts(fed, {first, second}, boxed(boxes, o), GLAYINLINE_UNBOUNDED), std::vector<size_t>{3});
+  }
+  {
+    // The forced break ends a stretch for max-content, and the wider line is "AA".
+    const auto boxes = with(3, 5, line, auto_);
+    const GLAYINLINE_TextSpan aa = plain_span(font, 3), b = plain_span(font, 1);
+    Para para("AA B", {aa, b}, boxed({box_of(aa, 0, 3, 4)}));
+    std::vector<GLAYINLINE_InlineBox> one = {box_of(aa, 0, 3, 4)};
+    one[0].wrap_before = line;
+    Para forced("AA B", {aa, b}, boxed(one));
+    double plain_width = 0, forced_width = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &plain_width), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_max_content(forced.p, &forced_width), GLAYINLINE_OK);
+    EXPECT_EQ(plain_width, 3 * kLetter + kLetter / 2);
+    EXPECT_EQ(forced_width, 2 * kLetter);
+    (void)boxes;
+  }
+  {
+    // An atomic inline's own wrap-before and wrap-after.
+    const std::string with_object = "A\xEF\xBF\xBC" "B";
+    GLAYINLINE_InlineObject object{};
+    object.advance = kLetter;
+    object.ascent = kLetter;
+    GLAYINLINE_TextSpan a = plain_span(font, 1), o = plain_span(font, 3), b = plain_span(font, 1);
+    o.style.inline_object = &object;
+    object.wrap_after = line;
+    EXPECT_EQ(line_starts(with_object, {a, o, b}, {}, GLAYINLINE_UNBOUNDED), std::vector<size_t>{4});
+    object.wrap_after = auto_;
+    object.wrap_before = line;
+    EXPECT_EQ(line_starts(with_object, {a, o, b}, {}, GLAYINLINE_UNBOUNDED), std::vector<size_t>{1});
+    object.wrap_before = static_cast<GLAYINLINE_WrapBreak>(6);
+    GLAYINLINE_Result created = GLAYINLINE_OK;
+    line_starts(with_object, {a, o, b}, {}, GLAYINLINE_UNBOUNDED, &created);
+    EXPECT_EQ(created, GLAYINLINE_ERR_INVALID);
+  }
+  for (int bad = 0; bad < 3; bad++) {
+    auto boxes = with(3, 5, auto_, auto_);
+    if (bad == 0) boxes[0].wrap_before = static_cast<GLAYINLINE_WrapBreak>(6);
+    if (bad == 1) boxes[0].wrap_after = static_cast<GLAYINLINE_WrapBreak>(6);
+    if (bad == 2) boxes[0].wrap_inside = static_cast<GLAYINLINE_WrapInside>(2);
+    GLAYINLINE_Result created = GLAYINLINE_OK;
+    line_starts(text, {first, second}, boxed(boxes), GLAYINLINE_UNBOUNDED, &created);
+    EXPECT_EQ(created, GLAYINLINE_ERR_INVALID) << bad;
+  }
+}
+
+TEST(LayoutWrapControls, AnAvoidedBreakIsTakenOnlyWhenTheLineHasNoOther) {
+  Font font({'A', 'B', 'C', 'D', ' '});
+  // "AA BB CC": at 5.5 letters the first line would be "AA BB ".
+  const std::string text = "AA BB CC";
+  const double width = 5 * kLetter + kLetter / 2;
+  const GLAYINLINE_TextSpan aa = plain_span(font, 3), bbcc = plain_span(font, 5), bb = plain_span(font, 2),
+      cc = plain_span(font, 3);
+  GLAYINLINE_ParagraphOptions c{};
+  c.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  EXPECT_EQ(line_starts(text, {aa, bbcc}, {}, width), std::vector<size_t>{6});
+  {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(aa, 0, 3, 8)};
+    boxes[0].wrap_inside = GLAYINLINE_WRAP_INSIDE_AVOID;
+    EXPECT_EQ(line_starts(text, {aa, bbcc}, boxed(boxes), width), std::vector<size_t>{3});
+    // With no other break on the line, the avoided one is taken.
+    EXPECT_EQ(line_starts(text, {aa, bbcc}, boxed(boxes), 4 * kLetter), (std::vector<size_t>{3, 6}));
+  }
+  {
+    // wrap-after: avoid on "BB": its break is the one after the space that follows it.
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(aa, 0, 3, 5)};
+    boxes[0].wrap_after = GLAYINLINE_WRAP_BREAK_AVOID;
+    EXPECT_EQ(line_starts(text, {aa, bb, cc}, boxed(boxes, c), width), std::vector<size_t>{3});
+    boxes[0].wrap_after = GLAYINLINE_WRAP_BREAK_AVOID_LINE;
+    EXPECT_EQ(line_starts(text, {aa, bb, cc}, boxed(boxes, c), width), std::vector<size_t>{3});
+    boxes[0].wrap_after = GLAYINLINE_WRAP_BREAK_AVOID_FLEX;
+    EXPECT_EQ(line_starts(text, {aa, bb, cc}, boxed(boxes, c), width), std::vector<size_t>{6});
+    // A box before "BB" with wrap-before: avoid, the edge right at the opportunity.
+    const GLAYINLINE_TextSpan bb_space = plain_span(font, 3), cc_only = plain_span(font, 2);
+    std::vector<GLAYINLINE_InlineBox> before = {box_of(aa, 0, 6, 8)};
+    before[0].wrap_before = GLAYINLINE_WRAP_BREAK_AVOID;
+    EXPECT_EQ(line_starts(text, {aa, bb_space, cc_only}, boxed(before, c), width), std::vector<size_t>{3});
+  }
+  {
+    // Nested: a break in the outer avoid box before one in the inner. "AA BB CC DD", inner around "CC DD".
+    const std::string four = "AA BB CC DD";
+    const GLAYINLINE_TextSpan s0 = plain_span(font, 3), s1 = plain_span(font, 3), s2 = plain_span(font, 5);
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(s0, 0, 0, 11), box_of(s0, 1, 6, 11)};
+    boxes[0].wrap_inside = boxes[1].wrap_inside = GLAYINLINE_WRAP_INSIDE_AVOID;
+    // 9 letters: "AA BB CC " fits, so ordinarily the first line ends after "CC ".
+    EXPECT_EQ(line_starts(four, {s0, s1, s2}, {}, 9 * kLetter), std::vector<size_t>{9});
+    EXPECT_EQ(line_starts(four, {s0, s1, s2}, boxed(boxes), 9 * kLetter), std::vector<size_t>{6});
+  }
+  // The other breakers: balance and pretty never end a line past a lower-ranked opportunity.
+  for (const auto style : {GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    const std::string four = "AA BB CC DD";
+    const GLAYINLINE_TextSpan s0 = plain_span(font, 3), s1 = plain_span(font, 5), s2 = plain_span(font, 3);
+    GLAYINLINE_ParagraphOptions o{};
+    o.text_wrap_style = style;
+    const double room = 9 * kLetter;
+    EXPECT_EQ(line_starts(four, {s0, s1, s2}, o, room), std::vector<size_t>{6}) << style << ": balanced at \"BB \"";
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(s0, 0, 3, 8)};
+    boxes[0].wrap_inside = GLAYINLINE_WRAP_INSIDE_AVOID;
+    const std::vector<size_t> starts = line_starts(four, {s0, s1, s2}, boxed(boxes, o), room);
+    ASSERT_EQ(starts.size(), 1u) << style;
+    EXPECT_NE(starts[0], 6u) << style << ": the break inside the box is avoided";
+    // And laid out in a flow of bands, which has breakers of its own.
+    Para para(four, {s0, s1, s2}, boxed(boxes, o));
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    FlowBands context;
+    context.offset = false;
+    context.width = room;
+    GLAYINLINE_LineConstraint constraint{&context, flow_band};
+    GLAYINLINE_Layout flow{};
+    ASSERT_EQ(glayinline_paragraph_layout_flow(para.p, &constraint, &flow, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(flow.line_count, 2u) << style;
+    EXPECT_NE(flow.lines[1].start, 6u) << style << ": in a flow too";
+    glayinline_layout_free(&flow);
+  }
+}
+
+TEST(LayoutWrapControls, ALongParagraphInAFlowKeepsItsAvoidedPairsTogether) {
+  // Long enough that the flow's exact search runs out and its dynamic programming decides: each pair "AA BB" is an
+  // avoid box, so every line that can end between pairs does.
+  Font font({'A', 'B', ' '});
+  const size_t pairs = 40;
+  std::string text;
+  std::vector<GLAYINLINE_TextSpan> spans;
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  for (size_t i = 0; i < pairs; i++) {
+    const size_t at = text.size();
+    text += "AA BB ";
+    spans.push_back(plain_span(font, 6));
+    boxes.push_back(box_of(spans.back(), 0, at, at + 6));
+    boxes.back().wrap_inside = GLAYINLINE_WRAP_INSIDE_AVOID;
+  }
+  for (const auto style : {GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    for (const bool avoid : {false, true}) {
+      GLAYINLINE_ParagraphOptions o{};
+      o.text_wrap_style = style;
+      o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+      Para para(text, spans, avoid ? boxed(boxes, o) : o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      FlowBands context;
+      context.offset = false;
+      context.width = 13 * kLetter;
+      GLAYINLINE_LineConstraint constraint{&context, flow_band};
+      GLAYINLINE_Layout flow{};
+      ASSERT_EQ(glayinline_paragraph_layout_flow(para.p, &constraint, &flow, nullptr), GLAYINLINE_OK);
+      ASSERT_GT(flow.line_count, 10u);
+      size_t mid_pair = 0;
+      for (size_t l = 1; l < flow.line_count; l++) mid_pair += flow.lines[l].start % 6 != 0;
+      if (avoid) EXPECT_EQ(mid_pair, 0u) << style;
+      else EXPECT_GT(mid_pair, 0u) << style << ": the control breaks inside pairs";
+      glayinline_layout_free(&flow);
+    }
+  }
+}
+
 // ---- white-space-trim
 
 namespace {

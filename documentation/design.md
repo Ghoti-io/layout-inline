@@ -946,6 +946,17 @@ Any pair is accepted. The draft leaves two points open, decided here:
 `discard` removes the characters from break analysis too, so no line breaks
 where they were, and `preserve-spaces` treats the spaces at a line's end as
 `preserve` does. Pinned Chromium implements neither value.
+`wrap-before` and `wrap-after` (CSS Text 4 5.6) are on an inline box and an atomic inline; `wrap-inside`
+(5.7) is on an inline box. `line` makes the unit before the edge one a line must end after, past the collapsible
+spaces that follow it, which end that line as they would at any break. No character is inserted, so the bidi
+paragraph goes on across the break: only a type B character ends one (CSS Writing Modes 4, 2.4). Every place that
+ends a line, a group of lines or a stretch of content at a forced break reads both kinds. `avoid` ranks
+opportunities: each gets the number of `wrap-inside: avoid` boxes it is inside, plus one where an `avoid` or
+`avoid-line` edge is at it (again past the spaces after the edge). The greedy breaker takes the last opportunity of
+the lowest rank that fits, and the other breakers (balance, pretty, a flow's search and its dynamic program) do not
+end a line at an opportunity ranked above one earlier on that line. So a break in an outer avoid box is used before
+one in an inner box, as 5.7 asks. The flex values do nothing in a line.
+
 `word-space-transform` (CSS Text 4 4.4) is a bit set on a span's style, a box's
 style and the block. It runs in the text-transform pass, so it changes what is laid
 out, never the text, and clusters still point at the source. Each U+200B becomes

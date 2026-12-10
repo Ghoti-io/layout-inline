@@ -107,6 +107,7 @@ bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, 
       for (size_t i = 0; i < point_count; i++) {
         for (size_t a = 0; a < states; a++) cost[AT(l, i, a)] = none;
         if (point[i] >= group_end) continue;
+        uint32_t line_min = UINT32_MAX;
         for (size_t j = i + 1; j < point_count; j++) {
           int64_t width;
           const bool last = l == 1;
@@ -115,6 +116,8 @@ bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, 
           /* Only the last line reaches the end of the group, and it must. The cost table says the same (no cost from
            * a middle line to the end, none from the last line to anywhere else); this skips the measuring of such lines,
            * and removing it changes no result. */
+          /* wrap-*: avoid: not past an opportunity of lower rank on the same line. */
+          if (glayinline_lay_break_avoided(p->units, p->unit_count, point[j], &line_min)) continue;
           if (last != (point[j] == group_end)) continue;
           /* The last full line of the paragraph does not end at a hyphenation point (`hyphenate-limit-last: always`). */
           if (hyphen && last_whole && l == 2) continue;

@@ -862,9 +862,11 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
     if (object->advance < 0 || object->ascent < 0 || object->descent < 0
         || (int64_t)object->ascent + object->descent > INT32_MAX
         || (unsigned)object->alignment > GLAYINLINE_ALIGNMENT_HANGING
-        || (unsigned)object->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
+        || (unsigned)object->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM
+        || (unsigned)object->wrap_before > GLAYINLINE_WRAP_BREAK_FLEX
+        || (unsigned)object->wrap_after > GLAYINLINE_WRAP_BREAK_FLEX) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-          "an inline object has invalid dimensions or alignment");
+          "an inline object has invalid dimensions, alignment or wrap values");
     }
   }
   for (size_t f = 0; f < s->face_count; f++) {
@@ -902,6 +904,11 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
             | GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER | GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER)) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
           "an inline box has an unknown white-space-trim value");
+    }
+    if ((unsigned)box->wrap_before > GLAYINLINE_WRAP_BREAK_FLEX || (unsigned)box->wrap_after > GLAYINLINE_WRAP_BREAK_FLEX
+        || (unsigned)box->wrap_inside > GLAYINLINE_WRAP_INSIDE_AVOID) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
+          "an inline box has an unknown wrap-before, wrap-after or wrap-inside value");
     }
     if (box->has_white_space && (unsigned)box->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
@@ -1289,6 +1296,85 @@ static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
 }
 
 static bool collapses_here(const CreateState * cs, size_t i);
+static size_t cp_at_span_edge(const CreateState * cs, size_t byte);
+
+enum { WRAP_EDGE_FORCED = 1, WRAP_EDGE_AVOID = 2 };
+
+static void mark_wrap_edge(uint8_t * edge, size_t at, GLAYINLINE_WrapBreak value) {
+  if (value == GLAYINLINE_WRAP_BREAK_LINE) edge[at] |= WRAP_EDGE_FORCED;
+  else if (value == GLAYINLINE_WRAP_BREAK_AVOID || value == GLAYINLINE_WRAP_BREAK_AVOID_LINE) edge[at] |= WRAP_EDGE_AVOID;
+}
+
+/**
+ * `wrap-before`, `wrap-after` and `wrap-inside` onto the units: a forced break after the unit an edge with `line` is
+ * at (past the collapsible spaces that follow it, which end the line rather than start the next), and each other
+ * unit's avoid rank, from the `avoid` boxes the boundary after it is inside and an `avoid` edge there.
+ */
+static GLAYINLINE_Result create_wrap_controls(CreateState * cs) {
+  const LI_ParagraphOptions * options = cs->options;
+  LI_Paragraph * p = cs->p;
+  const size_t n = cs->n;
+  bool any = false;
+
+  for (size_t b = 0; b < options->box_count; b++) {
+    any = any || options->boxes[b].wrap_before || options->boxes[b].wrap_after || options->boxes[b].wrap_inside;
+  }
+  for (size_t s = 0; s < cs->span_count; s++) {
+    const LI_InlineObject * object = cs->spans[s].style.inline_object;
+    any = any || (object && (object->wrap_before || object->wrap_after));
+  }
+  if (!any || p->unit_count < 2) return GLAYINLINE_OK;
+  uint8_t * edge = cs->allocator->calloc_fn(cs->allocator->ctx, n + 1, sizeof *edge);
+  uint32_t * depth = cs->allocator->calloc_fn(cs->allocator->ctx, n + 1, sizeof *depth);
+  if (!edge || !depth) {
+    cs->allocator->free_fn(cs->allocator->ctx, edge);
+    cs->allocator->free_fn(cs->allocator->ctx, depth);
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  for (size_t b = 0; b < options->box_count; b++) {
+    const LI_InlineBox * box = &options->boxes[b];
+    const size_t start = cp_at_span_edge(cs, box->start), end = cp_at_span_edge(cs, box->end);
+
+    mark_wrap_edge(edge, start, box->wrap_before);
+    mark_wrap_edge(edge, end, box->wrap_after);
+    if (box->wrap_inside == GLAYINLINE_WRAP_INSIDE_AVOID) {
+      for (size_t k = start + 1; k < end; k++) depth[k]++;
+    }
+  }
+  for (size_t s = 0; s < cs->span_count; s++) {
+    const LI_InlineObject * object = cs->spans[s].style.inline_object;
+    if (!object) continue;
+    mark_wrap_edge(edge, cs->span_cp[s], object->wrap_before);
+    mark_wrap_edge(edge, cs->span_cp[s + 1] < n ? cs->span_cp[s + 1] : n, object->wrap_after);
+  }
+  for (size_t i = 0; i + 1 < p->unit_count; i++) {
+    const size_t k = p->units[i].cp_end;
+    if (k > 0 && k < n) p->units[i].avoid = depth[k];
+  }
+  /* An edge's break is after the collapsible spaces that follow it: they end the line, as at any break. */
+  size_t edge_avoided = SIZE_MAX;
+  for (size_t i = 0; i + 1 < p->unit_count; i++) {
+    const size_t k = p->units[i].cp_end;
+    size_t j = i;
+
+    if (k == 0 || k >= n || !edge[k]) continue;
+    while (j + 1 < p->unit_count && p->units[j + 1].space && !p->units[j + 1].hard
+        && glayinline_lay_spaces_collapse(glayinline_lay_unit_collapse(p, &p->units[j + 1]))) j++;
+    if (j + 1 >= p->unit_count) continue;   /* the paragraph's end */
+    if (edge[k] & WRAP_EDGE_FORCED) {
+      p->units[j].forced = true;
+      p->units[j].opportunity = true;
+      p->units[j].avoid = 0;
+    }
+    else if (!p->units[j].forced && edge_avoided != j) {
+      p->units[j].avoid++;
+      edge_avoided = j;
+    }
+  }
+  cs->allocator->free_fn(cs->allocator->ctx, edge);
+  cs->allocator->free_fn(cs->allocator->ctx, depth);
+  return GLAYINLINE_OK;
+}
 
 /** The code point a box edge at byte @p byte is at: box edges are span edges. */
 static size_t cp_at_span_edge(const CreateState * cs, size_t byte) {
@@ -3585,6 +3671,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
     goto done;
   }
   r = create_units(cs);
+  if (r == GLAYINLINE_OK) r = create_wrap_controls(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
   }

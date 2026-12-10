@@ -218,12 +218,21 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
           break;
         }
       }
+      if (k > 1) {
+        /* wrap-before/-after: avoid and wrap-inside: avoid: the last that fits of the lowest avoid rank. */
+        size_t lowest = k - 1;
+        for (size_t c = k - 1; c-- > 0;) {
+          if (p->units[cand_at[c]].avoid < p->units[cand_at[lowest]].avoid) lowest = c;
+        }
+        k = lowest + 1;
+      }
       if (k && p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
         size_t preferred = SIZE_MAX;
 
         /* The last phrase boundary that fits; when none does, the last opportunity that fits. */
         for (size_t c = 0; c < k; c++) {
-          if (glayinline_lay_phrase_score_at(p, start, cand_at[c] + 1) > 0) preferred = c;
+          if (p->units[cand_at[c]].avoid == p->units[cand_at[k - 1]].avoid
+              && glayinline_lay_phrase_score_at(p, start, cand_at[c] + 1) > 0) preferred = c;
         }
         if (preferred != SIZE_MAX) k = preferred + 1;
       }
@@ -243,7 +252,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       // break "at least by a cluster" (Chromium 154 and Firefox 153.4 agree, `repro/layout-trailing`).
       result.end = j + 1;
       // The spaces that follow hang off its end, as after any break.
-      while (result.end < limit && p->units[result.end].space && !p->units[result.end - 1].hard
+      while (result.end < limit && p->units[result.end].space && !glayinline_lay_ends_line(&p->units[result.end - 1])
           && glayinline_lay_unit_collapse(p, &p->units[result.end])
               != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
         result.end++;
@@ -258,6 +267,11 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       }
       cand_at[cands] = j;
       cand_fit[cands++] = fit + u->line_trail;
+    }
+    if (u->forced && j + 1 < limit) {
+      /* wrap-before/-after: line, which fit or had nowhere earlier to break. */
+      result.end = j + 1;
+      break;
     }
   }
   if (result.end == limit && limit < p->unit_count && limit > start && p->units[limit - 1].hyphen) {
@@ -280,7 +294,7 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
  */
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band) {
   const bool first = p->options.indent_each_line
-      ? (start_unit == 0 || (start_unit <= p->unit_count && p->units[start_unit - 1].hard))
+      ? (start_unit == 0 || (start_unit <= p->unit_count && glayinline_lay_ends_line(&p->units[start_unit - 1])))
       : line == 0;
   const bool apply = p->options.hanging_indent ? !first : first;
   if (!apply || !p->options.text_indent) return true;
@@ -529,7 +543,7 @@ static void avoid_short_last_line(const LI_Paragraph * p, size_t line_count,
     size_t group_end = group_start;
     size_t after_group = first_line;
 
-    while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
+    while (group_end < p->unit_count && !glayinline_lay_ends_line(&p->units[group_end])) group_end++;
     if (group_end < p->unit_count) group_end++;
     while (after_group < line_count && starts[after_group] < group_end) after_group++;
     if (after_group - first_line >= 2) {
@@ -637,7 +651,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     size_t group_end = group_start;
     size_t auto_lines, point_count = 0, group_first_line = lines;
     bool balanced = false;
-    while (group_end < p->unit_count && !p->units[group_end].hard) group_end++;
+    while (group_end < p->unit_count && !glayinline_lay_ends_line(&p->units[group_end])) group_end++;
     if (group_end < p->unit_count) group_end++;
     auto_lines = count_group_lines(p, group_start, group_end, lines, width, starts,
         hyphened, band_starts, band_widths, cand_at, cand_fit);
@@ -691,6 +705,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
           int64_t remaining, target;
           int64_t best_difference = INT64_MAX;
           size_t best_point = SIZE_MAX, best_end = 0;
+          uint32_t line_min = UINT32_MAX;
 
           if (!glayinline_lay_indent_band(p, lines + line, current, &band)) band.width = width;
           remaining = balanced_line_width(p, current, group_end, false,
@@ -715,6 +730,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
                 }
               }
             }
+            if (glayinline_lay_break_avoided(p->units, p->unit_count, end, &line_min)) continue;
             if (has_preferred && glayinline_lay_phrase_score_at(p, current, end) <= 0) continue;
             if (end < group_end && p->units[end - 1].hyphen
                 && (!may_hyphenate || glayinline_lay_zone_refuses(p, current, end, band.width,
@@ -851,7 +867,7 @@ void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, s
   for (size_t first = 0; first < kept;) {
     size_t last = first + 1;
 
-    while (last < kept && !(starts[last] > 0 && p->units[starts[last] - 1].hard)) last++;
+    while (last < kept && !(starts[last] > 0 && glayinline_lay_ends_line(&p->units[starts[last] - 1]))) last++;
     const size_t n = last - first;
     const size_t end = last < kept ? starts[last] : limit;
     if (n >= 2 && n <= 10) {
@@ -903,7 +919,7 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
         && (p->units[content_end - 1].hard || glayinline_lay_spaces_hang(p, &p->units[content_end - 1]))) content_end--;
     if (units_width(p, start, content_end, tab_origin) + reserve <= room) best = content_end;
     else break;
-    if (u->hard) break;
+    if (glayinline_lay_ends_line(u)) break;
   }
   return best;
 }

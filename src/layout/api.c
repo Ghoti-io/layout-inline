@@ -268,6 +268,8 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   n->baseline_shift = o->baseline_shift;
   n->break_transparent = o->break_transparent;
   n->no_line_height = o->no_line_height;
+  n->wrap_before = o->wrap_before;
+  n->wrap_after = o->wrap_after;
   n->break_before = o->break_before;
   n->break_after = o->break_after;
   n->user = o->user;
@@ -468,6 +470,9 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->clone = in->clone;
   out->no_strut = in->no_strut;
   out->white_space_trim = in->white_space_trim;
+  out->wrap_before = in->wrap_before;
+  out->wrap_after = in->wrap_after;
+  out->wrap_inside = in->wrap_inside;
   out->has_white_space = in->has_white_space;
   out->white_space_collapse = in->white_space_collapse;
   out->no_wrap = in->no_wrap;

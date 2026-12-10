@@ -120,7 +120,9 @@ typedef struct {
   bool opportunity;            // a line may break after it
   bool emergency;              // an overflow-wrap grapheme break may follow it
   bool hyphen;                 // ... and then a hyphen is added to the line
-  bool hard;                   // a line must break after it
+  bool hard;                   // a line must break after it: it is a forced break character
+  bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
+  uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
   bool tab;                    // one tab character
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool object;                 // one synthetic glyph stands for a caller-owned object
@@ -128,6 +130,22 @@ typedef struct {
   /** A line break just before it would change the shaping (the unit before it was shaped with it). */
   bool unsafe_before;
 } Unit;
+
+/** Whether a line ends after @p u: a forced break character, or a forced break at an edge after it. */
+static inline bool glayinline_lay_ends_line(const Unit * u) {
+  return u->hard || u->forced;
+}
+
+/**
+ * Whether a break at boundary @p end is avoided on a line that already has an opportunity of lower rank: @p line_min
+ * holds the lowest rank seen on the line so far, and is updated. Call it for each opportunity in increasing order.
+ */
+static inline bool glayinline_lay_break_avoided(const Unit * units, size_t unit_count, size_t end, uint32_t * line_min) {
+  const uint32_t rank = end > 0 && end < unit_count ? units[end - 1].avoid : 0;
+  const bool avoided = rank > *line_min;
+  if (rank < *line_min) *line_min = rank;
+  return avoided;
+}
 
 /** One of the siblings a merged annotation was made from: its descriptor, its base, and its text in the joined text. */
 typedef struct {

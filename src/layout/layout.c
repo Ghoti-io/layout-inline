@@ -1142,7 +1142,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     line->truncated = trunc_line;
     line->box_index = state->box_of[li];
     line->segment = state->seg_of[li];
-    line->last = ub >= p->unit_count || (ub > ua && p->units[ub - 1].hard);
+    line->last = ub >= p->unit_count || (ub > ua && glayinline_lay_ends_line(&p->units[ub - 1]));
     line->rtl = glayinline_lay_unit_rtl(p, ua);
     line->offset = line_state.start_offset - placement.lead;
     if (ua == p->unit_count && p->trail_empty_width > 0) line->extent = p->trail_empty_width;
