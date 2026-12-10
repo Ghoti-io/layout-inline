@@ -419,6 +419,7 @@ typedef struct {
   bool * allowed;                     // a flow's: per unit boundary 0..unit_count, whether a line may end there; or NULL (any)
   bool * no_hyphen;                   // a flow's: per line, that hyphenate-limit-last forbids it a hyphenation point; or NULL
   size_t hyphen_run;                  // a flow's: successive lines placed so far that ended at hyphenation points
+  size_t hyphen_run_before;           // a flow's: ::GLAYINLINE_FlowOptions::hyphenated_lines_before
   bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
@@ -531,14 +532,22 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
 /** Whether lines [first, first + count) keep hyphenate-limit-lines and `hyphenate-limit-last: always` (when @p
  *  ends_paragraph, the last of them is the paragraph's last). */
 bool glayinline_lay_hyphen_limits_hold(const LI_Paragraph * p, const size_t * starts, const bool * hyphened,
-    size_t first, size_t count, bool ends_paragraph);
+    size_t first, size_t count, size_t run_before, bool ends_paragraph);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
 /** A candidate line against its place: it fits, it is too wide (so is any longer one), or it is unusable for another reason. */
 typedef enum { BALANCE_FITS = 1, BALANCE_TOO_WIDE = 0, BALANCE_UNUSABLE = -1 } BalanceVerdict;
 /** Judge the line `[start, end)` as line `slot` of a group, and give its width. */
 typedef BalanceVerdict (*BalanceFits)(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated, int64_t * width);
+/** The best balance of a group in @p line_count lines that keeps hyphenate-limit-lines after @p run_before successive
+ *  hyphenated lines and, where the group @p ends_paragraph, `hyphenate-limit-last: always`. */
 bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, size_t group_end, size_t line_count,
-    BalanceFits fits, void * ctx, size_t * starts, bool * hyphened);
+    size_t run_before, bool ends_paragraph, BalanceFits fits, void * ctx, size_t * starts, bool * hyphened);
+/** Whether line @p index of a group's @p count, after @p run successive hyphenated lines, may end at a hyphenation point:
+ *  hyphenate-limit-lines, and `hyphenate-limit-last: always` on the last full line of a group that @p ends_paragraph. */
+bool glayinline_lay_hyphen_line_ok(const LI_Paragraph * p, size_t run, size_t index, size_t count, bool ends_paragraph);
+/** Whether hyphenate-limit-zone refuses the line [start, end) its hyphenation point in @p room: its last break that is not
+ *  one leaves no more than the zone unfilled. */
+bool glayinline_lay_zone_refuses(const LI_Paragraph * p, size_t start, size_t end, int64_t room, int64_t tab_origin);
 size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);

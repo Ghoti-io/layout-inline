@@ -1218,11 +1218,11 @@ typedef struct GLAYINLINE_ParagraphOptions {
   /**
    * CSS `hyphenate-limit-zone` (css-text-4 6.4): how much room, in the caller's unit, a line may leave unfilled
    * (before justification) and still not be ended at a hyphenation point to pull part of the next word back up. A
-   * line filled greedily whose last break that is not a hyphenation point leaves no more room than the zone ends there.
-   * The zone is this length plus @p hyphenate_limit_zone_fraction of the line's width (a percentage as a fraction, so
-   * `calc()` of both can be given). 0 and 0, the initial value, hyphenate wherever a line is fullest. Finite and not
-   * negative. `text-wrap-style: balance` and `pretty` choose their hyphenation points by their own measure, which leaves
-   * lines short on purpose, and are not limited by the zone.
+   * line may end at a hyphenation point only where its last break that is not one would leave more room unfilled
+   * than the zone, under every `text-wrap-style`: a greedy line ends at that break instead, and `balance` and `pretty`
+   * choose among the lines the zone allows. The zone is this length plus @p hyphenate_limit_zone_fraction of the line's
+   * width (a percentage as a fraction, so `calc()` of both can be given). 0 and 0, the initial value, hyphenate wherever
+   * a line is fullest. Finite and not negative.
    */
   double hyphenate_limit_zone;
   double hyphenate_limit_zone_fraction; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_zone; less than 32767.
@@ -1230,8 +1230,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * CSS `hyphenate-limit-lines`: with @p hyphenate_limit_lines_given, the most successive lines that may end at a
    * hyphenation point (0: none may); without it, `no-limit`, the initial value. A line that ends at a soft hyphen counts
    * as one that ends at a point the hyphenator names; a line ending after a visible hyphen (U+002D, U+2010) does not.
-   * A line that cannot end anywhere else overflows rather than end at a point the limit forbids. Where `balance` or
-   * `pretty` would choose lines that break the limit, the paragraph is broken greedily instead.
+   * A line that cannot end anywhere else overflows rather than end at a point the limit forbids. `balance` and `pretty`
+   * choose the most even lines among those that keep the limit (and `hyphenate_limit_last`).
    */
   size_t hyphenate_limit_lines;
   bool hyphenate_limit_lines_given; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_lines.

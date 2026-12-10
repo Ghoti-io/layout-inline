@@ -61,6 +61,8 @@ typedef struct {
   GFNT_F26Dot6 path_box_max[FLOW_WRAP_LINES_MAX];
   LayoutState * state;
   size_t group_end, first_line, target_lines;
+  size_t run_before;    ///< Successive hyphenated lines before the group's first (hyphenate-limit-lines).
+  bool ends_paragraph;  ///< The group's last line is the paragraph's (hyphenate-limit-last: always).
   size_t nodes, node_limit, callback_calls, callback_limit;
   size_t path_starts[FLOW_WRAP_LINES_MAX + 1];
   bool path_hyphened[FLOW_WRAP_LINES_MAX];
@@ -164,6 +166,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
           }
         }
       }
+      if (hyphenated && glayinline_lay_zone_refuses(p, start, end, band.width, tab_origin)) return false;
       *out_top = top;
       *out_band = band;
       *out_measure = measured;
@@ -192,7 +195,9 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
   }
   *out_measure = measured;
   *out_advance = advance;
-  return advance <= slots->width[slot];
+  return advance <= slots->width[slot]
+      && !(hyphenated && glayinline_lay_zone_refuses(p, start, end, slots->width[slot],
+          p->options.tabs_from_container ? slots->x[slot] : 0));
 }
 
 /**
@@ -305,6 +310,15 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
           || (has_preferred && glayinline_lay_phrase_score_at(p, start, end) <= 0)) continue;
     }
     hyphenated = left > 1 && p->units[end - 1].hyphen;
+    if (hyphenated) {
+      size_t run = 0, k = slot;
+      while (k > 0 && search->path_hyphened[k - 1]) {
+        run++;
+        k--;
+      }
+      if (k == 0) run += search->run_before;
+      if (!glayinline_lay_hyphen_line_ok(p, run, slot, search->target_lines, search->ends_paragraph)) continue;
+    }
     if (search->slots) {
       const FlowSlots * slots = search->slots;
       int64_t advance;
@@ -362,7 +376,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
 #define DP_NONE UINT64_MAX
 
 typedef struct {
-  size_t start, slot;
+  size_t start, slot, run;
   GFNT_F26Dot6 top;
   uint64_t cost;
   size_t end;
@@ -375,17 +389,17 @@ typedef struct {
   size_t measures;
 } DpTable;
 
-static size_t dp_hash(size_t start, size_t slot, GFNT_F26Dot6 top) {
-  uint64_t h = (uint64_t)start * 0x9E3779B97F4A7C15ull;
+static size_t dp_hash(size_t start, size_t slot, GFNT_F26Dot6 top, size_t run) {
+  uint64_t h = (uint64_t)start * 0x9E3779B97F4A7C15ull ^ (uint64_t)run * 0xD6E8FEB86659FD93ull;
   h ^= ((uint64_t)slot << 32) ^ (uint64_t)(uint32_t)top * 0xC2B2AE3D27D4EB4Full;
   h ^= h >> 29;
   return (size_t)(h * 0xBF58476D1CE4E5B9ull >> 11);
 }
 
-static DpEntry * dp_find(DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top) {
-  for (size_t i = dp_hash(start, slot, top) & (table->capacity - 1);; i = (i + 1) & (table->capacity - 1)) {
+static DpEntry * dp_find(DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top, size_t run) {
+  for (size_t i = dp_hash(start, slot, top, run) & (table->capacity - 1);; i = (i + 1) & (table->capacity - 1)) {
     DpEntry * e = &table->entries[i];
-    if (!e->used || (e->start == start && e->slot == slot && e->top == top)) return e;
+    if (!e->used || (e->start == start && e->slot == slot && e->top == top && e->run == run)) return e;
   }
 }
 
@@ -400,7 +414,7 @@ static bool dp_reserve(const LI_Paragraph * p, DpTable * table) {
   for (size_t i = 0; i < table->capacity; i++) {
     const DpEntry * e = &table->entries[i];
     if (e->used) {
-      *dp_find(&grown, e->start, e->slot, e->top) = *e;
+      *dp_find(&grown, e->start, e->slot, e->top, e->run) = *e;
       grown.used++;
     }
   }
@@ -472,7 +486,15 @@ static uint64_t dp_term(const FlowWrapSearch * search, const DpStep * step) {
 }
 
 /** The least cost of laying the rest of the group from here, or DP_NONE; also records the end of the best line. */
-static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top) {
+/** The run of successive hyphenated lines as the solver keys it: none matters where there is no limit, and a run at
+ *  the limit is the same as a longer one. */
+static size_t dp_run(const LI_Paragraph * p, size_t run) {
+  if (!p->options.hyphenate_limit_lines_given) return 0;
+  return run < p->options.hyphenate_limit_lines ? run : p->options.hyphenate_limit_lines;
+}
+
+static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start, size_t slot, GFNT_F26Dot6 top,
+    size_t run) {
   const LI_Paragraph * p = search->paragraph;
   const size_t left = search->target_lines - slot;
   const bool balance = wrap_balance(p);
@@ -483,7 +505,7 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
 
   if (slot == search->target_lines) return start == search->group_end ? 0 : DP_NONE;
   if (start >= search->group_end || search->group_end - start < left) return DP_NONE;
-  entry = dp_find(table, start, slot, top);
+  entry = dp_find(table, start, slot, top, run);
   if (entry->used) return entry->cost;
   last_end = left == 1 ? search->group_end : search->group_end - (left - 1);
   if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE && left > 1) {
@@ -509,11 +531,15 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
       search->exhausted = true;
       break;
     }
+    if (left > 1 && p->units[end - 1].hyphen
+        && !glayinline_lay_hyphen_line_ok(p, run, slot, search->target_lines, search->ends_paragraph)) {
+      continue;
+    }
     if (!dp_step(search, start, end, slot, top, left > 1, &step, &wide)) {
       if (wide) break;  /* A longer line only has more in it. */
       continue;
     }
-    rest = dp_solve(search, table, end, slot + 1, step.next_top);
+    rest = dp_solve(search, table, end, slot + 1, step.next_top, dp_run(p, step.hyphenated ? run + 1 : 0));
     if (rest == DP_NONE) continue;
     here = dp_term(search, &step) + rest;
     /* Equally even: for balance the later end, which has the earlier lines the longer. */
@@ -526,10 +552,11 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
     search->exhausted = true;
     return DP_NONE;
   }
-  entry = dp_find(table, start, slot, top);
+  entry = dp_find(table, start, slot, top, run);
   entry->used = true;
   entry->start = start;
   entry->slot = slot;
+  entry->run = run;
   entry->top = top;
   entry->cost = best;
   entry->end = best_end;
@@ -554,15 +581,17 @@ static void flow_wrap_search_dp(FlowWrapSearch * search, size_t first, GFNT_F26D
   if (search->node_limit > 400000) search->node_limit = 400000;
   search->callback_calls = 0;
   search->callback_limit = search->node_limit * 4;
-  if (!dp_reserve(p, &table) || dp_solve(search, &table, start, 0, top) == DP_NONE || search->exhausted) goto done;
+  size_t run = dp_run(p, search->run_before);
+  if (!dp_reserve(p, &table) || dp_solve(search, &table, start, 0, top, run) == DP_NONE || search->exhausted) goto done;
   for (size_t slot = 0; slot < search->target_lines; slot++) {
-    const DpEntry * entry = dp_find(&table, start, slot, top);
+    const DpEntry * entry = dp_find(&table, start, slot, top, run);
     DpStep step;
     bool wide;
 
     if (!entry->used || !dp_step(search, start, entry->end, slot, top, slot + 1 < search->target_lines, &step, &wide)) goto done;
     search->best_starts[slot] = start;
     search->best_hyphened[slot] = step.hyphenated;
+    run = dp_run(p, step.hyphenated ? run + 1 : 0);
     search->best_starts_x[slot] = step.x;
     search->best_widths[slot] = (GFNT_F26Dot6)step.room;
     search->best_tops[slot] = step.top_used;
@@ -581,12 +610,13 @@ done:
 
 /** Whether a group's lines, from line @p first_line of the flow, keep `hyphenate-limit-lines` and `-last`. */
 static bool wrap_limits_hold(const LI_Paragraph * p, const LayoutState * state, const size_t * starts,
-    const bool * hyphened, size_t first_line, size_t group_lines, size_t group_end) {
+    const bool * hyphened, size_t first_line, size_t group_lines, size_t group_end, bool marked) {
   if (state->fragment_last && first_line + group_lines == state->line_count && group_lines
       && hyphened[group_lines - 1]) {
     return false;
   }
-  return glayinline_lay_hyphen_limits_hold(p, starts, hyphened, 0, group_lines, group_end >= p->unit_count);
+  return glayinline_lay_hyphen_limits_hold(p, starts, hyphened, 0, group_lines, first_line ? 0 : state->hyphen_run_before,
+      !marked && group_end >= p->unit_count);
 }
 
 /** Optimize stable flow groups without changing their greedy line count or forced breaks. */
@@ -649,6 +679,9 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     search.group_end = group_end;
     search.first_line = first_line;
     search.target_lines = group_lines;
+    /* A group follows a forced break, which no hyphen ends, unless it is where the flow was resumed. */
+    search.run_before = first_line ? 0 : state->hyphen_run_before;
+    search.ends_paragraph = !marked && group_end >= p->unit_count;
     search.node_limit = p->unit_count > 308 ? 20000 : p->unit_count * 64 + 256;
     if (search.node_limit > 20000) search.node_limit = 20000;
     search.callback_limit = search.node_limit > SIZE_MAX / 16
@@ -685,7 +718,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
       bool applied = false;
       uint64_t old_score = flow_wrap_score(p, old_advances, old_room, group_lines);
       if (search.best_score < old_score
-          && wrap_limits_hold(p, state, search.best_starts, search.best_hyphened, first_line, group_lines, group_end)) {
+          && wrap_limits_hold(p, state, search.best_starts, search.best_hyphened, first_line, group_lines, group_end, marked)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];
           state->hyphened[first_line + i] = search.best_hyphened[i];
@@ -853,7 +886,7 @@ static size_t boxes_greedy_count(const FlowWrapSearch * search, size_t start, in
     bool * hyphens) {
   const LI_Paragraph * p = search->paragraph;
   const FlowSlots * slots = search->slots;
-  size_t cursor = start, run = 0;
+  size_t cursor = start, run = search->run_before;
 
   for (size_t slot = 0; slot < search->target_lines; slot++) {
     BreakResult line;
@@ -962,6 +995,9 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     search.group_end = group_end;
     search.first_line = first_line;
     search.target_lines = group_lines;
+    /* A group follows a forced break, which no hyphen ends, unless it is where the flow was resumed. */
+    search.run_before = first_line ? 0 : state->hyphen_run_before;
+    search.ends_paragraph = !marked && group_end >= p->unit_count;
     search.node_limit = p->unit_count > 308 ? 20000 : p->unit_count * 64 + 256;
     if (search.node_limit > 20000) search.node_limit = 20000;
     for (size_t i = 0; i < group_lines; i++) {
@@ -999,9 +1035,9 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
       const bool resumed = state->starts[first_line] > group_start;
       if ((resumed ? boxes_narrowest_measure(&search, state->starts[first_line], bounds, hyphens)
                    : glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines,
-                         boxes_line_fits, &place, bounds, hyphens))
+                         search.run_before, search.ends_paragraph, boxes_line_fits, &place, bounds, hyphens))
           && boxes_heights_kept(&search, bounds, hyphens)
-          && wrap_limits_hold(p, state, bounds, hyphens, first_line, group_lines, group_end)) {
+          && wrap_limits_hold(p, state, bounds, hyphens, first_line, group_lines, group_end, marked)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = bounds[i];
           state->hyphened[first_line + i] = hyphens[i];
@@ -1016,7 +1052,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
         if (search.found && !boxes_heights_kept(&search, search.best_starts, search.best_hyphened)) search.found = false;
       }
       if (!search.exhausted && search.found && search.best_score < flow_wrap_score(p, old_advances, slots_room, group_lines)
-          && wrap_limits_hold(p, state, search.best_starts, search.best_hyphened, first_line, group_lines, group_end)) {
+          && wrap_limits_hold(p, state, search.best_starts, search.best_hyphened, first_line, group_lines, group_end, marked)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];
           state->hyphened[first_line + i] = search.best_hyphened[i];

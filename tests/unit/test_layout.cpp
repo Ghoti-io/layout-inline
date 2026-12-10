@@ -6523,7 +6523,7 @@ TEST(LayoutHyphen, HyphenateLimitLinesBoundsTheSuccessiveHyphenatedLines) {
   EXPECT_EQ(lay(true, 2), (Lines{{5, true}, {10, true}, {18, false}}));
   EXPECT_EQ(lay(true, 1), (Lines{{5, true}, {18, false}}));
   EXPECT_EQ(lay(true, 0), (Lines{{18, false}}));
-  // Balanced, the same: lines that would break the limit are broken greedily.
+  // Balanced, the same: the most even lines that keep the limit.
   GLAYINLINE_ParagraphOptions balanced{};
   balanced.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
   balanced.hyphenate_limit_lines_given = true;
@@ -6531,7 +6531,7 @@ TEST(LayoutHyphen, HyphenateLimitLinesBoundsTheSuccessiveHyphenatedLines) {
   Para para(text, {font.face}, balanced);
   ASSERT_EQ(para.lay(1300), GLAYINLINE_OK);
   EXPECT_EQ(hyphen_lines(para.layout), (Lines{{5, true}, {18, false}}));
-  // "AAA B-BBBBB" in seven letters balances as "AAA B-" and "BBBBB", which a limit of none forbids: greedy, 3 and 6.
+  // "AAA B-BBBBB" in seven letters balances as "AAA B-" and "BBBBB", which a limit of none forbids: 3 and 6.
   const std::string even = "AAA B\xC2\xAD" "BBBBB";
   balanced.hyphenate_limit_lines_given = false;
   Para free_para(even, {font.face}, balanced);
@@ -6574,6 +6574,47 @@ TEST(LayoutHyphen, HyphenateLimitZoneKeepsAWordWholeWhereTheLineIsFullEnough) {
   bad.hyphenate_limit_zone_fraction = -0.5;
   Para refused_fraction(text, {font.face}, bad);
   EXPECT_EQ(refused_fraction.created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutHyphen, BalanceKeepsTheZoneAndTheLineLimitsInItsOwnChoice) {
+  // "AAAA B-BBB CC" in 2750: greedy is "AAAA BBBB " (2720) and "CC"; balance takes "AAAA B-" (2080) and "BBB CC"
+  // (1760) over "AAAA " (1280) and "BBBB CC" (2080). The line "AAAA " leaves 1470 unfilled.
+  Font font(latin_hyphen_ascii_only());
+  const std::string text = "AAAA B\xC2\xAD" "BBB CC";
+  using Lines = std::vector<std::pair<size_t, bool>>;
+  const Lines hyphenated{{8, true}, {14, false}}, whole{{5, false}, {14, false}};
+  auto lay = [&](GLAYINLINE_ParagraphOptions o, bool flow) {
+    o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    Para para(text, {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (!flow) {
+      EXPECT_EQ(para.lay(2750), GLAYINLINE_OK);
+      return hyphen_lines(para.layout);
+    }
+    FlowBands context;
+    context.offset = false;
+    context.width = 2750;
+    GLAYINLINE_LineConstraint constraint{&context, flow_band};
+    GLAYINLINE_Layout l{};
+    EXPECT_EQ(glayinline_paragraph_layout_flow(para.p, &constraint, &l, nullptr), GLAYINLINE_OK);
+    auto out = hyphen_lines(l);
+    glayinline_layout_free(&l);
+    return out;
+  };
+  for (bool flow : {false, true}) {
+    GLAYINLINE_ParagraphOptions o{};
+    EXPECT_EQ(lay(o, flow), hyphenated) << flow;
+    o.hyphenate_limit_zone = 1460;
+    EXPECT_EQ(lay(o, flow), hyphenated) << "1470 unfilled is more than the zone " << flow;
+    o.hyphenate_limit_zone = 1470;
+    EXPECT_EQ(lay(o, flow), whole) << "the next most even lines, not the greedy ones " << flow;
+    GLAYINLINE_ParagraphOptions none{};
+    none.hyphenate_limit_lines_given = true;
+    EXPECT_EQ(lay(none, flow), whole) << flow;
+    GLAYINLINE_ParagraphOptions last{};
+    last.hyphenate_limit_last = GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS;
+    EXPECT_EQ(lay(last, flow), whole) << flow;
+  }
 }
 
 TEST(LayoutHyphen, HyphenateLimitLastAlwaysKeepsTheLastFullLineWhole) {

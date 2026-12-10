@@ -528,8 +528,10 @@ size_t glayinline_lay_flow_last_hyphen(const LI_Paragraph * p, const LI_FlowSpec
 
 GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
     GLAYINLINE_Error * error) {
-  GLAYINLINE_Result r = flow_once(p, spec, state, error);
+  GLAYINLINE_Result r;
 
+  state->hyphen_run_before = spec->hyphenated_before;
+  r = flow_once(p, spec, state, error);
   state->fragment_last = false;
   /* css-text-4 hyphenate-limit-last: a last line that ends at a hyphenation point is laid again without it, and the
    * flow from it again. Each time the line is a later one (what comes before it is laid as it was), so this ends. */

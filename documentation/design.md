@@ -577,14 +577,16 @@ caller that wants Chromium's passes 5, 2 and 2.
 The other three `hyphenate-limit-*` properties of css-text-4 6.4 limit the lines, not the points. A line ends at a
 point (a soft hyphen or one the hyphenator names) as a *hyphenated line*; a line after a visible hyphen is not one.
 - `hyphenate_limit_zone` (a length plus `hyphenate_limit_zone_fraction` of the line's width, so a `calc()` of both):
-  a line filled greedily whose last break that is not a point leaves no more than this unfilled ends there, and the
-  word is not pulled back up. Balance and `pretty` leave lines short on purpose and choose points by their own measure,
-  so the zone is a rule of the greedy breaker only.
+  a line may end at a point only where its last break that is not one would leave more than this unfilled. The text
+  names no line breaker, so the rule holds under every `text-wrap-style`: a greedy line ends at that break instead,
+  and balance and `pretty` (paragraph and flow optimisers alike) choose among the lines it allows.
 - `hyphenate_limit_lines` (with `hyphenate_limit_lines_given`; without, `no-limit`): past that many successive
   hyphenated lines no point ends a line, which runs on to the next place it may end, overflowing if it must (the spec
   allows that "user agents may not be able to honor the specified value"). A flow counts across the lines of a box,
-  across its boxes, and from `GLAYINLINE_FlowOptions::hyphenated_lines_before` across calls. Where balance or
-  `pretty` would choose lines that break the limit, the greedy lines are kept.
+  across its boxes, and from `GLAYINLINE_FlowOptions::hyphenated_lines_before` across calls. The text names no line
+  breaker here either: balance and `pretty` choose the most even lines among those that keep the limit and
+  `hyphenate_limit_last` (their searches carry the run of hyphenated lines as part of their state), and the greedy
+  lines are kept only where no such lines are found.
 - `hyphenate_limit_last`: `always` keeps the last full line, the one before the paragraph's last, from ending at a
   point. Whether a line is the last full one is asked of the rest of the text *without* points: a rest that only
   points divide would come back to one line once its own last full line gave its point up, so it counts as one line
