@@ -155,6 +155,9 @@ typedef struct LI_TextStyle {
   LI_SpacingGiven start_boundary; ///< The same, for the boundary at the span's start (the containing element's).
   LI_Spacing own;                 ///< Resolved when the paragraph is made: what applies inside the span.
   LI_Spacing edge;                ///< Resolved: what applies at the boundary at the span's start.
+  bool hyphenate_character_given; ///< CSS `hyphenate-character` is a string, not `auto`.
+  uint8_t hyphenate_character_count; ///< Its characters, at most 8.
+  uint32_t hyphenate_character[8];
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */

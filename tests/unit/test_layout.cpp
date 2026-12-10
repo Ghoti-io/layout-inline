@@ -6524,6 +6524,80 @@ TEST(LayoutHyphen, TheHyphenIsU2010FromTheFirstFaceOfTheListThatHasItElseU002D) 
 }
 
 
+TEST(LayoutHyphen, AHyphenateCharacterStringIsWhatTheLineShowsAndTakesItsRoom) {
+  // CSS Text 4 hyphenate-character: <string> is shown at the end of a line broken at a hyphenation opportunity.
+  Font font(latin_hyphens());
+  GLAYINLINE_TextSpan span = plain_span(font, 8);
+  span.style.hyphenate_character = "-\xE2\x80\x90";   // U+002D U+2010
+  Para para("ABC\xC2\xAD" "DEF", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1700), GLAYINLINE_OK);   // "ABC" and the two characters are 5 x 320.
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & first = para.layout.lines[0];
+  EXPECT_EQ(first.end, 5u);
+  EXPECT_EQ(first.extent, 5 * kLetter);
+  const GLAYINLINE_LineRun & mark = first.runs[first.run_count - 1];
+  ASSERT_TRUE(mark.hyphen);
+  ASSERT_EQ(mark.glyph_count, 2u);
+  EXPECT_EQ(mark.glyphs[0].glyph, 9u);
+  EXPECT_EQ(mark.glyphs[1].glyph, 10u);
+  // Too narrow for the string, and the only place to break: taken, the string overflowing, as for any hyphen.
+  ASSERT_EQ(para.lay(1500), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].end, 5u);
+  EXPECT_EQ(para.layout.lines[0].extent, 5 * kLetter);
+}
+
+TEST(LayoutHyphen, AnEmptyHyphenateCharacterShowsNothingAndTheLineStillBreaks) {
+  Font font(latin_hyphens());
+  GLAYINLINE_TextSpan span = plain_span(font, 8);
+  span.style.hyphenate_character = "";
+  Para para("ABC\xC2\xAD" "DEF", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);   // "ABC" alone fits.
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & first = para.layout.lines[0];
+  EXPECT_EQ(first.end, 5u) << "broken at the soft hyphen";
+  EXPECT_EQ(first.extent, 3 * kLetter);
+  for (size_t i = 0; i < first.run_count; ++i) {
+    if (first.runs[i].hyphen) {
+      EXPECT_EQ(first.runs[i].glyph_count, 0u);
+    }
+  }
+}
+
+TEST(LayoutHyphen, AHyphenateCharacterIsSetWithTheFirstFaceThatHasAllOfIt) {
+  Font none(latin());
+  Font hyphens(latin_hyphens());
+  std::vector<const GFNT_Face *> list = {none.face, hyphens.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 8;
+  span.style.faces = list.data();
+  span.style.face_count = 2;
+  span.style.size = kSize;
+  span.style.hyphenate_character = "A-";   // the first face has A, not -
+  Para para("ABC\xC2\xAD" "DEF", {span});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1700), GLAYINLINE_OK);
+  const GLAYINLINE_Line & first = para.layout.lines[0];
+  const GLAYINLINE_LineRun & mark = first.runs[first.run_count - 1];
+  ASSERT_TRUE(mark.hyphen);
+  EXPECT_EQ(mark.face, hyphens.face);
+  ASSERT_EQ(mark.glyph_count, 2u);
+  EXPECT_EQ(mark.glyphs[1].glyph, 9u);
+}
+
+TEST(LayoutHyphen, AHyphenateCharacterOfMoreThanEightCharactersOrIllFormedIsRefused) {
+  Font font(latin_hyphens());
+  struct Case { const char * text; GLAYINLINE_Result result; };
+  for (const Case & c : {Case{"--------", GLAYINLINE_OK}, Case{"---------", GLAYINLINE_ERR_INVALID},
+           Case{"-\xC3", GLAYINLINE_ERR_INVALID}, Case{"\xED\xA0\x80", GLAYINLINE_ERR_INVALID}}) {
+    GLAYINLINE_TextSpan span = plain_span(font, 8);
+    span.style.hyphenate_character = c.text;
+    Para para("ABC\xC2\xAD" "DEF", {span});
+    EXPECT_EQ(para.created, c.result) << c.text;
+  }
+}
+
 TEST(LayoutHyphen, MinContentNeverCountsAHyphenAtTheEndOfTheTextAndNeverExceedsMaxContent) {
   Font font(latin_hyphen_ascii_only());
   // The soft hyphen after C is the last character: there is no line after it to break to.

@@ -383,6 +383,18 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   }
   o->text_combine_upright = s->text_combine_upright;
   o->combine_digits = s->combine_digits ? s->combine_digits : 2;
+  if (s->hyphenate_character) {
+    const size_t length = strlen(s->hyphenate_character);
+    o->hyphenate_character_given = true;
+    for (size_t at = 0; at < length;) {
+      uint32_t cp;
+      bool valid = false;
+      if (o->hyphenate_character_count == 8) return GLAYINLINE_ERR_INVALID;
+      at += guni_utf8_decode(s->hyphenate_character + at, length - at, &cp, &valid);
+      if (!valid) return GLAYINLINE_ERR_INVALID;
+      o->hyphenate_character[o->hyphenate_character_count++] = cp;
+    }
+  }
   o->unicode_bidi = s->unicode_bidi;
   o->direction = s->direction;
   if ((unsigned)s->size_adjust.metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT) {

@@ -562,7 +562,9 @@ hyphen (U+00AD) is a place a line may break and a line that does break there end
 makes it no place at all; `AUTO` adds the points a caller's `GLAYINLINE_Hyphenator` names in each word of
 two or more letters (a stretch of letters and marks inside one span, with that span's language),
 asked once when the paragraph is made. The hyphen is U+2010 from the first face of the span's list that maps it, else
-U+002D (2.10), set in that face and level; it is a run of its own (`GLAYINLINE_LineRun::hyphen`) that
+U+002D (2.10), or the span's own `hyphenate-character` string (`GLAYINLINE_TextStyle::hyphenate_character`, up to 8
+characters, from the first face that maps all of them; an empty string shows nothing and still breaks), set in that
+face and level; it is a run of its own (`GLAYINLINE_LineRun::hyphen`) that
 stands for no text, as the ellipsis does, and it counts in the line's width: of the places a line
 could end, the last whose text and hyphen fit is taken, and when none does the first (the
 overflow is the least). `min_content` ends a stretch at a point with its hyphen on it. A last line

@@ -776,6 +776,8 @@ bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * 
  * them, not the alphabetic ones.
  */
 bool glayinline_lay_central(const LI_Paragraph * p);
+/** The characters a line broken at a hyphenation opportunity in span @p span shows: its hyphenate-character. */
+const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span, size_t * count);
 
 /**
  * How far from the line's baseline (its center, in a vertical line) the content area of units

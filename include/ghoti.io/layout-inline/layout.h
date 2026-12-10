@@ -473,6 +473,14 @@ typedef struct GLAYINLINE_TextStyle {
    * so it is ignored there.
    */
   GLAYINLINE_TextSpacingValues start_boundary;
+  /**
+   * CSS `hyphenate-character`: what a line broken at a hyphenation opportunity in this span's text shows at its end,
+   * as UTF-8 ending in a NUL, at most 8 characters, copied when the paragraph is made, and shaped in this span's style
+   * with the first face of the list that has every one of its characters (else the first). NULL is `auto`: U+2010
+   * from the first face that has it, else U+002D. "" shows nothing, and the line still breaks there. Ill-formed UTF-8
+   * or more than 8 characters is refused.
+   */
+  const char * hyphenate_character;
 } GLAYINLINE_TextStyle;
 
 

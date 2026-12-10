@@ -45,6 +45,16 @@ static bool is_word_cp(uint32_t cp) {
   return (guni_general_category_mask(cp) & (GUNI_GC_MASK_L | GUNI_GC_MASK_M)) != 0;
 }
 
+const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span, size_t * count) {
+  const LI_TextStyle * style = &p->styles[span];
+  if (style->hyphenate_character_given) {
+    *count = style->hyphenate_character_count;
+    return style->hyphenate_character;
+  }
+  *count = 1;
+  return &p->hyphen_cp[span];
+}
+
 /**
  * Mark the places a line may break with a hyphen added: after a soft hyphen (unless hyphens are
  * off, when a soft hyphen is no place at all), and where the hyphenator says inside a word.
@@ -202,22 +212,38 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     }
     // U+2010 from the first face of the list that has it, else U+002D from the first that has that ("Hyphens: the hyphenate-character property" in the
     // pinned CSS Text 4 does not say which font, so the whole list is looked through), else U+002D in the first face.
+    // A string of the span's own is set with the first face that has all of it, else the first.
     p->hyphen_cp[i] = 0x2D;
     p->hyphen_face[i] = 0;
-    for (size_t k = 0; k < p->styles[i].face_count; k++) {
+    if (p->styles[i].hyphenate_character_given) {
+      const LI_TextStyle * style = &p->styles[i];
+      for (size_t k = 0; k < style->face_count; k++) {
+        size_t c = 0;
+        while (c < style->hyphenate_character_count
+            && glayinline_lay_face_maps(style->faces[k], style->hyphenate_character[c])) c++;
+        if (c == style->hyphenate_character_count) {
+          p->hyphen_face[i] = k;
+          break;
+        }
+      }
+    }
+    for (size_t k = 0; !p->styles[i].hyphenate_character_given && k < p->styles[i].face_count; k++) {
       if (glayinline_lay_face_maps(p->styles[i].faces[k], 0x2010)) {
         p->hyphen_cp[i] = 0x2010;
         p->hyphen_face[i] = k;
         break;
       }
     }
-    for (size_t k = 0; p->hyphen_cp[i] == 0x2D && k < p->styles[i].face_count; k++) {
+    for (size_t k = 0; !p->styles[i].hyphenate_character_given && p->hyphen_cp[i] == 0x2D
+         && k < p->styles[i].face_count; k++) {
       if (glayinline_lay_face_maps(p->styles[i].faces[k], 0x2D)) {
         p->hyphen_face[i] = k;
         break;
       }
     }
-    r = glayinline_lay_shape_string_face(p, i, p->hyphen_face[i], &p->hyphen_cp[i], 1, g, &count, &width, &run,
+    size_t length;
+    const uint32_t * text = glayinline_lay_hyphen_text(p, i, &length);
+    r = glayinline_lay_shape_string_face(p, i, p->hyphen_face[i], text, length, g, &count, &width, &run,
         glayinline_lay_hyphen_orientation(p, i), -1, ELL_GLYPHS, error);
     p->hyphen_width[i] = width;
     if (count > p->hyphen_glyphs) {
