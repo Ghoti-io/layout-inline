@@ -53,6 +53,7 @@ void glayinline_lay_free_line_annotation_tree(const GLAYINLINE_Allocator * alloc
     }
     allocator->free_fn(allocator->ctx, runs);
     allocator->free_fn(allocator->ctx, (void *)annotations[ai].parts);
+    allocator->free_fn(allocator->ctx, (void *)annotations[ai].boxes);
     glayinline_lay_free_line_annotation_tree(allocator,
         (LI_LineAnnotation *)annotations[ai].children, annotations[ai].child_count);
   }
@@ -74,9 +75,37 @@ static void free_annotation_tree(const GLAYINLINE_Allocator * allocator,
   glayinline_lay_free_line_annotation_tree(allocator, (LI_LineAnnotation *)annotation->children,
       annotation->child_count);
   allocator->free_fn(allocator->ctx, (void *)annotation->parts);
+  allocator->free_fn(allocator->ctx, (void *)annotation->boxes);
   annotation->runs = NULL;
   annotation->children = NULL;
   annotation->parts = NULL;
+  annotation->boxes = NULL;
+}
+
+/**
+ * Copy @p count box pieces into @p out, moved @p along the line and @p across it: a piece's position is along it and
+ * its baseline across.
+ */
+static GLAYINLINE_Result copy_pieces(const GLAYINLINE_Allocator * allocator, const LI_BoxPiece * in, size_t count,
+    int64_t along, int64_t across, LI_LineAnnotation * out) {
+  out->boxes = NULL;
+  out->box_count = 0;
+  if (!count) return GLAYINLINE_OK;
+  LI_BoxPiece * pieces = allocator->calloc_fn(allocator->ctx, count, sizeof *pieces);
+  if (!pieces) return GLAYINLINE_ERR_OOM;
+  for (size_t k = 0; k < count; k++) {
+    const int64_t pos = (int64_t)in[k].pos + along, baseline = (int64_t)in[k].baseline + across;
+    if (pos < INT32_MIN || pos > INT32_MAX || baseline < INT32_MIN || baseline > INT32_MAX) {
+      allocator->free_fn(allocator->ctx, pieces);
+      return GLAYINLINE_ERR_LIMIT;
+    }
+    pieces[k] = in[k];
+    pieces[k].pos = (GFNT_F26Dot6)pos;
+    pieces[k].baseline = (GFNT_F26Dot6)baseline;
+  }
+  out->boxes = pieces;
+  out->box_count = count;
+  return GLAYINLINE_OK;
 }
 
 static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allocator,
@@ -88,11 +117,21 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
   out->parts = NULL;
   out->box.x += dx;
   out->box.y += dy;
+  {
+    const GLAYINLINE_Result r = copy_pieces(allocator, source->boxes, source->box_count,
+        vertical ? dy : dx, vertical ? dx : dy, out);
+    if (r != GLAYINLINE_OK) {
+      out->run_count = 0;
+      out->child_count = 0;
+      return r;
+    }
+  }
   if (source->part_count) {
     LI_AnnotationPart * parts = allocator->calloc_fn(allocator->ctx, source->part_count, sizeof *parts);
     if (!parts) {
       out->run_count = 0;
       out->child_count = 0;
+      free_annotation_tree(allocator, out);
       return GLAYINLINE_ERR_OOM;
     }
     for (size_t k = 0; k < source->part_count; k++) {
@@ -104,7 +143,12 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
   }
   LI_LineRun * runs = allocator->calloc_fn(allocator->ctx,
       source->run_count ? source->run_count : 1, sizeof *runs);
-  if (!runs) return GLAYINLINE_ERR_OOM;
+  if (!runs) {
+    out->run_count = 0;
+    out->child_count = 0;
+    free_annotation_tree(allocator, out);
+    return GLAYINLINE_ERR_OOM;
+  }
   out->runs = runs;
   for (size_t ri = 0; ri < source->run_count; ri++) {
     const LI_LineRun * in = &source->runs[ri];
@@ -182,6 +226,7 @@ static void free_annotation_slice(const GLAYINLINE_Allocator * allocator,
   for (size_t i = 0; i < count; i++) {
     free_annotation_slice(allocator, (LI_Annotation *)annotations[i].children,
         annotations[i].child_count);
+    glayinline_lay_annotation_content_release(allocator, &annotations[i]);
   }
   allocator->free_fn(allocator->ctx, annotations);
 }
@@ -222,15 +267,48 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
     copy->base_end = end - byte_start;
     copy->merge = false;
     copy->merge_auto = false;
-    copy->style = source->shaped->styles[0];
+    /* Its own spans keep the container's style apart from its text's; otherwise what its text was shaped in. */
+    if (!descriptor->span_count) copy->style = source->shaped->styles[0];
     copy->children = NULL;
     copy->child_count = 0;
+    copy->spans = NULL;   // the copy's own, cut to its text below, are freed with it
+    copy->span_count = 0;
+    copy->boxes = NULL;
+    copy->box_count = 0;
+    copy->box_from = NULL;
+    copy->box_cut = NULL;
     if (copy->kind == GLAYINLINE_ANNOTATION_RUBY) {
       const bool full_base = cp_start == source->cp_start && cp_end == source->cp_end;
       if (!full_base && !ruby_fragment_text_range(source, cp_start, cp_end,
               &text_start, &text_end)) continue;
       copy->text = source->text + text_start;
       copy->text_length = text_end - text_start;
+      if (descriptor->span_count || descriptor->box_count) {
+        LI_AnnotationContent content;
+        GLAYINLINE_Result r = glayinline_lay_annotation_content(allocator, descriptor, &copy->style, text_start,
+            text_end, &content);
+        if (r != GLAYINLINE_OK) {
+          glayinline_lay_annotation_content_free(allocator, &content);
+          free_annotation_slice(allocator, annotations, written);
+          return r;
+        }
+        if (descriptor->span_count) {
+          copy->spans = content.spans;
+          copy->span_count = content.span_count;
+        }
+        copy->boxes = content.boxes;
+        copy->box_count = content.box_count;
+        copy->box_from = content.from;
+        copy->box_cut = content.cut;
+        if (!content.box_count) {
+          allocator->free_fn(allocator->ctx, content.boxes);
+          allocator->free_fn(allocator->ctx, content.from);
+          allocator->free_fn(allocator->ctx, content.cut);
+          copy->boxes = NULL;
+          copy->box_from = NULL;
+          copy->box_cut = NULL;
+        }
+      }
       if (source->part_count) {
         /* Merged siblings: each again, over what of its base and text is in the slice, to be merged again there and
          * keep its part. A sibling with none of the text left is an empty annotation over its base. */
@@ -282,7 +360,6 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
     const PAnnotation * annotation, size_t cp_start, size_t cp_end,
     GFNT_F26Dot6 * extent, bool * present, GLAYINLINE_Error * error) {
   size_t byte_start, byte_end;
-  LI_TextSpan span = {0};
   LI_ParagraphOptions options = parent->options;
   LI_Annotation * children = NULL;
   size_t child_count = 0;
@@ -299,8 +376,13 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
     *extent = annotation->ascent + annotation->descent;
     return GLAYINLINE_OK;
   }
-  span.length = byte_end - byte_start;
-  span.style = annotation->shaped->styles[0];
+  LI_AnnotationContent content;
+  r = glayinline_lay_annotation_content(parent->allocator, &annotation->descriptor, &annotation->shaped->styles[0],
+      byte_start, byte_end, &content);
+  if (r != GLAYINLINE_OK) {
+    glayinline_lay_annotation_content_free(parent->allocator, &content);
+    return r;
+  }
   options.direction = GFNT_BIDI_AUTO;
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
@@ -315,12 +397,18 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.text_indent = 0;
   options.hanging_indent = false;
   r = copy_annotation_slice(annotation->shaped, byte_start, byte_end, &children, &child_count);
-  if (r != GLAYINLINE_OK) return r;
+  if (r != GLAYINLINE_OK) {
+    glayinline_lay_annotation_content_free(parent->allocator, &content);
+    return r;
+  }
   options.annotations = children;
   options.annotation_count = child_count;
-  r = glayinline_engine_paragraph_create(annotation->text + byte_start, span.length, &span, 1,
-      &options, parent->allocator, &fragment, &child_error);
+  options.boxes = content.boxes;
+  options.box_count = content.box_count;
+  r = glayinline_engine_paragraph_create(annotation->text + byte_start, byte_end - byte_start, content.spans,
+      content.span_count, &options, parent->allocator, &fragment, &child_error);
   free_annotation_slice(parent->allocator, children, child_count);
+  glayinline_lay_annotation_content_free(parent->allocator, &content);
   if (r != GLAYINLINE_OK) return glayinline_lay_error_nested(error, r, &child_error, cp_start, "could not shape a same-side ruby fragment");
   r = glayinline_engine_paragraph_layout(fragment, LI_LAYOUT_UNBOUNDED, &layout, error);
   if (r == GLAYINLINE_OK && layout.line_count)
@@ -473,6 +561,17 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
       runs[ri].pos = (GFNT_F26Dot6)pos;
     }
   }
+  {
+    /* The pieces of its own boxes move as its glyphs do. */
+    const GLAYINLINE_Result r = copy_pieces(allocator, source_line->boxes, source_line->box_count, shift_along,
+        vertical ? dx : dy, out);
+    if (r != GLAYINLINE_OK) {
+      free_annotation_runs(allocator, runs, out->run_count);
+      out->runs = NULL;
+      out->run_count = 0;
+      return r;
+    }
+  }
   out->child_count = source_line->annotation_count;
   if (out->child_count) {
     LI_LineAnnotation * children = allocator->calloc_fn(allocator->ctx,
@@ -481,6 +580,9 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
       free_annotation_runs(allocator, runs, out->run_count);
       out->runs = NULL;
       out->run_count = 0;
+      allocator->free_fn(allocator->ctx, (void *)out->boxes);
+      out->boxes = NULL;
+      out->box_count = 0;
       return GLAYINLINE_ERR_OOM;
     }
     out->children = children;
@@ -495,6 +597,9 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
         glayinline_lay_free_line_annotation_tree(allocator, children, out->child_count);
         out->children = NULL;
         out->child_count = 0;
+        allocator->free_fn(allocator->ctx, (void *)out->boxes);
+        out->boxes = NULL;
+        out->box_count = 0;
         return child_result;
       }
       out->child_count++;
@@ -611,6 +716,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     LI_LineAnnotation * out, GLAYINLINE_Error * error) {
   LI_Layout shaped = {0};
   LI_Paragraph * fragment_paragraph = NULL;
+  LI_AnnotationContent content;
   PAnnotation fragment_source;
   const PAnnotation * placement = source;
   const GLAYINLINE_Allocator * allocator = p->allocator;
@@ -624,6 +730,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   bool rtl = source->unit_start < p->unit_count
       && (p->runs[p->units[source->unit_start].run].level & 1);
   GLAYINLINE_Result r;
+  memset(&content, 0, sizeof content);
 
   const bool inter = source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
       && source->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER && !vertical;
@@ -633,13 +740,16 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     if (!ruby_fragment_text_range(source, base_cp_start, base_cp_end,
             &byte_first, &byte_last)) return GLAYINLINE_OK;
     text_offset = byte_first;
-    LI_TextSpan span = {0};
     LI_ParagraphOptions options = p->options;
     GLAYINLINE_Error child_error;
     LI_Annotation * children = NULL;
     size_t child_count = 0;
-    span.length = byte_last - byte_first;
-    span.style = source->shaped->styles[0];
+    r = glayinline_lay_annotation_content(allocator, &source->descriptor, &source->shaped->styles[0], byte_first,
+        byte_last, &content);
+    if (r != GLAYINLINE_OK) {
+      glayinline_lay_annotation_content_free(allocator, &content);
+      return glayinline_error_set(error, r, base_start, GFNT_GLYPH_NONE, "out of memory");
+    }
     options.direction = GFNT_BIDI_AUTO;
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
@@ -655,18 +765,27 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.hanging_indent = false;
     r = copy_annotation_slice(source->shaped, byte_first, byte_last,
         &children, &child_count);
-    if (r != GLAYINLINE_OK) return glayinline_error_set(error, r, base_start,
-        GFNT_GLYPH_NONE, "could not copy nested ruby annotations for a line fragment");
+    if (r != GLAYINLINE_OK) {
+      glayinline_lay_annotation_content_free(allocator, &content);
+      return glayinline_error_set(error, r, base_start, GFNT_GLYPH_NONE,
+          "could not copy nested ruby annotations for a line fragment");
+    }
     options.annotations = children;
     options.annotation_count = child_count;
-    r = glayinline_engine_paragraph_create(source->text + byte_first, span.length, &span, 1, &options,
-        allocator, &fragment_paragraph, &child_error);
+    options.boxes = content.boxes;
+    options.box_count = content.box_count;
+    r = glayinline_engine_paragraph_create(source->text + byte_first, byte_last - byte_first, content.spans,
+        content.span_count, &options, allocator, &fragment_paragraph, &child_error);
     free_annotation_slice(allocator, children, child_count);
-    if (r != GLAYINLINE_OK) return glayinline_lay_error_nested(error, r, &child_error, base_start, "could not shape a ruby line fragment");
+    if (r != GLAYINLINE_OK) {
+      glayinline_lay_annotation_content_free(allocator, &content);
+      return glayinline_lay_error_nested(error, r, &child_error, base_start, "could not shape a ruby line fragment");
+    }
     fragment_source = *source;
     fragment_source.shaped = fragment_paragraph;
     if (glayinline_engine_paragraph_max_content(fragment_paragraph, &fragment_source.advance) != GLAYINLINE_OK) {
       glayinline_engine_paragraph_free(fragment_paragraph);
+      glayinline_lay_annotation_content_free(allocator, &content);
       return GLAYINLINE_ERR_INVALID;
     }
     placement = &fragment_source;
@@ -814,12 +933,26 @@ placed:
   }
   r = annotation_emit(allocator, source, base_start, base_end, source_line, vertical,
       shift_along, shift_across, dx, dy, out);
+  if (r == GLAYINLINE_OK) {
+    /* Its pieces name boxes of the annotation's own: those of the text laid out here, or of the whole it is a piece
+     * of. */
+    const size_t * from = content.from ? content.from : source->descriptor.box_from;
+    const unsigned char * cut = content.from ? content.cut : source->descriptor.box_cut;
+    for (size_t k = 0; from && k < out->box_count; k++) {
+      LI_BoxPiece * piece = &((LI_BoxPiece *)out->boxes)[k];
+      /* A box that goes on before or after this piece of the annotation has no edge here on that side. */
+      if (cut && (cut[piece->box] & 1)) piece->start_edge = false;
+      if (cut && (cut[piece->box] & 2)) piece->end_edge = false;
+      piece->box = from[piece->box];
+    }
+  }
   if (r == GLAYINLINE_OK && source->part_count) {
     r = merged_parts(allocator, source, text_offset, base_start, base_end, vertical, out);
   }
 done:
   glayinline_engine_layout_free(&shaped);
   glayinline_engine_paragraph_free(fragment_paragraph);
+  glayinline_lay_annotation_content_free(allocator, &content);
   return r;
 }
 

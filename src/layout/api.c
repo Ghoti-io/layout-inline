@@ -109,6 +109,20 @@ static void sizes_of_annotations(const GLAYINLINE_Annotation * a, size_t count, 
       *lo = a[i].style.size < *lo ? a[i].style.size : *lo;
       *hi = a[i].style.size > *hi ? a[i].style.size : *hi;
     }
+    for (size_t k = 0; a[i].spans && k < a[i].span_count; k++) {
+      const double s = a[i].spans[k].style.size;
+      if (s > 0 && !not_finite(s)) {
+        *lo = s < *lo ? s : *lo;
+        *hi = s > *hi ? s : *hi;
+      }
+    }
+    for (size_t k = 0; a[i].boxes && k < a[i].box_count; k++) {
+      const double s = a[i].boxes[k].style.size;
+      if (s > 0 && !not_finite(s)) {
+        *lo = s < *lo ? s : *lo;
+        *hi = s > *hi ? s : *hi;
+      }
+    }
     sizes_of_annotations(a[i].children, a[i].child_count, lo, hi);
   }
 }
@@ -427,9 +441,56 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   return GLAYINLINE_OK;
 }
 
+static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI_InlineBox * out) {
+  GLAYINLINE_Result r;
+
+  out->parent = in->parent;
+  out->start = in->start;
+  out->end = in->end;
+  out->clone = in->clone;
+  out->has_white_space = in->has_white_space;
+  out->white_space_collapse = in->white_space_collapse;
+  out->no_wrap = in->no_wrap;
+  out->direction = in->direction;
+  if ((r = style_in(c, &in->style, &out->style)) == GLAYINLINE_OK
+      && (r = to26(in->edge_start, c->scale, true, &out->edge_start)) == GLAYINLINE_OK) {
+    r = to26(in->edge_end, c->scale, true, &out->edge_end);
+  }
+  return r;
+}
+
+/** An annotation's own spans and boxes, into @p out; what is made is freed with it even on failure. */
+static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Annotation * in, LI_Annotation * out) {
+  GLAYINLINE_Result r = GLAYINLINE_OK;
+
+  if ((in->span_count && !in->spans) || (in->box_count && !in->boxes)) return GLAYINLINE_ERR_INVALID;
+  if (in->span_count) {
+    LI_TextSpan * spans = in->span_count <= SIZE_MAX / sizeof *spans
+        ? c->allocator->calloc_fn(c->allocator->ctx, in->span_count, sizeof *spans) : NULL;
+    if (!spans) return GLAYINLINE_ERR_OOM;
+    out->spans = spans;
+    out->span_count = in->span_count;
+    for (size_t k = 0; r == GLAYINLINE_OK && k < in->span_count; k++) {
+      spans[k].length = in->spans[k].length;
+      r = style_in(c, &in->spans[k].style, &spans[k].style);
+    }
+  }
+  if (r == GLAYINLINE_OK && in->box_count) {
+    LI_InlineBox * boxes = in->box_count <= SIZE_MAX / sizeof *boxes
+        ? c->allocator->calloc_fn(c->allocator->ctx, in->box_count, sizeof *boxes) : NULL;
+    if (!boxes) return GLAYINLINE_ERR_OOM;
+    out->boxes = boxes;
+    out->box_count = in->box_count;
+    for (size_t k = 0; r == GLAYINLINE_OK && k < in->box_count; k++) r = box_in(c, &in->boxes[k], &boxes[k]);
+  }
+  return r;
+}
+
 static void annotations_free(const GLAYINLINE_Allocator * a, LI_Annotation * items, size_t count) {
   for (size_t i = 0; items && i < count; i++) {
     annotations_free(a, (LI_Annotation *)items[i].children, items[i].child_count);
+    a->free_fn(a->ctx, (void *)items[i].spans);
+    a->free_fn(a->ctx, (void *)items[i].boxes);
   }
   if (items) {
     a->free_fn(a->ctx, items);
@@ -479,6 +540,7 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].white_space = in[i].white_space;
     items[i].child_count = in[i].child_count;
     if ((r = style_in(c, &in[i].style, &items[i].style)) != GLAYINLINE_OK
+        || (r = annotation_content_in(c, &in[i], &items[i])) != GLAYINLINE_OK
         || (r = annotations_in(c, in[i].children, in[i].child_count,
                 vertical || in[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER, &children)) != GLAYINLINE_OK) {
       items[i].children = children;
@@ -527,6 +589,8 @@ static void fix_objects(Convert * c, LI_TextStyle * s) {
 static void fix_annotation_objects(Convert * c, LI_Annotation * a, size_t count) {
   for (size_t i = 0; a && i < count; i++) {
     fix_objects(c, &a[i].style);
+    for (size_t k = 0; k < a[i].span_count; k++) fix_objects(c, &((LI_TextSpan *)a[i].spans)[k].style);
+    for (size_t k = 0; k < a[i].box_count; k++) fix_objects(c, &((LI_InlineBox *)a[i].boxes)[k].style);
     fix_annotation_objects(c, (LI_Annotation *)a[i].children, a[i].child_count);
   }
 }
@@ -663,18 +727,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         r = GLAYINLINE_ERR_OOM;
       }
       for (size_t i = 0; r == GLAYINLINE_OK && i < options->box_count; i++) {
-        li_boxes[i].parent = options->boxes[i].parent;
-        li_boxes[i].start = options->boxes[i].start;
-        li_boxes[i].end = options->boxes[i].end;
-        li_boxes[i].clone = options->boxes[i].clone;
-        li_boxes[i].has_white_space = options->boxes[i].has_white_space;
-        li_boxes[i].white_space_collapse = options->boxes[i].white_space_collapse;
-        li_boxes[i].no_wrap = options->boxes[i].no_wrap;
-        li_boxes[i].direction = options->boxes[i].direction;
-        if ((r = style_in(&c, &options->boxes[i].style, &li_boxes[i].style)) == GLAYINLINE_OK
-            && (r = to26(options->boxes[i].edge_start, c.scale, true, &li_boxes[i].edge_start)) == GLAYINLINE_OK) {
-          r = to26(options->boxes[i].edge_end, c.scale, true, &li_boxes[i].edge_end);
-        }
+        r = box_in(&c, &options->boxes[i], &li_boxes[i]);
       }
       o.boxes = li_boxes;
     }
@@ -829,6 +882,7 @@ static void count_annotations(const LI_LineAnnotation * a, size_t n, Counts * k)
   k->annotations += n;
   for (size_t i = 0; i < n; i++) {
     k->parts += a[i].part_count;
+    k->boxes += a[i].box_count;
     count_runs(a[i].runs, a[i].run_count, k);
     count_annotations(a[i].children, a[i].child_count, k);
   }
@@ -896,6 +950,18 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
   return n ? first : NULL;
 }
 
+static void piece_out(Cursor * c, const LI_BoxPiece * in) {
+  c->boxes->box = in->box;
+  c->boxes->pos = from26(in->pos, c->scale);
+  c->boxes->size = from26(in->size, c->scale);
+  c->boxes->start_edge = in->start_edge;
+  c->boxes->end_edge = in->end_edge;
+  c->boxes->baseline = from26(in->baseline, c->scale);
+  c->boxes->ascent = from26(in->ascent, c->scale);
+  c->boxes->descent = from26(in->descent, c->scale);
+  c->boxes++;
+}
+
 static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_LineAnnotation * in, size_t n) {
   GLAYINLINE_LineAnnotation * first = c->annotations;
 
@@ -924,6 +990,9 @@ static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_Li
       }
       a->parts = parts;
     }
+    a->box_count = in[i].box_count;
+    a->boxes = in[i].box_count ? c->boxes : NULL;
+    for (size_t b = 0; b < in[i].box_count; b++) piece_out(c, &in[i].boxes[b]);
     a->runs = runs_out(c, in[i].runs, in[i].run_count);
     a->children = annotations_out(c, in[i].children, in[i].child_count);
   }
@@ -995,19 +1064,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     l->annotations = annotations_out(&c, s->annotations, s->annotation_count);
     l->box_count = s->box_count;
     l->boxes = s->box_count ? c.boxes : NULL;
-    for (size_t b = 0; b < s->box_count; b++) {
-      const LI_BoxPiece * in = &s->boxes[b];
-
-      c.boxes->box = in->box;
-      c.boxes->pos = from26(in->pos, p->scale);
-      c.boxes->size = from26(in->size, p->scale);
-      c.boxes->start_edge = in->start_edge;
-      c.boxes->end_edge = in->end_edge;
-      c.boxes->baseline = from26(in->baseline, p->scale);
-      c.boxes->ascent = from26(in->ascent, p->scale);
-      c.boxes->descent = from26(in->descent, p->scale);
-      c.boxes++;
-    }
+    for (size_t b = 0; b < s->box_count; b++) piece_out(&c, &s->boxes[b]);
   }
   out->line_count = engine->line_count;
   out->writing_mode = engine->writing_mode;
@@ -1091,6 +1148,7 @@ static void shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, d
       if (vertical) part->box.y += d;
       else part->box.x += d;
     }
+    for (size_t b = 0; b < items[i].box_count; b++) ((GLAYINLINE_BoxPiece *)items[i].boxes)[b].pos += d;
     shift_runs((GLAYINLINE_LineRun *)items[i].runs, items[i].run_count, d, vertical);
     shift_annotations((GLAYINLINE_LineAnnotation *)items[i].children, items[i].child_count, d, vertical);
   }

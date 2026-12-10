@@ -15011,3 +15011,169 @@ TEST(LayoutAnnotation, AMergedNestedAnnotationKeepsItsPartsInEachPieceOfItsBroke
     EXPECT_EQ(merged.parts[1].box.x + merged.parts[1].box.width, merged.box.x + merged.box.width) << li;
   }
 }
+
+TEST(LayoutRubyContent, AnAnnotationHoldsItsOwnSpansObjectsAndBoxes) {
+  // <ruby>AB<rt><span class=box><small>a</small>b</span><img></rt></ruby>: the annotation's text is in its spans'
+  // sizes and holds an inline object, and its box has edges and a piece on the line, where its glyphs are.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_TextSpan base = plain_span(font, 2);
+  GLAYINLINE_InlineObject object{};
+  object.advance = 900;
+  object.ascent = 640;
+  object.descent = 128;
+  int identity = 0;
+  object.user = &identity;
+  GLAYINLINE_TextSpan spans[3]{};
+  for (auto & s : spans) {
+    s.style.faces = faces;
+    s.style.face_count = 1;
+    s.style.size = kSize;
+  }
+  spans[0].length = 1;
+  spans[0].style.size = kSize / 2;
+  spans[1].length = 1;
+  spans[2].length = 3;
+  spans[2].style.inline_object = &object;
+  GLAYINLINE_InlineBox box = box_of(spans[1], 0, 0, 2, 64, 64);
+  GLAYINLINE_Annotation ruby = ruby_over(base, 0, 2, "ab\xEF\xBF\xBC", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  ruby.spans = spans;
+  ruby.span_count = 3;
+  ruby.boxes = &box;
+  ruby.box_count = 1;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("AB", {base}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+  const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+  ASSERT_EQ(a.run_count, 3u);
+  EXPECT_EQ(a.runs[0].size, kSize / 2);
+  EXPECT_EQ(a.runs[1].size, kSize);
+  EXPECT_EQ(a.runs[2].object, &identity);
+  EXPECT_EQ(a.box.width, kLetter / 2 + kLetter + 2 * 64 + 900);
+  EXPECT_GE(a.box.height, 640 + 128);
+  ASSERT_EQ(a.box_count, 1u);
+  const GLAYINLINE_BoxPiece & piece = a.boxes[0];
+  EXPECT_EQ(piece.box, 0u);
+  EXPECT_TRUE(piece.start_edge);
+  EXPECT_TRUE(piece.end_edge);
+  EXPECT_EQ(piece.pos, a.box.x);
+  EXPECT_EQ(piece.size, kLetter / 2 + kLetter + 2 * 64);
+  EXPECT_EQ(piece.baseline, a.runs[0].glyphs[0].y);
+  EXPECT_EQ(a.runs[0].glyphs[0].pen_x, a.box.x + 64);
+}
+
+TEST(LayoutRubyContent, ABoxInAnAnnotationBrokenAcrossLinesHasNoEdgeAtTheBreakAndKeepsItsIndex) {
+  // "AB CD" under "ab cd", broken at the space, with boxes over the annotation's "a" and "b c": the first is all on
+  // the first line; the second's piece there has only its start edge and its piece on the second line only its end,
+  // and each names its box by its index among the annotation's, whatever else the line has.
+  Font font(latin());
+  const GLAYINLINE_TextSpan span = plain_span(font, 5);
+  GLAYINLINE_InlineBox boxes[2] = {box_of(span, 0, 0, 1, 32, 32), box_of(span, 0, 1, 4, 32, 32)};
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 5, "ab cd", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  GLAYINLINE_TextSpan spans[3] = {span, span, span};   // a box is over whole spans
+  for (auto & s : spans) s.style.size = kSize / 2;
+  spans[0].length = 1;
+  spans[1].length = 3;
+  spans[2].length = 1;
+  ruby.spans = spans;
+  ruby.span_count = 3;
+  ruby.boxes = boxes;
+  ruby.box_count = 2;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("AB CD", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_LineAnnotation & first = para.layout.lines[0].annotations[0];
+  const GLAYINLINE_LineAnnotation & second = para.layout.lines[1].annotations[0];
+  ASSERT_EQ(first.box_count, 2u);
+  EXPECT_EQ(first.boxes[0].box, 0u);
+  EXPECT_TRUE(first.boxes[0].start_edge && first.boxes[0].end_edge);
+  EXPECT_EQ(first.boxes[1].box, 1u);
+  EXPECT_TRUE(first.boxes[1].start_edge);
+  EXPECT_FALSE(first.boxes[1].end_edge);
+  ASSERT_EQ(second.box_count, 1u);
+  EXPECT_EQ(second.boxes[0].box, 1u);
+  EXPECT_FALSE(second.boxes[0].start_edge);
+  EXPECT_TRUE(second.boxes[0].end_edge);
+  EXPECT_EQ(second.boxes[0].pos, second.box.x);
+}
+
+TEST(LayoutRubyContent, ANestedAnnotationsBoxesKeepTheirIndicesInEachPieceOfItsBrokenParent) {
+  // As above one level down: "ab cd" over "AB CD" and "xy zw" over all of "ab cd", with boxes over its "x" and "z".
+  // Broken at the space, the nested annotation's piece on the second line has only the box over "z", by its index.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_TextSpan span = plain_span(font, 5);
+  std::vector<GLAYINLINE_Annotation> nested = merged_ruby(faces, {{0, 5}}, {"xy zw"}, false);
+  nested[0].style.size = kSize / 4;
+  GLAYINLINE_TextSpan small = span;
+  small.style.size = kSize / 4;
+  GLAYINLINE_InlineBox boxes[2] = {box_of(small, 0, 0, 1, 16, 16), box_of(small, 0, 3, 4, 16, 16)};
+  nested[0].boxes = boxes;
+  nested[0].box_count = 2;
+  GLAYINLINE_TextSpan spans[4] = {small, small, small, small};   // a box is over whole spans
+  spans[0].length = 1;
+  spans[1].length = 2;
+  spans[2].length = 1;
+  spans[3].length = 1;
+  nested[0].spans = spans;
+  nested[0].span_count = 4;
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 5, "ab cd", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  ruby.children = nested.data();
+  ruby.child_count = 1;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("AB CD", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  for (size_t li = 0; li < 2; li++) {
+    const GLAYINLINE_LineAnnotation & piece = para.layout.lines[li].annotations[0];
+    ASSERT_EQ(piece.child_count, 1u) << li;
+    ASSERT_EQ(piece.children[0].box_count, 1u) << li;
+    EXPECT_EQ(piece.children[0].boxes[0].box, li) << li;
+    EXPECT_TRUE(piece.children[0].boxes[0].start_edge && piece.children[0].boxes[0].end_edge) << li;
+  }
+}
+
+TEST(LayoutRubyContent, AnAnnotationsOwnContentMustCoverItsTextAndIsRubysAlone) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_TextSpan base = plain_span(font, 4);
+  GLAYINLINE_TextSpan spans[2]{};
+  for (auto & s : spans) {
+    s.style.faces = faces;
+    s.style.face_count = 1;
+    s.style.size = kSize / 2;
+    s.length = 1;
+  }
+  enum Wrong { NONE, SHORT, LONG, MERGED, EMPHASIS };
+  for (Wrong wrong : {NONE, SHORT, LONG, MERGED, EMPHASIS}) {
+    GLAYINLINE_Annotation ruby[2] = {ruby_over(base, 0, 2, "ab", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                     ruby_over(base, 2, 4, "cd", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    ruby[0].spans = spans;
+    ruby[0].span_count = wrong == SHORT ? 1 : 2;
+    if (wrong == LONG) ruby[0].text_length = 1, ruby[0].base_end = 2;
+    if (wrong == MERGED) ruby[0].merge = ruby[1].merge = true;
+    if (wrong == EMPHASIS) {
+      ruby[0].kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+      ruby[0].mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby;
+    o.annotation_count = 2;
+    Para para("ABCD", {base}, o);
+    EXPECT_EQ(para.created, wrong == NONE ? GLAYINLINE_OK : GLAYINLINE_ERR_INVALID) << wrong;
+  }
+}

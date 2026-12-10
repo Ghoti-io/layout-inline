@@ -601,6 +601,34 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
 /**
+ * What a slice of an annotation's text is shaped with: its own spans and boxes cut to the slice (@p from giving each
+ * box's index in the annotation's, NULL where every box is kept as it is), or one span of the style given.
+ */
+typedef struct {
+  LI_TextSpan one;
+  LI_TextSpan * spans;   // @p one, or allocated
+  size_t span_count;
+  LI_InlineBox * boxes;
+  size_t box_count;
+  size_t * from;
+  unsigned char * cut;   // 1 where a box goes on before the slice, 2 after it, as LI_Annotation::box_cut
+} LI_AnnotationContent;
+
+/** Cut annotation @p a's spans and boxes to its text bytes [@p start, @p end) (see LI_AnnotationContent). */
+GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator * allocator, const LI_Annotation * a,
+    const LI_TextStyle * style, size_t start, size_t end, LI_AnnotationContent * out);
+
+/** Free what glayinline_lay_annotation_content() made, which may have failed partway. */
+void glayinline_lay_annotation_content_free(const GLAYINLINE_Allocator * allocator, LI_AnnotationContent * content);
+
+/** Copy annotation @p a's own spans, boxes and box map into @p out, which is a copy of it; on failure none is kept. */
+GLAYINLINE_Result glayinline_lay_annotation_content_copy(const GLAYINLINE_Allocator * allocator,
+    const LI_Annotation * a, LI_Annotation * out);
+
+/** Free what glayinline_lay_annotation_content_copy() made. */
+void glayinline_lay_annotation_content_release(const GLAYINLINE_Allocator * allocator, LI_Annotation * a);
+
+/**
  * Give the line of annotation @p a the strut of its annotation container where the annotation is moved by its own
  * `vertical-align`, so that it is moved from that strut's baseline (in @p storage, which must outlive the call that
  * creates the paragraph); else leave @p options as they are.

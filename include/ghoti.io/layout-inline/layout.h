@@ -722,6 +722,22 @@ typedef struct GLAYINLINE_Annotation {
    */
   size_t base_box;
   /**
+   * The annotation's own content, where it is more than text in @p style (`<rt>a<b>b</b><img></rt>`): spans over
+   * @p text, as a paragraph's (styles, inline objects), their lengths summing to @p text_length; NULL and 0 for
+   * @p style throughout. @p style stays the annotation container's: its strut, its own `vertical-align`, and what
+   * merging compares. Copied during creation. Ruby only, and not with @p merge or @p merge_auto.
+   */
+  const struct GLAYINLINE_TextSpan * spans;
+  size_t span_count;
+  /**
+   * Inline boxes over @p text, as ::GLAYINLINE_ParagraphOptions::boxes over a paragraph's text (edges, struts,
+   * decoration); their pieces are in ::GLAYINLINE_LineAnnotation::boxes. Where an annotation is broken across lines,
+   * a box cut by the break has no edge at the cut unless it is a clone. Copied during creation. Ruby only, and not
+   * with @p merge or @p merge_auto.
+   */
+  const struct GLAYINLINE_InlineBox * boxes;
+  size_t box_count;
+  /**
    * Inter-annotation white space (css-ruby-1 2.2): the white space between two annotations of a level, as in
    * `<rt>World</rt> <rt>Wide</rt>`, paired in a column of its own with the base range it is over: the inter-base
    * white space between the two bases, or where there is none, an empty base (a zero-advance `break_transparent`
@@ -1310,6 +1326,12 @@ typedef struct GLAYINLINE_LineAnnotation {
   /** For a merged annotation, the siblings it was made from whose bases are on this line, in order; else none. */
   const GLAYINLINE_AnnotationPart * parts;
   size_t part_count;
+  /**
+   * The pieces of the annotation's own inline boxes (GLAYINLINE_Annotation::boxes) on this line, as a line's, with
+   * ::GLAYINLINE_BoxPiece::box an index into those boxes.
+   */
+  const struct GLAYINLINE_BoxPiece * boxes;
+  size_t box_count;
 } GLAYINLINE_LineAnnotation;
 
 /**

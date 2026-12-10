@@ -212,6 +212,12 @@ typedef struct LI_Annotation {
   bool white_space; ///< Intra-level white space; see the public descriptor.
   size_t index;     ///< Its index in the caller's list, or in its parent's children.
   size_t base_box;  ///< 1 + the index of the inline box that is its base; 0 for none.
+  const struct LI_TextSpan * spans;   ///< Its own content's spans, or NULL; see the public descriptor.
+  size_t span_count;
+  const struct LI_InlineBox * boxes;  ///< Inline boxes over its text, or NULL.
+  size_t box_count;
+  const size_t * box_from;  ///< Internal: for a piece of an annotation, the index each box had in the whole; or NULL.
+  const unsigned char * box_cut;  ///< Internal: with @p box_from, 1 where a box goes on before the piece, 2 after it.
 } LI_Annotation;
 
 /** @brief One inline box, as ::GLAYINLINE_InlineBox. */
@@ -514,6 +520,8 @@ typedef struct LI_LineAnnotation {
   size_t child_count;
   const LI_AnnotationPart * parts; ///< As the public field.
   size_t part_count;
+  const LI_BoxPiece * boxes; ///< Pieces of the annotation's own inline boxes, as the public field.
+  size_t box_count;
 } LI_LineAnnotation;
 
 /**

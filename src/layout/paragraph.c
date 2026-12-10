@@ -508,6 +508,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
     glayinline_engine_paragraph_free(p->annotations[i].alternate_shaped);
     allocator->free_fn(allocator->ctx, p->annotations[i].text);
     allocator->free_fn(allocator->ctx, p->annotations[i].parts);
+    glayinline_lay_annotation_content_release(allocator, &p->annotations[i].descriptor);
   }
 
   allocator->free_fn(allocator->ctx, p->cp_byte);

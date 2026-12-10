@@ -477,7 +477,13 @@ base) share one track as thick as the union of theirs, each on the track's basel
 (`LayoutRubyTrack`): the annotation container holds its annotations' margin boxes and stands against the base
 container (css-ruby-1 "Block-axis Interlinear Layout"). The union is each line's: a ruby broken across lines has
 annotation containers on each line, as thick as the annotations on that line, so a tall annotation on one line
-neither thickens the track nor grows the line of another.
+neither thickens the track nor grows the line of another. An annotation's own content may be more than text in one style
+(`<rt>a<b>b</b><img></rt>`): `spans` over its text, with their styles and inline objects, and `boxes` over it, as a
+paragraph's, whose pieces are in the line annotation's `boxes` (`LayoutRubyContent`). Its `style` stays its
+container's: the strut its content stands on, its own `vertical-align`, and what merging compares; an annotation
+with content of its own is not merged. Where an annotation is broken across lines each piece is laid out with its
+spans and boxes cut to it: a box cut by the break has no edge at the cut (unless it is a clone), and a piece names
+its box by its index among the annotation's, through every level of nesting.
 An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
