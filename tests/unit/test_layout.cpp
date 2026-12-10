@@ -15696,3 +15696,55 @@ TEST(LayoutRubyBidi, AnAnnotationTakesItsContainersDirection) {
     EXPECT_EQ(order, arm == 0 ? (std::vector<uint32_t>{1, 0}) : (std::vector<uint32_t>{0, 1})) << arm;
   }
 }
+
+TEST(LayoutRubyAlign, AnAnnotationIsSpreadTheSameWhateverTheBlocksTextJustifyAndNeverSqueezed) {
+  // text-justify: no-compress on an annotation is met by never compressing (compression is optional in css-text-4).
+  // An annotation is spread at its own text-justify: ruby opportunities, so the block's text-justify, whatever it is,
+  // changes nothing; and an annotation wider than its base keeps every letter's whole advance, in a justified line too.
+  Font font({0x4E00, 0x4E8C, 0x4E09, 0x56DB, 0x4E94, ' '});
+  const GLAYINLINE_TextSpan span = plain_span(font, 12);
+  for (GLAYINLINE_Justify justify : {GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_JUSTIFY_INTER_WORD,
+           GLAYINLINE_JUSTIFY_INTER_CHARACTER, GLAYINLINE_JUSTIFY_NONE}) {
+    for (GLAYINLINE_AnnotationAlign align : {GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN,
+             GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND}) {
+      GLAYINLINE_Annotation ruby = ruby_over(span, 0, 12, "一二", align);
+      ruby.style.size = kSize / 2;
+      GLAYINLINE_ParagraphOptions o{};
+      o.justify = justify;
+      o.annotations = &ruby;
+      o.annotation_count = 1;
+      Para para("一二三四", {span}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+      ASSERT_EQ(a.run_count, 1u);
+      ASSERT_EQ(a.runs[0].glyph_count, 2u);
+      const bool between = align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN;
+      EXPECT_EQ(a.runs[0].glyphs[0].x, (GFNT_F26Dot6)((between ? 0 : 0.75) * kLetter)) << justify << " " << align;
+      EXPECT_EQ(a.runs[0].glyphs[1].x, (GFNT_F26Dot6)((between ? 3.5 : 2.75) * kLetter)) << justify << " " << align;
+    }
+    // Too long: five full-size ideographs over two, in a justified line that is not the last.
+    const GLAYINLINE_TextSpan two = plain_span(font, 6);
+    GLAYINLINE_Annotation ruby = ruby_over(two, 0, 6, "一二三四五", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN);
+    GLAYINLINE_ParagraphOptions o{};
+    o.justify = justify;
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    GLAYINLINE_TextSpan rest = plain_span(font, 17);
+    Para para("一二 三四五 四四", {two, rest}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(7 * kLetter), GLAYINLINE_OK);
+    ASSERT_GE(para.layout.line_count, 2u);
+    EXPECT_EQ(para.layout.lines[0].justified, justify != GLAYINLINE_JUSTIFY_NONE) << justify;
+    ASSERT_GE(para.layout.lines[0].annotation_count, 1u);
+    const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+    std::vector<GFNT_F26Dot6> xs;
+    for (size_t r = 0; r < a.run_count; r++) {
+      for (size_t g = 0; g < a.runs[r].glyph_count; g++) xs.push_back(a.runs[r].pos + a.runs[r].glyphs[g].x - a.runs[0].pos);
+    }
+    ASSERT_EQ(xs.size(), 5u) << justify;
+    for (size_t g = 1; g < xs.size(); g++) EXPECT_GE(xs[g] - xs[g - 1], kLetter) << justify << " " << g;
+    EXPECT_GE(a.box.width, 5 * kLetter) << justify;
+  }
+}
