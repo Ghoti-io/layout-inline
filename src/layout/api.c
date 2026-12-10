@@ -726,6 +726,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.ellipsis = options->ellipsis;
     o.overflow_ellipsis = options->overflow_ellipsis;
     o.font_provider = options->font_provider;
+    o.presentation_provider = options->presentation_provider;
     o.sa_break_provider = options->sa_break_provider;
     o.hyphens = options->hyphens;
     o.hyphenator = options->hyphenator;

@@ -1049,6 +1049,7 @@ static GLAYINLINE_Result create_allocate(CreateState * cs) {
   p->mode = options->writing_mode;
   p->vertical = options->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
   p->provider = options->font_provider;
+  p->presentation_provider = options->presentation_provider;
   if (options->ellipsis) {
     size_t len = strlen(options->ellipsis);
 
@@ -2511,7 +2512,9 @@ static GLAYINLINE_Result cut_emoji_presentation(CreateState * cs) {
     const LI_TextStyle * style = &cs->spans[s].style;
 
     if (style->inline_object || cs->span_cp[s] >= cs->span_cp[s + 1]
-        || !glayinline_lay_faces_mixed(style->faces, style->face_count)) continue;
+        || !(cs->options->presentation_provider.face_for || glayinline_lay_faces_mixed(style->faces, style->face_count))) {
+      continue;
+    }
     for (size_t i = cs->span_cp[s]; i < cs->span_cp[s + 1] && !any; i++) {
       bool in_text;
 
@@ -2545,7 +2548,8 @@ static GLAYINLINE_Result cut_emoji_presentation(CreateState * cs) {
         const LI_TextStyle * style = &cs->spans[span].style;
         bool in_text;
 
-        if (!style->inline_object && glayinline_lay_faces_mixed(style->faces, style->face_count)) {
+        if (!style->inline_object && (cs->options->presentation_provider.face_for
+                || glayinline_lay_faces_mixed(style->faces, style->face_count))) {
           wanted = glayinline_lay_emoji_selector(cs->cps, cs->n, at, style->font_variant_emoji, &in_text);
         }
       }
@@ -2639,7 +2643,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       so.feature_count = feature_count;
       memset(&fr, 0, sizeof fr);
       item_script = gfnt_shape_script_of(cs->cps + start, end - start);
-      if (p->provider.font_for) {
+      if (p->provider.font_for || p->presentation_provider.face_for) {
         owned = allocator->calloc_fn(allocator->ctx,
             style->face_count + PROVIDER_MAX, sizeof *owned);
         if (!owned) {
@@ -2658,10 +2662,30 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           if (provider_skips(cs->cps[c])) {
             continue;
           }
+          if (p->presentation_provider.face_for) {
+            bool in_text;
+            const uint32_t wanted = glayinline_lay_emoji_selector(cs->cps, cs->n, c, style->font_variant_emoji,
+                &in_text);
+            bool drawn = false;
+
+            for (size_t k = 0; wanted && k < fcount && !drawn; k++) {
+              drawn = glayinline_lay_face_maps(owned[k], cs->cps[c])
+                  && glayinline_lay_face_is_color(owned[k]) == (wanted == 0xFE0F);
+            }
+            if (wanted && !drawn) {
+              f = p->presentation_provider.face_for(p->presentation_provider.ctx, cs->cps[c], item_script,
+                  style->language, style->face_count > 0 ? style->faces[0] : NULL,
+                  wanted == 0xFE0F ? GLAYINLINE_PRESENTATION_EMOJI : GLAYINLINE_PRESENTATION_TEXT);
+              for (size_t k = 0; k < fcount && f; k++) {
+                if (owned[k] == f) f = NULL;
+              }
+              if (f && fcount < style->face_count + PROVIDER_MAX) owned[fcount++] = f;
+            }
+          }
           for (size_t k = 0; k < fcount && !mapped; k++) {
             mapped = glayinline_lay_face_maps(owned[k], cs->cps[c]);
           }
-          if (mapped) {
+          if (mapped || !p->provider.font_for) {
             continue;
           }
           f = p->provider.font_for(p->provider.ctx, cs->cps[c], item_script,

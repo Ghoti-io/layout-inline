@@ -276,6 +276,30 @@ typedef enum GLAYINLINE_WhiteSpaceTrim {
   GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER = 12 ///< `discard-inner`.
 } GLAYINLINE_WhiteSpaceTrim;
 
+/** @brief The presentation a ::GLAYINLINE_PresentationProvider is asked for. */
+typedef enum GLAYINLINE_Presentation {
+  GLAYINLINE_PRESENTATION_TEXT = 1,  ///< A face without color glyphs.
+  GLAYINLINE_PRESENTATION_EMOJI = 2  ///< A face with color glyphs (`COLR`, `SVG `, `CBDT` or `sbix`).
+} GLAYINLINE_Presentation;
+
+/**
+ * @brief A source of faces in a presentation, for `font-variant-emoji` in font fallback (CSS Fonts 4).
+ *
+ * Asked about the first code point of a grapheme cluster that asks for a presentation (::GLAYINLINE_FontVariantEmoji,
+ * or a selector in the text) when no face of its span's list, nor one ::GLAYINLINE_ParagraphOptions::font_provider
+ * added, both maps it and draws in that presentation. A face it returns joins the item's list as a font provider's
+ * does, and the list's faces in the asked presentation come first for that cluster.
+ */
+typedef struct GLAYINLINE_PresentationProvider {
+  void * ctx; ///< Passed to the callback untouched.
+  /**
+   * A face that maps @p codepoint in @p presentation, or NULL for none. @p script, @p language and @p primary are as
+   * for ::GFNT_FontProvider.
+   */
+  const GFNT_Face * (*face_for)(void * ctx, uint32_t codepoint, GFNT_Tag script, GFNT_Tag language,
+      const GFNT_Face * primary, GLAYINLINE_Presentation presentation);
+} GLAYINLINE_PresentationProvider;
+
 typedef enum GLAYINLINE_FontVariantEmoji {
   GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL = 0, ///< As the text says: only a selector in it asks for a presentation.
   GLAYINLINE_FONT_VARIANT_EMOJI_TEXT,       ///< As if U+FE0E followed each one.
@@ -1173,6 +1197,7 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   double tab_width;
   GFNT_FontProvider font_provider; ///< Or zeroed for none.
+  GLAYINLINE_PresentationProvider presentation_provider; ///< Or zeroed for none.
   /**
    * Where a line may break inside a run of the scripts UAX #14 cannot segment (Thai, Lao, Khmer, Myanmar: the `SA`
    * class), which only a dictionary can say. Or zeroed for none, under which such a run breaks only at the places the

@@ -777,6 +777,66 @@ TEST(LayoutEmojiVariant, AClusterAskingForAPresentationTakesAFaceThatDrawsInIt) 
   EXPECT_EQ(explicit_emoji.back(), p);
 }
 
+
+namespace {
+
+struct PresentationAsked {
+  const GFNT_Face * emoji = nullptr;
+  std::vector<std::pair<uint32_t, GLAYINLINE_Presentation>> asked;
+};
+
+const GFNT_Face * present(void * ctx, uint32_t cp, GFNT_Tag, GFNT_Tag, const GFNT_Face *,
+    GLAYINLINE_Presentation presentation) {
+  auto * a = static_cast<PresentationAsked *>(ctx);
+  a->asked.push_back({cp, presentation});
+  return presentation == GLAYINLINE_PRESENTATION_EMOJI ? a->emoji : nullptr;
+}
+
+}  // namespace
+
+TEST(LayoutEmojiVariant, APresentationProviderGivesAFaceInThePresentationTheSpansFacesLack) {
+  const uint8_t bitmap_data[] = {0, 3, 0, 0};
+  Font plain({'a', '#'});
+  Font color({'#'}, false, 0, 0, {},
+      {{GFNT_TAG('C', 'B', 'D', 'T'), std::vector<uint8_t>(bitmap_data, bitmap_data + 4)}});
+  static const GFNT_Face * own[1];
+  own[0] = plain.face;
+  auto lay = [&](GLAYINLINE_FontVariantEmoji value, PresentationAsked & asked, bool with_provider) {
+    asked.emoji = color.face;
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style.faces = own;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.font_variant_emoji = value;
+    GLAYINLINE_ParagraphOptions o{};
+    if (with_provider) {
+      o.presentation_provider.ctx = &asked;
+      o.presentation_provider.face_for = present;
+    }
+    Para para("a#a", {span}, o);
+    std::vector<const GFNT_Face *> out;
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (para.created != GLAYINLINE_OK) return out;
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      for (size_t g = 0; g < para.layout.lines[0].runs[r].glyph_count; g++) out.push_back(para.layout.lines[0].runs[r].face);
+    }
+    return out;
+  };
+  const GFNT_Face * p = plain.face;
+  const GFNT_Face * c = color.face;
+  PresentationAsked emoji, normal, text, none;
+  EXPECT_EQ(lay(GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI, emoji, true), (std::vector<const GFNT_Face *>{p, c, p}));
+  EXPECT_EQ(emoji.asked, (std::vector<std::pair<uint32_t, GLAYINLINE_Presentation>>{{'#', GLAYINLINE_PRESENTATION_EMOJI}}))
+      << "asked once, about the character that asks; 'a' is no participating character";
+  EXPECT_EQ(lay(GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL, normal, true), (std::vector<const GFNT_Face *>{p, p, p}));
+  EXPECT_TRUE(normal.asked.empty());
+  EXPECT_EQ(lay(GLAYINLINE_FONT_VARIANT_EMOJI_TEXT, text, true), (std::vector<const GFNT_Face *>{p, p, p}));
+  EXPECT_TRUE(text.asked.empty()) << "the span's face draws '#' as text already";
+  EXPECT_EQ(lay(GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI, none, false), (std::vector<const GFNT_Face *>{p, p, p}))
+      << "control: no provider, no emoji face";
+}
 TEST(LayoutAnnotation, RubyWidensItsBaseAndProducesASeparatePaintTrack) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

@@ -236,6 +236,7 @@ struct LI_Paragraph {
   uint32_t ell[8];             // the truncation mark
   size_t ell_count;
   GFNT_FontProvider provider;
+  GLAYINLINE_PresentationProvider presentation_provider;
   GFNT_F26Dot6 tab_width;      // 0 when the text has no tab
   PRun * runs;
   size_t run_count;

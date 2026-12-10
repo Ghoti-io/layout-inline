@@ -1229,8 +1229,13 @@ its own. It takes the first face in the span's list that covers it and draws in 
 presentation: a face with `COLR`, `SVG `, `CBDT` or `sbix` for emoji, a face without
 them for text, and the list's order when none does. Where a span's faces include both
 kinds, such a cluster is shaped as an item of its own, so text beside it keeps the
-list's order. The caller's font provider has no presentation to go on, so a face it
-adds comes after the span's own. No browser comparison holds this.
+list's order. Font's `GFNT_FontProvider` has no presentation to go on. So the
+paragraph takes a provider of its own, `ParagraphOptions.presentation_provider`. It is
+asked about the first code point of a cluster that asks for a presentation, when no
+face in the list maps it and draws in that presentation. The face it returns joins
+the list and is ordered with the rest. A paragraph with such a provider is cut at
+presentation changes whatever its spans' faces are, since the provider may add a face
+of either kind. No browser comparison holds this.
 
 **Capitals and positions.** `GLAYINLINE_TextStyle.caps`, `position` and
 `forbid_synthesis` are CSS Fonts 4's `font-variant-caps`, `font-variant-position`
