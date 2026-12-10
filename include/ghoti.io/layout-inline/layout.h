@@ -688,7 +688,14 @@ typedef struct GLAYINLINE_Annotation {
    * inline object of no advance with `break_transparent` as the base.
    */
   size_t text_length;
-  GLAYINLINE_AnnotationAlign align;
+  GLAYINLINE_AnnotationAlign align;   ///< The annotation's `ruby-align`, and the base's unless @p base_align_set.
+  /**
+   * The base's own `ruby-align` (on its `rb`), where it is not the annotation's: how the base is spread when the
+   * annotation is longer. space-between and space-around spread at the base's justification opportunities (the
+   * paragraph's `text-justify`; Han, Kana and Hangul inter-character under auto), and with none center it.
+   */
+  GLAYINLINE_AnnotationAlign base_align;
+  bool base_align_set;
   bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children): `ruby-merge: merge`.
   /**
    * `ruby-merge: auto` for compatible adjacent ruby siblings (as for @p merge, with @p merge_auto set on each): they

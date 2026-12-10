@@ -12751,7 +12751,7 @@ GLAYINLINE_Annotation ruby_over(const GLAYINLINE_TextSpan & span, size_t start, 
 
 TEST(LayoutRubyAlign, TheWholeExcessIsPutAroundTheBaseAsTheAlignmentSays) {
   // Two letters under six: 4 letters more than the base, whichever way they are spread. Nothing may hang here:
-  // the text after is annotated too.
+  // the text after is annotated too. Under inter-character every letter is a justification opportunity.
   Font font(latin());
   const GLAYINLINE_TextSpan span = plain_span(font, 3);
   struct Case { GLAYINLINE_AnnotationAlign align; double a, b; } cases[] = {
@@ -12765,6 +12765,7 @@ TEST(LayoutRubyAlign, TheWholeExcessIsPutAroundTheBaseAsTheAlignmentSays) {
     GLAYINLINE_ParagraphOptions o{};
     o.annotations = both;
     o.annotation_count = 2;
+    o.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
     Para para("ABC", {span}, o);
     ASSERT_EQ(para.created, GLAYINLINE_OK) << c.align;
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.align;
@@ -12775,6 +12776,80 @@ TEST(LayoutRubyAlign, TheWholeExcessIsPutAroundTheBaseAsTheAlignmentSays) {
     EXPECT_EQ(line.runs[0].glyphs[2].x, 6 * kLetter) << c.align;
     EXPECT_EQ(line.annotations[0].box.x, 0) << c.align;
   }
+}
+
+TEST(LayoutRubyAlign, SpaceBetweenAndAroundSpreadOnlyAtTheBasesJustificationOpportunities) {
+  // css-ruby-1 ruby-align: the room goes at the base's justification opportunities, space-around with one more
+  // split half to each end; with none the base is centered. Under text-justify: auto, Latin letters have none and
+  // a space has one; ideographs have one between each (inter-character for Han, Kana and Hangul). The space is
+  // half a letter wide.
+  Font font({0x4E00, 0x4E8C, 'A', 'B', ' '});
+  struct Case {
+    const char * base;
+    GLAYINLINE_Justify justify;
+    GLAYINLINE_AnnotationAlign align;
+    double x[3];
+  } cases[] = {
+      {"ABA", GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, {1.5, 2.5, 3.5}},
+      {"ABA", GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, {1.5, 2.5, 3.5}},
+      {"ABA", GLAYINLINE_JUSTIFY_INTER_CHARACTER, GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, {0, 2.5, 5}},
+      {"A A", GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, {0, 1, 5}},
+      {"A A", GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, {0.875, 1.875, 4.125}},
+      {"A A", GLAYINLINE_JUSTIFY_NONE, GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, {1.75, 2.75, 3.25}},
+      {"一二一", GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, {0, 2.5, 5}},
+      {"一二一", GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, {0.5, 2.5, 4.5}},
+      {"一二一", GLAYINLINE_JUSTIFY_INTER_WORD, GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, {1.5, 2.5, 3.5}},
+  };
+  for (const Case & c : cases) {
+    const GLAYINLINE_TextSpan span = plain_span(font, strlen(c.base));
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, strlen(c.base), "ABABAB", c.align);
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    o.justify = c.justify;
+    Para para(c.base, {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.base;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.base;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.extent, 6 * kLetter) << c.base << " " << c.justify << " " << c.align;
+    ASSERT_EQ(line.run_count, 1u);
+    ASSERT_EQ(line.runs[0].glyph_count, 3u);
+    for (int g = 0; g < 3; g++) {
+      EXPECT_EQ(line.runs[0].glyphs[g].x, (GFNT_F26Dot6)(c.x[g] * kLetter))
+          << c.base << " " << c.justify << " " << c.align << " glyph " << g;
+    }
+  }
+}
+
+TEST(LayoutRubyAlign, ABaseTakesItsOwnRubyAlignWhereItIsNotTheAnnotations) {
+  // ruby-align on the rb, not the rt: the base is spread as its own says, the annotation placed as its says.
+  Font font({0x4E00, 0x4E8C, 'A', 'B'});
+  const GLAYINLINE_TextSpan span = plain_span(font, 6);
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 6, "AB", GLAYINLINE_ANNOTATION_ALIGN_START);
+  ruby.style.size = kSize * 4;   // eight letters of the text: two longer than the base
+  ruby.base_align = GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN;
+  ruby.base_align_set = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("一二", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.extent, 8 * kLetter);
+  EXPECT_EQ(line.runs[0].glyphs[0].x, 0) << "space-between, not start: the first ideograph at the start";
+  EXPECT_EQ(line.runs[0].glyphs[1].x, 7 * kLetter) << "and the last at the end";
+  EXPECT_EQ(line.annotations[0].box.x, 0);
+
+  ruby.base_align_set = false;   // control: the base takes the annotation's start
+  Para start("一二", {span}, o);
+  ASSERT_EQ(start.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(start.layout.lines[0].runs[0].glyphs[1].x, kLetter);
+
+  ruby.base_align_set = true;
+  ruby.base_align = (GLAYINLINE_AnnotationAlign)99;
+  Para bad("一二", {span}, o);
+  EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
 }
 
 TEST(LayoutRubyAlign, ABaseOfOneCharacterAlignedSpaceBetweenIsCentered) {
@@ -14661,6 +14736,29 @@ TEST(LayoutAnnotation, AnAnnotationsIndexIsTheCallersWhateverWasLeftOutOrMergedB
   ASSERT_EQ(line.annotations[1].part_count, 2u);
   EXPECT_EQ(line.annotations[1].parts[0].annotation_index, 2u);
   EXPECT_EQ(line.annotations[1].parts[1].annotation_index, 3u);
+}
+
+TEST(LayoutAnnotation, SiblingsWhoseBasesAreAlignedDifferentlyAreNotMerged) {
+  // A merged annotation is over one base container, spread one way: bases with ruby-align of their own that differ
+  // cannot be one, and ruby-merge: merge over them is refused as over any siblings that cannot be.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  for (bool differ : {false, true}) {
+    std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 5}}, {"x", "yy"}, true);
+    ruby[1].base_align = GLAYINLINE_ANNOTATION_ALIGN_START;
+    ruby[1].base_align_set = differ;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby.data();
+    o.annotation_count = ruby.size();
+    Para para("AB CD", {font.face}, o);
+    if (differ) {
+      EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
+      continue;
+    }
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].annotation_count, 1u);
+  }
 }
 
 TEST(LayoutAnnotation, AMergedAnnotationSaysWhereEachSiblingsTextIs) {

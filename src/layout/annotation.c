@@ -71,6 +71,7 @@ static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * 
   return a->kind == GLAYINLINE_ANNOTATION_RUBY
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && a->base_end == b->base_start
       && a->position == b->position && a->align == b->align
+      && (a->base_align_set ? a->base_align : a->align) == (b->base_align_set ? b->base_align : b->align)
       && a->group_break == b->group_break && a->overhang == b->overhang
       && !a->child_count && !b->child_count
       && !a->span_count && !b->span_count && !a->box_count && !b->box_count
@@ -127,6 +128,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (unsigned)a->kind > GLAYINLINE_ANNOTATION_EMPHASIS
         || (unsigned)a->position > GLAYINLINE_ANNOTATION_INTER_CHARACTER
         || (unsigned)a->align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND
+        || (a->base_align_set && (unsigned)a->base_align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND)
         || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_STRING
         || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_AUTO
         || !a->style.faces || !a->style.face_count || a->style.size <= 0
@@ -412,8 +414,8 @@ static bool inter_character(const PAnnotation * a) {
  * "Inter-character Ruby Layout"): its column's thickness is room after the base's rightmost unit, which no line break
  * comes between. Levels on one base stack rightward, each a column of its own.
  */
-static void ruby_unit_space_in(const PAnnotation * annotation, size_t lo, size_t hi, size_t unit, GFNT_F26Dot6 extra,
-    GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
+static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annotation, size_t lo, size_t hi,
+    size_t unit, GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
 
 /** Whether ruby annotation @p a's text may be broken across lines: it has a soft wrap opportunity within it. */
 static bool breakable_within(const PAnnotation * a) {
@@ -497,7 +499,7 @@ static bool reserve_ruby_pieces(LI_Paragraph * p, size_t i) {
       Unit * unit = &p->units[k];
       const bool rtl = (p->runs[unit->run].level & 1) != 0;
       GFNT_F26Dot6 lead, trail;
-      ruby_unit_space_in(a, lo, room_hi, k, target - base_width, &lead, &trail);
+      ruby_unit_space_in(p, a, lo, room_hi, k, target - base_width, &lead, &trail);
       if (unit->g_hi > unit->g_lo) {
         p->glyphs[unit->g_lo].advance += rtl ? trail : lead;
         p->glyphs[unit->g_hi - 1].advance += rtl ? lead : trail;
@@ -859,7 +861,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
         Unit * unit = &p->units[u];
         const bool rtl = (p->runs[unit->run].level & 1) != 0;
         GFNT_F26Dot6 lead, trail;
-        glayinline_lay_ruby_unit_space(a, u, target - base_width, &lead, &trail);
+        glayinline_lay_ruby_unit_space(p, a, u, target - base_width, &lead, &trail);
         /* The glyphs are placed left to right, so right-to-left content has its logical lead on its right. */
         if (unit->g_hi > unit->g_lo) {
           p->glyphs[unit->g_lo].advance += rtl ? trail : lead;
@@ -874,34 +876,70 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
   return GLAYINLINE_OK;
 }
 
-void glayinline_lay_ruby_unit_space(const PAnnotation * annotation, size_t unit, GFNT_F26Dot6 extra,
-    GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
-  ruby_unit_space_in(annotation, annotation->unit_start, annotation->unit_end, unit, extra, lead, trail);
+void glayinline_lay_ruby_unit_space(const LI_Paragraph * p, const PAnnotation * annotation, size_t unit,
+    GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
+  ruby_unit_space_in(p, annotation, annotation->unit_start, annotation->unit_end, unit, extra, lead, trail);
 }
 
-static void ruby_unit_space_in(const PAnnotation * annotation, size_t lo, size_t hi, size_t unit, GFNT_F26Dot6 extra,
-    GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
+bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLINE_Justify mode, bool annotation) {
+  const Unit * u = &p->units[j], * v = &p->units[j + 1];
+  const bool u_cjk = u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start]);
+  const bool v_cjk = v->combined || glayinline_lay_is_ideographic(p->cps[v->cp_start]);
+  if (annotation) return u_cjk && v_cjk;   // `text-justify: ruby`: between two CJK characters only
+  switch (mode) {
+    case GLAYINLINE_JUSTIFY_NONE: return false;
+    case GLAYINLINE_JUSTIFY_INTER_CHARACTER: return true;
+    default: break;
+  }
+  if (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]))) {
+    return true;
+  }
+  /* text-justify: auto, which ruby-align takes for Han, Kana and Hangul as inter-character (css-ruby-1). */
+  return mode == GLAYINLINE_JUSTIFY_AUTO && (u_cjk || (v_cjk && !u->object && !v->space && !v->tab));
+}
+
+GLAYINLINE_AnnotationAlign glayinline_lay_base_align(const PAnnotation * annotation) {
+  return annotation->descriptor.base_align_set ? annotation->descriptor.base_align : annotation->descriptor.align;
+}
+
+static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annotation, size_t lo, size_t hi,
+    size_t unit, GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
   const size_t n = hi - lo;
   *lead = *trail = 0;
   if (!n || extra <= 0 || unit < lo || unit >= hi) return;
-  const size_t relative = unit - lo;
-  const bool first = relative == 0, last = relative + 1 == n;
-  /* Keep the divisors wide: an annotation can cover more units than fit in GFNT_F26Dot6. */
-  if (annotation->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START) {
-    if (last) *trail = extra;
-  }
-  else if (annotation->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN && n > 1) {
-    if (!last) {
-      *trail = (GFNT_F26Dot6)((uint64_t)extra / (n - 1) + (relative < (uint64_t)extra % (n - 1) ? 1 : 0));
+  const GLAYINLINE_AnnotationAlign align = glayinline_lay_base_align(annotation);
+  const bool first = unit == lo, last = unit + 1 == hi;
+  /* css-ruby-1 ruby-align: space-between and space-around spread the room at the base's justification opportunities
+   * (its text-justify), space-around with one more split between its ends; with none they center it. Keep the
+   * divisors wide: an annotation can cover more units than fit in GFNT_F26Dot6. */
+  uint64_t opportunities = 0, before = 0;
+  if (align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN || align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) {
+    for (size_t j = lo; j + 1 < hi; j++) {
+      if (!glayinline_lay_ruby_opportunity(p, j, p->options.justify, false)) continue;
+      if (j < unit) before++;
+      opportunities++;
     }
   }
-  else if (annotation->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) {
-    const GFNT_F26Dot6 share = (GFNT_F26Dot6)((uint64_t)extra / n + (relative < (uint64_t)extra % n ? 1 : 0));
-    *lead = share / 2;
-    *trail = share - share / 2;
+  if (align == GLAYINLINE_ANNOTATION_ALIGN_START) {
+    if (last) *trail = extra;
+  }
+  else if (opportunities && align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) {
+    if (!last && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
+      *trail = (GFNT_F26Dot6)((uint64_t)extra / opportunities + (before < (uint64_t)extra % opportunities ? 1 : 0));
+    }
+  }
+  else if (opportunities && align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) {
+    /* One more opportunity than there are, half of it before the first unit and half after the last. */
+    const uint64_t slots = opportunities + 1;
+    const GFNT_F26Dot6 end_share = (GFNT_F26Dot6)((uint64_t)extra / slots + ((uint64_t)extra % slots ? 1 : 0));
+    if (first) *lead = end_share / 2;
+    if (last) *trail = end_share - end_share / 2;
+    if (!last && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
+      *trail += (GFNT_F26Dot6)((uint64_t)extra / slots + (before + 1 < (uint64_t)extra % slots ? 1 : 0));
+    }
   }
   else {
-    /* Centered as a whole; so is space-between with nothing to put space between. */
+    /* Centered as a whole; so is space-between or space-around with no opportunity to put space at. */
     if (first) *lead = extra / 2;
     if (last) *trail = extra - extra / 2;
   }
@@ -986,7 +1024,7 @@ void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * he
              : edge <= line_start || edge >= line_end) continue;
     const size_t neighbor = side ? edge + 1 : edge - 1;
     if (!ruby_may_hang_over(p, head, edge, neighbor)) continue;
-    glayinline_lay_ruby_unit_space(head, edge, head->break_extra, &lead, &trail);
+    glayinline_lay_ruby_unit_space(p, head, edge, head->break_extra, &lead, &trail);
     amount = side ? trail : lead;
     if (amount > cap) amount = cap;
     /* Half the neighbor at most, so that ruby on both sides of it cannot meet. */

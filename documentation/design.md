@@ -445,11 +445,14 @@ base's content box, or as its text where that is longer, from the box's top unde
 it otherwise, the text at the column's top or centered in it alike; the line grows to hold it. An interlinear level on
 the same base is placed over the base without the columns. A base narrower
 than its ruby takes the whole difference as room around its content, placed as `ruby-align` says (CSS Ruby 1 section
-4.3): after it for `start`; half before and half after for `center`, and for `space-between` on a base of one unit;
-between the units for `space-between`; and an equal share around each unit for `space-around`. That room is reported
-in the base glyphs' `space_before` and `space_after`, not in their natural advance. The spacing opportunities are the
-base's units whatever their script, which differs from browsers for a Latin base under `space-around` or
-`space-between`: they center it.
+4.3): after it for `start`; half before and half after for `center`; at the base's justification opportunities for
+`space-between`; and for `space-around` the same with one more share, split half before the first unit and half after
+the last. The opportunities are the paragraph's `text-justify` ones, with Han, Kana and Hangul inter-character under
+`auto` (CSS Ruby 1): a space or word separator under `inter-word`, every unit under `inter-character`, none under
+`none`; a base with none (a Latin word under `auto`) is centered, as browsers do. The base is spread by its own
+`ruby-align` where the caller gives one (`base_align`, the `rb`'s), else by its annotation's, and siblings whose bases
+are spread differently are not merged. That room is reported in the base glyphs' `space_before` and `space_after`,
+not in their natural advance.
 
 With AUTO overhang the ruby may hang over the character before its base and the one after, each side by no more than
 the room that side has, half a character of the annotation (JIS X 4051), or half the neighbor, so that ruby on both

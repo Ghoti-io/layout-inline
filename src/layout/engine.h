@@ -200,6 +200,8 @@ typedef struct LI_Annotation {
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
   size_t text_length; ///< Explicit UTF-8 byte length; required for ruby and STRING marks.
   GLAYINLINE_AnnotationAlign align;
+  GLAYINLINE_AnnotationAlign base_align;  ///< The base's own ruby-align, when @p base_align_set.
+  bool base_align_set;
   bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children).
   bool merge_auto;    ///< `ruby-merge: auto`; see the public descriptor.
   bool group_break;   ///< Make the ruby base indivisible; false leaves its normal break points.

@@ -529,6 +529,8 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].text = in[i].text;
     items[i].text_length = in[i].text_length;
     items[i].align = in[i].align;
+    items[i].base_align = in[i].base_align;
+    items[i].base_align_set = in[i].base_align_set;
     items[i].merge = in[i].merge;
     items[i].merge_auto = in[i].merge_auto;
     items[i].group_break = in[i].group_break;
