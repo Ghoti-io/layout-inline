@@ -72,6 +72,8 @@ static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * 
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && a->base_end == b->base_start
       && a->position == b->position && a->align == b->align
       && (a->base_align_set ? a->base_align : a->align) == (b->base_align_set ? b->base_align : b->align)
+      && a->has_white_space == b->has_white_space
+      && (!a->has_white_space || (a->white_space_collapse == b->white_space_collapse && a->no_wrap == b->no_wrap))
       && a->group_break == b->group_break && a->overhang == b->overhang
       && !a->child_count && !b->child_count
       && annotation_style_equal(&a->style, &b->style);
@@ -128,6 +130,8 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (unsigned)a->position > GLAYINLINE_ANNOTATION_INTER_CHARACTER
         || (unsigned)a->align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND
         || (a->base_align_set && (unsigned)a->base_align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND)
+        || (a->has_white_space && ((unsigned)a->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+                                      || a->kind != GLAYINLINE_ANNOTATION_RUBY))
         || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_STRING
         || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_AUTO
         || !a->style.faces || !a->style.face_count || a->style.size <= 0
@@ -269,6 +273,11 @@ void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_Paragraph
   if (a->white_space) {
     options->white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
     options->no_wrap = true;
+  }
+  else if (a->has_white_space) {
+    /* Its own, where its rt's is not the block's. */
+    options->white_space_collapse = a->white_space_collapse;
+    options->no_wrap = a->no_wrap;
   }
 }
 

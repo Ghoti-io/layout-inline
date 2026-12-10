@@ -202,6 +202,9 @@ typedef struct LI_Annotation {
   GLAYINLINE_AnnotationAlign align;
   GLAYINLINE_AnnotationAlign base_align;  ///< The base's own ruby-align, when @p base_align_set.
   bool base_align_set;
+  bool has_white_space;   ///< Its own white-space-collapse and text-wrap-mode, as the public fields.
+  GLAYINLINE_WhiteSpaceCollapse white_space_collapse;
+  bool no_wrap;
   bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children).
   bool merge_auto;    ///< `ruby-merge: auto`; see the public descriptor.
   bool group_break;   ///< Make the ruby base indivisible; false leaves its normal break points.

@@ -15448,3 +15448,80 @@ TEST(LayoutRubyContent, AMergedNestedAnnotationsBoxesStayItsSiblingsInEachPieceO
     }
   }
 }
+
+TEST(LayoutRubyBreak, AnAnnotationThatDoesNotWrapIsNotDividedWhereItsBaseIs) {
+  // Layout's case (3.9e1): <ruby>XX<br>YY<rt style="white-space: nowrap">pp pp</rt></ruby>. Wrapping, the annotation is
+  // divided at its space, a piece over each piece of the base; not wrapping, it has no soft wrap opportunity and stays
+  // whole on the first.
+  Font font({'X', 'Y', 'p', ' '});
+  const GLAYINLINE_TextSpan span = plain_span(font, 5);
+  for (bool no_wrap : {false, true}) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 5, "pp pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.has_white_space = true;
+    ruby.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    ruby.no_wrap = no_wrap;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX\nYY", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << no_wrap;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << no_wrap;
+    ASSERT_EQ(para.layout.line_count, 2u);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 1u) << no_wrap;
+    EXPECT_EQ(annotation_glyphs(para.layout.lines[0].annotations[0]), no_wrap ? 5u : 3u);
+    EXPECT_EQ(para.layout.lines[1].annotation_count, no_wrap ? 0u : 1u);
+  }
+}
+
+TEST(LayoutRubyContent, AnAnnotationsWhiteSpaceIsCollapsedAsItsOwnSays) {
+  // "a  b" over "XXXX" in half-size text: collapsed, one space (a half letter wide at that size, a quarter of the
+  // text's); preserved, both. The annotation's own white-space-collapse decides, whichever the paragraph's.
+  Font font({'X', 'a', 'b', ' '});
+  const GLAYINLINE_TextSpan span = plain_span(font, 4);
+  struct Case {
+    GLAYINLINE_WhiteSpaceCollapse block;
+    bool own;
+    GLAYINLINE_WhiteSpaceCollapse annotation;
+    double width;   // in letters of the text
+  } cases[] = {
+      {GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, false, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 1.25},
+      {GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, false, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 1.5},
+      {GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, true, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, 1.5},
+      {GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, true, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 1.25},
+  };
+  for (const Case & c : cases) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 4, "a  b", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.has_white_space = c.own;
+    ruby.white_space_collapse = c.annotation;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    o.white_space_collapse = c.block;
+    Para para("XXXX", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+    EXPECT_EQ(para.layout.lines[0].annotations[0].box.width, c.width * kLetter)
+        << c.block << " " << c.own << " " << c.annotation;
+  }
+  GLAYINLINE_Annotation bad = ruby_over(span, 0, 4, "a  b", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  bad.has_white_space = true;
+  bad.white_space_collapse = (GLAYINLINE_WhiteSpaceCollapse)99;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &bad;
+  o.annotation_count = 1;
+  Para para("XXXX", {span}, o);
+  EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
+  bad.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;   // an emphasis mark has no text of its own
+  bad.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  bad.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+  bad.text = "*";
+  bad.text_length = 1;
+  Para emphasis("XXXX", {span}, o);
+  EXPECT_EQ(emphasis.created, GLAYINLINE_ERR_INVALID);
+  bad.has_white_space = false;
+  Para control("XXXX", {span}, o);
+  EXPECT_EQ(control.created, GLAYINLINE_OK);
+}

@@ -400,7 +400,9 @@ within a base only where each annotation over it has a soft wrap opportunity wit
 one), so a base whose annotations cannot be broken is broken only at its forced breaks. Where a base is broken, each
 annotation over it is divided at the soft wrap opportunity in it, or its start or end, nearest to the same share of its
 text as the base's code points before the break, the later of two as near: the pieces are about in proportion, as the
-specification recommends, and annotation text with no opportunity stays whole, on the first piece. Each piece of a base
+specification recommends, and annotation text with no opportunity stays whole, on the first piece. An annotation
+may have its own `white-space-collapse` and `text-wrap-mode` (`has_white_space`, its `rt`'s): its text is collapsed as
+its own says, and one that does not wrap has no soft wrap opportunity, so it is never divided. Each piece of a base
 that a forced break divides is on a line of its own, so it is widened to its widest piece of the annotations, by their
 `ruby-align` over that piece, as a whole base is to its widest annotation; nothing of it hangs before the line's start
 (layout's case: `<rb>XX<br>YY</rb><rt>pppppppp</rt>`). A fragment assigned no annotation text has no ruby track. Nested

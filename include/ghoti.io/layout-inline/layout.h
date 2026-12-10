@@ -753,6 +753,15 @@ typedef struct GLAYINLINE_Annotation {
    * the end of a line is. RUBY only.
    */
   bool white_space;
+  /**
+   * True for an annotation with its own CSS `white-space-collapse` and `text-wrap-mode` (its `rt`'s, where they are not
+   * the block's), in @p white_space_collapse and @p no_wrap; false for one that has the paragraph's. Its text's white
+   * space is collapsed as its own says. An annotation that does not wrap is never divided where a forced break
+   * divides its base (css-ruby-1 "Breaking Within Bases"): it stays whole, over the first piece. RUBY only.
+   */
+  bool has_white_space;
+  GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< Read only with @p has_white_space.
+  bool no_wrap;                                       ///< Read only with @p has_white_space.
 } GLAYINLINE_Annotation;
 
 /** @brief Where a line's slack goes. START and END follow the paragraph's direction. */
