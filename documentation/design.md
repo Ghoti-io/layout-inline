@@ -621,8 +621,7 @@ so Hebrew in it reads top to bottom as written, and a hyphen at a line's end is 
 it. A column is as thick as its thickest box, every box being centred on the same
 axis. Where a line has line-height, alignment or a box of its own, a column of upright or mixed text is the line box
 CSS Inline 3 makes about central baselines (its `dominant-baseline: auto`): each box's layout bounds are measured
-about the middle of its ascent and descent (Appendix A.2's fallback for a face without ideographic baselines), which
-is where its glyphs are centred, `text-top` and `text-bottom` align those bounds, and `middle` takes the x-middle
+about its face's central baseline (below), on which its upright glyphs are centred, `text-top` and `text-bottom` align those bounds, and `middle` takes the x-middle
 baseline, or under `text-orientation: upright` the central one. A shift then moves a box off the axis and the column
 grows on that side alone, so the line's `ascent` (toward its right) and `descent` need not be equal. The sideways
 modes, and `text-orientation: sideways`, have an alphabetic dominant baseline: their column is a row's line box
@@ -640,8 +639,11 @@ parent's kind (the box's, or the block's), so corresponding baselines meet (sect
 `text-bottom`, `middle` and the line-relative shifts align edges as before. Each face's baselines are its own:
 `ideographic` is BASE `ideo`, else `idtp` less an em, else the descent; `hanging` BASE `hang` (for the run's script,
 else Devanagari, Bengali, Gurmukhi or Tibetan), else .6em; `mathematical` BASE `math`, else halfway to the x-height (the Appendix suggests no number for the math baseline and
-leaves the stand-in to the UA: this is the chosen one, as the axis maths is set on lies about there); `central` halfway between the ascent and descent, which is where a column
-centres its glyphs; and BASE values are taken above `romn` where the table moves that off the origin (Appendix A.2).
+leaves the stand-in to the UA: this is the chosen one, as the axis maths is set on lies about there); `central` halfway between the ideographic-under and -over baselines (4.1), BASE `ideo` and `idtp`,
+one an em from the other where only one is given, and the ascent and descent where neither is (A.2's third rule).
+Chromium instead centres a column's upright glyphs between the ascent and descent whatever the BASE table says, which
+differs where a face's ideographic box is not centred on its ascent and descent; the text's definition is followed, and
+upright glyphs are centred on that central baseline; and BASE values are taken above `romn` where the table moves that off the origin (Appendix A.2).
 An inline object's ascent and descent are the caller's, measured from its parent's dominant baseline (Appendix A.3
 says where for one with no baselines of its own). A line's `baseline` is the block's dominant baseline, and the
 layout's `dominant_baseline_height` says how far that is above the root face's alphabetic one, which decorations are

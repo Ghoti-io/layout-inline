@@ -213,7 +213,9 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
   switch (kind) {
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: *out = ascent; break;
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM: *out = -descent; break;
-    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL: *out = (ascent - descent) / 2; break;
+    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL:
+      *out = table.have_central ? (double)table.central / upem : (ascent - descent) / 2;
+      break;
     case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC:
       *out = table.have_ideographic ? (double)table.ideographic / upem : -descent;
       break;
@@ -225,7 +227,7 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
         break;
       }
       if (kind == GLAYINLINE_DOMINANT_BASELINE_MIDDLE && upright) {
-        *out = (ascent - descent) / 2;
+        *out = table.have_central ? (double)table.central / upem : (ascent - descent) / 2;
         break;
       }
       if ((r = glayinline_lay_face_height_ratio(style->faces[0], variation, true, 0, &ex, error)) != GLAYINLINE_OK) return r;

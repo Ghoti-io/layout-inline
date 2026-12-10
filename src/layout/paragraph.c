@@ -300,7 +300,8 @@ void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation 
     uint16_t upem, LI_FaceBaselines * out) {
   static const GFNT_Tag hanging_scripts[] = {GFNT_TAG('d', 'e', 'v', 'a'), GFNT_TAG('b', 'e', 'n', 'g'),
       GFNT_TAG('g', 'u', 'r', 'u'), GFNT_TAG('t', 'i', 'b', 't')};
-  int32_t value, romn = 0, top;
+  int32_t value, romn = 0, under = 0, over = 0;
+  bool have_under, have_over;
 
   memset(out, 0, sizeof *out);
   /* Above the alphabetic baseline, which the table can put off the origin (`romn`). */
@@ -308,15 +309,18 @@ void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation 
       && !gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, GFNT_TAG('l', 'a', 't', 'n'), variation, 0, &romn)) {
     romn = 0;
   }
-  if ((script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, script, variation, 0, &value))
-      || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &value)) {
-    out->have_ideographic = true;
-    out->ideographic = value - romn;
-  }
-  else if ((script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, script, variation, 0, &top))
-      || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &top)) {
-    out->have_ideographic = true;
-    out->ideographic = top - romn - (int32_t)upem;   /* the two ideographic baselines are an em apart (A.2) */
+  have_under = (script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, script, variation, 0, &under))
+      || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &under);
+  have_over = (script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, script, variation, 0, &over))
+      || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &over);
+  /* The two ideographic baselines are an em apart where only one is given, and the central one is halfway between
+   * them (css-inline-3 4.1 and A.2). */
+  if (have_under && !have_over) over = under + (int32_t)upem;
+  if (have_over && !have_under) under = over - (int32_t)upem;
+  if (have_under || have_over) {
+    out->have_ideographic = out->have_central = true;
+    out->ideographic = under - romn;
+    out->central = (int32_t)(((int64_t)under + over) / 2) - romn;
   }
   out->have_hanging = script && gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, script, variation, 0, &value);
   for (size_t i = 0; !out->have_hanging && i < sizeof hanging_scripts / sizeof hanging_scripts[0]; i++) {
@@ -374,6 +378,9 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     LI_FaceBaselines b;
     glayinline_lay_face_baselines(face, glayinline_lay_face_variation(style, run->face_index), run->script, upem, &b);
     run->ideographic = b.have_ideographic ? gfnt_units_to_pixels(b.ideographic, scale) : -run->descent;
+    /* Without them the ascent and descent stand for the ideographic baselines (A.2's third rule). */
+    run->central = b.have_central ? gfnt_units_to_pixels(b.central, scale)
+        : (GFNT_F26Dot6)(((int64_t)run->ascent - run->descent) / 2);
     run->hanging = b.have_hanging ? gfnt_units_to_pixels(b.hanging, scale) : (GFNT_F26Dot6)(((int64_t)run->size * 3) / 5);
     /* No numeric stand-in is suggested for the math baseline: the axis maths is set on is about halfway to the x-height. */
     run->math = b.have_math ? gfnt_units_to_pixels(b.math, scale) : run->x_height / 2;
@@ -438,7 +445,7 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   inline_ascent -= base;
   inline_descent += base;
   {
-    const int64_t middle = (run->middle_central ? 2 * (((int64_t)run->ascent - run->descent) / 2) : run->x_height) - 2 * base;
+    const int64_t middle = (run->middle_central ? 2 * (int64_t)run->central : run->x_height) - 2 * base;
     if (middle < INT32_MIN || middle > INT32_MAX) return false;
     run->middle = (GFNT_F26Dot6)middle;
   }

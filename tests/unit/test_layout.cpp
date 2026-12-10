@@ -10558,6 +10558,30 @@ TEST(DominantBaseline, TheFacesBaseTableGivesTheIdeographicHangingAndMathBaselin
   }
 }
 
+TEST(DominantBaseline, TheCentralBaselineIsHalfwayBetweenTheIdeographicBaselines) {
+  // css-inline-3 4.1: central is halfway between ideographic-under and -over. An ideographic box of -150 to 950 per
+  // mille is not centered on the ascent and descent (800 and 200: their middle is 300, 192 at kSize): its middle, 400,
+  // is 256. One of the two alone puts the other an em away (A.2): ideo -150 gives 350 (224), idtp 950 gives 450 (288).
+  // A face with neither takes its ascent and descent for them.
+  Font both(latin(), false, 500, 0, {}, {base_table({{"ideo", -150}, {"idtp", 950}})});
+  Font under(latin(), false, 500, 0, {}, {base_table({{"ideo", -150}})});
+  Font over(latin(), false, 500, 0, {}, {base_table({{"idtp", 950}})});
+  Font none(latin(), false, 500);
+  struct Case { const GFNT_Face * face; double height; };
+  for (const Case & c : {Case{both.face, 256}, Case{under.face, 224}, Case{over.face, 288}, Case{none.face, 192}}) {
+    const GFNT_Face * faces[1] = {c.face};
+    for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL}) {
+      GLAYINLINE_ParagraphOptions options{};
+      options.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+      options.writing_mode = mode;
+      Para para("A", {dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_CENTRAL)}, options);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      EXPECT_EQ(para.layout.dominant_baseline_height, c.height) << c.height << " mode " << mode;
+    }
+  }
+}
+
 TEST(DominantBaseline, ABoxIsAlignedByItsParentsKindAndItsTextByItsOwn) {
   // A central box in an alphabetic paragraph: the box's alphabetic baseline is on the line's, and its half-size text's
   // central baseline on the box's, 192 above the line's, so that text stands 96 above it. An alphabetic box keeps it

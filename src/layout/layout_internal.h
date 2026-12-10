@@ -81,7 +81,7 @@ typedef struct {
   GFNT_F26Dot6 x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
   GFNT_F26Dot6 middle;   // twice the height over the dominant baseline at which `middle` puts a child's midpoint
   /* The baselines the face has, above its alphabetic one, with css-inline-3 Appendix A.2's stand-ins. */
-  GFNT_F26Dot6 ideographic, hanging, math;
+  GFNT_F26Dot6 ideographic, central, hanging, math;
   /* The dominant baseline its metrics are measured from (resolved, never auto; alphabetic for an object, whose
    * caller measures it from its parent's), and its height above the alphabetic baseline. */
   uint8_t kind;
@@ -569,8 +569,8 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
  */
 /** A face's BASE baselines in font units above its alphabetic one, for @p script (0 for none) or the usual one. */
 typedef struct {
-  bool have_ideographic, have_hanging, have_math;
-  int32_t ideographic, hanging, math;
+  bool have_ideographic, have_central, have_hanging, have_math;
+  int32_t ideographic, central, hanging, math;
 } LI_FaceBaselines;
 void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation * variation, GFNT_Tag script,
     uint16_t upem, LI_FaceBaselines * out);

@@ -167,8 +167,8 @@ static int64_t baseline_of(const PRun * run, uint8_t kind) {
   switch ((GLAYINLINE_DominantBaseline)kind) {
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: return run->ascent;
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM: return -(int64_t)run->descent;
-    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL: return ((int64_t)run->ascent - run->descent) / 2;
-    case GLAYINLINE_DOMINANT_BASELINE_MIDDLE: return run->middle_central ? ((int64_t)run->ascent - run->descent) / 2 : run->x_height / 2;
+    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL: return run->central;
+    case GLAYINLINE_DOMINANT_BASELINE_MIDDLE: return run->middle_central ? run->central : run->x_height / 2;
     case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC: return run->ideographic;
     case GLAYINLINE_DOMINANT_BASELINE_HANGING: return run->hanging;
     case GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL: return run->math;

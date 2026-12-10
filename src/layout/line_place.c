@@ -201,10 +201,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           r = placed->x + pg->ix1; b = placed->y - pg->iy0;
         }
         else if (pr->orient == GLAYINLINE_ORIENT_RUN_UPRIGHT) {
-          /* Centred on its central baseline, which is the axis where that is the dominant baseline, and halfway between
-           * the run's ascent and descent from its alphabetic one. An object is placed by the baseline it is measured
-           * from. */
-          const GFNT_F26Dot6 across = pr->object ? 0 : (pr->ascent - pr->descent) / 2 - pr->base;
+          /* Centred on its central baseline, which is the axis where that is the dominant baseline. An object is placed
+           * by the baseline it is measured from. */
+          const GFNT_F26Dot6 across = pr->object ? 0 : pr->central - pr->base;
           placed->pen_x = across + shift;
           placed->pen_y = state->cursor;
           placed->x = placed->pen_x + pg->dx;
