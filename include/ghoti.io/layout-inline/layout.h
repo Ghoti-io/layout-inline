@@ -955,7 +955,14 @@ typedef enum GLAYINLINE_WordBreak {
   GLAYINLINE_WORD_BREAK_BREAK_ALL, ///< Emergency breaks between typographic units are ordinary breaks.
   GLAYINLINE_WORD_BREAK_KEEP_ALL,  ///< Suppress implicit breaks between adjacent CJK letter units.
   GLAYINLINE_WORD_BREAK_BREAK_WORD, ///< Legacy CSS alias for normal plus overflow-wrap:anywhere.
-  GLAYINLINE_WORD_BREAK_AUTO_PHRASE ///< Prefer Japanese phrase boundaries when available.
+  GLAYINLINE_WORD_BREAK_AUTO_PHRASE, ///< Prefer Japanese phrase boundaries when available.
+  /**
+   * CSS `manual`: as ::GLAYINLINE_WORD_BREAK_NORMAL, but without lexical breaking: text of Line_Break class SA (Thai,
+   * Lao, Khmer, Myanmar, ...) is broken as AL, so ::GLAYINLINE_ParagraphOptions::sa_break_provider is not asked and
+   * such a run breaks only where the author put a break (a space, U+200B). Syllable-based breaks in other scripts
+   * are kept.
+   */
+  GLAYINLINE_WORD_BREAK_MANUAL
 } GLAYINLINE_WordBreak;
 
 /**

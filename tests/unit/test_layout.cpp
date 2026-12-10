@@ -13342,6 +13342,20 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   ASSERT_EQ(kept.lay(1000), GLAYINLINE_OK);
   ASSERT_EQ(kept.layout.line_count, 2u) << "keep-all keeps the break between two words";
   EXPECT_EQ(kept.layout.lines[0].end, 6u);
+  // word-break: manual does no lexical breaking: the provider is not asked, and only a break the author put is one.
+  o.word_break = GLAYINLINE_WORD_BREAK_MANUAL;
+  calls = 0;
+  Para manual(text, {font.face}, o);
+  ASSERT_EQ(manual.created, GLAYINLINE_OK);
+  EXPECT_EQ(calls, 0u);
+  ASSERT_EQ(manual.lay(1000), GLAYINLINE_OK);
+  EXPECT_EQ(manual.layout.line_count, 1u);
+  const std::string marked = "\xE0\xB8\x81\xE0\xB8\x82\xE2\x80\x8B\xE0\xB8\x83\xE0\xB8\x84";  // ZWSP after two
+  Para authored(marked, {font.face}, o);
+  ASSERT_EQ(authored.created, GLAYINLINE_OK);
+  ASSERT_EQ(authored.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(authored.layout.line_count, 2u);
+  EXPECT_EQ(authored.layout.lines[0].end, 9u) << "after the zero width space";
 }
 
 // ---- the inline box tree

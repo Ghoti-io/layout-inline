@@ -1331,6 +1331,8 @@ before it was written down; where they differ the specification, or one browser'
   on which the two browsers agree (the ones where they differ, such as break-all between punctuation, are left out
   of the test). Thai under `keep-all` is not: the browsers break between its words, and the layout has a dictionary only when
   the caller gives one (`sa_break_provider`).
+  **`manual`** (`GLAYINLINE_WORD_BREAK_MANUAL`) is `normal` without lexical breaking (CSS Text 4): class SA is broken
+  as AL, so the provider is not asked and an SA run breaks only at a space or U+200B the author put there.
 - **Justification widens every word separator**, no-break space included (both browsers); a space and the
   ideographic space (Chromium widens U+3000, Firefox does not) as before. **Ideographs:** Chromium widens after each
   ideograph, Firefox none at all under `text-justify: auto`, so there is no common behaviour; the layout keeps

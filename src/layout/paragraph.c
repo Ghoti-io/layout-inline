@@ -948,7 +948,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->align > GLAYINLINE_ALIGN_JUSTIFY
       || (unsigned)options->align_last > GLAYINLINE_ALIGN_LAST_JUSTIFY
       || (unsigned)options->overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
-      || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_AUTO_PHRASE
+      || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_MANUAL
       || (unsigned)options->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
       || (unsigned)options->line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
       || (unsigned)options->hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
@@ -2157,7 +2157,8 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         : options->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
         : options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
             ? GUNI_LINE_BREAK_ANYWHERE : GUNI_LINE_BREAK_NORMAL;
-    if (options->sa_break_provider.sa_break_at) {
+    /* `word-break: manual` does no lexical breaking: SA is broken as AL, which no provider is asked about. */
+    if (options->sa_break_provider.sa_break_at && options->word_break != GLAYINLINE_WORD_BREAK_MANUAL) {
       bo.provider = &options->sa_break_provider;
     }
     /* Objects that take no part in breaking are left out of the text the breaks are found in, and each break found is
