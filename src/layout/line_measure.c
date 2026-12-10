@@ -304,7 +304,7 @@ static bool removable_space(const LI_Paragraph * p, size_t j) {
   const PRun * run = &p->runs[unit->run];
   const GLAYINLINE_WhiteSpaceCollapse collapse = glayinline_lay_unit_collapse(p, unit);
 
-  if (!unit->space || unit->hard || run->object || unit->line_lead || unit->line_trail
+  if (!unit->space || unit->hard || run->object || unit->line_lead != unit->line_pad || unit->line_trail != unit->line_pad
       || (collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE && collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS)) {
     return false;
   }
@@ -512,7 +512,8 @@ static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
     const bool collapses = collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
         || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
 
-    if (!collapses || !unit->space || unit->hard || run->object || unit->line_lead || unit->line_trail) return false;
+    if (!collapses || !unit->space || unit->hard || run->object || unit->line_lead != unit->line_pad
+        || unit->line_trail != unit->line_pad) return false;
     for (size_t b = run->box; b; b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
       if ((box->first == j + 1 && box->edge_start) || (box->last == j + 1 && box->edge_end)) return false;

@@ -79,6 +79,9 @@ typedef struct {
   size_t * aug_slice;            // the reorder's entries: a slice, or SIZE_MAX for an isolate's initiator or PDI
   FragEdge * frag_edges;         // the edges a cloned box has between its fragments on this line
   size_t frag_edge_count;
+  /* line-padding: the slices at the line's two visual ends that take it (SIZE_MAX for none), and how much. */
+  size_t pad_left_at, pad_right_at;
+  GFNT_F26Dot6 pad_left, pad_right;
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
@@ -418,6 +421,36 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
   }
 }
 
+/**
+ * Put line-padding (CSS Text 4 8.4) at the line's two visual ends, inside the innermost box there: the amounts the
+ * line was measured with, its first unit's at its start side and its last unit that does not hang's at its end side,
+ * on the outermost slices that neither hang nor are a mark.
+ */
+static void place_line_padding(LineBuildState * state, size_t ns) {
+  const LI_Paragraph * p = state->paragraph;
+  const size_t ua = state->unit_start, hung = state->hang_from;
+  size_t left = SIZE_MAX, right = SIZE_MAX;
+
+  state->pad_left_at = state->pad_right_at = SIZE_MAX;
+  state->pad_left = state->pad_right = 0;
+  if (hung <= ua || hung > p->unit_count) return;
+  for (size_t v = 0; v < ns; v++) {
+    const Slice * slice = &state->slices[state->order[v]];
+    if (slice->ellipsis || slice->hang) continue;
+    if (left == SIZE_MAX) left = state->order[v];
+    right = state->order[v];
+  }
+  if (left == SIZE_MAX) return;
+  const bool rtl = glayinline_lay_unit_rtl(p, ua);
+  const GFNT_F26Dot6 at_start = p->units[ua].line_pad, at_end = p->units[hung - 1].line_pad;
+  state->pad_left_at = left;
+  state->pad_right_at = right;
+  state->pad_left = rtl ? at_end : at_start;
+  state->pad_right = rtl ? at_start : at_end;
+  state->slices[left].edge_left = add_edge(state->slices[left].edge_left, state->pad_left);
+  state->slices[right].edge_right = add_edge(state->slices[right].edge_right, state->pad_right);
+}
+
 static GFNT_F26Dot6 saturate_coordinate(int64_t v) {
   return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
 }
@@ -672,10 +705,13 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
       on->piece_frag = frag;
     }
     out.hanging = slice->hang;
+    /* line-padding is inside the innermost box: its piece covers it, and the box's edges are outside it. */
+    const int64_t pad_left = at == state->pad_left_at ? state->pad_left : 0;
+    const int64_t pad_right = at == state->pad_right_at ? state->pad_right : 0;
     add_side(&out, slice, at, depth, true, (int64_t)run->pos - run->edge_before);
-    if (slice->pr->box) add_to_pieces(&out, slice->pr->box, run->pos, run->advance, slice);
+    if (slice->pr->box) add_to_pieces(&out, slice->pr->box, run->pos - pad_left, run->advance + pad_left + pad_right, slice);
     else out.item++;   // text of no box still comes between the pieces of one
-    add_side(&out, slice, at, depth, false, (int64_t)run->pos + run->advance);
+    add_side(&out, slice, at, depth, false, (int64_t)run->pos + run->advance + pad_right);
   }
   if (!ns && state->unit_start == p->unit_count && p->trail_empty_lo < p->empty_count) {
     Slice alone;
@@ -865,6 +901,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   }
   for (size_t k = 0; k < ns; k++) state->levels[k] = state->slices[k].level;
   if (p->box_count) place_box_edges(state, ns);
+  place_line_padding(state, ns);
   line->start = ua < p->unit_count ? p->cp_byte[p->units[ua].cp_start] : p->cp_byte[p->length];
   line->end = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end] : line->start;
   if (state->vertical) {
@@ -1093,7 +1130,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
         &hy_run, &ell_run, &line_state, line_top, &reshape, state->boxes_on_line, state->boxes_found,
-        state->box_chain, state->box_tokens, state->aug_slice, state->frag_edges, 0
+        state->box_chain, state->box_tokens, state->aug_slice, state->frag_edges, 0, SIZE_MAX, SIZE_MAX, 0, 0
       };
 
       r = build_line_slices(&build, error);

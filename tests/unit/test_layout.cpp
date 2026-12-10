@@ -14102,6 +14102,62 @@ TEST(LayoutWrapControls, ALongParagraphInAFlowKeepsItsAvoidedPairsTogether) {
   }
 }
 
+// ---- line-padding
+
+TEST(LayoutLinePadding, EachLinesEndsTakeTheirInnermostBoxsPaddingInsideTheBox) {
+  Font font({'A', 'B', 'C', 'D', ' '});
+  const double pad = kLetter / 2;
+  const std::string text = "AB CD";
+  auto span_with = [&](size_t length, double padding) {
+    GLAYINLINE_TextSpan span = plain_span(font, length);
+    span.style.line_padding = padding;
+    return span;
+  };
+  GLAYINLINE_ParagraphOptions c{};
+  c.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  {
+    Para para(text, {span_with(5, pad)}, c);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const auto & line = para.layout.lines[0];
+    EXPECT_EQ(line.runs[0].pos - line.offset, pad) << "the content starts after the padding";
+    EXPECT_EQ(line.extent, 4 * kLetter + kLetter / 2 + 2 * pad);
+  }
+  // It takes room where the line breaks: "AB CD" fits in 5 letters, but not with the padding at both ends.
+  EXPECT_TRUE(line_starts(text, {span_with(5, 0)}, c, 5 * kLetter).empty());
+  EXPECT_EQ(line_starts(text, {span_with(5, pad)}, c, 5 * kLetter), std::vector<size_t>{3});
+  {
+    // Inside the innermost box: a box with an edge of its own, around "CD", which ends the line.
+    const GLAYINLINE_TextSpan ab = span_with(3, 0), cd = span_with(2, pad);
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(cd, 0, 3, 5, 0, 64)};
+    Para para(text, {ab, cd}, boxed(boxes, c));
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const auto & line = para.layout.lines[0];
+    ASSERT_EQ(line.box_count, 1u);
+    const auto & piece = line.boxes[0];
+    const auto & run = line.runs[line.run_count - 1];
+    EXPECT_EQ(piece.pos + piece.size, run.pos + run.advance + pad + 64) << "padding, then the box's end edge";
+    EXPECT_EQ(line.runs[0].pos - line.offset, 0) << "the line starts in the block, whose padding is none";
+    EXPECT_EQ(line.extent, 4 * kLetter + kLetter / 2 + pad + 64);
+    // The box's end padding takes room where the line breaks, as without boxes.
+    EXPECT_TRUE(line_starts(text, {ab, span_with(2, 0)}, boxed(boxes, c), 4 * kLetter + kLetter / 2 + 64).empty());
+    EXPECT_EQ(line_starts(text, {ab, cd}, boxed(boxes, c), 4 * kLetter + kLetter / 2 + 64), std::vector<size_t>{3});
+  }
+  {
+    // A box broken across two lines, so it has no edge where they break: its piece still covers the padding there.
+    const GLAYINLINE_TextSpan all = span_with(5, pad);
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(all, 0, 0, 5)};
+    Para para(text, {all}, boxed(boxes, c));
+    ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    for (size_t l = 0; l < 2; l++) {
+      const auto & line = para.layout.lines[l];
+      ASSERT_EQ(line.box_count, 1u);
+      EXPECT_EQ(line.boxes[0].pos, line.runs[0].pos - pad) << l;
+      EXPECT_EQ(line.boxes[0].size, line.extent) << l;
+    }
+  }
+}
+
 // ---- white-space-trim
 
 namespace {
@@ -17714,6 +17770,17 @@ TEST(LayoutQuirks, ASpaceCollapsedAwayInsideALineAddsNothingToItsHeight) {
     GLAYINLINE_ParagraphOptions boxed_quirk = boxed(boxes, quirk);
     EXPECT_EQ(first_line_extents("AB  \xEF\xBF\xBC", with_object, boxed_quirk, mode), small) << mode;
   }
+}
+
+TEST(LayoutQuirks, LinePaddingDoesNotKeepARemovedSpacesHeight) {
+  // line-padding is room at a line's ends, not a box edge: the space removed at the end still adds no height.
+  Font font(latin());
+  const auto small = first_line_extents("AB", {plain_span(font, 2)}, {}, GLAYINLINE_WRITING_HORIZONTAL_TB);
+  std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, 2), plain_span(font, 1, 3 * kSize), plain_span(font, 2)};
+  for (auto & span : spans) span.style.line_padding = 64;
+  GLAYINLINE_ParagraphOptions quirk{};
+  quirk.removed_space_no_height = true;
+  EXPECT_EQ(first_line_extents("AB CD", spans, quirk, GLAYINLINE_WRITING_HORIZONTAL_TB, 3 * kLetter), small);
 }
 
 TEST(LayoutQuirks, ARemovedSpaceDoesNotMakeItsBoxsStrutCount) {

@@ -946,6 +946,17 @@ Any pair is accepted. The draft leaves two points open, decided here:
 `discard` removes the characters from break analysis too, so no line breaks
 where they were, and `preserve-spaces` treats the spaces at a line's end as
 `preserve` does. Pinned Chromium implements neither value.
+`line-padding` (CSS Text 4 8.4) is a span's: the computed value of the innermost inline box it is in, or of the
+block. It is room a line takes where it starts or ends at that span's content. So it joins a unit's `line_lead` and
+`line_trail` (the room cloned edges take), and every breaker and measure counts it as it counts those. The greedy
+breaker now also counts the end room where a line ends at the text's end or at a forced break, which no cloned edge
+ever needed. A line takes its first unit's padding on its start side and its last non-hanging unit's on its end
+side, the amounts it was measured with. Placement puts each inside the innermost box of the outermost slice on that
+side, so the box's piece covers it and its edges lie outside it. Where those two boxes' values differ in a line whose
+visual ends are not its logical ends (bidi), the amount on a side can be the other end's box's. That is exact
+whenever the boxes at a line's ends share one value, as an inherited property usually does. It is not a box edge:
+spaces beside it are still removed for height, and punctuation still hangs.
+
 `wrap-before` and `wrap-after` (CSS Text 4 5.6) are on an inline box and an atomic inline; `wrap-inside`
 (5.7) is on an inline box. `line` makes the unit before the edge one a line must end after, past the collapsible
 spaces that follow it, which end that line as they would at any break. No character is inserted, so the bidi

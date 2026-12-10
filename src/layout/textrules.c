@@ -557,7 +557,7 @@ bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   if (p->hang_mixed) return false;
   unit = &p->units[j];
   /* Room between the glyph and the edge (an inline box's padding or border, a cloned edge) keeps it where it is. */
-  return hang_facing_edge(p, j, false) == 0 && unit->line_lead == 0 && hang_opening(hang_cp(p, unit));
+  return hang_facing_edge(p, j, false) == 0 && unit->line_lead == unit->line_pad && hang_opening(hang_cp(p, unit));
 }
 
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last) {
@@ -584,7 +584,7 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line
   bool final_line = true;
 
   if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
-      || !cp || hang_facing_edge(p, last, true) != 0 || unit->line_trail != 0) return 0;
+      || !cp || hang_facing_edge(p, last, true) != 0 || unit->line_trail != unit->line_pad) return 0;
   /* What is on the far side of the mark, the padding or border of a box that starts at it, stays in the line. */
   effective -= hang_facing_edge(p, last, false);
   if (effective <= 0) return 0;
@@ -630,7 +630,7 @@ int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t en
   /* The first formatted line only: an opening mark at the start edge, with nothing between it and the edge. */
   if (start == 0 && (p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST)
       && hang_opening(hang_cp(p, &p->units[su])) && hang_facing_edge(p, su, false) == 0
-      && (su != 0 || p->units[0].line_lead == 0)) {
+      && (su != 0 || p->units[0].line_lead == p->units[0].line_pad)) {
     sa = (effective ? effective[su] : p->units[su].width) - hang_facing_edge(p, su, true);
     if (sa < 0) sa = 0;
   }

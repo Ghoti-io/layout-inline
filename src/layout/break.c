@@ -131,6 +131,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   size_t cands = 0;
   bool have_emergency = false;
   bool bounded = width != LI_LAYOUT_UNBOUNDED;
+  GFNT_F26Dot6 content_trail = 0;   /* the room the last unit that does not hang takes where a line ends after it */
 
   for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
@@ -160,6 +161,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     }
     if (!u->space || glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       fit = total;
+      content_trail = u->line_trail;
       if (bounded && !u->space
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* A closing mark or a stop that hangs off the end edge takes no room where the line ends after it. */
@@ -168,6 +170,10 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
             : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, total, width);
       }
     }
+    /* Where the line must end after this unit (the text's end, a forced break), its end room (line-padding) is taken
+     * there too, as at a break. */
+    const bool must_end = j + 1 == p->unit_count || glayinline_lay_ends_line(u) || p->units[j + 1].hard;
+    if (must_end) fit += content_trail;
     if (j + 1 == limit && limit < p->unit_count && u->hyphen) {
       /* A stop at a hyphenation point ends the line with its hyphen, so the hyphen has to fit as at any other break. */
       fit += p->hyphen_width[p->runs[u->run].span];
@@ -178,7 +184,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     }
     if (ok && bounded && u->emergency && j + 1 < limit && fit <= width) {
       emergency_at = j;
-      emergency_fit = fit + u->line_trail;   /* a cloned end edge repeats where a line ends inside its element */
+      emergency_fit = fit + (must_end ? 0 : u->line_trail);   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
     }
     if (ok && bounded && u->opportunity
@@ -266,7 +272,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         break;
       }
       cand_at[cands] = j;
-      cand_fit[cands++] = fit + u->line_trail;
+      cand_fit[cands++] = fit + (must_end ? 0 : u->line_trail);
     }
     if (u->forced && j + 1 < limit) {
       /* wrap-before/-after: line, which fit or had nowhere earlier to break. */

@@ -111,7 +111,8 @@ typedef struct {
   GFNT_F26Dot6 inter_after;    // of ruby_added: the inter-character annotations' columns right of it
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
-  GFNT_F26Dot6 line_lead, line_trail;   // cloned edges: the room a line that starts, or ends, at this unit takes besides
+  GFNT_F26Dot6 line_lead, line_trail;   // cloned edges and line-padding: the room a line that starts, or ends, at this unit takes besides
+  GFNT_F26Dot6 line_pad;                // of line_lead and of line_trail: its span's line-padding
   GFNT_F26Dot6 edge_left, edge_right;   // edge_before and edge_after again, by the side each box's direction puts them on
   GFNT_F26Dot6 empty_before, empty_after;  // the part of edge_before and edge_after that is empty boxes'
   size_t empty_lo;                         // the first of the empties beside this unit or a later one

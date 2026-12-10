@@ -3424,6 +3424,11 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
     }
     p->units[k].edge_before = saturate26(before);
     p->units[k].edge_after = saturate26(after);
+    /* line-padding: inside the innermost box, between its content edge and the content a line starts or ends with. */
+    const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
+    lead += pad;
+    trail += pad;
+    p->units[k].line_pad = pad;
     p->units[k].line_lead = saturate26(lead);
     p->units[k].line_trail = saturate26(trail);
     p->units[k].edge_left = saturate26(left);
@@ -3511,7 +3516,14 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   GLAYINLINE_Error * error = cs->error;
 
-  if (!options->box_count) return GLAYINLINE_OK;
+  if (!options->box_count) {
+    /* No box edges: only line-padding, the block's or a span's, is room a line's ends take. */
+    for (size_t k = 0; k < p->unit_count; k++) {
+      const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
+      p->units[k].line_pad = p->units[k].line_lead = p->units[k].line_trail = pad;
+    }
+    return GLAYINLINE_OK;
+  }
   p->boxes = allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *p->boxes);
   p->span_box = allocator->calloc_fn(allocator->ctx, cs->span_count, sizeof *p->span_box);
   if (!p->boxes || !p->span_box) {

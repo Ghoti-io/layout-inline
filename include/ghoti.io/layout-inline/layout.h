@@ -610,6 +610,13 @@ typedef struct GLAYINLINE_TextStyle {
   /** CSS `word-space-transform`: GLAYINLINE_WordSpaceTransform bits; zero is `none`. */
   unsigned word_space_transform;
   /**
+   * CSS `line-padding` (CSS Text 4 section 8.4) of the innermost inline box this span is in, or of the block where it
+   * is in none: a length, in the caller's unit. Where a line starts or ends with this span's content, that much room
+   * is inserted between the content and the box's content edge (inside the box, so its piece covers it). It is not a
+   * justification opportunity.
+   */
+  double line_padding;
+  /**
    * CSS `font-synthesis-small-caps: none` and `font-synthesis-position: none`:
    * ::GFNT_SYNTHESIS_NO_SMALL_CAPS and ::GFNT_SYNTHESIS_NO_POSITION, or 0.
    */

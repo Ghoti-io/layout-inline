@@ -430,6 +430,7 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = to26(s->letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
       || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
+      || (r = to26(s->line_padding, c->scale, true, &o->line_padding)) != GLAYINLINE_OK
       || (r = align_in(s->baseline_shift, s->baseline_shift_value, c->scale, &o->baseline_shift_value)) != GLAYINLINE_OK) {
     return r;
   }

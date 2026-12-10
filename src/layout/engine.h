@@ -149,6 +149,7 @@ typedef struct LI_TextStyle {
   GFNT_ShapePosition position; ///< CSS `font-variant-position`; zero is `normal`.
   GLAYINLINE_FontVariantEmoji font_variant_emoji; ///< CSS `font-variant-emoji`; zero is `normal`.
   unsigned word_space_transform; ///< CSS `word-space-transform`, GLAYINLINE_WordSpaceTransform bits.
+  GFNT_F26Dot6 line_padding;     ///< As ::GLAYINLINE_TextStyle::line_padding, in 26.6.
   unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
   LI_SizeAdjust size_adjust;   ///< CSS `font-size-adjust`; zero is `none`.
   GLAYINLINE_SpanOrientation text_orientation; ///< The span's own; zero is the paragraph's.
