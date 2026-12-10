@@ -156,12 +156,18 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
      * left in `sideways-lr`. In `vertical-lr` the first line is on the under side.
      */
     const bool start_is_over = layout->writing_mode != GLAYINLINE_WRITING_VERTICAL_LR;
-    const double first_half = (first->box.width - (ascent + descent)) / 2;
-    const double last_half = (last->box.width - (ascent + descent)) / 2;
-    const double over_first = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : first_half + (ascent - over_height);
-    const double over_last = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : last_half + (ascent - over_height);
-    const double under_first = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : first_half + (descent - under_depth);
-    const double under_last = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : last_half + (descent - under_depth);
+    /* The content area is centred on the axis, which is the line's descent from its left edge and its ascent from its
+     * right: the middle of the line unless a box moved off the axis grew one side. */
+    const bool over_left = layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+    const double half = (ascent + descent) / 2;
+    const double first_over = (over_left ? first->descent : first->ascent) - half;
+    const double first_under = (over_left ? first->ascent : first->descent) - half;
+    const double last_over = (over_left ? last->descent : last->ascent) - half;
+    const double last_under = (over_left ? last->ascent : last->descent) - half;
+    const double over_first = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : first_over + (ascent - over_height);
+    const double over_last = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : last_over + (ascent - over_height);
+    const double under_first = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : first_under + (descent - under_depth);
+    const double under_last = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : last_under + (descent - under_depth);
 
     *trim_start = start_is_over ? over_first : under_first;
     *trim_end = start_is_over ? under_last : over_last;

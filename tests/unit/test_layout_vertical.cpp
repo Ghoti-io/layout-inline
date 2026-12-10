@@ -1946,3 +1946,31 @@ TEST(LayoutVerticalBaselines, AnObjectIsAlignedByTheBaselineItsMetricsAreMeasure
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(p);
 }
+
+/* A range's rectangle is the text's extents on either side of the axis, not a band centred on it. */
+TEST(LayoutVerticalBaselines, ARangeRectangleCoversTheColumnsTextOnBothSidesOfTheAxis) {
+  Font font;
+  Columns c(font, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_MIXED, kSize, GLAYINLINE_ALIGNMENT_BASELINE,
+      GLAYINLINE_BASELINE_SHIFT_LENGTH, px(10));
+  ASSERT_EQ(c.layout.line_count, 1u);
+  GLAYINLINE_Rect rect{};
+  size_t count = 0;
+  ASSERT_EQ(glayinline_layout_range_rects(c.p, &c.layout, 0, 6, &rect, 1, &count), GLAYINLINE_OK);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(rect.x, c.layout.lines[0].box.x);
+  EXPECT_EQ(rect.width, px(110));
+}
+
+/* text-box-trim in a column: the root's content area is centred on the axis, not on the line, so a run moved 10 px
+ * toward the over side leaves 10 px between the content and the line's over edge and none on the under side. */
+TEST(LayoutVerticalBaselines, TextBoxTrimMeasuresFromTheAxisNotTheLinesMiddle) {
+  Font font;
+  Columns c(font, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_MIXED, kSize, GLAYINLINE_ALIGNMENT_BASELINE,
+      GLAYINLINE_BASELINE_SHIFT_LENGTH, px(10));
+  ASSERT_EQ(c.layout.line_count, 1u);
+  double start = -1, end = -1;
+  ASSERT_EQ(glayinline_text_box_trim(&c.layout, &c.spans[0].style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT,
+                &start, &end, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(start, px(10)) << "the first line's over side, the right";
+  EXPECT_EQ(end, 0);
+}

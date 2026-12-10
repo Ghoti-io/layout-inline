@@ -495,7 +495,9 @@ GLAYINLINE_Result glayinline_engine_layout_box_rects(const LI_Paragraph * p,
 
         if (is_vertical(l)) {
           const GFNT_F26Dot6 cross_extent = base_ascent + base_descent;
-          rect.x = line->baseline - cross_extent / 2;
+          /* The text's own extents on either side of the axis, its descent to the left (sideways-lr too: its lines
+           * are laid out with the descent on the right and turned half a turn). */
+          rect.x = line->baseline - base_descent;
           rect.y = is_flipped(l) ? l->height - (cur.x + cur.width) : cur.x;
           rect.width = cross_extent;
           rect.height = cur.width;
