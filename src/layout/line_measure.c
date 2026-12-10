@@ -229,8 +229,10 @@ int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
        * own metrics are measured from its dominant one. An object's are measured from its parent's already. */
       if (!run->object) shift = (int64_t)run->base - (run->kind == parent->kind ? run->base : baseline_of(run, parent->kind));
       break;
-    case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = (int64_t)parent->inline_ascent - run->inline_ascent; break;
-    case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - parent->inline_descent; break;
+    /* The top or bottom of the parent's content area (CSS 2 10.8.1), from its dominant baseline: its font's ascent and
+     * descent, not its inline box, which its line-height's half-leading widens. */
+    case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = ((int64_t)parent->ascent - parent->base) - run->inline_ascent; break;
+    case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - ((int64_t)parent->descent + parent->base); break;
     case GLAYINLINE_ALIGNMENT_MIDDLE:
       shift = ((int64_t)parent->middle - run->inline_ascent + run->inline_descent) / 2;
       break;

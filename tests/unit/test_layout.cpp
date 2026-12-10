@@ -13672,6 +13672,42 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   EXPECT_EQ(authored.layout.lines[0].end, 9u) << "after the zero width space";
 }
 
+TEST(LayoutLineBox, TextTopAndTextBottomAlignToTheParentsContentAreaNotItsLeading) {
+  // CSS 2 10.8.1: text-top aligns the box's top with the top of the parent's content area, and text-bottom its bottom
+  // with the content area's bottom; the parent's line-height (its half-leading) moves neither.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = 20 * 64;
+  object.ascent = 60 * 64;
+  object.descent = 0;
+  for (GLAYINLINE_Alignment alignment : {GLAYINLINE_ALIGNMENT_TEXT_TOP, GLAYINLINE_ALIGNMENT_TEXT_BOTTOM}) {
+    SCOPED_TRACE(alignment);
+    object.alignment = alignment;
+    auto offset = [&](bool leading) {
+      GLAYINLINE_TextSpan text{}, held{};
+      text.length = 1;
+      held.length = 3;
+      text.style.faces = held.style.faces = faces;
+      text.style.face_count = held.style.face_count = 1;
+      text.style.size = held.style.size = 40 * 64;
+      if (leading) {
+        text.style.line_height = held.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 50 * 64};
+      }
+      held.style.inline_object = &object;
+      std::vector<GLAYINLINE_InlineBox> boxes = {box_of(text, 0, 0, 4)};
+      Para para("A\xEF\xBF\xBC", {text, held}, boxed(boxes));
+      EXPECT_EQ(para.created, GLAYINLINE_OK);
+      EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const auto & line = para.layout.lines[0];
+      return line.runs[1].glyphs[0].y - line.runs[0].glyphs[0].y;
+    };
+    const double normal = offset(false), led = offset(true);
+    EXPECT_NE(normal, 0) << "the alignment moves the object off the baseline";
+    EXPECT_EQ(led, normal) << "the half-leading of the parent's 50px line-height does not move it";
+  }
+}
+
 // ---- word-space-transform
 
 namespace {
