@@ -768,6 +768,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     bool any = false;
     add_box_struts(p, start, end, true, &state, &any);
   }
+  state.text_ascent = state.ascent;
+  state.text_descent = state.descent;
   /* The greatest growth on each side, not the sum over the marked ranges. */
   if (annotation_on_line) {
     int64_t grow_over = 0, grow_under = 0;

@@ -336,6 +336,7 @@ typedef struct {
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
   GFNT_F26Dot6 over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
+  GFNT_F26Dot6 text_ascent, text_descent; /* ascent and descent before annotations grow them */
   bool invalid;
 } LayoutLineState;
 

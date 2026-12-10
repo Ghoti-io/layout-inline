@@ -571,6 +571,8 @@ typedef struct LI_Line {
    */
   GFNT_F26Dot6 ascent;
   GFNT_F26Dot6 descent;   ///< Below it, positive.
+  /** The ascent and descent without what annotations add to them: the text's own, for selection. */
+  GFNT_F26Dot6 text_ascent, text_descent;
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
   size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).

@@ -15828,3 +15828,39 @@ TEST(LayoutBlockEllipsis, AMarkInsideADividedRubyBaseCutsTheAnnotationToTheKeptP
     EXPECT_EQ(a.box.width, kept_box.width) << c.text << " " << annotation << " " << c.size;
   }
 }
+
+TEST(LayoutRubySelection, ARangeRectangleIsTheTextsOwnHeightWhateverTheAnnotationsAddToTheLine) {
+  // A selection rectangle is the base text's ascent and descent. A line's metrics hold its annotations' growth: the
+  // greatest on each side, none where the annotation fits in the half-leading (css-ruby-1). The text's own is the line's
+  // less that growth, not less every annotation on the line: two side by side share one track, and one in the
+  // leading added nothing.
+  Font font({'A', 'B', 'C', 'D', 'r'});
+  for (double line_height : {0.0, 3.0}) {
+    GLAYINLINE_TextSpan span = plain_span(font, 4);
+    if (line_height) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, line_height};
+    Para plain("ABCD", {span}, GLAYINLINE_ParagraphOptions{});
+    ASSERT_EQ(plain.created, GLAYINLINE_OK);
+    ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    GLAYINLINE_Rect want{};
+    size_t n = 0;
+    ASSERT_EQ(glayinline_layout_range_rects(plain.p, &plain.layout, 0, 4, &want, 1, &n), GLAYINLINE_OK);
+    ASSERT_EQ(n, 1u);
+    for (size_t count : {1, 2}) {
+      GLAYINLINE_Annotation rubies[2] = {ruby_over(span, 0, 2, "rr", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+          ruby_over(span, 2, 4, "rr", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+      for (GLAYINLINE_Annotation & r : rubies) r.style.size = kSize / 2;
+      GLAYINLINE_ParagraphOptions o{};
+      o.annotations = rubies;
+      o.annotation_count = count;
+      Para para("ABCD", {span}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      GLAYINLINE_Rect got{};
+      ASSERT_EQ(glayinline_layout_range_rects(para.p, &para.layout, 0, 4, &got, 1, &n), GLAYINLINE_OK);
+      ASSERT_EQ(n, 1u);
+      EXPECT_EQ(got.height, want.height) << line_height << " " << count;
+      EXPECT_EQ(got.y + got.height, para.layout.lines[0].baseline + want.y + want.height - plain.layout.lines[0].baseline)
+          << line_height << " " << count << ": the rectangle's bottom is the text's, at its baseline";
+    }
+  }
+}

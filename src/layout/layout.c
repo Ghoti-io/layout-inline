@@ -868,6 +868,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
         - state->measured->under_growth) / 2;
     line->ascent = half + state->measured->over_growth;
     line->descent = half + state->measured->under_growth;
+    line->text_ascent = line->text_descent = half;
   }
   else {
     line->box.y = state->measured->top_y;
@@ -876,6 +877,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
         : state->measured->ascent + state->measured->descent + state->measured->gap;
     line->ascent = state->measured->ascent;
     line->descent = state->measured->descent;
+    line->text_ascent = state->measured->text_ascent;
+    line->text_descent = state->measured->text_descent;
     line->baseline = state->top_y + (state->measured->gap < 0 ? 0 : state->measured->gap / 2)
         + state->measured->ascent;
   }

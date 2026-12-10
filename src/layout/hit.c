@@ -244,28 +244,6 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
   return GLAYINLINE_OK;
 }
 
-/** Line metrics used for base-text selection exclude separately painted annotation tracks. */
-static void base_line_metrics(const LI_Paragraph * p, const LI_Line * line,
-    GFNT_F26Dot6 * ascent, GFNT_F26Dot6 * descent) {
-  int64_t over = 0, under = 0;
-  *ascent = line->ascent;
-  *descent = line->descent;
-  for (size_t i = 0; i < p->annotation_count; i++) {
-    const PAnnotation * annotation = &p->annotations[i];
-    const size_t start = p->cp_byte[annotation->cp_start];
-    const size_t end = p->cp_byte[annotation->cp_end];
-    if (end <= line->start || start >= line->end) continue;
-    const int64_t extent = (int64_t)annotation->ascent + annotation->descent;
-    if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_UNDER) under += extent;
-    else over += extent;
-  }
-  /* Line metrics include annotation tracks. Recover the base metrics with
-   * signed arithmetic: a large baseline shift can legitimately put either
-   * edge beyond the line box, and clamping would enlarge selection geometry. */
-  *ascent -= (GFNT_F26Dot6)over;
-  *descent -= (GFNT_F26Dot6)under;
-}
-
 static bool valid(const LI_Paragraph * p, const LI_Layout * l) {
   return p && l && l->lines && l->line_count;
 }
@@ -492,7 +470,9 @@ GLAYINLINE_Result glayinline_engine_layout_box_rects(const LI_Paragraph * p,
     if (line->end <= start || line->start >= end) {
       continue;
     }
-    base_line_metrics(p, line, &base_ascent, &base_descent);
+    /* The text's own metrics: annotation tracks are painted apart, and are not of the selection. */
+    base_ascent = line->text_ascent;
+    base_descent = line->text_descent;
     r = line_boxes(p, l, line, &boxes, &n);
     if (r != GLAYINLINE_OK) {
       return r;
