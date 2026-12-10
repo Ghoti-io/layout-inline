@@ -140,6 +140,7 @@ typedef struct {
   size_t unit_start, unit_end;
   GFNT_F26Dot6 advance, ascent, descent, break_extra;
   size_t track_ruby, track_level;   // the ruby box it is over (0 for none) and its level on its side there
+  GFNT_BidiDirection direction;     // its text's base direction: its own, else its container's (css-ruby-1 3.5)
   GFNT_F26Dot6 alternate_advance, alternate_ascent, alternate_descent;
 } PAnnotation;
 
@@ -637,6 +638,13 @@ void glayinline_lay_annotation_content_release(const GLAYINLINE_Allocator * allo
  * creates the paragraph); else leave @p options as they are.
  */
 void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOptions * options, LI_TextStyle * storage);
+
+/**
+ * The base direction of annotation @p a's text in paragraph @p p, read at creation: its own `direction` where it has
+ * one, else the nearest of its ruby box (its base box's parent) and the boxes round its base that has one, else the
+ * paragraph's (css-ruby-1 3.5: an annotation inherits its container's direction). Emphasis marks are first-strong.
+ */
+GFNT_BidiDirection glayinline_lay_annotation_direction(const LI_Paragraph * p, const LI_Annotation * a);
 
 /** Set @p options to spread an annotation's text as its ruby-align says, where it is narrower than its base. */
 void glayinline_lay_annotation_spread(const LI_Annotation * a, LI_ParagraphOptions * options);

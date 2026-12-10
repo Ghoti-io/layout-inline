@@ -679,6 +679,12 @@ typedef struct GLAYINLINE_Annotation {
    * ::GLAYINLINE_LineAnnotation::box is the column, and its runs are a column's (::GLAYINLINE_LineAnnotation::vertical).
    */
   GLAYINLINE_AnnotationPosition position;
+  /**
+   * How the text is set. A ruby's text is laid out in its container's direction (css-ruby-1 3.5): @p style.direction
+   * where it is not ::GLAYINLINE_SPAN_DIRECTION_PARAGRAPH, else that of the ruby box (the parent of @p base_box) or
+   * of the nearest box round the base that has one, else the paragraph's. An emphasis mark's is its first strong
+   * letter's.
+   */
   GLAYINLINE_TextStyle style;
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
   /**

@@ -75,6 +75,7 @@ static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * 
       && a->has_white_space == b->has_white_space
       && (!a->has_white_space || (a->white_space_collapse == b->white_space_collapse && a->no_wrap == b->no_wrap))
       && a->group_break == b->group_break && a->overhang == b->overhang
+      && a->style.direction == b->style.direction
       && !a->child_count && !b->child_count
       && annotation_style_equal(&a->style, &b->style);
 }
@@ -195,7 +196,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
     glayinline_lay_annotation_content_free(p->allocator, &content);
     return false;
   }
-  options.direction = GFNT_BIDI_AUTO;
+  options.direction = glayinline_lay_annotation_direction(p, a);
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
   options.ellipsis = NULL;
@@ -255,6 +256,38 @@ static bool under_emphasis(const LI_Annotation * items, size_t count, size_t i) 
         && items[j].base_start < items[i].base_end && items[i].base_start < items[j].base_end) return true;
   }
   return false;
+}
+
+GFNT_BidiDirection glayinline_lay_annotation_direction(const LI_Paragraph * p, const LI_Annotation * a) {
+  const LI_InlineBox * boxes = p->options.boxes;
+  const size_t box_count = p->options.box_count;
+  if (a->kind != GLAYINLINE_ANNOTATION_RUBY) return GFNT_BIDI_AUTO;
+  if (a->style.direction != GLAYINLINE_SPAN_DIRECTION_PARAGRAPH) {
+    return a->style.direction == GLAYINLINE_SPAN_DIRECTION_RTL ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+  }
+  if (a->base_box && a->base_box <= box_count) {
+    /* The ruby box and the boxes it is in, nearest first. */
+    for (size_t b = boxes[a->base_box - 1].parent, guard = 0; b && b <= box_count && guard < box_count;
+        b = boxes[b - 1].parent, guard++) {
+      if (boxes[b - 1].style.direction != GLAYINLINE_SPAN_DIRECTION_PARAGRAPH) {
+        return boxes[b - 1].style.direction == GLAYINLINE_SPAN_DIRECTION_RTL ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+      }
+    }
+  }
+  else {
+    size_t narrowest = SIZE_MAX;
+    GLAYINLINE_SpanDirection direction = GLAYINLINE_SPAN_DIRECTION_PARAGRAPH;
+    for (size_t b = 0; b < box_count; b++) {
+      if (boxes[b].start > a->base_start || boxes[b].end < a->base_end || boxes[b].end - boxes[b].start >= narrowest
+          || boxes[b].style.direction == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH) continue;
+      narrowest = boxes[b].end - boxes[b].start;
+      direction = boxes[b].style.direction;
+    }
+    if (direction != GLAYINLINE_SPAN_DIRECTION_PARAGRAPH) {
+      return direction == GLAYINLINE_SPAN_DIRECTION_RTL ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+    }
+  }
+  return (p->para_level & 1) ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
 }
 
 void glayinline_lay_annotation_spread(const LI_Annotation * a, LI_ParagraphOptions * options) {
@@ -842,7 +875,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
       glayinline_lay_annotation_content_free(allocator, &content);
       return glayinline_error_set(error, r, source->base_start, GFNT_GLYPH_NONE, "out of memory");
     }
-    options.direction = GFNT_BIDI_AUTO;
+    annotation->direction = glayinline_lay_annotation_direction(p, source);
+    options.direction = annotation->direction;
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
     options.ellipsis = NULL;

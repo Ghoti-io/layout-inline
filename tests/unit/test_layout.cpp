@@ -15670,3 +15670,29 @@ TEST(LayoutRubyBidi, TheRubyBoxIsIsolatedAndOrdersItsBasesByItsDirection) {
     EXPECT_EQ(line.annotations[0].box.x + line.annotations[0].box.width / 2, (ruby_boxes ? 1.5 : 0.5) * kLetter);
   }
 }
+
+TEST(LayoutRubyBidi, AnAnnotationTakesItsContainersDirection) {
+  // css-ruby-1 3.5: an annotation's text has its container's direction, not the one its own first strong letter would
+  // give. "Aב" over Hebrew in a right-to-left paragraph reads right to left: bet left of A. Its own direction, where it
+  // has one, wins; in a left-to-right paragraph A comes first.
+  Font font(latin_and_hebrew());
+  const GLAYINLINE_TextSpan span = plain_span(font, 4);
+  for (int arm = 0; arm < 3; arm++) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 4, "A\xD7\x91", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    if (arm == 1) ruby.style.direction = GLAYINLINE_SPAN_DIRECTION_LTR;
+    GLAYINLINE_ParagraphOptions o{};
+    o.direction = arm == 2 ? GFNT_BIDI_LTR : GFNT_BIDI_RTL;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("\xD7\x90\xD7\x91", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << arm;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << arm;
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 1u) << arm;
+    const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+    std::vector<uint32_t> order;
+    for (size_t r = 0; r < a.run_count; r++) {
+      for (size_t g = 0; g < a.runs[r].glyph_count; g++) order.push_back(a.runs[r].glyphs[g].cluster);
+    }
+    EXPECT_EQ(order, arm == 0 ? (std::vector<uint32_t>{1, 0}) : (std::vector<uint32_t>{0, 1})) << arm;
+  }
+}

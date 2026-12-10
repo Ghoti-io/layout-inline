@@ -636,7 +636,9 @@ isolated whatever their `unicode-bidi` (`normal` and `embed` as `isolate`, `bidi
 the bases are ordered in the ruby box's direction; a ruby with no base box is isolated over its base's range, in the
 direction of the innermost box round it that has one, or the paragraph's. Where the text alone is all at one level and no
 such isolate, nor any box or span with a `unicode-bidi` of its own, is in the other direction, isolating changes no
-order, and none is made (runs are not cut at bases for nothing). An annotation's own text is still laid out in its own first-strong direction, not its container's
+order, and none is made (runs are not cut at bases for nothing). An annotation's text is laid out in its container's direction: its own `style.direction` where it has
+one, else that of the ruby box or the nearest box round its base that has one, else the paragraph's; siblings whose
+own directions differ are not merged. Emphasis marks keep the direction of their own first strong letter
 (`LayoutRubyBidi`). The block's own `unicode-bidi` (`GLAYINLINE_ParagraphOptions::unicode_bidi`) applies to each of its
 bidi paragraphs: `bidi-override` and `isolate-override` override them all, as an LRO or RLO opened again after every
 separator would; `plaintext` gives each its own base level from its first strong character (P2 and P3, without HL1),

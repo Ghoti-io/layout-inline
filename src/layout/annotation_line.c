@@ -426,7 +426,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
     glayinline_lay_annotation_content_free(parent->allocator, &content);
     return r;
   }
-  options.direction = GFNT_BIDI_AUTO;
+  options.direction = annotation->direction;
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
   options.ellipsis = NULL;
@@ -821,7 +821,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       glayinline_lay_annotation_content_free(allocator, &content);
       return glayinline_error_set(error, r, base_start, GFNT_GLYPH_NONE, "out of memory");
     }
-    options.direction = GFNT_BIDI_AUTO;
+    options.direction = source->direction;
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
     options.ellipsis = NULL;
