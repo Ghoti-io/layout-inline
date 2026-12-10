@@ -183,7 +183,8 @@ typedef struct LI_TextSpan {
  * @param codepoints The unit's code points, its base first.
  * @param count How many; 0 takes no mark.
  */
-GLAYINLINE_INTERNAL_API bool glayinline_engine_emphasis_marks_unit(const uint32_t * codepoints, size_t count);
+GLAYINLINE_INTERNAL_API bool glayinline_engine_emphasis_marks_unit(const uint32_t * codepoints, size_t count,
+    unsigned skip);
 
 /**
  * @brief Ruby text or emphasis marks attached to a byte range in the paragraph.
@@ -217,6 +218,7 @@ typedef struct LI_Annotation {
   const struct LI_Annotation * children;
   size_t child_count;
   GLAYINLINE_EmphasisMarkKind mark_kind;
+  unsigned emphasis_skip; ///< As the public descriptor's.
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
   bool hidden; ///< `visibility: collapse`; see the public descriptor.
   bool white_space; ///< Intra-level white space; see the public descriptor.

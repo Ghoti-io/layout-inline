@@ -74,6 +74,7 @@
   GHOTIIO_LAYOUT_INLINE(GLAYINLINE_DecorationSkipInk)
 #define GLAYINLINE_EmphasisMarkKind                                                                \
   GHOTIIO_LAYOUT_INLINE(GLAYINLINE_EmphasisMarkKind)
+#define GLAYINLINE_EmphasisSkip GHOTIIO_LAYOUT_INLINE(GLAYINLINE_EmphasisSkip)
 #define GLAYINLINE_Error GHOTIIO_LAYOUT_INLINE(GLAYINLINE_Error)
 #define GLAYINLINE_Exclusion GHOTIIO_LAYOUT_INLINE(GLAYINLINE_Exclusion)
 #define GLAYINLINE_ExclusionShape                                                                \
@@ -142,6 +143,7 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_decoration_layout_free)
 #define glayinline_emphasis_marks_unit                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_emphasis_marks_unit)
+#define glayinline_emphasis_marks_unit_skipping GHOTIIO_LAYOUT_INLINE(glayinline_emphasis_marks_unit_skipping)
 #define glayinline_segment_break_removed GHOTIIO_LAYOUT_INLINE(glayinline_segment_break_removed)
 #define glayinline_space_discarding GHOTIIO_LAYOUT_INLINE(glayinline_space_discarding)
 #define glayinline_error_clear GHOTIIO_LAYOUT_INLINE(glayinline_error_clear)

@@ -438,7 +438,11 @@ script and writing mode. A cluster is eligible as CSS Text Decoration 4's
 `text-emphasis-style` says (`glayinline_emphasis_marks_unit`, public so that a caller
 that draws its own marks decides the same way): not a separator on its own,
 not punctuation that does not NFKD-normalize to one of the symbols the section
-lists, not a control, format or unassigned character.
+lists, not a control, format or unassigned character. That is the initial
+`text-emphasis-skip`; an annotation's `emphasis_skip` gives any other
+(`spaces`, `punctuation`, `symbols`, `narrow`, combined;
+`glayinline_emphasis_marks_unit_skipping`). The line's mark records are counted
+by the same predicate that places them.
 `merge=true` concatenates consecutive adjacent ruby siblings when both records
 request merging, have no children, and have identical style, position, alignment,
 overhang, and group-breaking descriptors. `merge_auto` is `ruby-merge: auto`, by the specification's simplest

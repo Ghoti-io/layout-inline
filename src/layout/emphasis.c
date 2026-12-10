@@ -53,19 +53,23 @@ static bool is_marked_punctuation(uint32_t cp) {
   return false;
 }
 
-bool glayinline_engine_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
-  GUNI_GeneralCategory gc;
+bool glayinline_engine_emphasis_marks_unit(const uint32_t * codepoints, size_t count, unsigned skip) {
+  bool symbol = false, punctuation = false;
+  GUNI_EastAsianWidth width;
 
   if (!codepoints || count == 0) {
     return false;
   }
-  gc = guni_general_category(codepoints[0]);
-  switch (gc) {
+  if (!skip) {
+    skip = GLAYINLINE_EMPHASIS_SKIP_SPACES | GLAYINLINE_EMPHASIS_SKIP_PUNCTUATION;
+  }
+  switch (guni_general_category(codepoints[0])) {
   case GUNI_GC_ZS:
   case GUNI_GC_ZL:
   case GUNI_GC_ZP:
     // "emphasis marks are drawn for a space that combines with any combining characters"
-    return count > 1;
+    if ((skip & GLAYINLINE_EMPHASIS_SKIP_SPACES) && count == 1) return false;
+    break;
   case GUNI_GC_PC:
   case GUNI_GC_PD:
   case GUNI_GC_PS:
@@ -73,12 +77,26 @@ bool glayinline_engine_emphasis_marks_unit(const uint32_t * codepoints, size_t c
   case GUNI_GC_PI:
   case GUNI_GC_PF:
   case GUNI_GC_PO:
-    return is_marked_punctuation(codepoints[0]);
+    symbol = is_marked_punctuation(codepoints[0]);
+    punctuation = !symbol;
+    break;
+  case GUNI_GC_SM:
+  case GUNI_GC_SC:
+  case GUNI_GC_SK:
+  case GUNI_GC_SO:
+    symbol = true;
+    break;
   case GUNI_GC_CC:
   case GUNI_GC_CF:
   case GUNI_GC_CN:
+    // Skipped "regardless of the value of this property".
     return false;
   default:
-    return true;
+    break;
   }
+  if ((punctuation && (skip & GLAYINLINE_EMPHASIS_SKIP_PUNCTUATION)) || (symbol && (skip & GLAYINLINE_EMPHASIS_SKIP_SYMBOLS))) {
+    return false;
+  }
+  width = guni_east_asian_width(codepoints[0]);
+  return !(skip & GLAYINLINE_EMPHASIS_SKIP_NARROW) || width == GUNI_EAW_FULLWIDTH || width == GUNI_EAW_WIDE;
 }

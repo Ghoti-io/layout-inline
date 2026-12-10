@@ -677,6 +677,22 @@ typedef enum GLAYINLINE_EmphasisMarkKind {
 } GLAYINLINE_EmphasisMarkKind;
 
 /**
+ * @brief CSS `text-emphasis-skip`: the characters that take no emphasis mark, as bits that combine. 0 is the
+ * initial value, `spaces punctuation`. Control, format and unassigned characters (Cc, Cf, Cn) never take one.
+ */
+typedef enum GLAYINLINE_EmphasisSkip {
+  /** Separators (Z*), but not a space that combines with a combining character. */
+  GLAYINLINE_EMPHASIS_SKIP_SPACES = 1,
+  /** Punctuation (P*) but for what ::GLAYINLINE_EMPHASIS_SKIP_SYMBOLS counts as a symbol. */
+  GLAYINLINE_EMPHASIS_SKIP_PUNCTUATION = 2,
+  /** Symbols (S*), and the Po characters NFKD-equivalent to `#`, `%`, `‰`, `‱`, `٪`, `؉`, `؊`, `&`, `⁊`, `@`, `§`,
+   *  `¶`, `⁋`, `⁓` or `〽`. */
+  GLAYINLINE_EMPHASIS_SKIP_SYMBOLS = 4,
+  /** Characters whose East_Asian_Width is not F or W. */
+  GLAYINLINE_EMPHASIS_SKIP_NARROW = 8
+} GLAYINLINE_EmphasisSkip;
+
+/**
  * @brief Whether a typographic character unit takes an emphasis mark (CSS Text
  * Decoration 4, `text-emphasis-style`: "The marks are drawn once for each
  * typographic character unit. However, emphasis marks are not drawn for...").
@@ -692,6 +708,12 @@ typedef enum GLAYINLINE_EmphasisMarkKind {
  * @param count How many; 0 takes no mark.
  */
 GLAYINLINE_API bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count);
+
+/**
+ * @brief As glayinline_emphasis_marks_unit(), under `text-emphasis-skip` @p skip (::GLAYINLINE_EmphasisSkip bits; 0
+ * for the initial value, which glayinline_emphasis_marks_unit() has).
+ */
+GLAYINLINE_API bool glayinline_emphasis_marks_unit_skipping(const uint32_t * codepoints, size_t count, unsigned skip);
 
 /**
  * @brief Whether a collapsible segment break between @p before and @p after is removed rather than made a space.
@@ -776,6 +798,8 @@ typedef struct GLAYINLINE_Annotation {
   const struct GLAYINLINE_Annotation * children;
   size_t child_count;
   GLAYINLINE_EmphasisMarkKind mark_kind;
+  /** For emphasis: ::GLAYINLINE_EmphasisSkip bits, or 0 for the initial `spaces punctuation`. Ignored for ruby. */
+  unsigned emphasis_skip;
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
   /**
    * A hidden ruby annotation (css-ruby-1 "Hiding Annotations": `visibility: collapse`). It is not laid out and has no

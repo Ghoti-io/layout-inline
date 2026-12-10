@@ -555,6 +555,7 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].group_break = in[i].group_break;
     items[i].overhang = in[i].overhang;
     items[i].mark_kind = in[i].mark_kind;
+    items[i].emphasis_skip = in[i].emphasis_skip;
     items[i].filled = in[i].filled;
     items[i].hidden = in[i].hidden;
     items[i].base_box = in[i].base_box;
@@ -881,7 +882,11 @@ double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph) {
 }
 
 bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
-  return glayinline_engine_emphasis_marks_unit(codepoints, count);
+  return glayinline_engine_emphasis_marks_unit(codepoints, count, 0);
+}
+
+bool glayinline_emphasis_marks_unit_skipping(const uint32_t * codepoints, size_t count, unsigned skip) {
+  return skip <= 15 && glayinline_engine_emphasis_marks_unit(codepoints, count, skip);
 }
 
 /* ------------------------------------------------------------------------------------------ layouts */

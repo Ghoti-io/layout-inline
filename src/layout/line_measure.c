@@ -681,7 +681,8 @@ static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation,
   const Unit * unit = &p->units[j];
 
   return annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
-      || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
+      || (glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start,
+              annotation->descriptor.emphasis_skip)
           && !glayinline_lay_is_newline(p->cps[unit->cp_start]));
 }
 

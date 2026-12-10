@@ -1053,6 +1053,21 @@ done:
   return r;
 }
 
+/**
+ * Whether emphasis @p annotation puts a mark on unit @p u of line @p line: one predicate for the pass that counts the
+ * line's records and the one that fills them.
+ */
+static bool emphasis_mark_on(const LI_Paragraph * p, const PAnnotation * annotation, size_t u, const LI_Line * line) {
+  const Unit * unit = &p->units[u];
+  const size_t start = p->cp_byte[unit->cp_start];
+
+  return unit->cp_end > annotation->cp_start && unit->cp_start < annotation->cp_end
+      && start >= line->start && start < line->end
+      && !glayinline_lay_is_newline(p->cps[unit->cp_start])
+      && glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start,
+          annotation->descriptor.emphasis_skip);
+}
+
 GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, const PAnnotation * source,
     uint32_t cp, PAnnotation * shaped, GLAYINLINE_Error * error) {
   static const char dot[] = "•";
@@ -1118,12 +1133,7 @@ GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI
       }
       else {
         for (size_t u = annotation->unit_start; u < annotation->unit_end; u++) {
-          const Unit * unit = &p->units[u];
-          if (unit->cp_end <= annotation->cp_start || unit->cp_start >= annotation->cp_end
-              || unit->space || unit->tab || glayinline_lay_is_newline(p->cps[unit->cp_start])) continue;
-          if (p->cp_byte[unit->cp_start] >= line->start && p->cp_byte[unit->cp_start] < line->end) {
-            count++;
-          }
+          if (emphasis_mark_on(p, annotation, u, line)) count++;
         }
       }
     }
@@ -1165,9 +1175,7 @@ GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI
         for (size_t u = annotation->unit_start; u < annotation->unit_end; u++) {
           const Unit * unit = &p->units[u];
           size_t start = p->cp_byte[unit->cp_start], end = p->cp_byte[unit->cp_end];
-          if (!glayinline_engine_emphasis_marks_unit(p->cps + unit->cp_start, unit->cp_end - unit->cp_start)
-              || glayinline_lay_is_newline(p->cps[unit->cp_start])
-              || start < line->start || start >= line->end) continue;
+          if (!emphasis_mark_on(p, annotation, u, line)) continue;
           const bool use_default = annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT;
           const bool cjk_vertical = p->vertical && glayinline_lay_is_ideographic(p->cps[unit->cp_start]);
           PAnnotation alternate_mark;

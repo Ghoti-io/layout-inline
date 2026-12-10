@@ -755,6 +755,94 @@ TEST(LayoutAnnotation, EmphasisSkipsSeparatorsPunctuationAndControlsButNotTheSym
   EXPECT_FALSE(glayinline_emphasis_marks_unit(nullptr, 0));
 }
 
+TEST(LayoutAnnotation, EmphasisSkipTakesEachKindOfCharacterOutOrBackIn) {
+  // CSS Text Decoration 4, `text-emphasis-skip`.
+  auto marks = [](std::initializer_list<uint32_t> unit, unsigned skip) {
+    std::vector<uint32_t> v(unit);
+    return glayinline_emphasis_marks_unit_skipping(v.data(), v.size(), skip);
+  };
+  const unsigned spaces = GLAYINLINE_EMPHASIS_SKIP_SPACES, punctuation = GLAYINLINE_EMPHASIS_SKIP_PUNCTUATION,
+                 symbols = GLAYINLINE_EMPHASIS_SKIP_SYMBOLS, narrow = GLAYINLINE_EMPHASIS_SKIP_NARROW;
+  for (uint32_t cp : {uint32_t{'A'}, uint32_t{' '}, uint32_t{','}, uint32_t{'+'}, uint32_t{'#'}, uint32_t{0x4E00},
+           uint32_t{0x3000}, uint32_t{0x3002}, uint32_t{'\t'}, uint32_t{0x200B}}) {
+    EXPECT_EQ(marks({cp}, 0), marks({cp}, spaces | punctuation)) << "0 is the initial value " << cp;
+    EXPECT_EQ(marks({cp}, 0), glayinline_emphasis_marks_unit(&cp, 1)) << cp;
+  }
+  EXPECT_TRUE(marks({' '}, punctuation));
+  EXPECT_TRUE(marks({0x3000}, symbols));
+  EXPECT_FALSE(marks({' '}, spaces));
+  EXPECT_TRUE(marks({' ', 0x0301}, spaces));
+  EXPECT_TRUE(marks({','}, spaces));
+  EXPECT_FALSE(marks({','}, punctuation));
+  EXPECT_TRUE(marks({','}, symbols));
+  EXPECT_TRUE(marks({'+'}, punctuation));
+  EXPECT_FALSE(marks({'+'}, symbols));
+  EXPECT_FALSE(marks({'#'}, symbols)) << "a listed Po counts as a symbol";
+  EXPECT_TRUE(marks({'#'}, punctuation));
+  EXPECT_FALSE(marks({'A'}, narrow));
+  EXPECT_TRUE(marks({0x4E00}, narrow));
+  EXPECT_TRUE(marks({0xFF21}, narrow)) << "fullwidth A";
+  EXPECT_TRUE(marks({0x3002}, narrow));
+  EXPECT_FALSE(marks({'\t'}, narrow)) << "a control is skipped whatever the value";
+  EXPECT_FALSE(marks({0x200B}, spaces));
+  EXPECT_FALSE(marks({'A'}, 16)) << "not a value";
+}
+
+TEST(LayoutAnnotation, AnEmphasisAnnotationSkipsWhatItsSkipSays) {
+  Font font({'A', ',', ' ', 0x2022}, true);
+  const GFNT_Face * faces[] = {font.face};
+  auto count = [&](unsigned skip) {
+    GLAYINLINE_Annotation emphasis{};
+    emphasis.base_start = 0;
+    emphasis.base_end = 4;
+    emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+    emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+    emphasis.style.faces = faces;
+    emphasis.style.face_count = 1;
+    emphasis.style.size = kSize;
+    emphasis.mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+    emphasis.filled = true;
+    emphasis.emphasis_skip = skip;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = &emphasis;
+    options.annotation_count = 1;
+    Para para("A, A", {font.face}, options);
+    if (para.created != GLAYINLINE_OK) return size_t{99};
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    return para.layout.lines[0].annotation_count;
+  };
+  EXPECT_EQ(count(0), 2u);
+  EXPECT_EQ(count(GLAYINLINE_EMPHASIS_SKIP_SPACES), 3u) << "the comma too";
+  EXPECT_EQ(count(GLAYINLINE_EMPHASIS_SKIP_PUNCTUATION), 3u) << "the space too";
+  EXPECT_EQ(count(GLAYINLINE_EMPHASIS_SKIP_NARROW), 0u);
+  EXPECT_EQ(count(GLAYINLINE_EMPHASIS_SKIP_SYMBOLS), 4u) << "every character, the space too";
+  EXPECT_EQ(count(16), 99u) << "refused";
+}
+
+TEST(LayoutAnnotation, ASpaceACombiningMarkRestsOnTakesItsEmphasisMark) {
+  // The initial skip marks a space with a combining mark on it; the line's records hold it too.
+  Font font({'A', ' ', 0x0301, 0x2022}, true);
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_Annotation emphasis{};
+  const std::string text = "A \xCC\x81" "A";
+  emphasis.base_start = 0;
+  emphasis.base_end = text.size();
+  emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+  emphasis.style.faces = faces;
+  emphasis.style.face_count = 1;
+  emphasis.style.size = kSize;
+  emphasis.mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+  emphasis.filled = true;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &emphasis;
+  options.annotation_count = 1;
+  Para para(text, {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].annotation_count, 3u);
+}
+
 TEST(LayoutAnnotation, AParagraphsEmphasisMarksNoPunctuation) {
   Font font({'A', 'B', ',', '#', ' ', 0x2022}, true);
   const GFNT_Face * faces[] = {font.face};
