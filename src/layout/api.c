@@ -372,6 +372,7 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   }
   o->caps = s->caps;
   o->font_variant_emoji = s->font_variant_emoji;
+  o->word_space_transform = s->word_space_transform;
   if ((unsigned)s->text_orientation > GLAYINLINE_SPAN_ORIENT_SIDEWAYS) {
     return GLAYINLINE_ERR_INVALID;
   }
@@ -779,6 +780,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.white_space_collapse = options->white_space_collapse;
     o.no_wrap = options->no_wrap;
     o.white_space_trim = options->white_space_trim;
+    o.word_space_transform = options->word_space_transform;
     o.text_wrap_style = options->text_wrap_style;
     o.text_autospace = options->text_autospace;
     o.text_autospace_replace = options->text_autospace_replace;

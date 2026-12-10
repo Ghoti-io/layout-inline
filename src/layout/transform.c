@@ -119,10 +119,49 @@ static uint32_t math_italic_scalar(uint32_t cp) {
   return cp;
 }
 
+bool glayinline_lay_word_space_transform_valid(unsigned value) {
+  const unsigned space = value & 3u;
+
+  return (value & ~7u) == 0 && space != 3u && (space != 0 || value == 0);
+}
+
+/** The span code point @p i is in. */
+static size_t span_of(const size_t * source_span_cp, size_t span_count, size_t i) {
+  size_t span = 0;
+
+  while (span + 1 < span_count && source_span_cp[span + 1] <= i) span++;
+  return span;
+}
+
+/** Whether code point @p i is a forced line break, as its span's white space says. */
+static bool forced_break_at(const uint32_t * source, size_t source_length, const size_t * source_span_cp,
+    size_t span_count, const uint8_t * span_ws, size_t i) {
+  return i < source_length
+      && glayinline_lay_hard_break(glayinline_lay_ws_collapse(span_ws[span_of(source_span_cp, span_count, i)]), source[i]);
+}
+
+/** Whether a forced line break is just before code point @p before or at @p after: no separator is transformed there. */
+static bool beside_forced_break(const uint32_t * source, size_t source_length, const size_t * source_span_cp,
+    size_t span_count, const uint8_t * span_ws, size_t before, size_t after) {
+  return (before > 0 && forced_break_at(source, source_length, source_span_cp, span_count, span_ws, before - 1))
+      || forced_break_at(source, source_length, source_span_cp, span_count, span_ws, after);
+}
+
+/** The character a word-space-transform value replaces an expandable separator with. */
+static uint32_t separator_for(unsigned value) {
+  return (value & GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE) ? 0x3000 : 0x20;
+}
+
+/** A word separator, an other space separator or U+200B: a phrase boundary beside one needs no virtual separator. */
+static bool separates_already(uint32_t cp) {
+  return cp == 0x200B || glayinline_lay_is_word_separator(cp) || guni_general_category(cp) == GUNI_GC_ZS;
+}
+
 /** Apply CSS text transforms while retaining a monotone map to source UTF-8 bytes. */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
-    const size_t * source_span_cp, const uint8_t * span_ws, const GLAYINLINE_Allocator * allocator,
+    const size_t * source_span_cp, const uint8_t * span_ws, const unsigned * edge_word_space,
+    const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout) {
   uint32_t * mapped = NULL;
@@ -135,8 +174,9 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
   bool word_has_cased = false;
   GUNI_BreakOptions word_options = { .kind = GUNI_BREAK_WORD };
 
-  if (source_length > (SIZE_MAX - 1) / (GUNI_CASE_MAX_EXPANSION * GUNI_NORM_MAX_EXPANSION_NFKD)) return GLAYINLINE_ERR_INVALID;
-  const size_t capacity = source_length * GUNI_CASE_MAX_EXPANSION * GUNI_NORM_MAX_EXPANSION_NFKD;
+  /* Each code point gives at most a full expansion, and a virtual separator before it. */
+  if (source_length > (SIZE_MAX - 1) / (GUNI_CASE_MAX_EXPANSION * GUNI_NORM_MAX_EXPANSION_NFKD + 1)) return GLAYINLINE_ERR_INVALID;
+  const size_t capacity = source_length * (GUNI_CASE_MAX_EXPANSION * GUNI_NORM_MAX_EXPANSION_NFKD + 1);
   mapped = ALLOC(mapped, capacity);
   mapped_bytes = allocator->calloc_fn(allocator->ctx, capacity + 1, sizeof *mapped_bytes);
   mapped_spans = ALLOC(mapped_spans, span_count + 1);
@@ -163,7 +203,27 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
     if (break_index < break_count && breaks[break_index] == i) word_has_cased = false;
     style = &spans[span].style;
     tailoring = (GUNI_CaseTailoring)style->case_tailoring;
+    {
+      /* auto-phrase: a virtual expandable separator before this character, at a phrase boundary that has none. */
+      const bool at_edge = source_span_cp[span] == i;
+      const unsigned value = at_edge && edge_word_space ? edge_word_space[span] : style->word_space_transform;
+      const LI_TextStyle * left = i > 0 ? &spans[span_of(source_span_cp, span_count, i - 1)].style : NULL;
+
+      if (i > 0 && (value & GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE) && (value & 3u)
+          && left->content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+          && style->content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+          && !separates_already(source[i - 1]) && !separates_already(source[i])
+          && !beside_forced_break(source, source_length, source_span_cp, span_count, span_ws, i, i)
+          && glayinline_phrase_japanese_boundary_score(source, source_length, 0, i) > 0) {
+        mapped[out] = separator_for(value);
+        mapped_bytes[out++] = source_bytes[i];
+      }
+    }
     piece[0] = source[i];
+    if (source[i] == 0x200B && (style->word_space_transform & 3u)
+        && !beside_forced_break(source, source_length, source_span_cp, span_count, span_ws, i, i + 1)) {
+      piece[0] = separator_for(style->word_space_transform);
+    }
     if (style->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO) {
       /* Only a span (a text node) of this one character. */
       const size_t span_end = span + 1 < span_count ? source_span_cp[span + 1] : source_length;

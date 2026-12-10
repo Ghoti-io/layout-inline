@@ -276,6 +276,30 @@ typedef enum GLAYINLINE_WhiteSpaceTrim {
   GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER = 12 ///< `discard-inner`.
 } GLAYINLINE_WhiteSpaceTrim;
 
+/**
+ * @brief CSS `word-space-transform` (CSS Text 4 4.4): a bit set; zero is `none`.
+ *
+ * ::GLAYINLINE_WORD_SPACE_TRANSFORM_SPACE or ::GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE, with
+ * ::GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE or without; `auto-phrase` alone, or both spaces, is refused. Each
+ * expandable separator of the text, U+200B (a `<wbr>` is given to the paragraph as U+200B), becomes U+0020 or
+ * U+3000, except one just before or after a forced line break. As `text-transform`, it changes what is laid out,
+ * not the text: clusters still point at the source.
+ */
+typedef enum GLAYINLINE_WordSpaceTransform {
+  GLAYINLINE_WORD_SPACE_TRANSFORM_NONE = 0,
+  GLAYINLINE_WORD_SPACE_TRANSFORM_SPACE = 1,             ///< `space`: U+0020.
+  GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE = 2, ///< `ideographic-space`: U+3000.
+  /**
+   * `auto-phrase`: at each phrase boundary of Japanese text (content_language, on both sides) that has no word
+   * separator, other space separator or U+200B beside it, a virtual expandable separator, transformed as the others
+   * are. The boundaries are the `word-break: auto-phrase` model's, read from the paragraph's start. At a boundary
+   * between spans the value is that of the nearest box that holds both (the outermost element at the boundary), or
+   * the paragraph's (::GLAYINLINE_ParagraphOptions::word_space_transform); the separator takes the following span's
+   * style.
+   */
+  GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE = 4
+} GLAYINLINE_WordSpaceTransform;
+
 /** @brief The presentation a ::GLAYINLINE_PresentationProvider is asked for. */
 typedef enum GLAYINLINE_Presentation {
   GLAYINLINE_PRESENTATION_TEXT = 1,  ///< A face without color glyphs.
@@ -550,6 +574,8 @@ typedef struct GLAYINLINE_TextStyle {
   GFNT_ShapePosition position;
   /** CSS `font-variant-emoji`; zero is `normal`. */
   GLAYINLINE_FontVariantEmoji font_variant_emoji;
+  /** CSS `word-space-transform`: GLAYINLINE_WordSpaceTransform bits; zero is `none`. */
+  unsigned word_space_transform;
   /**
    * CSS `font-synthesis-small-caps: none` and `font-synthesis-position: none`:
    * ::GFNT_SYNTHESIS_NO_SMALL_CAPS and ::GFNT_SYNTHESIS_NO_POSITION, or 0.
@@ -1316,6 +1342,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * around the block, which is not in its paragraph: they are refused here.
    */
   unsigned white_space_trim;
+  /** CSS `word-space-transform` on the block container, for a phrase boundary between spans no box holds both of. */
+  unsigned word_space_transform;
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.

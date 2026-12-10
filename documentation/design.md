@@ -946,6 +946,17 @@ Any pair is accepted. The draft leaves two points open, decided here:
 `discard` removes the characters from break analysis too, so no line breaks
 where they were, and `preserve-spaces` treats the spaces at a line's end as
 `preserve` does. Pinned Chromium implements neither value.
+`word-space-transform` (CSS Text 4 4.4) is a bit set on a span's style, a box's
+style and the block. It runs in the text-transform pass, so it changes what is laid
+out, never the text, and clusters still point at the source. Each U+200B becomes
+U+0020 or U+3000 (a `<wbr>` is given as U+200B), except one beside a forced line
+break. `auto-phrase` inserts a virtual separator at each phrase boundary of Japanese
+text that has no word separator, other space separator or U+200B beside it. The
+boundaries are those of the `word-break: auto-phrase` model, read from the
+paragraph's start. At a boundary between spans the value is that of the outermost
+element there: the nearest box that holds both spans, or the block's. The inserted
+separator takes the following span's style. No browser implements the property, so
+unit cases hold it, the auto-phrase case on the spec's own wakachigaki sentence.
 `white-space-trim` (CSS Text 4 4.3) is a bit set on an inline box
 (`GLAYINLINE_InlineBox.white_space_trim`) and on the block
 (`ParagraphOptions.white_space_trim`). `discard-inner` is two bits, one for each

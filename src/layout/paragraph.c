@@ -851,6 +851,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
           && (unsigned)s->text_transform != GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
       || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
+      || !glayinline_lay_word_space_transform_valid(s->word_space_transform)
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK) == GLAYINLINE_TEXT_TRANSFORM_NONE
           && s->case_tailoring != GLAYINLINE_CASE_TAILORING_NONE)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -957,6 +958,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_MANUAL
       || (unsigned)options->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
       || (options->white_space_trim & ~(unsigned)GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER) != 0
+      || !glayinline_lay_word_space_transform_valid(options->word_space_transform)
       || (unsigned)options->line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
       || (unsigned)options->hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
       || (unsigned)options->text_wrap_style > GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE
@@ -1150,13 +1152,48 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
     bool needs_transform = false;
     for (size_t s = 0; s < span_count; s++) {
       needs_transform = needs_transform
-          || spans[s].style.text_transform != GLAYINLINE_TEXT_TRANSFORM_NONE;
+          || spans[s].style.text_transform != GLAYINLINE_TEXT_TRANSFORM_NONE
+          || spans[s].style.word_space_transform != GLAYINLINE_WORD_SPACE_TRANSFORM_NONE;
+    }
+    for (size_t b = 0; b < options->box_count; b++) {
+      needs_transform = needs_transform || options->boxes[b].style.word_space_transform != 0;
+    }
+    needs_transform = needs_transform || options->word_space_transform != 0;
+    unsigned * edge_word_space = NULL;
+    if (needs_transform && cs->n) {
+      /* The value at each span edge: the nearest box that holds both spans', or the block's. */
+      size_t * innermost = allocator->calloc_fn(allocator->ctx, span_count + 1, sizeof *innermost);
+      edge_word_space = allocator->calloc_fn(allocator->ctx, span_count + 1, sizeof *edge_word_space);
+      if (!innermost || !edge_word_space) {
+        allocator->free_fn(allocator->ctx, innermost);
+        allocator->free_fn(allocator->ctx, edge_word_space);
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+      }
+      for (size_t s = 0, at = 0; s < span_count; at += spans[s].length, s++) {
+        for (size_t b = 0; b < options->box_count; b++) {
+          if (spans[s].length && at >= options->boxes[b].start && at < options->boxes[b].end) innermost[s] = b + 1;
+        }
+      }
+      for (size_t s = 0; s <= span_count; s++) {
+        size_t common = 0;
+
+        if (s > 0 && s < span_count) {
+          for (size_t a = innermost[s - 1]; a && !common; a = options->boxes[a - 1].parent) {
+            for (size_t b = innermost[s]; b && !common; b = options->boxes[b - 1].parent) {
+              if (a == b) common = a;
+            }
+          }
+        }
+        edge_word_space[s] = common ? options->boxes[common - 1].style.word_space_transform : options->word_space_transform;
+      }
+      allocator->free_fn(allocator->ctx, innermost);
     }
     if (needs_transform && cs->n) {
       size_t transformed_length = 0;
-      r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, cs->span_ws, allocator,
-          &cs->transformed_cps, &cs->transformed_bytes, &transformed_length, &cs->transformed_spans,
-          &cs->source_to_layout);
+      r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, cs->span_ws,
+          edge_word_space, allocator, &cs->transformed_cps, &cs->transformed_bytes, &transformed_length,
+          &cs->transformed_spans, &cs->source_to_layout);
+      allocator->free_fn(allocator->ctx, edge_word_space);
       if (r != GLAYINLINE_OK) {
         r = glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
             r == GLAYINLINE_ERR_OOM ? "no memory for transformed text" : "text transform failed");

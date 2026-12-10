@@ -146,6 +146,7 @@ typedef struct LI_TextStyle {
   GFNT_ShapeCaps caps;         ///< CSS `font-variant-caps`; zero is `normal`.
   GFNT_ShapePosition position; ///< CSS `font-variant-position`; zero is `normal`.
   GLAYINLINE_FontVariantEmoji font_variant_emoji; ///< CSS `font-variant-emoji`; zero is `normal`.
+  unsigned word_space_transform; ///< CSS `word-space-transform`, GLAYINLINE_WordSpaceTransform bits.
   unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
   LI_SizeAdjust size_adjust;   ///< CSS `font-size-adjust`; zero is `none`.
   GLAYINLINE_SpanOrientation text_orientation; ///< The span's own; zero is the paragraph's.
@@ -333,6 +334,7 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`.
   bool no_wrap; ///< CSS `text-wrap-mode: nowrap`.
   unsigned white_space_trim; ///< As ::GLAYINLINE_ParagraphOptions::white_space_trim.
+  unsigned word_space_transform; ///< As ::GLAYINLINE_ParagraphOptions::word_space_transform.
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TrimStart trim_start;       ///< `text-spacing-trim`, the line-start position.

@@ -13672,6 +13672,186 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   EXPECT_EQ(authored.layout.lines[0].end, 9u) << "after the zero width space";
 }
 
+// ---- word-space-transform
+
+namespace {
+
+struct Shown {
+  uint32_t glyph;
+  uint32_t cluster;
+  double advance;
+};
+
+/** Every glyph of the laid-out paragraph, line after line. */
+std::vector<Shown> shown(const std::string & text, const std::vector<GLAYINLINE_TextSpan> & spans,
+    const GLAYINLINE_ParagraphOptions & options = {}, GLAYINLINE_Result * created = nullptr) {
+  Para para(text, spans, options);
+  std::vector<Shown> out;
+  if (created) *created = para.created;
+  if (para.created != GLAYINLINE_OK) return out;
+  EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  for (size_t l = 0; l < para.layout.line_count; l++) {
+    for (size_t r = 0; r < para.layout.lines[l].run_count; r++) {
+      const auto & run = para.layout.lines[l].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) out.push_back({run.glyphs[g].glyph, run.glyphs[g].cluster, run.glyphs[g].advance});
+    }
+  }
+  return out;
+}
+
+std::vector<uint32_t> code_points(const std::string & text) {
+  std::vector<uint32_t> out;
+  for (size_t at = 0; at < text.size();) {
+    uint32_t cp = 0;
+    at += guni_utf8_decode(text.data() + at, text.size() - at, &cp, nullptr);
+    out.push_back(cp);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(LayoutWordSpaceTransform, AZeroWidthSpaceBecomesTheSpaceTheValueNames) {
+  Font font({'A', 'B', ' ', 0x3000}, false, 0, 0, {{0x3000, 1000}});
+  const std::string text = "AB\xE2\x80\x8B" "AB";   // the U+200B at byte 2
+  auto span_with = [&](unsigned value, GLAYINLINE_WhiteSpaceCollapse collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE) {
+    static const GFNT_Face * faces[1];
+    faces[0] = font.face;
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.word_space_transform = value;
+    (void)collapse;
+    return span;
+  };
+  auto at_separator = [&](const std::vector<Shown> & glyphs) {
+    for (const auto & g : glyphs) {
+      if (g.cluster == 2) return std::make_pair(g.glyph, g.advance);
+    }
+    return std::make_pair(0u, -1.0);
+  };
+  const auto none = at_separator(shown(text, {span_with(0)}));
+  EXPECT_EQ(none.second, 0) << "U+200B takes no room";
+  const auto space = at_separator(shown(text, {span_with(GLAYINLINE_WORD_SPACE_TRANSFORM_SPACE)}));
+  EXPECT_EQ(space.first, 3u);
+  EXPECT_EQ(space.second, kLetter / 2) << "the font's space is half a letter";
+  const auto ideographic = at_separator(shown(text, {span_with(GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE)}));
+  EXPECT_EQ(ideographic.first, 4u);
+  EXPECT_EQ(ideographic.second, 2 * kLetter);
+  // Beside a forced line break it stays: U+200B before and after a preserved line feed.
+  for (const std::string & broken : {std::string("AB\xE2\x80\x8B\nAB"), std::string("AB\n\xE2\x80\x8B" "AB")}) {
+    static const GFNT_Face * faces[1];
+    faces[0] = font.face;
+    GLAYINLINE_TextSpan span{};
+    span.length = broken.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.word_space_transform = GLAYINLINE_WORD_SPACE_TRANSFORM_SPACE;
+    double total = 0;
+    for (const auto & g : shown(broken, {span})) total += g.advance;
+    EXPECT_EQ(total, 4 * kLetter) << "no space beside the forced break";
+  }
+  // Collapsed white space does not force a break: there it becomes a space.
+  {
+    static const GFNT_Face * faces[1];
+    faces[0] = font.face;
+    GLAYINLINE_TextSpan span{};
+    const std::string soft = "AB\xE2\x80\x8B\nAB";
+    span.length = soft.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.word_space_transform = GLAYINLINE_WORD_SPACE_TRANSFORM_SPACE;
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    double total = 0;
+    for (const auto & g : shown(soft, {span}, o)) total += g.advance;
+    EXPECT_EQ(total, 4 * kLetter + kLetter / 2) << "the space from U+200B, and the line feed collapsed into it";
+  }
+  for (unsigned bad : {3u, 4u, 8u}) {
+    GLAYINLINE_Result created = GLAYINLINE_OK;
+    shown(text, {span_with(bad)}, {}, &created);
+    EXPECT_EQ(created, GLAYINLINE_ERR_INVALID) << bad;
+    GLAYINLINE_ParagraphOptions o{};
+    o.word_space_transform = bad;
+    shown(text, {span_with(0)}, o, &created);
+    EXPECT_EQ(created, GLAYINLINE_ERR_INVALID) << bad;
+  }
+  for (unsigned good : {5u, 6u}) {
+    GLAYINLINE_Result created = GLAYINLINE_ERR_INTERNAL;
+    shown(text, {span_with(good)}, {}, &created);
+    EXPECT_EQ(created, GLAYINLINE_OK) << good;
+  }
+}
+
+TEST(LayoutWordSpaceTransform, AutoPhrasePutsASeparatorAtEachJapanesePhraseBoundary) {
+  // CSS Text 4's wakachigaki example, without its <wbr>s.
+  const std::string text = "\xE3\x82\x80\xE3\x81\x8B\xE3\x81\x97\xE3\x82\x80\xE3\x81\x8B\xE3\x81\x97\xE3\x80\x81"
+      "\xE3\x81\x82\xE3\x82\x8B\xE3\x81\xA8\xE3\x81\x93\xE3\x82\x8D\xE3\x81\xAB\xE3\x80\x81"
+      "\xE3\x81\x8A\xE3\x81\x98\xE3\x81\x84\xE3\x81\x95\xE3\x82\x93\xE3\x81\xA8"
+      "\xE3\x81\x8A\xE3\x81\xB0\xE3\x81\x82\xE3\x81\x95\xE3\x82\x93\xE3\x81\x8C"
+      "\xE3\x81\x99\xE3\x82\x93\xE3\x81\xA7\xE3\x81\x84\xE3\x81\xBE\xE3\x81\x97\xE3\x81\x9F\xE3\x80\x82";
+  std::vector<uint32_t> chars = code_points(text);
+  std::sort(chars.begin(), chars.end());
+  chars.erase(std::unique(chars.begin(), chars.end()), chars.end());
+  chars.push_back(0x3000);
+  Font font(chars);
+  const uint32_t ideographic_glyph = static_cast<uint32_t>(chars.size());
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  auto span_of = [&](size_t length, unsigned value, GLAYINLINE_ContentLanguage language) {
+    GLAYINLINE_TextSpan span{};
+    span.length = length;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.word_space_transform = value;
+    span.style.content_language = language;
+    return span;
+  };
+  auto separators = [&](const std::vector<GLAYINLINE_TextSpan> & spans, const GLAYINLINE_ParagraphOptions & o = {}) {
+    std::vector<uint32_t> at;
+    for (const auto & g : shown(text, spans, o)) {
+      if (g.glyph == ideographic_glyph) at.push_back(g.cluster);
+    }
+    return at;
+  };
+  const unsigned phrase = GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE | GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE;
+  const auto ja = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+  const std::vector<uint32_t> found = separators({span_of(text.size(), phrase, ja)});
+  ASSERT_FALSE(found.empty()) << "the model finds phrase boundaries in the sentence";
+  EXPECT_TRUE(separators({span_of(text.size(), GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE, ja)}).empty())
+      << "without auto-phrase there are no virtual separators";
+  EXPECT_TRUE(separators({span_of(text.size(), phrase, GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED)}).empty())
+      << "the content language is not known to be Japanese";
+  // Cut the text into two spans at a boundary found: there the value is the block's, or a box's that holds both.
+  const size_t cut = found.front();
+  const std::vector<GLAYINLINE_TextSpan> two = {span_of(cut, phrase, ja), span_of(text.size() - cut, phrase, ja)};
+  std::vector<uint32_t> without_cut = found;
+  without_cut.erase(without_cut.begin());
+  EXPECT_EQ(separators(two), without_cut) << "the block's word-space-transform is none";
+  GLAYINLINE_ParagraphOptions block{};
+  block.word_space_transform = phrase;
+  EXPECT_EQ(separators(two, block), found);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two[0], 0, 0, text.size())};
+  boxes[0].style.word_space_transform = phrase;
+  EXPECT_EQ(separators(two, boxed(boxes)), found) << "a box holds both spans";
+  // A boundary that already has a U+200B gets no second separator; one beside a preserved line feed gets none.
+  for (const std::string & mark : {std::string("\xE2\x80\x8B"), std::string("\n")}) {
+    const std::string marked = text.substr(0, cut) + mark + text.substr(cut);
+    GLAYINLINE_TextSpan span = span_of(marked.size(), phrase, ja);
+    std::vector<uint32_t> near;
+    for (const auto & g : shown(marked, {span})) {
+      if (g.glyph == ideographic_glyph && g.cluster + 3 >= cut && g.cluster <= cut + mark.size() + 3) near.push_back(g.cluster);
+    }
+    EXPECT_EQ(near, mark == "\n" ? std::vector<uint32_t>{} : std::vector<uint32_t>{static_cast<uint32_t>(cut)})
+        << (mark == "\n" ? "beside the forced break" : "the U+200B is the separator");
+  }
+}
+
 // ---- white-space-trim
 
 namespace {

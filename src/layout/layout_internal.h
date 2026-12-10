@@ -801,9 +801,16 @@ int glayinline_lay_hyphen_orientation(const LI_Paragraph * p, size_t span);
 GLAYINLINE_TextOrientation glayinline_lay_orientation_of(const LI_Paragraph * p, const LI_TextStyle * style);
 
 /* transform.c */
+/** Whether @p value is a `word-space-transform` value: none, or one space with auto-phrase or without. */
+bool glayinline_lay_word_space_transform_valid(unsigned value);
+/**
+ * The text transforms of each span (`text-transform`, `word-space-transform`). @p edge_word_space, when not NULL, has
+ * the `word-space-transform` that holds at each span edge (span_count + 1 entries; entry s for the edge before span s).
+ */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
-    const size_t * source_span_cp, const uint8_t * span_ws, const GLAYINLINE_Allocator * allocator,
+    const size_t * source_span_cp, const uint8_t * span_ws, const unsigned * edge_word_space,
+    const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout);
 
