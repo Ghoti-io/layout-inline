@@ -14977,3 +14977,37 @@ TEST(LayoutRubyTrack, EachLineOfARubyBrokenAcrossLinesHasATrackOfItsOwn) {
   EXPECT_EQ(second.box.height, short_->layout.lines[1].box.height);
   EXPECT_GT(first.box.height, short_->layout.lines[0].box.height);
 }
+
+TEST(LayoutAnnotation, AMergedNestedAnnotationKeepsItsPartsInEachPieceOfItsBrokenParent) {
+  // "AB CD" under "ab cd", broken at the space, with ruby over the annotation's "a" and "b" merged and over "c" and
+  // "d" merged: each piece of the annotation is laid out again, and the merged ruby in it still says which sibling's
+  // text is where, under the caller's indices.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  std::vector<GLAYINLINE_Annotation> nested = merged_ruby(faces, {{0, 1}, {1, 2}, {3, 4}, {4, 5}},
+      {"w", "x", "y", "z"}, true);
+  for (auto & n : nested) n.style.size = kSize / 4;
+  std::vector<GLAYINLINE_Annotation> outer = merged_ruby(faces, {{0, 5}}, {"ab cd"}, false);
+  outer[0].style.size = kSize / 2;
+  outer[0].children = nested.data();
+  outer[0].child_count = nested.size();
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = outer.data();
+  o.annotation_count = 1;
+  Para para("AB CD", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  for (size_t li = 0; li < 2; li++) {
+    const GLAYINLINE_Line & line = para.layout.lines[li];
+    ASSERT_EQ(line.annotation_count, 1u) << li;
+    const GLAYINLINE_LineAnnotation & piece = line.annotations[0];
+    ASSERT_EQ(piece.child_count, 1u) << li;
+    const GLAYINLINE_LineAnnotation & merged = piece.children[0];
+    ASSERT_EQ(merged.part_count, 2u) << li;
+    EXPECT_EQ(merged.parts[0].annotation_index, 2 * li) << li;
+    EXPECT_EQ(merged.parts[1].annotation_index, 2 * li + 1) << li;
+    EXPECT_EQ(merged.parts[0].box.x, merged.box.x) << li;
+    EXPECT_EQ(merged.parts[1].box.x + merged.parts[1].box.width, merged.box.x + merged.box.width) << li;
+  }
+}

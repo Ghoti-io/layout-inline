@@ -196,7 +196,9 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
   *out_count = 0;
   for (size_t i = 0; i < paragraph->annotation_count; i++) {
     const LI_Annotation * descriptor = &paragraph->annotations[i].descriptor;
-    if (descriptor->base_start < byte_end && descriptor->base_end > byte_start) count++;
+    if (descriptor->base_start < byte_end && descriptor->base_end > byte_start) {
+      count += paragraph->annotations[i].part_count ? paragraph->annotations[i].part_count : 1;
+    }
   }
   if (!count) return GLAYINLINE_OK;
   annotations = allocator->calloc_fn(allocator->ctx, count, sizeof *annotations);
@@ -229,6 +231,30 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
               &text_start, &text_end)) continue;
       copy->text = source->text + text_start;
       copy->text_length = text_end - text_start;
+      if (source->part_count) {
+        /* Merged siblings: each again, over what of its base and text is in the slice, to be merged again there and
+         * keep its part. A sibling with none of the text left is an empty annotation over its base. */
+        size_t parts = 0;
+        for (size_t k = 0; k < source->part_count; k++) {
+          const PMergePart * part = &source->parts[k];
+          const size_t b0 = part->base_start > start ? part->base_start : start;
+          const size_t b1 = part->base_end < end ? part->base_end : end;
+          if (b0 >= b1) continue;
+          const size_t t0 = part->text_start > text_start ? part->text_start : text_start;
+          const size_t t1 = part->text_end < text_end ? part->text_end : text_end;
+          LI_Annotation * sibling = &annotations[written + parts];
+          *sibling = *copy;
+          sibling->index = part->index;
+          sibling->base_start = b0 - byte_start;
+          sibling->base_end = b1 - byte_start;
+          sibling->text = source->text + (t0 < t1 ? t0 : text_start);
+          sibling->text_length = t0 < t1 ? t1 - t0 : 0;
+          parts++;
+        }
+        for (size_t k = 0; k < parts; k++) annotations[written + k].merge = parts > 1;
+        written += parts;
+        continue;
+      }
       LI_Annotation * children = NULL;
       size_t child_count = 0;
       GLAYINLINE_Result r = copy_annotation_slice(source->shaped, text_start, text_end,
