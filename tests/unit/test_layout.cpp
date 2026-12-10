@@ -2645,6 +2645,39 @@ TEST(LayoutInlineObject, OneReplacementCharacterBecomesAnAtomicCallerOwnedRun) {
   glayinline_paragraph_free(paragraph);
 }
 
+TEST(LayoutInlineObject, ItsLineHeightAddsNoLeadingButAPercentageShiftIsOfIt) {
+  // CSS 2 10.8.1: an atomic inline's layout bounds are its margin box, whatever its line-height; css-inline-3 4.2: a
+  // percentage vertical-align is of its own line-height all the same.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = 900;
+  object.ascent = 640;
+  object.descent = 128;
+  GLAYINLINE_TextSpan span{};
+  span.length = 3;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2000};
+  span.style.inline_object = &object;
+  const std::string text = "\xEF\xBF\xBC";
+  for (bool shifted : {false, true}) {
+    object.baseline_shift = shifted ? GLAYINLINE_BASELINE_SHIFT_PERCENTAGE : GLAYINLINE_BASELINE_SHIFT_NONE;
+    object.baseline_shift_value = shifted ? 0.5 : 0;
+    GLAYINLINE_Paragraph * paragraph = nullptr;
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, nullptr, &paragraph,
+                  nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, 1200, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    EXPECT_EQ(layout.lines[0].ascent, object.ascent + (shifted ? 1000 : 0)) << shifted;
+    EXPECT_EQ(layout.lines[0].descent, object.descent - (shifted ? 1000 : 0)) << shifted;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(paragraph);
+  }
+}
+
 TEST(LayoutInlineObject, InvalidDescriptorOrRangeIsRejected) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

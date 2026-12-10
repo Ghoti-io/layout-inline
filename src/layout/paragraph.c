@@ -375,10 +375,13 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
   int64_t half_leading = (int64_t)(whole + (whole < 0 ? -0.5 : 0.5));
   if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
+  /* An atomic inline's layout bounds are its margin box (CSS 2 10.8.1, css-inline-3 4.1): its line-height adds no
+   * leading, though a percentage shift is still of it. */
+  if (run->object) half_leading = 0;
   run->half_leading = (GFNT_F26Dot6)half_leading;
   run->line_height = (GFNT_F26Dot6)height;
   inline_ascent = (int64_t)run->ascent + run->half_leading;
-  inline_descent = height - inline_ascent;
+  inline_descent = run->object ? (int64_t)run->descent : height - inline_ascent;
   run->middle = run->x_height;
   if (glayinline_lay_central(p)) {
     /* css-inline-3 4.1 (dominant-baseline: auto) and Appendix A.2: in a column of upright or mixed text every box is
