@@ -693,9 +693,10 @@ static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation,
  */
 static bool opposite_spare(const LI_Paragraph * p, bool over, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t room, int64_t * out) {
-  int64_t furthest;
+  int64_t furthest, content;
   const size_t lo = start, hi = end;
   if (!glayinline_lay_content_edge(p, lo, hi, over, start, end, line_ascent, line_descent, &furthest)) return false;
+  content = furthest;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * other = &p->annotations[i];
     const size_t from = other->unit_start > lo ? other->unit_start : lo;
@@ -709,7 +710,10 @@ static bool opposite_spare(const LI_Paragraph * p, bool over, size_t start, size
       if (edge > furthest) furthest = edge;
     }
   }
-  *out = furthest < room ? furthest - room : 0;
+  /* What the opposite side has to spare (negative), or how far its content stands past the line, which a line height
+   * below the content area leaves: three lines alike must not overlap either way (CSS Ruby 1 3.6). Marks of that side
+   * that stand further out are that side's own growth, which already holds the content. */
+  *out = furthest < room ? furthest - room : furthest == content ? content - room : 0;
   return true;
 }
 

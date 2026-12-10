@@ -401,7 +401,11 @@ to the far side of the ruby under it (or of the base, on a side without), so tha
 with equal ruby do not overlap. What the ruby may stand in on its own side is what the line leaves past all of its
 content on the other: text beside the base (a base moved by `vertical-align`, ruby under another base) fills what the
 base leaves there, and a ruby standing in that room would cross the line beside it. Emphasis marks follow the same rule, as CSS Text Decoration 4
-says their effect on line height is that of ruby text. A ruby can therefore stand outside its own line box, in
+says their effect on line height is that of ruby text. Where the line height is below the content area, the base
+stands past the line on the other side too, and lines alike would overlap by that as well: the line grows by it, so
+that it is as tall as the base and its marks together (a mark of height R over a half-leading h grows the line by
+R - 2h, h negative included). The leading is added on the marks' side, which the text leaves as "the appropriate
+side(s)"; on both sides when there are marks on both. A ruby can therefore stand outside its own line box, in
 the spare half-leading of the line before or after, and above the first line of a
 paragraph. With ruby on one side this agrees with Firefox 153; with ruby on both sides
 Firefox lets each use the whole of the leading, so that equal lines overlap, and Chromium

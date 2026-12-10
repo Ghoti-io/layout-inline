@@ -1310,6 +1310,18 @@ TEST(LayoutAnnotation, MarksGrowALineByTheFurthestOneAndOnlyPastItsHalfLeading) 
   EXPECT_EQ(dotted.line.box.height, between.line.box.height);
   EXPECT_EQ(dotted_tight.line.box.height, short_of.line.box.height);
   EXPECT_EQ(dotted_both.line.box.height, both.line.box.height);
+  // A line height below the content area leaves the base past both sides of the line, and lines alike would overlap
+  // by that too: the line grows to the base and its marks together, on the marks' side.
+  const double below = (content - track) / kSize;
+  Laid low_plain(font, {}, below), low(font, {{0, ruby}}, below), low_dotted(font, {{0, emphasis}}, below);
+  Laid low_both(font, {{0, ruby}}, below, true);
+  ASSERT_LT(low_plain.line.box.height, content - track / 2);
+  EXPECT_NEAR(low.line.box.height, content + track, 1);
+  EXPECT_NEAR(low_dotted.line.box.height, content + track, 1);
+  EXPECT_NEAR(low_both.line.box.height, content + 2 * track, 1);
+  EXPECT_NEAR(low.line.box.y + low.line.box.height - low.line.baseline,
+      low_plain.line.box.y + low_plain.line.box.height - low_plain.line.baseline, 1)
+      << "the far side keeps its own edge";
 }
 
 TEST(LayoutFlow, FullWidthBandMatchesTheExistingLayout) {
