@@ -626,8 +626,18 @@ properties for the whole element: its characters go round all its content, neste
 before openers, an inner box's closer before its parent's and a parent's opener before its child's, and a span's
 own inside its boxes'. An isolate's initiator and PDI also stay in the line when it is reordered, at the level
 they resolved to (the paragraph's among the white space that ends a line, L1): they keep an isolate apart from
-higher-level text beside it (BD13), which reversing the text's levels alone would not. `direction` with `normal`
-has no effect. The block's own `unicode-bidi` (`GLAYINLINE_ParagraphOptions::unicode_bidi`) applies to each of its
+higher-level text beside it (BD13), which reversing the text's levels alone would not, and an isolate's edge cuts
+a run even between text at one level, so that they have a place between two runs to go. `direction` with `normal`
+has no effect.
+
+Ruby is isolated as css-ruby-1 section 3.5 forces it, so that a base's text stays together and moves with its
+annotations: the boxes the caller names as a ruby's base boxes (`base_box`) and their parent, the ruby box, are
+isolated whatever their `unicode-bidi` (`normal` and `embed` as `isolate`, `bidi-override` as `isolate-override`), so
+the bases are ordered in the ruby box's direction; a ruby with no base box is isolated over its base's range, in the
+direction of the innermost box round it that has one, or the paragraph's. Where the text alone is all at one level and no
+such isolate, nor any box or span with a `unicode-bidi` of its own, is in the other direction, isolating changes no
+order, and none is made (runs are not cut at bases for nothing). An annotation's own text is still laid out in its own first-strong direction, not its container's
+(`LayoutRubyBidi`). The block's own `unicode-bidi` (`GLAYINLINE_ParagraphOptions::unicode_bidi`) applies to each of its
 bidi paragraphs: `bidi-override` and `isolate-override` override them all, as an LRO or RLO opened again after every
 separator would; `plaintext` gives each its own base level from its first strong character (P2 and P3, without HL1),
 and each line takes its paragraph's direction for `start` and `end` alignment, `text-indent` and hanging punctuation

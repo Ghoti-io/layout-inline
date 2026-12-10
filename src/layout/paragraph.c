@@ -1486,7 +1486,8 @@ static GUNI_Result paragraph_levels(const GLAYINLINE_Allocator * allocator, cons
 typedef struct BidiWrap {
   size_t cp;       ///< The text's code point it goes before (the text's length for after the end).
   unsigned rank;   ///< At one place: closers before openers; inner closers first, outer openers first.
-  size_t key;      ///< Order within a rank.
+  size_t extent;   ///< For boxes and ruby (ranks 1 and 2): how many code points it wraps; the wider is outside.
+  size_t key;      ///< Order within a rank and extent.
   uint32_t code;
 } BidiWrap;
 
@@ -1494,7 +1495,44 @@ static int bidi_wrap_order(const void * a, const void * b) {
   const BidiWrap * x = a, * y = b;
   if (x->cp != y->cp) return x->cp < y->cp ? -1 : 1;
   if (x->rank != y->rank) return x->rank < y->rank ? -1 : 1;
+  /* Openers wider first, closers narrower first: a range inside another opens after it and closes before it. */
+  if (x->extent != y->extent) return (x->rank == 2) == (x->extent > y->extent) ? -1 : 1;
   return x->key < y->key ? -1 : x->key > y->key ? 1 : 0;
+}
+
+/** The first code point at or after byte @p byte of the text. */
+static size_t bidi_byte_cp(const LI_Paragraph * p, size_t n, size_t byte) {
+  size_t lo = 0, hi = n;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (p->cp_byte[mid] < byte) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** css-ruby-1 3.5: bidi isolation is forced on the ruby container and its internal boxes. */
+static GLAYINLINE_UnicodeBidi ruby_isolated(GLAYINLINE_UnicodeBidi ub) {
+  switch (ub) {
+    case GLAYINLINE_UNICODE_BIDI_NORMAL:
+    case GLAYINLINE_UNICODE_BIDI_EMBED: return GLAYINLINE_UNICODE_BIDI_ISOLATE;
+    case GLAYINLINE_UNICODE_BIDI_OVERRIDE: return GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE;
+    default: return ub;
+  }
+}
+
+/** Whether ruby annotation @p i is isolated by a range of its own: it has no base box, and none just before it (the
+ *  other levels over a base are given beside it) is over the same base. A second isolate round the same range would
+ *  change nothing but the depth. */
+static bool ruby_range_isolated(const LI_ParagraphOptions * options, size_t i) {
+  const LI_Annotation * a = &options->annotations[i];
+  if (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->base_box || a->hidden || a->base_end <= a->base_start) return false;
+  for (size_t j = i > 8 ? i - 8 : 0; j < i; j++) {
+    const LI_Annotation * b = &options->annotations[j];
+    if (b->kind == GLAYINLINE_ANNOTATION_RUBY && !b->base_box && !b->hidden && b->base_start == a->base_start
+        && b->base_end == a->base_end) return false;
+  }
+  return true;
 }
 
 /** The characters CSS Writing Modes 3 (2.2) says `unicode-bidi` stands for: up to two before the text, two after. */
@@ -1533,7 +1571,7 @@ static GUNI_Result bidi_levels(CreateState * cs, const uint32_t * text, GUNI_Bid
   const LI_ParagraphOptions * options = cs->options;
   const GLAYINLINE_Allocator * allocator = cs->allocator;
   LI_Paragraph * p = cs->p;
-  const size_t cap = 4 * (cs->span_count + options->box_count) + 2;
+  const size_t cap = 4 * (cs->span_count + options->box_count) + 2 * options->annotation_count + 2;
   const bool para_rtl = dir == GUNI_BIDI_RTL;
   GUNI_Result r;
   /* On a block, `bidi-override` and `isolate-override` override its every bidi paragraph; `plaintext` gives each its
@@ -1601,11 +1639,66 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
   for (size_t sp = 0; sp < cs->span_count; sp++) {
     any = any || (spans[sp].style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL && cs->span_cp[sp + 1] > cs->span_cp[sp]);
   }
+  /* css-ruby-1 3.5: a ruby's base boxes and its ruby box (their parent) are isolated whatever their unicode-bidi; a ruby
+   * with no base box is isolated over its base's range. */
+  bool * ruby_box = options->box_count ? allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *ruby_box)
+                                       : NULL;
+  if (options->box_count && !ruby_box) return GUNI_ERR_OOM;
+  for (size_t i = 0; i < options->annotation_count; i++) {
+    const LI_Annotation * a = &options->annotations[i];
+    if (a->kind != GLAYINLINE_ANNOTATION_RUBY || !a->base_box || a->base_box > options->box_count) continue;
+    ruby_box[a->base_box - 1] = true;
+    const size_t parent = options->boxes[a->base_box - 1].parent;
+    if (parent && parent <= options->box_count) ruby_box[parent - 1] = true;
+  }
   for (size_t b = 0; b < options->box_count; b++) {
     any = any || (options->boxes[b].style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL
         && options->boxes[b].end > options->boxes[b].start);
   }
+  bool ruby = false;   // isolation that only ruby asks for
+  GLAYINLINE_SpanDirection ruby_ltr = GLAYINLINE_SPAN_DIRECTION_PARAGRAPH, ruby_rtl = GLAYINLINE_SPAN_DIRECTION_PARAGRAPH;
+  for (size_t b = 0; b < options->box_count; b++) {
+    if (!ruby_box[b] || options->boxes[b].end <= options->boxes[b].start) continue;
+    ruby = true;
+    if (options->boxes[b].style.direction == GLAYINLINE_SPAN_DIRECTION_LTR) ruby_ltr = GLAYINLINE_SPAN_DIRECTION_LTR;
+    if (options->boxes[b].style.direction == GLAYINLINE_SPAN_DIRECTION_RTL) ruby_rtl = GLAYINLINE_SPAN_DIRECTION_RTL;
+  }
+  for (size_t i = 0; i < options->annotation_count; i++) ruby = ruby || ruby_range_isolated(options, i);
+  if (ruby) {
+    /* Where the text is all at one level, and no box or span with a unicode-bidi of its own nor any ruby isolate is in
+     * the other direction, isolating ruby changes no order: none is made, and runs are not cut at bases for nothing.
+     * A ruby with no base box is isolated in the direction of a box round it, which is one of the boxes'. */
+    for (size_t b = 0; b < options->box_count; b++) {
+      if (options->boxes[b].style.direction == GLAYINLINE_SPAN_DIRECTION_LTR) ruby_ltr = GLAYINLINE_SPAN_DIRECTION_LTR;
+      if (options->boxes[b].style.direction == GLAYINLINE_SPAN_DIRECTION_RTL) ruby_rtl = GLAYINLINE_SPAN_DIRECTION_RTL;
+    }
+    for (size_t sp = 0; sp < cs->span_count; sp++) {
+      if (spans[sp].style.unicode_bidi == GLAYINLINE_UNICODE_BIDI_NORMAL) continue;
+      if (spans[sp].style.direction == GLAYINLINE_SPAN_DIRECTION_LTR) ruby_ltr = GLAYINLINE_SPAN_DIRECTION_LTR;
+      if (spans[sp].style.direction == GLAYINLINE_SPAN_DIRECTION_RTL) ruby_rtl = GLAYINLINE_SPAN_DIRECTION_RTL;
+    }
+    uint8_t * plain = allocator->calloc_fn(allocator->ctx, cs->n ? cs->n : 1, 1);
+    uint8_t level = 0;
+    if (!plain) {
+      allocator->free_fn(allocator->ctx, ruby_box);
+      return GUNI_ERR_OOM;
+    }
+    r = guni_bidi_levels_with_allocator(text, cs->n, dir, NULL, plain, cs->n, &level, NULL);
+    bool uniform = r == GUNI_OK && ((level & 1) ? ruby_ltr : ruby_rtl) == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH;
+    for (size_t i = 0; uniform && i < cs->n; i++) uniform = plain[i] == level;
+    allocator->free_fn(allocator->ctx, plain);
+    if (r != GUNI_OK) {
+      allocator->free_fn(allocator->ctx, ruby_box);
+      return r;
+    }
+    if (uniform) {
+      ruby = false;
+      for (size_t b = 0; b < options->box_count; b++) ruby_box[b] = false;
+    }
+    any = any || ruby;
+  }
   if (!any) {
+    allocator->free_fn(allocator->ctx, ruby_box);
     return paragraph_levels(allocator, text, NULL, cs->n, dir, plaintext, cs->levels, &p->para_level, part_level,
         part_strong);
   }
@@ -1615,25 +1708,30 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
     uint8_t * scratch = allocator->calloc_fn(allocator->ctx, cs->n ? cs->n : 1, 1);
 
     if (!scratch) {
+      allocator->free_fn(allocator->ctx, ruby_box);
       return GUNI_ERR_OOM;
     }
     r = guni_bidi_levels_with_allocator(text, cs->n, dir, NULL, scratch, cs->n, &first, NULL);
     allocator->free_fn(allocator->ctx, scratch);
     if (r != GUNI_OK) {
+      allocator->free_fn(allocator->ctx, ruby_box);
       return r;
     }
     para_rtl = (first & 1) != 0;
   }
   BidiWrap * wraps = allocator->calloc_fn(allocator->ctx, cap, sizeof *wraps);
-  if (!wraps) return GUNI_ERR_OOM;
+  if (!wraps) {
+    allocator->free_fn(allocator->ctx, ruby_box);
+    return GUNI_ERR_OOM;
+  }
   for (size_t sp = 0; sp < cs->span_count; sp++) {
     const LI_TextStyle * st = &spans[sp].style;
     uint32_t open[2], close[2];
     const size_t n = cs->span_cp[sp + 1] > cs->span_cp[sp]
         ? bidi_wrap_codes(st->unicode_bidi, st->direction, para_rtl, open, close) : 0;
     for (size_t k = 0; k < n; k++) {
-      wraps[count++] = (BidiWrap){cs->span_cp[sp], 3, k, open[k]};
-      wraps[count++] = (BidiWrap){cs->span_cp[sp + 1], 0, k, close[k]};
+      wraps[count++] = (BidiWrap){cs->span_cp[sp], 3, 0, k, open[k]};
+      wraps[count++] = (BidiWrap){cs->span_cp[sp + 1], 0, 0, k, close[k]};
     }
   }
   if (options->box_count) {
@@ -1641,31 +1739,55 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
     size_t * span_byte = allocator->calloc_fn(allocator->ctx, cs->span_count + 1, sizeof *span_byte);
     if (!span_byte) {
       allocator->free_fn(allocator->ctx, wraps);
+      allocator->free_fn(allocator->ctx, ruby_box);
       return GUNI_ERR_OOM;
     }
     for (size_t sp = 0; sp < cs->span_count; sp++) span_byte[sp + 1] = span_byte[sp] + spans[sp].length;
     for (size_t b = 0; b < options->box_count; b++) {
       const LI_InlineBox * box = &options->boxes[b];
       uint32_t open[2], close[2];
-      const size_t n = box->end > box->start ? bidi_wrap_codes(box->style.unicode_bidi, box->style.direction, para_rtl,
-          open, close) : 0;
+      const GLAYINLINE_UnicodeBidi ub = ruby_box[b] ? ruby_isolated(box->style.unicode_bidi) : box->style.unicode_bidi;
+      const size_t n = box->end > box->start ? bidi_wrap_codes(ub, box->style.direction, para_rtl, open, close) : 0;
       if (!n) continue;
       size_t lo = 0, hi = 0;
       while (lo < cs->span_count && span_byte[lo] < box->start) lo++;
       while (hi < cs->span_count && span_byte[hi] < box->end) hi++;
+      const size_t extent = cs->span_cp[hi] - cs->span_cp[lo];
       for (size_t k = 0; k < n; k++) {
-        wraps[count++] = (BidiWrap){cs->span_cp[lo], 2, 2 * b + k + 1, open[k]};
-        wraps[count++] = (BidiWrap){cs->span_cp[hi], 1, 2 * (options->box_count - b) + k, close[k]};
+        wraps[count++] = (BidiWrap){cs->span_cp[lo], 2, extent, 2 * b + k + 1, open[k]};
+        wraps[count++] = (BidiWrap){cs->span_cp[hi], 1, extent, 2 * (options->box_count - b) + k, close[k]};
       }
     }
     allocator->free_fn(allocator->ctx, span_byte);
+  }
+  allocator->free_fn(allocator->ctx, ruby_box);
+  for (size_t i = 0; i < options->annotation_count; i++) {
+    /* A ruby with no base box: its base is isolated in the direction of the innermost box round it that has one. */
+    if (!ruby || !ruby_range_isolated(options, i)) continue;
+    const LI_Annotation * a = &options->annotations[i];
+    GLAYINLINE_SpanDirection direction = GLAYINLINE_SPAN_DIRECTION_PARAGRAPH;
+    size_t narrowest = SIZE_MAX;
+    for (size_t b = 0; b < options->box_count; b++) {
+      const LI_InlineBox * box = &options->boxes[b];
+      if (box->start > a->base_start || box->end < a->base_end || box->end - box->start >= narrowest
+          || box->style.direction == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH) continue;
+      narrowest = box->end - box->start;
+      direction = box->style.direction;
+    }
+    uint32_t open[2], close[2];
+    bidi_wrap_codes(GLAYINLINE_UNICODE_BIDI_ISOLATE, direction, para_rtl, open, close);
+    const size_t lo = bidi_byte_cp(p, cs->n, a->base_start), hi = bidi_byte_cp(p, cs->n, a->base_end);
+    if (hi <= lo) continue;
+    /* Inside a box of the same range: the box is the element the ruby is in. */
+    wraps[count++] = (BidiWrap){lo, 2, hi - lo, SIZE_MAX, open[0]};
+    wraps[count++] = (BidiWrap){hi, 1, hi - lo, 0, close[0]};
   }
   if (block_override) {
     /* Outside every box and span: the first opener, the last closer. */
     uint32_t open[2], close[2];
     bidi_wrap_codes(GLAYINLINE_UNICODE_BIDI_OVERRIDE, GLAYINLINE_SPAN_DIRECTION_PARAGRAPH, para_rtl, open, close);
-    wraps[count++] = (BidiWrap){0, 2, 0, open[0]};
-    wraps[count++] = (BidiWrap){cs->n, 1, SIZE_MAX, close[0]};
+    wraps[count++] = (BidiWrap){0, 2, SIZE_MAX, 0, open[0]};
+    wraps[count++] = (BidiWrap){cs->n, 1, SIZE_MAX, SIZE_MAX, close[0]};
   }
   qsort(wraps, count, sizeof *wraps, bidi_wrap_order);
 
@@ -1932,6 +2054,11 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       if (cs->levels[i] != cs->levels[i - 1] || (p->vertical && cs->ori[i] != cs->ori[i - 1])) {
         cs->edge[i] = true;
       }
+    }
+    /* An isolate's edge, even between text at one level: its initiator or PDI goes back between the two runs when a
+     * line is reordered, which keeps the isolate's content apart from what is beside it (UAX #9 BD13). */
+    for (size_t k = 0; k < p->iso_count; k++) {
+      if (p->iso_cp[k] > 0 && p->iso_cp[k] < cs->n) cs->edge[p->iso_cp[k]] = true;
     }
     for (size_t i = 0; cs->comb && i < cs->n; i++) {
       // A composition is one item, and the text on either side of it is another.

@@ -14618,10 +14618,14 @@ TEST(LayoutRubyInterCharacter, LevelsStackRightwardAndInterlinearRubyCentersOnTh
 }
 
 TEST(LayoutRubyInterCharacter, ItGoesRightOfARightToLeftBaseToo) {
-  // Right of the base whatever way it reads: after alef, which is the rightmost of the Hebrew.
+  // Right of the base whatever way it reads: after alef, which is the rightmost of the Hebrew. The paragraph is right
+  // to left: in a left-to-right one the ruby over alef alone would be isolated left to right (css-ruby-1 3.5), and
+  // would come before bet.
   InterCharacter ruby(4);
   ruby.add(0, 2, "x", GLAYINLINE_ANNOTATION_ALIGN_START);
-  Para para("\xD7\x90\xD7\x91", {ruby.span}, ruby.options());
+  GLAYINLINE_ParagraphOptions rtl = ruby.options();
+  rtl.direction = GFNT_BIDI_RTL;
+  Para para("\xD7\x90\xD7\x91", {ruby.span}, rtl);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   const GLAYINLINE_Line & line = para.layout.lines[0];
@@ -14629,7 +14633,9 @@ TEST(LayoutRubyInterCharacter, ItGoesRightOfARightToLeftBaseToo) {
   const GLAYINLINE_Rect & box = line.annotations[0].box;
   EXPECT_NEAR(box.x + box.width, line.offset + line.extent, 1e-6);   // at the line's right end, after alef
   InterCharacter plain(4);
-  Para base("\xD7\x90\xD7\x91", {plain.span}, plain.options());
+  GLAYINLINE_ParagraphOptions plain_rtl = plain.options();
+  plain_rtl.direction = GFNT_BIDI_RTL;
+  Para base("\xD7\x90\xD7\x91", {plain.span}, plain_rtl);
   ASSERT_EQ(base.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_NEAR(line.extent, base.layout.lines[0].extent + box.width, 1e-6);
   EXPECT_NEAR(box.x, base.layout.lines[0].offset + base.layout.lines[0].extent, 1e-6);
@@ -15587,5 +15593,80 @@ TEST(LayoutAnnotation, SiblingsWithDifferentWhiteSpaceAreNotMerged) {
     o.annotation_count = ruby.size();
     Para para("AB CD", {font.face}, o);
     EXPECT_EQ(para.created, differ ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK) << differ;
+  }
+}
+
+namespace {
+/** The clusters of a line's glyphs in the order they are placed along it. */
+std::vector<size_t> visual_clusters(const GLAYINLINE_Line & line) {
+  std::vector<std::pair<double, size_t>> at;
+  for (size_t r = 0; r < line.run_count; r++) {
+    for (size_t g = 0; g < line.runs[r].glyph_count; g++) {
+      at.push_back({line.runs[r].glyphs[g].x, line.runs[r].glyphs[g].cluster});
+    }
+  }
+  std::sort(at.begin(), at.end());
+  std::vector<size_t> out;
+  for (const auto & a : at) out.push_back(a.second);
+  return out;
+}
+}  // namespace
+
+TEST(LayoutRubyBidi, EachRubyBaseIsIsolatedSoItsTextStaysTogether) {
+  // css-ruby-1 3.5: "Aב" and "גB" are two rubies' bases. Unisolated, the two Hebrew letters would be one right-to-left
+  // run, A ג ב B, and the first base would be on both sides of the second's ג; isolated, each base keeps its text
+  // together, A ב ג B, and its annotation is centered over it.
+  Font font(latin_and_hebrew());
+  const char * text = "AבגB";
+  const GLAYINLINE_TextSpan span = plain_span(font, strlen(text));
+  GLAYINLINE_Annotation ruby[2] = {ruby_over(span, 0, 3, "x", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                   ruby_over(span, 3, 6, "x", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  for (auto & r : ruby) r.style.size = kSize / 4;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = ruby;
+  o.annotation_count = 2;
+  Para para(text, {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(visual_clusters(line), (std::vector<size_t>{0, 1, 3, 5}));
+  ASSERT_EQ(line.annotation_count, 2u);
+  EXPECT_EQ(line.annotations[0].box.x + line.annotations[0].box.width / 2, kLetter);
+  EXPECT_EQ(line.annotations[1].box.x + line.annotations[1].box.width / 2, 3 * kLetter);
+
+  Para plain(text, {span});   // control: with no ruby the text reorders as one paragraph
+  ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(visual_clusters(plain.layout.lines[0]), (std::vector<size_t>{0, 3, 1, 5}));
+}
+
+TEST(LayoutRubyBidi, TheRubyBoxIsIsolatedAndOrdersItsBasesByItsDirection) {
+  // <ruby dir=rtl><rb>A</rb><rt>a</rt><rb>B</rb><rt>b</rt></ruby> in a left-to-right paragraph: the ruby container is
+  // isolated in its own direction, whatever its unicode-bidi, and its bases are ordered right to left, B then A, each
+  // annotation over its own base.
+  Font font(latin());
+  const GLAYINLINE_TextSpan span = plain_span(font, 1);   // a box is over whole spans
+  for (bool ruby_boxes : {false, true}) {
+    GLAYINLINE_InlineBox boxes[3] = {box_of(span, 0, 0, 2), box_of(span, 1, 0, 1), box_of(span, 1, 1, 2)};
+    boxes[0].style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
+    GLAYINLINE_Annotation ruby[2] = {ruby_over(span, 0, 1, "a", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                     ruby_over(span, 1, 2, "b", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    for (auto & r : ruby) r.style.size = kSize / 4;
+    if (ruby_boxes) {
+      ruby[0].base_box = 2;
+      ruby[1].base_box = 3;
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby;
+    o.annotation_count = 2;
+    o.boxes = boxes;
+    o.box_count = 3;
+    Para para("AB", {span, span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << ruby_boxes;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << ruby_boxes;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    // Unnamed as ruby, the box's unicode-bidi: normal opens nothing, and the letters stay in order.
+    EXPECT_EQ(visual_clusters(line), ruby_boxes ? (std::vector<size_t>{1, 0}) : (std::vector<size_t>{0, 1}));
+    ASSERT_EQ(line.annotation_count, 2u);
+    EXPECT_EQ(line.annotations[0].box.x + line.annotations[0].box.width / 2, (ruby_boxes ? 1.5 : 0.5) * kLetter);
   }
 }
