@@ -323,6 +323,7 @@ static void layout_state_finish(LayoutState * state, LI_Layout * out,
   out->lines = state->lines;
   out->line_count = line_count;
   out->writing_mode = p->mode;
+  out->text_orientation = p->options.text_orientation;
   out->width = vertical ? y : width == LI_LAYOUT_UNBOUNDED ? widest : width;
   out->height = vertical ? (width == LI_LAYOUT_UNBOUNDED ? widest : width) : y;
   out->truncated = truncated;
@@ -864,10 +865,18 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   if (state->vertical) {
     line->box.x = state->measured->top_y;
     line->box.width = state->measured->thickness;
-    if (state->measured->gap < 0 && glayinline_lay_central(p)) {
-      /* Measured about the central baselines: the axis is where they meet, off the middle where a box is moved. */
+    if (state->measured->gap < 0) {
+      /* Measured about the central baselines, or the alphabetic ones: the axis is where they meet. */
       line->ascent = state->measured->ascent;
       line->descent = state->measured->descent;
+      line->text_ascent = state->measured->text_ascent;
+      line->text_descent = state->measured->text_descent;
+    }
+    else if (!glayinline_lay_central(p)) {
+      /* A row's line box turned: the line gap is shared out on both sides as in a row. */
+      const GFNT_F26Dot6 gap_over = state->measured->gap / 2;
+      line->ascent = state->measured->ascent + gap_over;
+      line->descent = state->measured->descent + (state->measured->gap - gap_over);
       line->text_ascent = state->measured->text_ascent;
       line->text_descent = state->measured->text_descent;
     }

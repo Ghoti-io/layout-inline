@@ -604,8 +604,11 @@ about the middle of its ascent and descent (Appendix A.2's fallback for a face w
 is where its glyphs are centred, `text-top` and `text-bottom` align those bounds, and `middle` takes the x-middle
 baseline, or under `text-orientation: upright` the central one. A shift then moves a box off the axis and the column
 grows on that side alone, so the line's `ascent` (toward its right) and `descent` need not be equal. The sideways
-modes, and `text-orientation: sideways`, whose dominant baseline is alphabetic, are not yet aligned by it: their
-column is as thick as its runs' alphabetic-aligned bounds, with every run centred on the axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
+modes, and `text-orientation: sideways`, have an alphabetic dominant baseline: their column is a row's line box
+turned, its runs on one alphabetic baseline, which is then the line's `baseline`, with the line gap shared out as in
+a row and an upright glyph centred halfway between its run's ascent and descent from it. `sideways-lr` lays its lines
+out as `sideways-rl` and turns them half a turn, so its `ascent`, still to the right, is the side of the glyphs' feet.
+The layout's `text_orientation` says which baseline a column has. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
 `text-combine-upright` (`GLAYINLINE_TextStyle::text_combine_upright`, `combine_digits`) composes text into the space
 of one upright character, in the vertical writing modes (not the sideways ones, nor horizontal text, where it has

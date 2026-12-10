@@ -1974,3 +1974,86 @@ TEST(LayoutVerticalBaselines, TextBoxTrimMeasuresFromTheAxisNotTheLinesMiddle) {
   EXPECT_EQ(start, px(10)) << "the first line's over side, the right";
   EXPECT_EQ(end, 0);
 }
+
+/*
+ * In the sideways modes, and under text-orientation: sideways, the dominant baseline is alphabetic (css-inline-3,
+ * dominant-baseline: auto): a column is a row's line box turned, its runs on one baseline. A 100 px run (88 px ascent,
+ * 12 px descent) and a 50 px one (44 and 6), each with a line-height of 100 px, make a column 88 px to the over side
+ * of the baseline and 31 px (the small run's descent and half-leading) to the other: 119 px.
+ */
+TEST(LayoutVerticalBaselines, ASidewaysColumnIsARowsLineBoxTurned) {
+  Font font;
+  struct Case { GLAYINLINE_WritingMode mode; GLAYINLINE_TextOrientation orientation; };
+  for (const Case & k : {Case{GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_ORIENT_MIXED},
+           Case{GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_SIDEWAYS},
+           Case{GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_ORIENT_SIDEWAYS}}) {
+    Columns c(font, k.mode, k.orientation, px(50), GLAYINLINE_ALIGNMENT_BASELINE, GLAYINLINE_BASELINE_SHIFT_NONE, 0);
+    ASSERT_EQ(c.layout.line_count, 1u);
+    EXPECT_EQ(c.layout.text_orientation, k.orientation);
+    const GLAYINLINE_Line & line = c.layout.lines[0];
+    EXPECT_EQ(line.box.width, px(119)) << k.mode;
+    EXPECT_EQ(line.ascent, px(88)) << "the tops are to the right";
+    EXPECT_EQ(line.descent, px(31)) << k.mode;
+    EXPECT_EQ(line.baseline, line.box.x + px(31)) << k.mode;
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_EQ(line.runs[0].glyphs[0].pen_x, line.baseline) << "on one baseline";
+    EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline) << k.mode;
+  }
+}
+
+/* With line-height normal too: the column is as thick as the greatest ascent and the greatest descent. */
+TEST(LayoutVerticalBaselines, ASidewaysColumnOfNormalLineHeightSharesItsBaseline) {
+  Font font;
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text = std::string(kJi) + kHon;
+  GLAYINLINE_TextSpan spans[2]{};
+  for (int i = 0; i < 2; ++i) {
+    spans[i].length = 3;
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = i ? px(50) : kSize;
+  }
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_RL;
+  o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  GLAYINLINE_Paragraph * p = nullptr;
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 2, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(1000), &layout, nullptr), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = layout.lines[0];
+  EXPECT_EQ(line.box.width, px(100));
+  EXPECT_EQ(line.baseline, line.box.x + px(12));
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[0].glyphs[0].pen_x, line.baseline);
+  EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+/* sideways-lr is sideways-rl turned half a turn whatever the runs' sizes and shifts. */
+TEST(LayoutVerticalBaselines, SidewaysLrIsSidewaysRlTurnedHalfAWayWithMixedSizesAndShifts) {
+  Font font;
+  for (double shift : {0.0, px(10), -px(30)}) {
+    Columns rl(font, GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_ORIENT_MIXED, px(50), GLAYINLINE_ALIGNMENT_BASELINE,
+        GLAYINLINE_BASELINE_SHIFT_LENGTH, shift);
+    Columns lr(font, GLAYINLINE_WRITING_SIDEWAYS_LR, GLAYINLINE_ORIENT_MIXED, px(50), GLAYINLINE_ALIGNMENT_BASELINE,
+        GLAYINLINE_BASELINE_SHIFT_LENGTH, shift);
+    const GLAYINLINE_Layout & a = rl.layout;
+    const GLAYINLINE_Layout & b = lr.layout;
+    ASSERT_EQ(a.line_count, 1u);
+    ASSERT_EQ(b.line_count, 1u);
+    const double w = a.width;
+    EXPECT_EQ(b.width, w) << shift;
+    const GLAYINLINE_Line & x = a.lines[0];
+    const GLAYINLINE_Line & y = b.lines[0];
+    EXPECT_EQ(y.box.x, w - (x.box.x + x.box.width)) << shift;
+    EXPECT_EQ(y.baseline, w - x.baseline) << shift;
+    EXPECT_EQ(y.ascent, x.descent) << "the tops are to the left";
+    EXPECT_EQ(y.descent, x.ascent) << shift;
+    ASSERT_EQ(x.run_count, y.run_count);
+    for (size_t k = 0; k < x.run_count; ++k) {
+      EXPECT_EQ(y.runs[k].glyphs[0].pen_x, w - x.runs[k].glyphs[0].pen_x) << shift << " " << k;
+    }
+  }
+}

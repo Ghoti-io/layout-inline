@@ -1076,6 +1076,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   }
   out->line_count = engine->line_count;
   out->writing_mode = engine->writing_mode;
+  out->text_orientation = engine->text_orientation;
   out->width = from26(engine->width, p->scale);
   out->height = from26(engine->height, p->scale);
   out->truncated = engine->truncated;

@@ -1415,13 +1415,15 @@ typedef struct GLAYINLINE_Line {
   GLAYINLINE_Rect box;          ///< The line box.
   /**
    * The baseline: the y of the alphabetic baseline of a row; the x of the central axis of a
-   * column, on which its upright glyphs are centred.
+   * column, on which its upright glyphs are centred; the x of the alphabetic baseline of a
+   * column of the sideways modes or ::GLAYINLINE_ORIENT_SIDEWAYS, whose dominant baseline it is
+   * (::GLAYINLINE_Layout::text_orientation).
    */
   double baseline;
   /**
    * Above the baseline, the greatest of its runs' faces; in a column, from the central axis to the
-   * column's right edge (its left in ::GLAYINLINE_WRITING_SIDEWAYS_LR), half the thickness unless a
-   * box moved off the axis or a mark grew one side.
+   * column's right edge (::GLAYINLINE_Line::descent is to its left), half the thickness unless a box
+   * moved off the axis or a mark grew one side.
    */
   double ascent;
   double descent;   ///< Below it, positive.
@@ -1449,6 +1451,11 @@ typedef struct GLAYINLINE_Layout {
   GLAYINLINE_Line * lines;     ///< The lines in reading order: top to bottom, or by writing mode.
   size_t line_count;     ///< How many; at least one.
   GLAYINLINE_WritingMode writing_mode; ///< What the paragraph was made with.
+  /**
+   * What the paragraph was made with. With the writing mode it says which baseline a column is aligned by: the
+   * alphabetic one in the sideways modes and under ::GLAYINLINE_ORIENT_SIDEWAYS, else the central one.
+   */
+  GLAYINLINE_TextOrientation text_orientation;
   /**
    * The typographic box. For a row layout the width is the room laid out to (or the widest line
    * when unbounded) and the height the lines stacked. For a column layout the height is the room

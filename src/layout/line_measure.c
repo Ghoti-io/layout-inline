@@ -181,6 +181,21 @@ static bool line_relative(const PRun * run) {
       || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM;
 }
 
+/**
+ * Whether a line's over side, which its ascent measures, is the side its glyphs' feet point to: sideways-lr, whose
+ * lines are laid out turned half a turn, with their ascent on the right, the side away from the glyphs' tops. What is
+ * measured over and under the baselines (the tops and the feet) is then the line's descent and ascent.
+ */
+static bool feet_over(const LI_Paragraph * p) {
+  return p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+}
+
+/** Take @p over and @p under, measured toward the tops and the feet, into the line's ascent and descent. */
+static void take_extents(const LI_Paragraph * p, int64_t over, int64_t under, int64_t * ascent, int64_t * descent) {
+  *ascent = feet_over(p) ? under : over;
+  *descent = feet_over(p) ? over : under;
+}
+
 bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run) {
   return line_relative(run) || (run->box && p->boxes[run->box - 1].anchor);
 }
@@ -230,7 +245,8 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
           || !mark_on_unit(p, annotation, j)) continue;
       const int64_t at = run_offset(p, run);
       const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
-      const int64_t edge = (at_top ? (p->vertical ? half : run->ascent) + at : (p->vertical ? half : run->descent) - at)
+      const bool central = glayinline_lay_central(p);
+      const int64_t edge = (at_top ? (central ? half : run->ascent) + at : (central ? half : run->descent) - at)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi) + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
@@ -286,18 +302,23 @@ int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo
 
   if (!box->anchor) return box->offset;
   anchored_extent(p, box->anchor, lo, hi, &top, &bottom);
+  const int64_t line_top = feet_over(p) ? line_descent : line_ascent;
+  const int64_t line_bottom = feet_over(p) ? line_ascent : line_descent;
   return box->offset + (p->boxes[box->anchor - 1].metrics.baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
-      ? (int64_t)line_ascent - top : bottom - line_descent);
+      ? line_top - top : bottom - line_bottom);
 }
 
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out) {
   int64_t shift;
+  /* The line's top and bottom are its over and under sides, toward the tops and the feet. */
+  const int64_t line_top = feet_over(p) ? line_descent : line_ascent;
+  const int64_t line_bottom = feet_over(p) ? line_ascent : line_descent;
 
   if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP) {
-    shift = (int64_t)line_ascent - run->inline_ascent;
+    shift = line_top - run->inline_ascent;
   } else if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
-    shift = (int64_t)run->inline_descent - line_descent;
+    shift = (int64_t)run->inline_descent - line_bottom;
   } else {
     shift = run_offset(p, run);
     if (run->box && p->boxes[run->box - 1].anchor) {
@@ -317,7 +338,8 @@ static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo,
     const PBox * box = &p->boxes[b - 1];
     if (!box->anchor != !anchored) continue;
     const int64_t shift = glayinline_lay_box_shift(p, b, lo, hi, state->ascent, state->descent);
-    const int64_t a = box->metrics.inline_ascent + shift, d = box->metrics.inline_descent - shift;
+    int64_t a, d;
+    take_extents(p, (int64_t)box->metrics.inline_ascent + shift, (int64_t)box->metrics.inline_descent - shift, &a, &d);
     if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
       state->invalid = true;
       return;
@@ -406,6 +428,26 @@ bool glayinline_lay_central(const LI_Paragraph * p) {
       && p->options.text_orientation != GLAYINLINE_ORIENT_SIDEWAYS;
 }
 
+/**
+ * How far the content area of @p m, its baseline @p shift toward the tops from the line's, reaches on the line's side
+ * @p over (its ascent's). In a column of central baselines the content is centred on the baseline; in one of
+ * alphabetic baselines it stands on it, as in a row.
+ */
+static int64_t content_reach(const LI_Paragraph * p, const PRun * m, bool over, int64_t shift) {
+  int64_t tops, feet, ascent, descent;
+  if (glayinline_lay_central(p)) {
+    const int64_t half = ((int64_t)m->ascent + m->descent) / 2;
+    tops = half + shift;
+    feet = half - shift;
+  }
+  else {
+    tops = (int64_t)m->ascent + shift;
+    feet = (int64_t)m->descent - shift;
+  }
+  take_extents(p, tops, feet, &ascent, &descent);
+  return over ? ascent : descent;
+}
+
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
     size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
@@ -416,15 +458,7 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
     GFNT_F26Dot6 shift;
     int64_t edge;
     if (!glayinline_lay_inline_shift(p, run, line_lo, line_hi, line_ascent, line_descent, &shift)) return false;
-    if (p->vertical) {
-      /* Content is centered on the line's center; sideways-lr is placed mirrored. */
-      const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
-      const int64_t toward = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? -(int64_t)shift : shift;
-      edge = over ? half + toward : half - toward;
-    }
-    else {
-      edge = over ? (int64_t)run->ascent + shift : (int64_t)run->descent - shift;
-    }
+    edge = content_reach(p, run, over, shift);
     if (!found || edge > *out) *out = edge;
     found = true;
   }
@@ -433,13 +467,7 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
 
 /** How far box @p index's content area reaches on side @p over from a baseline @p shift above the one measured from. */
 static int64_t box_edge(const LI_Paragraph * p, size_t index, bool over, int64_t shift) {
-  const PRun * m = &p->boxes[index - 1].metrics;
-  if (p->vertical) {
-    const int64_t half = ((int64_t)m->ascent + m->descent) / 2;
-    const int64_t toward = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? -shift : shift;
-    return over ? half + toward : half - toward;
-  }
-  return over ? (int64_t)m->ascent + shift : (int64_t)m->descent - shift;
+  return content_reach(p, &p->boxes[index - 1].metrics, over, shift);
 }
 
 /** Base box @p k of @p annotation (a part's, if it is merged) when it is over units [lo, hi), else 0. */
@@ -576,11 +604,9 @@ static bool opposite_spare(const LI_Paragraph * p, bool over, size_t start, size
  */
 static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * over_growth, int64_t * under_growth) {
-  /* A column of central baselines is measured about its axis; one of alphabetic baselines is centered on it. */
-  const bool halves = p->vertical && !glayinline_lay_central(p);
-  const int64_t half = ((int64_t)line_ascent + line_descent) / 2;
-  const int64_t room_over = halves ? half : line_ascent;
-  const int64_t room_under = halves ? half : line_descent;
+  /* Measured about the line's baseline, or a column's axis, on each side. */
+  const int64_t room_over = line_ascent;
+  const int64_t room_under = line_descent;
   int64_t spare_over, spare_under;
   if (!opposite_spare(p, true, start, end, line_ascent, line_descent, room_over, &spare_over)
       || !opposite_spare(p, false, start, end, line_ascent, line_descent, room_under, &spare_under)) return false;
@@ -711,7 +737,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         state.invalid = true;
         continue;
       }
-      a += shift; d -= shift;
+      take_extents(p, a + shift, d - shift, &a, &d);
       if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
         state.invalid = true;
         continue;
@@ -725,8 +751,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         state.invalid = true;
         continue;
       }
-      if (run->ascent > state.ascent) state.ascent = run->ascent;
-      if (run->descent > state.descent) state.descent = run->descent;
+      int64_t a, d;
+      take_extents(p, run->ascent, run->descent, &a, &d);
+      if (a > state.ascent) state.ascent = (GFNT_F26Dot6)a;
+      if (d > state.descent) state.descent = (GFNT_F26Dot6)d;
       if (run->gap > state.gap) state.gap = run->gap;
       if (thickness > state.thickness) {
         state.thickness = (GFNT_F26Dot6)thickness;
@@ -736,8 +764,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   add_box_struts(p, start, end, false, &state, &inline_has_box);
   if (inline_mode && p->options.strut) {
     const PRun * root = &p->fallback_metrics;
-    int64_t a = (int64_t)root->inline_ascent + root->shift;
-    int64_t d = (int64_t)root->inline_descent - root->shift;
+    int64_t a, d;
+    take_extents(p, (int64_t)root->inline_ascent + root->shift, (int64_t)root->inline_descent - root->shift, &a, &d);
     if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
       state.invalid = true;
     }
@@ -748,8 +776,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   if (annotation_on_line) inline_has_box = true;
   if (inline_mode && !inline_has_box && start < end) {
     const PRun * run = &p->runs[p->units[start].run];
-    state.ascent = run->inline_ascent;
-    state.descent = run->inline_descent;
+    int64_t a, d;
+    take_extents(p, run->inline_ascent, run->inline_descent, &a, &d);
+    state.ascent = (GFNT_F26Dot6)a;
+    state.descent = (GFNT_F26Dot6)d;
   }
   if (inline_mode && start < end) {
     for (size_t j = start; j < end; j++) {
@@ -761,8 +791,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         state.invalid = true;
         continue;
       }
-      a = (int64_t)run->inline_ascent + shift;
-      d = (int64_t)run->inline_descent - shift;
+      take_extents(p, (int64_t)run->inline_ascent + shift, (int64_t)run->inline_descent - shift, &a, &d);
       if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
         state.invalid = true;
         continue;
@@ -879,8 +908,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     const PRun * source = p->run_count ? (start > 0 ? &p->runs[p->units[start - 1].run] : run)
                                         : run;
 
-    state.ascent = source->ascent;
-    state.descent = source->descent;
+    int64_t a, d;
+    take_extents(p, source->ascent, source->descent, &a, &d);
+    state.ascent = (GFNT_F26Dot6)a;
+    state.descent = (GFNT_F26Dot6)d;
     state.gap = source->gap;
     state.thickness = state.ascent + state.descent + state.gap;
   }
@@ -895,6 +926,12 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   if (inline_mode) {
     int64_t thickness = (int64_t)state.ascent + state.descent;
+    if (thickness < INT32_MIN || thickness > INT32_MAX) state.invalid = true;
+    else state.thickness = (GFNT_F26Dot6)thickness;
+  }
+  else if (p->vertical && !glayinline_lay_central(p)) {
+    /* A column of alphabetic baselines is a row's line box turned: its runs share a baseline, not a centre. */
+    int64_t thickness = (int64_t)state.ascent + state.descent + state.gap;
     if (thickness < INT32_MIN || thickness > INT32_MAX) state.invalid = true;
     else state.thickness = (GFNT_F26Dot6)thickness;
   }

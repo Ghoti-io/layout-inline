@@ -150,20 +150,23 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   }
   {
     /*
-     * A column's baseline is its central axis, so the edges are placed as the browsers do (measured: Chromium 156,
-     * Latin and CJK faces, a taller span on the line changing nothing): the root's content area sits centred in the
-     * line's thickness with its ascent on the over side, which is the right in `vertical-rl` and `sideways-rl`, and the
-     * left in `sideways-lr`. In `vertical-lr` the first line is on the under side.
+     * The root's content area has its ascent on the over side, which is the right in `vertical-rl` and `sideways-rl`,
+     * and the left in `sideways-lr` (measured in Chromium 156 with Latin and CJK faces, a taller span on the line
+     * changing nothing). In `vertical-lr` the first line is on the under side.
      */
     const bool start_is_over = layout->writing_mode != GLAYINLINE_WRITING_VERTICAL_LR;
-    /* The content area is centred on the axis, which is the line's descent from its left edge and its ascent from its
-     * right: the middle of the line unless a box moved off the axis grew one side. */
+    /* The axis is the line's descent from its left edge and its ascent from its right. The content area is centred on
+     * it where the dominant baseline is central, and stands on it where it is alphabetic (the sideways modes and
+     * text-orientation: sideways), its ascent toward the over side. */
     const bool over_left = layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+    const bool alphabetic = layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_RL || over_left
+        || layout->text_orientation == GLAYINLINE_ORIENT_SIDEWAYS;
     const double half = (ascent + descent) / 2;
-    const double first_over = (over_left ? first->descent : first->ascent) - half;
-    const double first_under = (over_left ? first->ascent : first->descent) - half;
-    const double last_over = (over_left ? last->descent : last->ascent) - half;
-    const double last_under = (over_left ? last->ascent : last->descent) - half;
+    const double over_reach = alphabetic ? ascent : half, under_reach = alphabetic ? descent : half;
+    const double first_over = (over_left ? first->descent : first->ascent) - over_reach;
+    const double first_under = (over_left ? first->ascent : first->descent) - under_reach;
+    const double last_over = (over_left ? last->descent : last->ascent) - over_reach;
+    const double last_under = (over_left ? last->ascent : last->descent) - under_reach;
     const double over_first = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : first_over + (ascent - over_height);
     const double over_last = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : last_over + (ascent - over_height);
     const double under_first = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : first_under + (descent - under_depth);

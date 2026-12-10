@@ -591,6 +591,7 @@ typedef struct LI_Layout {
   LI_Line * lines;     ///< The lines in reading order: top to bottom, or by writing mode.
   size_t line_count;     ///< How many; at least one.
   GLAYINLINE_WritingMode writing_mode; ///< What the paragraph was made with.
+  GLAYINLINE_TextOrientation text_orientation; ///< What the paragraph was made with.
   /**
    * The typographic box. For a row layout the width is the room laid out to (or the widest line
    * when unbounded) and the height the lines stacked. For a column layout the height is the room

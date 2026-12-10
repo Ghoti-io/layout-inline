@@ -5700,23 +5700,26 @@ TEST(LayoutDecoration, MapsVerticalAndSidewaysInkToTheInlineAxis) {
     ASSERT_EQ(para.created, GLAYINLINE_OK);
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     ASSERT_EQ(para.layout.line_count, 1u);
+    // A band that crosses the glyphs: past the axis, or in a sideways column past the alphabetic baseline toward the
+    // glyphs' tops, which are to its left in sideways-lr.
+    const double offset = mode.first == GLAYINLINE_WRITING_SIDEWAYS_LR ? -128 : 64;
 
     GLAYINLINE_DecorationLayout continuous{};
     ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, para.text.size(),
-                  GLAYINLINE_DECORATION_UNDERLINE, 64, 64,
+                  GLAYINLINE_DECORATION_UNDERLINE, offset, 64,
                   GLAYINLINE_DECORATION_SKIP_INK_NONE, &continuous, nullptr), GLAYINLINE_OK);
     ASSERT_EQ(continuous.segment_count, 1u);
-    EXPECT_EQ(continuous.segments[0].box.x, para.layout.lines[0].baseline + 64);
+    EXPECT_EQ(continuous.segments[0].box.x, para.layout.lines[0].baseline + offset);
     EXPECT_EQ(continuous.segments[0].box.width, 64);
     EXPECT_GT(continuous.segments[0].box.height, 0);
 
     GLAYINLINE_DecorationLayout skipped{};
     ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, para.text.size(),
-                  GLAYINLINE_DECORATION_UNDERLINE, 64, 64,
+                  GLAYINLINE_DECORATION_UNDERLINE, offset, 64,
                   GLAYINLINE_DECORATION_SKIP_INK_ALL, &skipped, nullptr), GLAYINLINE_OK);
     double visible = 0;
     for (size_t i = 0; i < skipped.segment_count; i++) {
-      EXPECT_EQ(skipped.segments[i].box.x, para.layout.lines[0].baseline + 64);
+      EXPECT_EQ(skipped.segments[i].box.x, para.layout.lines[0].baseline + offset);
       EXPECT_EQ(skipped.segments[i].box.width, 64);
       visible += skipped.segments[i].box.height;
     }
