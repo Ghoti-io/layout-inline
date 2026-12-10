@@ -897,6 +897,11 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
           "an inline box has an unknown direction");
     }
+    if (box->white_space_trim & ~(unsigned)(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE
+            | GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER | GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
+          "an inline box has an unknown white-space-trim value");
+    }
     if (box->has_white_space && (unsigned)box->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
           "an inline box has an unknown white-space-collapse value");
@@ -951,6 +956,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
       || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_MANUAL
       || (unsigned)options->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
+      || (options->white_space_trim & ~(unsigned)GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER) != 0
       || (unsigned)options->line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
       || (unsigned)options->hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
       || (unsigned)options->text_wrap_style > GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE
@@ -1241,6 +1247,77 @@ static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
   for (size_t s = 0; s < cs->span_count; s++) {
     for (size_t i = cs->span_cp[s]; i < cs->span_cp[s + 1] && i < cs->n; i++) p->cp_ws[i] = cs->span_ws[s];
   }
+  return GLAYINLINE_OK;
+}
+
+static bool collapses_here(const CreateState * cs, size_t i);
+
+/** The code point a box edge at byte @p byte is at: box edges are span edges. */
+static size_t cp_at_span_edge(const CreateState * cs, size_t byte) {
+  for (size_t s = 0, at = 0; s < cs->span_count; at += cs->spans[s].length, s++) {
+    if (at == byte) return cs->span_cp[s];
+  }
+  return cs->n;
+}
+
+/**
+ * `white-space-trim`: the white space each box's and the block's trim takes is made `discard`, which the collapse
+ * that follows removes. What counts as collapsible is read before any of it is changed.
+ */
+static GLAYINLINE_Result create_trim(CreateState * cs) {
+  const LI_ParagraphOptions * options = cs->options;
+  LI_Paragraph * p = cs->p;
+  bool any = options->white_space_trim != 0;
+  bool * take;
+
+  for (size_t i = 0; i < options->box_count && !any; i++) any = options->boxes[i].white_space_trim != 0;
+  if (!any || !cs->n) return GLAYINLINE_OK;
+  take = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n, sizeof *take);
+  if (!take) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  for (size_t b = 0; b < options->box_count; b++) {
+    const unsigned trim = options->boxes[b].white_space_trim;
+    const size_t start = cp_at_span_edge(cs, options->boxes[b].start);
+    const size_t end = cp_at_span_edge(cs, options->boxes[b].end);
+
+    if (trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE) {
+      for (size_t i = start; i > 0 && collapses_here(cs, i - 1); i--) take[i - 1] = true;
+    }
+    if (trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER) {
+      for (size_t i = end; i < cs->n && collapses_here(cs, i); i++) take[i] = true;
+    }
+    if (trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_START) {
+      for (size_t i = start; i < end && glayinline_lay_css_collapsible_space(cs->cps[i]); i++) take[i] = true;
+    }
+    if (trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_END) {
+      for (size_t i = end; i > start && glayinline_lay_css_collapsible_space(cs->cps[i - 1]); i--) take[i - 1] = true;
+    }
+  }
+  if (options->white_space_trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_START) {
+    size_t first = 0, cut = 0;
+
+    while (first < cs->n && glayinline_lay_css_collapsible_space(cs->cps[first])) first++;
+    for (size_t i = 0; i < first; i++) {
+      if (glayinline_lay_css_segment_break(cs->cps[i])) cut = i + 1;
+    }
+    for (size_t i = 0; i < cut; i++) take[i] = true;
+  }
+  if (options->white_space_trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_END) {
+    size_t last = cs->n, cut = cs->n;
+
+    while (last > 0 && glayinline_lay_css_collapsible_space(cs->cps[last - 1])) last--;
+    for (size_t i = cs->n; i > last; i--) {
+      if (glayinline_lay_css_segment_break(cs->cps[i - 1])) cut = i - 1;
+    }
+    for (size_t i = cut; i < cs->n; i++) take[i] = true;
+  }
+  for (size_t i = 0; i < cs->n; i++) {
+    if (take[i]) {
+      p->cp_ws[i] = glayinline_lay_ws_pack(GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD, (p->cp_ws[i] & GLAYINLINE_WS_NO_WRAP) != 0);
+    }
+  }
+  cs->allocator->free_fn(cs->allocator->ctx, take);
   return GLAYINLINE_OK;
 }
 
@@ -3427,6 +3504,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
     goto done;
   }
   r = create_cp_white_space(cs);
+  if (r != GLAYINLINE_OK) goto done;
+  r = create_trim(cs);
   if (r != GLAYINLINE_OK) goto done;
   r = create_collapse(cs);
   if (r != GLAYINLINE_OK) {

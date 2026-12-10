@@ -251,6 +251,31 @@ typedef struct GLAYINLINE_InlineObject {
  * selector, takes of the span's faces that cover it the first that draws in that presentation: one with color
  * glyphs (`COLR`, `SVG `, `CBDT` or `sbix`) for emoji, one without for text, and the list's order otherwise.
  */
+/**
+ * @brief CSS `white-space-trim` (CSS Text 4 section 4.3): a bit set; zero is `none`.
+ *
+ * The white space it takes is removed as `white-space-collapse: discard` removes it, so it adds nothing and is no
+ * place to break. CSS's `discard-inner` is ::GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER, both of its halves: a caller
+ * laying out only part of an element (one paragraph of a block cut by another block, or a part of an inline box)
+ * gives the half for the end the part has.
+ */
+typedef enum GLAYINLINE_WhiteSpaceTrim {
+  GLAYINLINE_WHITE_SPACE_TRIM_NONE = 0,
+  /** `discard-before`: the collapsible white space just before the box's start, whatever boxes it is in. */
+  GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE = 1,
+  /** `discard-after`: the collapsible white space just after the box's end. */
+  GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER = 2,
+  /**
+   * The start half of `discard-inner`. In an inline box, all white space (spaces, tabs, segment breaks, collapsible or
+   * not) at the box's start. In the block container (ParagraphOptions), the white space at the start of its content
+   * up to and including the last segment break before its first other character.
+   */
+  GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_START = 4,
+  /** The end half of `discard-inner`: at the end, or in the block from the first segment break after its last other character. */
+  GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_END = 8,
+  GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER = 12 ///< `discard-inner`.
+} GLAYINLINE_WhiteSpaceTrim;
+
 typedef enum GLAYINLINE_FontVariantEmoji {
   GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL = 0, ///< As the text says: only a selector in it asks for a presentation.
   GLAYINLINE_FONT_VARIANT_EMOJI_TEXT,       ///< As if U+FE0E followed each one.
@@ -646,6 +671,8 @@ typedef struct GLAYINLINE_InlineBox {
    * sets aside (section 3.3) but whose `vertical-align` moves it.
    */
   bool no_strut;
+  /** CSS `white-space-trim` on the box: GLAYINLINE_WhiteSpaceTrim bits; zero is `none`. */
+  unsigned white_space_trim;
 } GLAYINLINE_InlineBox;
 
 /** @brief Kind of annotation attached to a source-text range. */
@@ -1258,6 +1285,12 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_WordBreak word_break; ///< CSS `word-break`; zero preserves `normal`.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`; zero is `preserve`.
   bool no_wrap; ///< CSS `text-wrap-mode: nowrap`: no soft wrapping. Forced breaks still end lines.
+  /**
+   * CSS `white-space-trim` on the block container: ::GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_START and
+   * ::GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_END, or zero. `discard-before` and `discard-after` act on the text
+   * around the block, which is not in its paragraph: they are refused here.
+   */
+  unsigned white_space_trim;
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TextSpacingTrim text_spacing_trim; ///< CSS `text-spacing-trim`; zero selects `normal`.

@@ -466,6 +466,7 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->end = in->end;
   out->clone = in->clone;
   out->no_strut = in->no_strut;
+  out->white_space_trim = in->white_space_trim;
   out->has_white_space = in->has_white_space;
   out->white_space_collapse = in->white_space_collapse;
   out->no_wrap = in->no_wrap;
@@ -776,6 +777,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.word_break = options->word_break;
     o.white_space_collapse = options->white_space_collapse;
     o.no_wrap = options->no_wrap;
+    o.white_space_trim = options->white_space_trim;
     o.text_wrap_style = options->text_wrap_style;
     o.text_autospace = options->text_autospace;
     o.text_autospace_replace = options->text_autospace_replace;

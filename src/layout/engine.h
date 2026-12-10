@@ -244,6 +244,7 @@ typedef struct LI_InlineBox {
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse;
   bool no_wrap;
   bool no_strut;                     ///< As ::GLAYINLINE_InlineBox::no_strut.
+  unsigned white_space_trim;         ///< As ::GLAYINLINE_InlineBox::white_space_trim.
 } LI_InlineBox;
 
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */
@@ -330,6 +331,7 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_WordBreak word_break; ///< CSS `word-break`; zero preserves `normal`.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`.
   bool no_wrap; ///< CSS `text-wrap-mode: nowrap`.
+  unsigned white_space_trim; ///< As ::GLAYINLINE_ParagraphOptions::white_space_trim.
   GLAYINLINE_TextWrapStyle text_wrap_style; ///< CSS `text-wrap-style`; zero selects `auto`.
   GLAYINLINE_TextAutospace text_autospace; ///< CSS `text-autospace`; zero selects spec `normal`.
   GLAYINLINE_TrimStart trim_start;       ///< `text-spacing-trim`, the line-start position.

@@ -13612,6 +13612,109 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   EXPECT_EQ(authored.layout.lines[0].end, 9u) << "after the zero width space";
 }
 
+// ---- white-space-trim
+
+namespace {
+
+/** The characters of @p text that some glyph of the laid-out paragraph takes room for, in text order. */
+std::string drawn_text(const std::string & text, const std::vector<GLAYINLINE_TextSpan> & spans,
+    const GLAYINLINE_ParagraphOptions & options, size_t * lines = nullptr) {
+  Para para(text, spans, options);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  if (para.created != GLAYINLINE_OK) return "<refused>";
+  EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  std::set<uint32_t> bytes;
+  for (size_t l = 0; l < para.layout.line_count; l++) {
+    for (size_t r = 0; r < para.layout.lines[l].run_count; r++) {
+      for (size_t g = 0; g < para.layout.lines[l].runs[r].glyph_count; g++) {
+        if (para.layout.lines[l].runs[r].glyphs[g].advance != 0) bytes.insert(para.layout.lines[l].runs[r].glyphs[g].cluster);
+      }
+    }
+  }
+  if (lines) *lines = para.layout.line_count;
+  std::string out;
+  for (uint32_t b : bytes) out += text[b];
+  return out;
+}
+
+}  // namespace
+
+TEST(LayoutTrim, ABoxDiscardsTheCollapsibleWhiteSpaceBeforeOrAfterIt) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 1), c = plain_span(font, 3);
+  const std::string text = "A  B  C";
+  auto with = [&](unsigned trim, GLAYINLINE_WhiteSpaceCollapse collapse) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(b, 0, 3, 4)};
+    boxes[0].white_space_trim = trim;
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.white_space_collapse = collapse;
+    return drawn_text(text, {a, b, c}, o);
+  };
+  const auto collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  EXPECT_EQ(with(0, collapse), "A B C");
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE, collapse), "AB C");
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER, collapse), "A BC");
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE | GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER, collapse),
+      "ABC");
+  // Preserved white space is not collapsible: before and after leave it.
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE | GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_AFTER,
+                GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE), text);
+  // Before reaches back across the boxes the white space is in.
+  GLAYINLINE_TextSpan a1 = plain_span(font, 1), s1 = plain_span(font, 1), s2 = plain_span(font, 1);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(s1, 0, 1, 2), box_of(b, 0, 3, 4)};
+  boxes[1].white_space_trim = GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE;
+  GLAYINLINE_ParagraphOptions o = boxed(boxes);
+  o.white_space_collapse = collapse;
+  EXPECT_EQ(drawn_text(text, {a1, s1, s2, b, c}, o), "AB C");
+  boxes[1].white_space_trim = 16;
+  GLAYINLINE_ParagraphOptions bad = boxed(boxes);
+  Para refused(text, {a1, s1, s2, b, c}, bad);
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutTrim, ABoxsDiscardInnerTakesAllWhiteSpaceAtItsEdgesEvenPreserved) {
+  Font font(latin());
+  GLAYINLINE_TextSpan a = plain_span(font, 1), b = plain_span(font, 5), c = plain_span(font, 1);
+  const std::string text = "A \t B C";   // the box holds " \t B ", preserved
+  auto with = [&](unsigned trim) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(b, 0, 1, 6)};
+    boxes[0].white_space_trim = trim;
+    return drawn_text(text, {a, b, c}, boxed(boxes));
+  };
+  EXPECT_EQ(with(0), text);
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER), "ABC");
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_START), "AB C");
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_END), "A \t BC");
+}
+
+TEST(LayoutTrim, TheBlocksDiscardInnerTakesWhiteSpaceThroughTheSegmentBreakNextToItsContent) {
+  // CSS Text 4's example: a preformatted block keeps its contents' indentation and inner breaks, not the source's
+  // breaks after the opening tag and before the closing one.
+  Font font(latin());
+  const std::string text = " \n\n  A\n\n  B \n \n ";
+  GLAYINLINE_TextSpan span = plain_span(font, text.size());
+  auto with = [&](unsigned trim, size_t * lines) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_trim = trim;
+    return drawn_text(text, {span}, o, lines);
+  };
+  size_t untrimmed = 0, trimmed = 0, start_only = 0;
+  with(0, &untrimmed);
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER, &trimmed), "  A  B ");
+  EXPECT_EQ(trimmed, 3u) << "A, the empty line, B";
+  EXPECT_EQ(untrimmed, 7u);
+  EXPECT_EQ(with(GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER_START, &start_only), "  A  B   ");
+  EXPECT_EQ(start_only, 5u);
+  // With no segment break before the first character, nothing at the start goes.
+  GLAYINLINE_TextSpan plain = plain_span(font, 3);
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_trim = GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER;
+  EXPECT_EQ(drawn_text("  A", {plain}, o), "  A");
+  o.white_space_trim = GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE;
+  Para refused("  A", {plain}, o);
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID) << "nothing before the block is in its paragraph";
+}
+
 // ---- the inline box tree
 
 TEST(LayoutBoxes, ABoxsShiftIsCarriedByWhatIsInsideItAndItsStrutCounts) {

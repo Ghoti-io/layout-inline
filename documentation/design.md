@@ -946,6 +946,19 @@ Any pair is accepted. The draft leaves two points open, decided here:
 `discard` removes the characters from break analysis too, so no line breaks
 where they were, and `preserve-spaces` treats the spaces at a line's end as
 `preserve` does. Pinned Chromium implements neither value.
+`white-space-trim` (CSS Text 4 4.3) is a bit set on an inline box
+(`GLAYINLINE_InlineBox.white_space_trim`) and on the block
+(`ParagraphOptions.white_space_trim`). `discard-inner` is two bits, one for each
+end, so a caller laying out part of an element can give only the end that part
+has. The white space a trim takes is removed as `discard` removes it. That makes it
+no place to break, as the draft's note expects. `discard-before` and `discard-after`
+take the collapsible white space next to the box, read before any trim changes it,
+across whatever boxes it is in. A box's `discard-inner` takes every space, tab and
+segment break at its edges, preserved or not ("all whitespace"). The block's takes
+the white space only through the segment break nearest its content, so a
+preformatted block keeps its contents' indentation. The block refuses
+`discard-before` and `discard-after`: the text they act on is outside its paragraph.
+No browser implements the property, so unit cases hold it.
 `white-space: pre` prohibits soft wraps while preserving explicit breaks and spaces.
 The added `break-spaces` value preserves each space, includes line-end spaces in line and intrinsic
 widths, and allows a break after each preserved space; Chromium compares line geometry and
