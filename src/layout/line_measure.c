@@ -169,7 +169,7 @@ int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
     case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = (int64_t)parent->inline_ascent - run->inline_ascent; break;
     case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - parent->inline_descent; break;
     case GLAYINLINE_ALIGNMENT_MIDDLE:
-      shift = ((int64_t)parent->x_height - run->inline_ascent + run->inline_descent) / 2;
+      shift = ((int64_t)parent->middle - run->inline_ascent + run->inline_descent) / 2;
       break;
     default: break;
   }
@@ -401,6 +401,11 @@ bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * 
       ? under : !under;
 }
 
+bool glayinline_lay_central(const LI_Paragraph * p) {
+  return p->vertical && p->mode != GLAYINLINE_WRITING_SIDEWAYS_RL && p->mode != GLAYINLINE_WRITING_SIDEWAYS_LR
+      && p->options.text_orientation != GLAYINLINE_ORIENT_SIDEWAYS;
+}
+
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
     size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
@@ -571,9 +576,11 @@ static bool opposite_spare(const LI_Paragraph * p, bool over, size_t start, size
  */
 static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * over_growth, int64_t * under_growth) {
+  /* A column of central baselines is measured about its axis; one of alphabetic baselines is centered on it. */
+  const bool halves = p->vertical && !glayinline_lay_central(p);
   const int64_t half = ((int64_t)line_ascent + line_descent) / 2;
-  const int64_t room_over = p->vertical ? half : line_ascent;
-  const int64_t room_under = p->vertical ? half : line_descent;
+  const int64_t room_over = halves ? half : line_ascent;
+  const int64_t room_under = halves ? half : line_descent;
   int64_t spare_over, spare_under;
   if (!opposite_spare(p, true, start, end, line_ascent, line_descent, room_over, &spare_over)
       || !opposite_spare(p, false, start, end, line_ascent, line_descent, room_under, &spare_under)) return false;

@@ -1804,3 +1804,105 @@ TEST(LayoutVertical, NestedRubyInAColumnGoesBeyondItsParentsText) {
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
 }
+
+/*
+ * css-inline-3 4.1: in a column of upright or mixed text the dominant baseline is central, so each run's layout bounds
+ * are measured about the middle of its content, where the column centers its glyphs, and not about its alphabetic
+ * baseline. A 50 px run and a 100 px one, each with a line-height of 100 px, are each 50 px on either side of the axis:
+ * the column is 100 px thick, not the 119 px their alphabetic-aligned bounds would make (88 over and 31 under).
+ */
+struct Columns {
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  const GFNT_Face * faces[1];
+  GLAYINLINE_TextSpan spans[2]{};
+  Columns(const Font & font, GLAYINLINE_WritingMode mode, GLAYINLINE_TextOrientation orientation,
+      double second_size, GLAYINLINE_Alignment alignment, GLAYINLINE_BaselineShift shift, double shift_value) {
+    faces[0] = font.face;
+    const std::string text = std::string(kJi) + kHon;
+    for (int i = 0; i < 2; ++i) {
+      spans[i].length = 3;
+      spans[i].style.faces = faces;
+      spans[i].style.face_count = 1;
+      spans[i].style.size = i ? second_size : kSize;
+      spans[i].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, px(100)};
+    }
+    spans[1].style.alignment = alignment;
+    spans[1].style.baseline_shift = shift;
+    spans[1].style.baseline_shift_value = shift_value;
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = mode;
+    o.text_orientation = orientation;
+    o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+    EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 2, &o, nullptr, &p, nullptr),
+        GLAYINLINE_OK);
+    EXPECT_EQ(glayinline_paragraph_layout(p, px(1000), &layout, nullptr), GLAYINLINE_OK);
+  }
+  ~Columns() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  Columns(const Columns &) = delete;
+  Columns & operator=(const Columns &) = delete;
+};
+
+TEST(LayoutVerticalBaselines, AColumnOfMixedSizesIsMeasuredAboutItsCentralBaselines) {
+  Font font;
+  for (GLAYINLINE_TextOrientation orientation : {GLAYINLINE_ORIENT_MIXED, GLAYINLINE_ORIENT_UPRIGHT}) {
+    Columns c(font, GLAYINLINE_WRITING_VERTICAL_RL, orientation, px(50), GLAYINLINE_ALIGNMENT_BASELINE,
+        GLAYINLINE_BASELINE_SHIFT_NONE, 0);
+    ASSERT_EQ(c.layout.line_count, 1u);
+    const GLAYINLINE_Line & line = c.layout.lines[0];
+    EXPECT_EQ(line.box.width, px(100)) << orientation;
+    EXPECT_EQ(line.ascent, px(50)) << orientation;
+    EXPECT_EQ(line.descent, px(50)) << orientation;
+    EXPECT_EQ(line.baseline, line.box.x + px(50)) << orientation;
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline) << "both on the axis";
+  }
+}
+
+/* A shift moves the run's central baseline off the axis toward the line's over side, the right, and the column grows
+ * on that side alone: the axis is no longer its middle. */
+TEST(LayoutVerticalBaselines, AShiftedRunGrowsTheColumnOnOneSideAndTheAxisStaysWithTheRest) {
+  Font font;
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR}) {
+    Columns c(font, mode, GLAYINLINE_ORIENT_MIXED, kSize, GLAYINLINE_ALIGNMENT_BASELINE,
+        GLAYINLINE_BASELINE_SHIFT_LENGTH, px(10));
+    ASSERT_EQ(c.layout.line_count, 1u);
+    const GLAYINLINE_Line & line = c.layout.lines[0];
+    EXPECT_EQ(line.box.width, px(110)) << mode;
+    EXPECT_EQ(line.ascent, px(60)) << mode;
+    EXPECT_EQ(line.descent, px(50)) << mode;
+    EXPECT_EQ(line.baseline, line.box.x + px(50)) << "the under side is the left";
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_EQ(line.runs[0].glyphs[0].pen_x, line.baseline);
+    EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline + px(10)) << "moved to the right";
+  }
+}
+
+/* text-top puts a run's over edge at its parent's: about central baselines, a 50 px run whose bounds are 50 px either
+ * side of its own axis has its axis where the parent's over edge less 50 px is, which is the parent's axis. */
+TEST(LayoutVerticalBaselines, TextTopAlignsCentralLayoutBounds) {
+  Font font;
+  Columns c(font, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_MIXED, px(50), GLAYINLINE_ALIGNMENT_TEXT_TOP,
+      GLAYINLINE_BASELINE_SHIFT_NONE, 0);
+  ASSERT_EQ(c.layout.line_count, 1u);
+  const GLAYINLINE_Line & line = c.layout.lines[0];
+  EXPECT_EQ(line.box.width, px(100));
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline);
+}
+
+/* `middle` uses the x-middle baseline, except under text-orientation: upright, where it uses the central one
+ * (css-inline-3, dominant-baseline: middle): there a run's midpoint goes on its parent's axis. */
+TEST(LayoutVerticalBaselines, MiddleUnderUprightPutsTheMidpointOnTheParentsAxis) {
+  Font font;
+  Columns c(font, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_ORIENT_UPRIGHT, px(50), GLAYINLINE_ALIGNMENT_MIDDLE,
+      GLAYINLINE_BASELINE_SHIFT_NONE, 0);
+  ASSERT_EQ(c.layout.line_count, 1u);
+  const GLAYINLINE_Line & line = c.layout.lines[0];
+  EXPECT_EQ(line.box.width, px(100));
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline);
+}

@@ -74,8 +74,11 @@ typedef struct {
   uint8_t level;
   uint8_t orient;                      // a GLAYINLINE_Orientation: how its glyphs sit
   GFNT_F26Dot6 ascent, descent, gap;   // positive, 26.6
-  GFNT_F26Dot6 inline_ascent, inline_descent, half_leading, shift; // line box relative to baseline
+  /* The layout bounds over and under the dominant baseline: the alphabetic one, or in a column of central baselines
+   * (glayinline_lay_central()) the middle of the content area, on which the column centers the run's glyphs. */
+  GFNT_F26Dot6 inline_ascent, inline_descent, half_leading, shift;
   GFNT_F26Dot6 x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
+  GFNT_F26Dot6 middle;   // twice the height over the dominant baseline at which `middle` puts a child's midpoint
   GFNT_F26Dot6 line_height;
   GLAYINLINE_Alignment alignment;
   GLAYINLINE_BaselineShift baseline_shift;
@@ -767,6 +770,12 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
     size_t cap, GLAYINLINE_Error * error);
 /** Whether @p annotation stands on the line-over side: the right side of a vertical line. */
 bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * annotation);
+/**
+ * Whether the paragraph's dominant baseline is central (css-inline-3, dominant-baseline: auto): a vertical writing
+ * mode whose text-orientation is not sideways. Its lines are then measured about the central baselines of what is on
+ * them, not the alphabetic ones.
+ */
+bool glayinline_lay_central(const LI_Paragraph * p);
 
 /**
  * How far from the line's baseline (its center, in a vertical line) the content area of units

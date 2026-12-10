@@ -864,11 +864,20 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   if (state->vertical) {
     line->box.x = state->measured->top_y;
     line->box.width = state->measured->thickness;
-    const GFNT_F26Dot6 half = (state->measured->thickness - state->measured->over_growth
-        - state->measured->under_growth) / 2;
-    line->ascent = half + state->measured->over_growth;
-    line->descent = half + state->measured->under_growth;
-    line->text_ascent = line->text_descent = half;
+    if (state->measured->gap < 0 && glayinline_lay_central(p)) {
+      /* Measured about the central baselines: the axis is where they meet, off the middle where a box is moved. */
+      line->ascent = state->measured->ascent;
+      line->descent = state->measured->descent;
+      line->text_ascent = state->measured->text_ascent;
+      line->text_descent = state->measured->text_descent;
+    }
+    else {
+      const GFNT_F26Dot6 half = (state->measured->thickness - state->measured->over_growth
+          - state->measured->under_growth) / 2;
+      line->ascent = half + state->measured->over_growth;
+      line->descent = half + state->measured->under_growth;
+      line->text_ascent = line->text_descent = half;
+    }
   }
   else {
     line->box.y = state->measured->top_y;

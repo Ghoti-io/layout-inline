@@ -379,6 +379,18 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   run->line_height = (GFNT_F26Dot6)height;
   inline_ascent = (int64_t)run->ascent + run->half_leading;
   inline_descent = height - inline_ascent;
+  run->middle = run->x_height;
+  if (glayinline_lay_central(p)) {
+    /* css-inline-3 4.1 (dominant-baseline: auto) and Appendix A.2: in a column of upright or mixed text every box is
+     * aligned by its central baseline, halfway between its ascent and descent, where the column centers its glyphs
+     * (a turned run is drawn from that same quotient, line_place.c). `middle` takes the x-middle baseline, or the
+     * central baseline itself under text-orientation: upright. */
+    const int64_t central = ((int64_t)run->ascent - run->descent) / 2;
+    inline_ascent -= central;
+    inline_descent += central;
+    run->middle = p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT
+        ? 0 : (GFNT_F26Dot6)(run->x_height - 2 * central);
+  }
   if (inline_ascent < INT32_MIN || inline_ascent > INT32_MAX
       || inline_descent < INT32_MIN || inline_descent > INT32_MAX) return false;
   run->inline_ascent = (GFNT_F26Dot6)inline_ascent;

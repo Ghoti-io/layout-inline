@@ -1419,8 +1419,9 @@ typedef struct GLAYINLINE_Line {
    */
   double baseline;
   /**
-   * Above the baseline, the greatest of its runs' faces; in a column half the thickness, on
-   * either side of the central axis.
+   * Above the baseline, the greatest of its runs' faces; in a column, from the central axis to the
+   * column's right edge (its left in ::GLAYINLINE_WRITING_SIDEWAYS_LR), half the thickness unless a
+   * box moved off the axis or a mark grew one side.
    */
   double ascent;
   double descent;   ///< Below it, positive.

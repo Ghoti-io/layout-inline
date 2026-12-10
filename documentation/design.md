@@ -598,7 +598,14 @@ paragraph's; SVG's `glyph-orientation-vertical` maps onto it): an upright span's
 strong left to right in the bidirectional algorithm, as CSS Writing Modes 4 5.1 says of upright text,
 so Hebrew in it reads top to bottom as written, and a hyphen at a line's end is set as its span orients
 it. A column is as thick as its thickest box, every box being centred on the same
-axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
+axis. Where a line has line-height, alignment or a box of its own, a column of upright or mixed text is the line box
+CSS Inline 3 makes about central baselines (its `dominant-baseline: auto`): each box's layout bounds are measured
+about the middle of its ascent and descent (Appendix A.2's fallback for a face without ideographic baselines), which
+is where its glyphs are centred, `text-top` and `text-bottom` align those bounds, and `middle` takes the x-middle
+baseline, or under `text-orientation: upright` the central one. A shift then moves a box off the axis and the column
+grows on that side alone, so the line's `ascent` (toward its right) and `descent` need not be equal. The sideways
+modes, and `text-orientation: sideways`, whose dominant baseline is alphabetic, are not yet aligned by it: their
+column is as thick as its runs' alphabetic-aligned bounds, with every run centred on the axis. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
 `text-combine-upright` (`GLAYINLINE_TextStyle::text_combine_upright`, `combine_digits`) composes text into the space
 of one upright character, in the vertical writing modes (not the sideways ones, nor horizontal text, where it has
