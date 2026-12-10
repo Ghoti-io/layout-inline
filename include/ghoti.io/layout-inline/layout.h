@@ -1307,7 +1307,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
   bool strut;
   /**
    * Collapsible white space removed at a line's start or end (CSS Text 3 section 4.1.2: `white-space-collapse` of
-   * `collapse` or `preserve-breaks`) adds nothing to the line's height: neither its own line height nor, through it,
+   * `collapse` or `preserve-breaks`), or removed anywhere by collapsing (4.1.1: the second space of two, a segment
+   * break that is discarded), adds nothing to the line's height: neither its own line height nor, through it,
    * the strut of a box it is in. A line with nothing else on it has only what @p strut and its empty boxes give it.
    * Off by default, where such a space is measured as any character. For the Quirks Mode Standard's line height
    * calculation quirk (section 3.3), under which only characters that stay on a line count toward its height.

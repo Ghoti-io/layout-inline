@@ -17690,6 +17690,32 @@ TEST(LayoutQuirks, ASpaceRemovedAtALinesEndOrStartAddsNothingToItsHeight) {
   }
 }
 
+TEST(LayoutQuirks, ASpaceCollapsedAwayInsideALineAddsNothingToItsHeight) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    // "AB " small, then a space three times the size, which collapses into the first, then "CD" small.
+    const auto small = first_line_extents("AB", {plain_span(font, 2)}, {}, mode);
+    const auto big = first_line_extents(" ", {plain_span(font, 1, 3 * kSize)}, {}, mode);
+    const std::vector<GLAYINLINE_TextSpan> removed = {plain_span(font, 3), plain_span(font, 1, 3 * kSize), plain_span(font, 2)};
+    GLAYINLINE_ParagraphOptions quirk{};
+    quirk.removed_space_no_height = true;
+    EXPECT_EQ(first_line_extents("AB  CD", removed, quirk, mode), small) << mode;
+    EXPECT_EQ(first_line_extents("AB  CD", removed, {}, mode), big) << "measured as any character " << mode;
+    // The kept space is the big one: it stays on the line and counts.
+    const std::vector<GLAYINLINE_TextSpan> kept = {plain_span(font, 2), plain_span(font, 1, 3 * kSize), plain_span(font, 3)};
+    EXPECT_EQ(first_line_extents("AB  CD", kept, quirk, mode), big) << mode;
+    // A big box holding only the collapsed space, then an object: the box's strut does not count either.
+    GLAYINLINE_InlineObject object{};
+    object.advance = kLetter;
+    object.ascent = 64;
+    std::vector<GLAYINLINE_TextSpan> with_object = {plain_span(font, 3), plain_span(font, 1, 3 * kSize), plain_span(font, 3)};
+    with_object[2].style.inline_object = &object;
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(with_object[1], 0, 3, 4)};
+    GLAYINLINE_ParagraphOptions boxed_quirk = boxed(boxes, quirk);
+    EXPECT_EQ(first_line_extents("AB  \xEF\xBF\xBC", with_object, boxed_quirk, mode), small) << mode;
+  }
+}
+
 TEST(LayoutQuirks, ARemovedSpaceDoesNotMakeItsBoxsStrutCount) {
   Font font(latin());
   for (GLAYINLINE_WritingMode mode : kQuirkModes) {

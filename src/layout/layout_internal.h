@@ -121,6 +121,7 @@ typedef struct {
   bool emergency;              // an overflow-wrap grapheme break may follow it
   bool hyphen;                 // ... and then a hyphen is added to the line
   bool hard;                   // a line must break after it: it is a forced break character
+  bool collapsed_away;         // white space that collapsing removed: it is on no line, whatever line has it
   bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
   uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
   bool tab;                    // one tab character

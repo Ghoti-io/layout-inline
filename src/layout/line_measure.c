@@ -337,6 +337,8 @@ static bool has_height(const LI_Paragraph * p, const HeightSpan * s, size_t j) {
   const PRun * run = &p->runs[p->units[j].run];
 
   if (j < s->lead_end || (j >= s->trail_lo && j < s->trail_hi)) return false;
+  /* White space that collapsing removed, wherever it is on the line: the quirk counts only what stays. */
+  if (p->options.removed_space_no_height && p->units[j].collapsed_away) return false;
   return !(run->object && run->object->no_line_height);
 }
 

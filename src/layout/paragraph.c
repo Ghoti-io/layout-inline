@@ -3081,6 +3081,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
           all_collapsed = all_collapsed && cs->collapsed[c];
         }
         if (all_collapsed) {
+          u->collapsed_away = true;
           u->width = 0;
           u->base_width = 0;
           u->tab = false;
