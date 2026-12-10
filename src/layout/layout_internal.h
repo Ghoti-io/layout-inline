@@ -635,6 +635,9 @@ void glayinline_lay_annotation_content_release(const GLAYINLINE_Allocator * allo
  */
 void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOptions * options, LI_TextStyle * storage);
 
+/** Set @p options to spread an annotation's text as its ruby-align says, where it is narrower than its base. */
+void glayinline_lay_annotation_spread(const LI_Annotation * a, LI_ParagraphOptions * options);
+
 void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options);
 /**
  * Where inter-character annotation @p annotation's box lies across a line of units [start, end), from the baseline

@@ -335,6 +335,13 @@ typedef struct LI_ParagraphOptions {
    * breaks whatever its white-space (css-ruby-1 "Suppress line breaks"). Never set by a caller.
    */
   bool annotation_text;
+  /**
+   * Internal: a ruby annotation's text under ruby-align space-between (1) or space-around (2), laid out justified
+   * where it is narrower than its base, at `text-justify: ruby` opportunities (between two CJK characters only);
+   * under space-around one more share is left over, for its container to split between its ends. Never set by a
+   * caller.
+   */
+  unsigned char ruby_spread;
   GLAYINLINE_UnicodeBidi unicode_bidi; ///< As the public option.
 } LI_ParagraphOptions;
 

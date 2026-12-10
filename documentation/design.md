@@ -452,7 +452,9 @@ the last. The opportunities are the paragraph's `text-justify` ones, with Han, K
 `none`; a base with none (a Latin word under `auto`) is centered, as browsers do. The base is spread by its own
 `ruby-align` where the caller gives one (`base_align`, the `rb`'s), else by its annotation's, and siblings whose bases
 are spread differently are not merged. That room is reported in the base glyphs' `space_before` and `space_after`,
-not in their natural advance.
+not in their natural advance. An annotation narrower than its base is spread the same way over the base's width, at the
+opportunities of `text-justify: ruby`, which the UA style sheet gives annotations: between two CJK characters only,
+whatever the paragraph's `text-justify`. Latin or Bopomofo annotation text has none and is centered.
 
 With AUTO overhang the ruby may hang over the character before its base and the one after, each side by no more than
 the room that side has, half a character of the annotation (JIS X 4051), or half the neighbor, so that ruby on both

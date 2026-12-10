@@ -12852,6 +12852,46 @@ TEST(LayoutRubyAlign, ABaseTakesItsOwnRubyAlignWhereItIsNotTheAnnotations) {
   EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
 }
 
+TEST(LayoutRubyAlign, AnAnnotationNarrowerThanItsBaseIsSpreadBetweenItsCJKCharactersOnly) {
+  // css-ruby-1: annotations take text-justify: ruby, whose opportunities are between two CJK characters only. An
+  // annotation of half-size text one letter wide over a base four wide has three letters of room: space-between puts
+  // them between its two ideographs, space-around the same with one more share split between its ends; Latin text
+  // has none, and is centered.
+  Font font({0x4E00, 0x4E8C, 0x4E09, 0x56DB, 'A', 'B'});
+  const GLAYINLINE_TextSpan span = plain_span(font, 12);
+  struct Case {
+    const char * text;
+    GLAYINLINE_AnnotationAlign align;
+    double x0, x1;   // where its two glyphs are, in letters of the text
+  } cases[] = {
+      {"一二", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 0, 3.5},
+      {"一二", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, 0.75, 2.75},
+      {"一二", GLAYINLINE_ANNOTATION_ALIGN_CENTER, 1.5, 2},
+      {"一二", GLAYINLINE_ANNOTATION_ALIGN_START, 0, 0.5},
+      {"AB", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 1.5, 2},
+      {"AB", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, 1.5, 2},
+  };
+  for (const Case & c : cases) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 12, c.text, c.align);
+    ruby.style.size = kSize / 2;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("一二三四", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.text;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << c.text;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.extent, 4 * kLetter) << c.text << " " << c.align << ": the base is not spread";
+    EXPECT_EQ(line.runs[0].glyphs[1].x, kLetter) << c.text << " " << c.align;
+    ASSERT_EQ(line.annotation_count, 1u);
+    const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+    ASSERT_EQ(a.run_count, 1u) << c.text << " " << c.align;
+    ASSERT_EQ(a.runs[0].glyph_count, 2u);
+    EXPECT_EQ(a.runs[0].glyphs[0].x, (GFNT_F26Dot6)(c.x0 * kLetter)) << c.text << " " << c.align;
+    EXPECT_EQ(a.runs[0].glyphs[1].x, (GFNT_F26Dot6)(c.x1 * kLetter)) << c.text << " " << c.align;
+  }
+}
+
 TEST(LayoutRubyAlign, ABaseOfOneCharacterAlignedSpaceBetweenIsCentered) {
   Font font(latin());
   const GLAYINLINE_TextSpan span = plain_span(font, 1);

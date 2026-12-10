@@ -391,6 +391,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
   glayinline_lay_annotation_white_space(&annotation->descriptor, &options);
+  glayinline_lay_annotation_spread(&annotation->descriptor, &options);
   LI_TextStyle strut_style;
   glayinline_lay_annotation_strut(&annotation->descriptor, &options, &strut_style);
   glayinline_lay_annotation_writing_mode(&annotation->descriptor, &options);
@@ -758,6 +759,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
     glayinline_lay_annotation_white_space(&source->descriptor, &options);
+    glayinline_lay_annotation_spread(&source->descriptor, &options);
     LI_TextStyle strut_style;
     glayinline_lay_annotation_strut(&source->descriptor, &options, &strut_style);
     glayinline_lay_annotation_writing_mode(&source->descriptor, &options);
@@ -844,6 +846,20 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     hi += rtl ? before : after;
   }
   target = hi - lo;
+  if (placement->shaped->options.ruby_spread && target > source_line->extent) {
+    /* Spread over its base: laid out as wide, justified at its own opportunities (css-ruby-1 ruby-align). */
+    LI_Layout wide = {0};
+    r = glayinline_engine_paragraph_layout(placement->shaped, target, &wide, error);
+    if (r != GLAYINLINE_OK) goto done;
+    if (wide.line_count == 1) {
+      glayinline_engine_layout_free(&shaped);
+      shaped = wide;
+      source_line = &shaped.lines[0];
+    }
+    else {
+      glayinline_engine_layout_free(&wide);
+    }
+  }
   if (placement->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START && rtl) {
     lo = hi - source_line->extent;
   }

@@ -250,6 +250,17 @@ static bool under_emphasis(const LI_Annotation * items, size_t count, size_t i) 
   return false;
 }
 
+void glayinline_lay_annotation_spread(const LI_Annotation * a, LI_ParagraphOptions * options) {
+  options->ruby_spread = 0;
+  if (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) return;
+  if (a->align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) options->ruby_spread = 1;
+  else if (a->align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) options->ruby_spread = 2;
+  else return;
+  /* Justified only when laid out as wide as its base: an unbounded layout (its own width) is not. */
+  options->align = GLAYINLINE_ALIGN_JUSTIFY;
+  options->align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+}
+
 void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_ParagraphOptions * options) {
   /* Its text is one space already where white space collapses (glayinline_lay_create_annotations()); preserved and
    * not wrapping (it is laid out on one line anyway), its spaces neither collapse nor hang as a line's end. */
@@ -748,6 +759,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
     glayinline_lay_annotation_white_space(source, &options);
+    glayinline_lay_annotation_spread(source, &options);
     LI_TextStyle strut_style;
     glayinline_lay_annotation_strut(source, &options, &strut_style);
     options.text_indent = 0;

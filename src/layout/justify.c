@@ -51,6 +51,17 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
   const GLAYINLINE_Justify mode = p->options.justify;
   size_t n = 0;
 
+  if (p->options.ruby_spread) {
+    /* A ruby annotation's own text: text-justify: ruby, between two CJK characters only. */
+    for (size_t j = ua; j + 1 < hang_from; j++) {
+      const Unit * u = &p->units[j];
+      if (u->g_hi <= u->g_lo || !glayinline_lay_ruby_opportunity(p, j, mode, true)) continue;
+      const bool rtl = (p->runs[u->run].level & 1) != 0;
+      gjf[rtl ? u->g_lo : u->g_hi - 1] |= rtl ? 1 : 2;
+      n++;
+    }
+    return n;
+  }
   if (mode == GLAYINLINE_JUSTIFY_NONE) {
     return 0;
   }
@@ -190,8 +201,10 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
         }
       }
       if (opportunities) {
-        *extra = spaced / (GFNT_F26Dot6)opportunities;
-        *extra_rem = spaced % (GFNT_F26Dot6)opportunities;
+        /* Under ruby-align: space-around one share more is left for the annotation's two ends. */
+        const size_t slots = opportunities + (p->options.ruby_spread == 2 ? 1 : 0);
+        *extra = spaced / (GFNT_F26Dot6)slots;
+        *extra_rem = spaced % (GFNT_F26Dot6)slots;
       }
       line->justified = true;
     }
