@@ -2114,7 +2114,9 @@ typedef struct GLAYINLINE_InitialLetterBox {
  * @param pitch The distance between the body's baselines; more than zero.
  * @param first_baseline The distance from the top of the first line box to its baseline; not negative.
  * @param lines How many lines the letter spans, at least 1 and at most 1000.
- * @param sink The line whose baseline the letter sits on, 1 to @p lines; 0 is @p lines.
+ * @param sink The line whose baseline the letter sits on, 1 to 1000; 0 is @p lines. A letter sunk further than it spans
+ *   (more than @p lines) is placed by its over point on the first line's instead (css-inline-3 7.4.1), and the text
+ *   beside it is still kept clear for `sink * pitch`.
  * @param out Receives the result; written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, a number that is not finite or is out of range, a
  *   style with no face or size), or the font's error reading a face.
@@ -2146,6 +2148,45 @@ typedef enum GLAYINLINE_InitialLetterAlign {
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
     const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
     size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
+
+/**
+ * @brief The writing mode an initial letter and its body are laid out in, and their paragraphs' dominant baselines, for
+ *   ::glayinline_initial_letter_box_framed() and ::glayinline_initial_letter_alignment_points_framed().
+ *
+ * Distances are then along the block axis from the block-start edge of the first line box (the right edge in
+ * `vertical-rl` and `sideways-rl`, the left in `vertical-lr` and `sideways-lr`), and baselines are the paragraphs'
+ * dominant ones: the body's @p first_baseline is its first line's ::GLAYINLINE_Line::baseline that far from the edge,
+ * and the letter's ::GLAYINLINE_InitialLetterBox::baseline is where the letter's own line's baseline goes. Each
+ * alignment point is measured from its paragraph's dominant baseline in its face. In `vertical-lr` the line-over side
+ * faces the block end, so the letter's over point meets the body's on line `sink` and its under point is the one put
+ * on the first line's: css-inline-3 7.4.1 places it by its under point and then sinks it toward the block end, which
+ * read with `under` as the line-under side would set a drop cap beyond the lines it sinks into.
+ */
+typedef struct GLAYINLINE_InitialLetterFrame {
+  GLAYINLINE_WritingMode writing_mode;
+  GLAYINLINE_TextOrientation text_orientation;  ///< The body's; `auto` baselines are resolved by it and the mode.
+  GLAYINLINE_DominantBaseline body_baseline;   ///< The body paragraph's ::GLAYINLINE_ParagraphOptions::dominant_baseline.
+  GLAYINLINE_DominantBaseline letter_baseline; ///< The letter paragraph's.
+} GLAYINLINE_InitialLetterFrame;
+
+/**
+ * @brief As ::glayinline_initial_letter_box_aligned() in @p frame; a null frame is horizontal text on alphabetic baselines,
+ *   which is what ::glayinline_initial_letter_box_aligned() is.
+ * @return As ::glayinline_initial_letter_box_aligned(); also ::GLAYINLINE_ERR_INVALID for a frame value that is not known.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_framed(const GLAYINLINE_InitialLetterFrame * frame,
+    const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
+    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    GLAYINLINE_Error * error);
+
+/**
+ * @brief As ::glayinline_initial_letter_alignment_points() in @p frame: @p over is then the body's point on the first line's
+ *   block-start side and @p under its point on line @p lines's block-end side, the over and under points the other way
+ *   round in `vertical-lr`; a null frame is horizontal text on alphabetic baselines.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_alignment_points_framed(const GLAYINLINE_InitialLetterFrame * frame,
+    const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
+    size_t lines, double * over, double * under, GLAYINLINE_Error * error);
 
 /**
  * @brief Where the root inline box's alignment points for @p align lie, for an initial letter the caller aligns itself

@@ -28,6 +28,7 @@
 #include <ghoti.io/font/face.h>
 #include <ghoti.io/font/metrics.h>
 #include <math.h>
+#include <string.h>
 #include "layout_internal.h"
 
 /** The most lines an initial letter may span. */
@@ -149,49 +150,167 @@ static GLAYINLINE_Result body_points(const GLAYINLINE_TextStyle * body, GLAYINLI
   return GLAYINLINE_OK;
 }
 
-static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_TextStyle * body,
-    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
-    GLAYINLINE_Error * error) {
-  double body_over, body_under;
+/**
+ * How a frame lies: whether the line-over side of a line is toward the block-start edge (all but vertical-lr, whose lines
+ * stack from the left with their over side on the right), and each paragraph's dominant baseline with `auto` resolved
+ * (css-inline-3 4.1) and whether `middle` is central there. A null frame is horizontal text on alphabetic baselines.
+ */
+typedef struct {
+  bool over_first;
+  bool upright;
+  GLAYINLINE_DominantBaseline body, letter;
+} Frame;
+
+static GLAYINLINE_Result frame_in(const GLAYINLINE_InitialLetterFrame * in, Frame * out, GLAYINLINE_Error * error) {
+  memset(out, 0, sizeof *out);
+  out->over_first = true;
+  out->body = out->letter = GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+  if (!in) return GLAYINLINE_OK;
+  if ((unsigned)in->writing_mode > GLAYINLINE_WRITING_SIDEWAYS_LR
+      || (unsigned)in->text_orientation > GLAYINLINE_ORIENT_MIXED_PANGO
+      || (unsigned)in->body_baseline > GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM
+      || (unsigned)in->letter_baseline > GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "an initial letter's frame has a writing mode, orientation or baseline that is not known");
+  }
+  const bool column = in->writing_mode == GLAYINLINE_WRITING_VERTICAL_RL || in->writing_mode == GLAYINLINE_WRITING_VERTICAL_LR;
+  const bool central = column && in->text_orientation != GLAYINLINE_ORIENT_SIDEWAYS;
+  const GLAYINLINE_DominantBaseline automatic = central ? GLAYINLINE_DOMINANT_BASELINE_CENTRAL : GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+  out->over_first = in->writing_mode != GLAYINLINE_WRITING_VERTICAL_LR;
+  out->upright = column && in->text_orientation == GLAYINLINE_ORIENT_UPRIGHT;
+  out->body = in->body_baseline ? in->body_baseline : automatic;
+  out->letter = in->letter_baseline ? in->letter_baseline : automatic;
+  return GLAYINLINE_OK;
+}
+
+/** How far a style's first face's baseline @p kind is above its alphabetic baseline, per em (css-inline-3 Appendix A.2). */
+static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAYINLINE_DominantBaseline kind, bool upright,
+    double * out, GLAYINLINE_Error * error) {
+  const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
+  GFNT_LineMetrics metrics;
+  GFNT_Error font_error;
+  GFNT_Result got;
+  GLAYINLINE_Result r;
+  uint16_t upem = 0;
+  double ascent, descent, ex;
+  LI_FaceBaselines table;
+
+  *out = 0;
+  if (kind == GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC) return GLAYINLINE_OK;
+  gfnt_error_clear(&font_error);
+  if ((got = gfnt_face_units_per_em(style->faces[0], &upem, &font_error)) != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
+  }
+  if (!upem) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a face has no units per em");
+  }
+  if ((got = gfnt_face_line_metrics(style->faces[0], style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
+  }
+  ascent = (double)metrics.ascent / upem;
+  descent = (double)-metrics.descent / upem;
+  glayinline_lay_face_baselines(style->faces[0], variation, 0, upem, &table);
+  switch (kind) {
+    case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: *out = ascent; break;
+    case GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM: *out = -descent; break;
+    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL: *out = (ascent - descent) / 2; break;
+    case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC:
+      *out = table.have_ideographic ? (double)table.ideographic / upem : -descent;
+      break;
+    case GLAYINLINE_DOMINANT_BASELINE_HANGING: *out = table.have_hanging ? (double)table.hanging / upem : 0.6; break;
+    case GLAYINLINE_DOMINANT_BASELINE_MIDDLE:
+    case GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL:
+      if (kind == GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL && table.have_math) {
+        *out = (double)table.math / upem;
+        break;
+      }
+      if (kind == GLAYINLINE_DOMINANT_BASELINE_MIDDLE && upright) {
+        *out = (ascent - descent) / 2;
+        break;
+      }
+      if ((r = glayinline_lay_face_height_ratio(style->faces[0], variation, true, 0, &ex, error)) != GLAYINLINE_OK) return r;
+      *out = ex / 2;
+      break;
+    default: break;
+  }
+  return GLAYINLINE_OK;
+}
+
+/**
+ * The body's points measured from its dominant baseline toward the block-start edge (@p start) and the block-end edge
+ * (@p end), in pixels: its over and under points, the other way round where the over side is the block-end one.
+ */
+static GLAYINLINE_Result body_sides(const Frame * frame, const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align,
+    double pitch, double * start, double * end, GLAYINLINE_Error * error) {
+  double over, under, lift;
+  GLAYINLINE_Result r;
+
+  if ((r = body_points(body, align, pitch, &over, &under, error)) != GLAYINLINE_OK
+      || (r = baseline_ratio(body, frame->body, frame->upright, &lift, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  over -= lift * body->size;
+  under += lift * body->size;
+  *start = frame->over_first ? over : under;
+  *end = frame->over_first ? under : over;
+  return GLAYINLINE_OK;
+}
+
+static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_InitialLetterFrame * in,
+    const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
+    size_t lines, double * over, double * under, GLAYINLINE_Error * error) {
+  double start, end;
+  Frame frame;
   GLAYINLINE_Result r;
 
   glayinline_error_clear(error);
   if (!body || !over || !under) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK
-      || (r = body_points(body, align, pitch, &body_over, &body_under, error)) != GLAYINLINE_OK) {
+  if ((r = frame_in(in, &frame, error)) != GLAYINLINE_OK
+      || (r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK
+      || (r = body_sides(&frame, body, align, pitch, &start, &end, error)) != GLAYINLINE_OK) {
     return r;
   }
-  *over = first_baseline - body_over;
-  *under = first_baseline + (double)(lines - 1) * pitch + body_under;
+  *over = first_baseline - start;
+  *under = first_baseline + (double)(lines - 1) * pitch + end;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_initial_letter_alignment_points_framed(const GLAYINLINE_InitialLetterFrame * frame,
+    const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
+    size_t lines, double * over, double * under, GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, initial_letter_alignment_points_inner(frame, body, align, pitch, first_baseline,
+      lines, over, under, &found), &found);
 }
 
 GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_TextStyle * body,
     GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
     GLAYINLINE_Error * error) {
-  GLAYINLINE_Error found;
-
-  glayinline_error_clear(&found);
-  return glayinline_lay_recorded(error,
-      initial_letter_alignment_points_inner(body, align, pitch, first_baseline, lines, over, under, &found), &found);
+  return glayinline_initial_letter_alignment_points_framed(NULL, body, align, pitch, first_baseline, lines, over, under,
+      error);
 }
 
-static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_TextStyle * body,
-    const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
-  double body_over, body_under, letter_over, letter_under, size;
+static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_InitialLetterFrame * in,
+    const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
+    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    GLAYINLINE_Error * error) {
+  double body_start, body_end, letter_over, letter_under, lift, letter_start, letter_end, size;
+  Frame frame;
   GLAYINLINE_Result r;
 
   glayinline_error_clear(error);
   if (!body || !letter || !out) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK) {
+  if ((r = frame_in(in, &frame, error)) != GLAYINLINE_OK
+      || (r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK) {
     return r;
   }
-  if (sink > lines) {
+  if (sink > LETTER_LINES_MAX) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
@@ -201,33 +320,53 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_TextS
   if (!body->faces || !body->face_count || !body->faces[0] || !letter->faces || !letter->face_count || !letter->faces[0]) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's style has no face");
   }
-  if ((r = body_points(body, align, pitch, &body_over, &body_under, error)) != GLAYINLINE_OK
-      || (r = align_ratios(letter, align, &letter_over, &letter_under, error)) != GLAYINLINE_OK) {
+  if ((r = body_sides(&frame, body, align, pitch, &body_start, &body_end, error)) != GLAYINLINE_OK
+      || (r = align_ratios(letter, align, &letter_over, &letter_under, error)) != GLAYINLINE_OK
+      || (r = baseline_ratio(letter, frame.letter, frame.upright, &lift, error)) != GLAYINLINE_OK) {
     return r;
   }
-  if (!(letter_over + letter_under > 0)) {
+  letter_over -= lift;
+  letter_under += lift;
+  letter_start = frame.over_first ? letter_over : letter_under;
+  letter_end = frame.over_first ? letter_under : letter_over;
+  if (!(letter_start + letter_end > 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's face has no height between its alignment points");
   }
-  size = ((double)(lines - 1) * pitch + body_over + body_under) / (letter_over + letter_under);
+  size = ((double)(lines - 1) * pitch + body_start + body_end) / (letter_start + letter_end);
   if (!isfinite(size) || !(size > 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's size is out of range");
   }
   out->size = size;
-  /* The letter's under point meets the body's under point on line `sink`. */
-  out->baseline = first_baseline + (double)(sink - 1) * pitch + body_under - letter_under * size;
+  if (sink <= lines) {
+    /* Its under point meets the body's on line `sink` (css-inline-3 7.4.1): its block-end side, which is the over side
+     * where that faces the block end. */
+    out->baseline = first_baseline + (double)(sink - 1) * pitch + body_end - letter_end * size;
+  }
+  else {
+    /* Sunk further than it is tall: its over point meets the first line's (its block-start side). */
+    out->baseline = first_baseline - body_start + letter_start * size;
+  }
   out->extent = (double)sink * pitch;
   return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_initial_letter_box_framed(const GLAYINLINE_InitialLetterFrame * frame,
+    const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
+    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Error found;
+
+  glayinline_error_clear(&found);
+  return glayinline_lay_recorded(error, initial_letter_box_aligned_inner(frame, body, letter, align, pitch, first_baseline,
+      lines, sink, out, &found), &found);
 }
 
 GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
     const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
     size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
-  GLAYINLINE_Error found;
-
-  glayinline_error_clear(&found);
-  return glayinline_lay_recorded(error, initial_letter_box_aligned_inner(body, letter, align, pitch, first_baseline, lines, sink, out, &found), &found);
+  return glayinline_initial_letter_box_framed(NULL, body, letter, align, pitch, first_baseline, lines, sink, out, error);
 }
 
 static GLAYINLINE_Result initial_letter_box_inner(const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter,

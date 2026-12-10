@@ -7991,6 +7991,71 @@ TEST(InitialLetter, TheLetterSpansTheLinesAndSitsOnTheBaselineOfTheSinkLine) {
   EXPECT_EQ(sunk.extent, 40);
 }
 
+TEST(InitialLetter, ALetterSunkFurtherThanItSpansIsPlacedByItsOverPointOnTheFirstLine) {
+  // css-inline-3 7.4.1: a size less than the sink puts the letter by its over alignment; the lines beside it are still
+  // the sink's. A two-line letter sunk four lines tops out where the first line's cap height does.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle body{};
+  body.faces = faces;
+  body.face_count = 1;
+  body.size = kSize;
+  GLAYINLINE_InitialLetterBox two{}, deep{};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 2, 0, &two, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 2, 4, &deep, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(deep.size, two.size);
+  EXPECT_NEAR(deep.baseline, two.baseline, 1e-9) << "its over point on the first line's, so its baseline on the second's";
+  EXPECT_EQ(deep.extent, 80);
+}
+
+TEST(InitialLetter, AColumnMeasuresFromTheBlockStartAndFromEachParagraphsDominantBaseline) {
+  // The face's central baseline is 0.3 em above its alphabetic one: 192 at kSize. Under `auto` a column of mixed text is
+  // on central baselines, so first_baseline and the letter's baseline are central ones.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle body{};
+  body.faces = faces;
+  body.face_count = 1;
+  body.size = kSize;
+  const double pitch = 1000, first = 500;
+  GLAYINLINE_InitialLetterBox row{}, rl{}, lr{}, sideways{};
+  ASSERT_EQ(glayinline_initial_letter_box_aligned(&body, &body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch, first, 3,
+                0, &row, nullptr), GLAYINLINE_OK);
+  GLAYINLINE_InitialLetterFrame frame{};
+  frame.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  ASSERT_EQ(glayinline_initial_letter_box_framed(&frame, &body, &body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch,
+                first, 3, 0, &rl, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(rl.size, row.size, 1e-9) << "the span between the points is the same, whatever they are measured from";
+  // The letter's alphabetic baseline is on the third line's, which is 192 past its central one, the letter's own
+  // 0.3 em back from its own.
+  EXPECT_NEAR(rl.baseline, row.baseline + 192 - 0.3 * rl.size, 1e-6);
+  EXPECT_EQ(rl.extent, row.extent);
+  // vertical-lr: the over side faces the block end, so the letter's alphabetic baseline (its under point) is on the first
+  // line's, 192 toward the block start from that line's central baseline.
+  frame.writing_mode = GLAYINLINE_WRITING_VERTICAL_LR;
+  ASSERT_EQ(glayinline_initial_letter_box_framed(&frame, &body, &body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch,
+                first, 3, 0, &lr, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(lr.size, row.size, 1e-9);
+  EXPECT_NEAR(lr.baseline - 0.3 * lr.size, first - 192, 1e-6);
+  double over = 0, under = 0;
+  ASSERT_EQ(glayinline_initial_letter_alignment_points_framed(&frame, &body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC,
+                pitch, first, 3, &over, &under, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(over, first - 192, 1e-9) << "the first line's alphabetic baseline, on its block-start side";
+  double row_over = 0, row_under = 0;
+  ASSERT_EQ(glayinline_initial_letter_alignment_points(&body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch, first, 3,
+                &row_over, &row_under, nullptr), GLAYINLINE_OK);
+  const double cap = first - row_over;   // the body's cap height
+  EXPECT_NEAR(under, first + 2 * pitch + cap - 192, 1e-9) << "the third line's cap height, on its block-end side";
+  // sideways-rl is a row's lines turned: alphabetic baselines, over toward the block start, as in a row.
+  frame.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_RL;
+  ASSERT_EQ(glayinline_initial_letter_box_framed(&frame, &body, &body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch,
+                first, 3, 0, &sideways, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(sideways.baseline, row.baseline);
+  frame.writing_mode = static_cast<GLAYINLINE_WritingMode>(GLAYINLINE_WRITING_SIDEWAYS_LR + 1);
+  EXPECT_EQ(glayinline_initial_letter_box_framed(&frame, &body, &body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch,
+                first, 3, 0, &sideways, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
 TEST(InitialLetter, AFaceWithAnotherCapHeightGetsAnotherSize) {
   Fixture other;
   Font font(latin());
@@ -8389,7 +8454,7 @@ TEST(InitialLetter, WhatItCannotGiveItRefuses) {
   EXPECT_EQ(call(&body, &body, 20, nan, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&body, &body, 20, 15, 0, 0), GLAYINLINE_ERR_INVALID) << "no lines";
   EXPECT_EQ(call(&body, &body, 20, 15, 1001, 0), GLAYINLINE_ERR_INVALID);
-  EXPECT_EQ(call(&body, &body, 20, 15, 3, 4), GLAYINLINE_ERR_INVALID) << "a sink past the letter";
+  EXPECT_EQ(call(&body, &body, 20, 15, 3, 1001), GLAYINLINE_ERR_INVALID) << "a sink past the most lines";
   EXPECT_EQ(call(&none, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&body, &none, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&nosize, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);

@@ -1450,6 +1450,15 @@ case of it. The full contract is in the header; what is decided here:
   letter (an inline-block or an image) is sized and placed by its caller, whose box edges are its alignment points:
   `glayinline_initial_letter_alignment_points()` gives the body's over point on the first line and under point on the
   last, down from the first line box's top, computed by the same code that sizes a text letter, so the two cannot disagree.
+  A letter sunk further than it spans (`initial-letter: 2 4`) is placed by its over point on the first line's instead
+  (7.4.1), the text beside it kept clear for the sink's lines. In vertical text the `_framed` forms take the writing
+  mode, orientation and the two paragraphs' dominant baselines (`GLAYINLINE_InitialLetterFrame`): distances are then
+  along the block axis from the block-start edge, the baselines given and returned are the paragraphs' dominant ones
+  (a column's central axis under `auto`), and each point is measured from its paragraph's dominant baseline in its
+  face. 7.4.1 places a letter by its under point and sinks it toward the block end, which presumes the line-under side
+  faces the block end. In `vertical-lr` it faces the block start, and that reading would set a drop cap beyond the lines
+  it sinks into. The letter's block-end point (its over point there) is put on the sink line's instead, so a drop cap
+  covers the lines it sinks into as in every other mode.
 - **`initial-letter-wrap`** is `glayinline_initial_letter_exclusion()`, from the letter's own layout: how wide the exclusion
   is beside a band of the body. `none` is the margin box's width; `grid` that width up to a multiple of the caller's
   `1ic + letter-spacing`; `length` the width plus an explicit adjustment on the first line (none when a space follows the

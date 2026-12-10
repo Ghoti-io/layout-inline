@@ -557,6 +557,13 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
  * (LI_ParagraphOptions.caller_scale): half-leading is rounded toward zero to whole CSS pixels, as
  * Chromium does, and a CSS pixel is not 64 of the engine's units once the public API has scaled.
  */
+/** A face's BASE baselines in font units above its alphabetic one, for @p script (0 for none) or the usual one. */
+typedef struct {
+  bool have_ideographic, have_hanging, have_math;
+  int32_t ideographic, hanging, math;
+} LI_FaceBaselines;
+void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation * variation, GFNT_Tag script,
+    uint16_t upem, LI_FaceBaselines * out);
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
 
 /*

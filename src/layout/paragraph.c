@@ -296,6 +296,38 @@ bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp) {
   return gfnt_face_glyph_for_codepoint(face, cp, &g, NULL) == GFNT_OK && g != 0;
 }
 
+void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation * variation, GFNT_Tag script,
+    uint16_t upem, LI_FaceBaselines * out) {
+  static const GFNT_Tag hanging_scripts[] = {GFNT_TAG('d', 'e', 'v', 'a'), GFNT_TAG('b', 'e', 'n', 'g'),
+      GFNT_TAG('g', 'u', 'r', 'u'), GFNT_TAG('t', 'i', 'b', 't')};
+  int32_t value, romn = 0, top;
+
+  memset(out, 0, sizeof *out);
+  /* Above the alphabetic baseline, which the table can put off the origin (`romn`). */
+  if (!(script && gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, script, variation, 0, &romn))
+      && !gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, GFNT_TAG('l', 'a', 't', 'n'), variation, 0, &romn)) {
+    romn = 0;
+  }
+  if ((script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, script, variation, 0, &value))
+      || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &value)) {
+    out->have_ideographic = true;
+    out->ideographic = value - romn;
+  }
+  else if ((script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, script, variation, 0, &top))
+      || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &top)) {
+    out->have_ideographic = true;
+    out->ideographic = top - romn - (int32_t)upem;   /* the two ideographic baselines are an em apart (A.2) */
+  }
+  out->have_hanging = script && gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, script, variation, 0, &value);
+  for (size_t i = 0; !out->have_hanging && i < sizeof hanging_scripts / sizeof hanging_scripts[0]; i++) {
+    out->have_hanging = gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, hanging_scripts[i], variation, 0, &value);
+  }
+  if (out->have_hanging) out->hanging = value - romn;
+  out->have_math = (script && gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, script, variation, 0, &value))
+      || gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, GFNT_TAG('m', 'a', 't', 'h'), variation, 0, &value);
+  if (out->have_math) out->math = value - romn;
+}
+
 GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
     PRun * run, uint16_t * upem_out, size_t offset, GLAYINLINE_Error * error) {
   GFNT_LineMetrics m;
@@ -338,34 +370,13 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
   }
   {
-    /* The face's BASE baselines, above its alphabetic one (`romn`, where the table puts that off the origin), for the
-     * script the run is in, else the one they are usually given for; css-inline-3 Appendix A.2's stand-ins without. */
-    static const GFNT_Tag hanging_scripts[] = {GFNT_TAG('d', 'e', 'v', 'a'), GFNT_TAG('b', 'e', 'n', 'g'),
-        GFNT_TAG('g', 'u', 'r', 'u'), GFNT_TAG('t', 'i', 'b', 't')};
-    const GFNT_Variation * variation = glayinline_lay_face_variation(style, run->face_index);
-    int32_t value, romn = 0, top;
-    bool have;
-    if (!(run->script && gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, run->script, variation, 0, &romn))
-        && !gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, GFNT_TAG('l', 'a', 't', 'n'), variation, 0, &romn)) {
-      romn = 0;
-    }
-    have = (run->script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, run->script, variation, 0, &value))
-        || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &value);
-    if (have) run->ideographic = gfnt_units_to_pixels(value - romn, scale);
-    else if ((run->script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, run->script, variation, 0, &top))
-        || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &top)) {
-      run->ideographic = gfnt_units_to_pixels(top - romn - (int32_t)upem, scale);   /* 1em apart (A.2) */
-    }
-    else run->ideographic = -run->descent;   /* a CJK face's descent is its ideographic-under (A.2) */
-    have = run->script && gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, run->script, variation, 0, &value);
-    for (size_t i = 0; !have && i < sizeof hanging_scripts / sizeof hanging_scripts[0]; i++) {
-      have = gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, hanging_scripts[i], variation, 0, &value);
-    }
-    run->hanging = have ? gfnt_units_to_pixels(value - romn, scale) : (GFNT_F26Dot6)(((int64_t)run->size * 3) / 5);
-    have = (run->script && gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, run->script, variation, 0, &value))
-        || gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, GFNT_TAG('m', 'a', 't', 'h'), variation, 0, &value);
+    /* css-inline-3 Appendix A.2's stand-ins where the face's BASE table has none. */
+    LI_FaceBaselines b;
+    glayinline_lay_face_baselines(face, glayinline_lay_face_variation(style, run->face_index), run->script, upem, &b);
+    run->ideographic = b.have_ideographic ? gfnt_units_to_pixels(b.ideographic, scale) : -run->descent;
+    run->hanging = b.have_hanging ? gfnt_units_to_pixels(b.hanging, scale) : (GFNT_F26Dot6)(((int64_t)run->size * 3) / 5);
     /* No numeric stand-in is suggested for the math baseline: the axis maths is set on is about halfway to the x-height. */
-    run->math = have ? gfnt_units_to_pixels(value - romn, scale) : run->x_height / 2;
+    run->math = b.have_math ? gfnt_units_to_pixels(b.math, scale) : run->x_height / 2;
   }
   return GLAYINLINE_OK;
 }
