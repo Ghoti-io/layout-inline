@@ -631,6 +631,29 @@ GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const
  * flag, and its ink box, drawn at @p run's synthetic scale when it is synthetic. @p upright takes the vertical
  * advance. Only an OOM is an error.
  */
+/* emoji_presentation.c */
+/** Whether @p cp is an Emoji Presentation Participating Code Point (CSS Fonts 4, `font-variant-emoji`). */
+bool glayinline_lay_emoji_participates(uint32_t cp);
+/**
+ * The selector the code point at @p i is presented with under @p value: U+FE0E, U+FE0F, or 0 when it asks for
+ * none. @p in_text says whether the text has it, as the next code point.
+ */
+uint32_t glayinline_lay_emoji_selector(const uint32_t * cps, size_t n, size_t i, GLAYINLINE_FontVariantEmoji value,
+    bool * in_text);
+/** Whether @p face draws in color: it has `COLR`, `SVG `, `CBDT` or `sbix`. */
+bool glayinline_lay_face_is_color(const GFNT_Face * face);
+/** Whether the list has faces that draw in color and faces that do not. */
+bool glayinline_lay_faces_mixed(const GFNT_Face * const * faces, size_t count);
+/**
+ * gfnt_faces_shape() with `font-variant-emoji`: each participating code point is shaped followed by the selector
+ * @p value implies, where the text has none, and the glyphs, clusters and stretches that come back are in the
+ * text's own indices. A nonzero @p prefer (U+FE0E or U+FE0F) puts the faces that draw in that presentation first;
+ * each stretch's face is still the index into @p faces.
+ */
+GFNT_Result glayinline_lay_shape_presented(const GFNT_Face * const * faces, size_t face_count, const uint32_t * cps,
+    size_t n, const GFNT_ShapeOptions * options, GLAYINLINE_FontVariantEmoji value, uint32_t prefer,
+    const GLAYINLINE_Allocator * allocator, GFNT_FaceRuns * out, GFNT_Error * error);
+
 /* reshape.c */
 GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub,
     const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim, LineReshape * out,

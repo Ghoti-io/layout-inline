@@ -241,6 +241,24 @@ typedef struct GLAYINLINE_InlineObject {
 } GLAYINLINE_InlineObject;
 
 /** @brief Source-preserving CSS text transformations for a text span. */
+/**
+ * @brief CSS `font-variant-emoji` (CSS Fonts 4): the presentation an Emoji Presentation Participating Code Point (one
+ * that begins a sequence of Unicode's emoji-variation-sequences.txt) is drawn in. No other character is affected.
+ *
+ * Under `text`, `emoji` and `unicode` such a code point is shaped as if U+FE0E or U+FE0F followed it, so a face's
+ * variation sequences (`cmap` format 14) choose its glyph; a selector the text already has wins over the value.
+ * A grapheme cluster that begins with such a code point and asks for a presentation, by the value or by its own
+ * selector, takes of the span's faces that cover it the first that draws in that presentation: one with color
+ * glyphs (`COLR`, `SVG `, `CBDT` or `sbix`) for emoji, one without for text, and the list's order otherwise.
+ */
+typedef enum GLAYINLINE_FontVariantEmoji {
+  GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL = 0, ///< As the text says: only a selector in it asks for a presentation.
+  GLAYINLINE_FONT_VARIANT_EMOJI_TEXT,       ///< As if U+FE0E followed each one.
+  GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI,      ///< As if U+FE0F followed each one.
+  /** By UTS #51: emoji where the code point has Emoji_Presentation, text where it does not. */
+  GLAYINLINE_FONT_VARIANT_EMOJI_UNICODE
+} GLAYINLINE_FontVariantEmoji;
+
 typedef enum GLAYINLINE_TextTransform {
   GLAYINLINE_TEXT_TRANSFORM_NONE = 0, ///< Preserve source casing.
   GLAYINLINE_TEXT_TRANSFORM_CAPITALIZE, ///< Titlecase the first cased character of each word.
@@ -481,6 +499,8 @@ typedef struct GLAYINLINE_TextStyle {
   GFNT_ShapeCaps caps;
   /** CSS `font-variant-position`; zero is `normal`. Synthesized as @p caps is, when the face lacks it. */
   GFNT_ShapePosition position;
+  /** CSS `font-variant-emoji`; zero is `normal`. */
+  GLAYINLINE_FontVariantEmoji font_variant_emoji;
   /**
    * CSS `font-synthesis-small-caps: none` and `font-synthesis-position: none`:
    * ::GFNT_SYNTHESIS_NO_SMALL_CAPS and ::GFNT_SYNTHESIS_NO_POSITION, or 0.

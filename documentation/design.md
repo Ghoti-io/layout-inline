@@ -1199,6 +1199,26 @@ non-finite one, is refused. The scale the API chooses (section 3) takes its refe
 size and its smallest and largest em from the spans that have a size, and a paragraph
 with none has no em to scale for.
 
+**Emoji presentation.** `GLAYINLINE_TextStyle.font_variant_emoji` is CSS Fonts 4's
+`font-variant-emoji`. It touches only the Emoji Presentation Participating Code
+Points, the code points that begin a sequence of Unicode 17.0.0's
+`emoji-variation-sequences.txt`, carried as runs in `emoji_presentation.c` with the
+file's SHA-256. Under `text`, `emoji` and `unicode` such a code point is shaped as if
+U+FE0E or U+FE0F followed it, and a selector in the text wins over the value. The
+selector is added only where the face that will draw the character has a sequence
+for it in `cmap` format 14. Font's shaper takes such a selector into the character's
+glyph. One the face has no sequence for would be drawn as the face's space, and its
+cluster merged with the character's, where the text has no selector to own it.
+Clusters, stretches and feature ranges come back in the text's own indices. The
+spec leaves the interaction with font fallback unspecified. Here a grapheme cluster
+asks for a presentation by its first code point, through the value or a selector of
+its own. It takes the first face in the span's list that covers it and draws in that
+presentation: a face with `COLR`, `SVG `, `CBDT` or `sbix` for emoji, a face without
+them for text, and the list's order when none does. Where a span's faces include both
+kinds, such a cluster is shaped as an item of its own, so text beside it keeps the
+list's order. The caller's font provider has no presentation to go on, so a face it
+adds comes after the span's own. No browser comparison holds this.
+
 **Capitals and positions.** `GLAYINLINE_TextStyle.caps`, `position` and
 `forbid_synthesis` are CSS Fonts 4's `font-variant-caps`, `font-variant-position`
 and `font-synthesis-small-caps`/`-position`, handed to `font`'s shaper, which

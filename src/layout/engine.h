@@ -145,6 +145,7 @@ typedef struct LI_TextStyle {
   GLAYINLINE_CaseTailoring case_tailoring;
   GFNT_ShapeCaps caps;         ///< CSS `font-variant-caps`; zero is `normal`.
   GFNT_ShapePosition position; ///< CSS `font-variant-position`; zero is `normal`.
+  GLAYINLINE_FontVariantEmoji font_variant_emoji; ///< CSS `font-variant-emoji`; zero is `normal`.
   unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
   LI_SizeAdjust size_adjust;   ///< CSS `font-size-adjust`; zero is `none`.
   GLAYINLINE_SpanOrientation text_orientation; ///< The span's own; zero is the paragraph's.

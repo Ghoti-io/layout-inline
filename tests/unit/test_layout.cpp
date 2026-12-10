@@ -104,7 +104,8 @@ struct Font {
   explicit Font(const std::vector<uint32_t> & chars, bool outlines = false,
       int16_t x_height = 0, int16_t line_gap = 0,
       const std::map<uint32_t, uint16_t> & widths = {},
-      const std::vector<glayinlinetest::Table> & more = {}) {
+      const std::vector<glayinlinetest::Table> & more = {},
+      const std::vector<uint8_t> & variation_sequences = {}) {
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -124,6 +125,10 @@ struct Font {
     std::vector<glayinlinetest::CmapRecord> cmaps = {{3, 1, glayinlinetest::build_cmap_format4(segments)}};
     if (!order.empty() && order.back().first > 0xFFFF) {
       cmaps.push_back({3, 10, glayinlinetest::build_cmap_format12(groups)});
+    }
+    // A format 14 subtable, given whole, is the Unicode platform's: its record sorts first.
+    if (!variation_sequences.empty()) {
+      cmaps.insert(cmaps.begin(), {0, 5, variation_sequences});
     }
     const uint16_t glyphs = static_cast<uint16_t>(chars.size() + 1);
     // The glyphs that have outlines are squares from x = 50, so their left side
@@ -521,6 +526,255 @@ TEST(LayoutTransform, MathAutoSetsALoneCharacterInItsMathematicalItalic) {
   EXPECT_EQ(glyphs({"x", " ", "hh", "h"}, math), (std::vector<uint32_t>{1, 5, 4, 4, 3}));
   EXPECT_EQ(glyphs({"x"}, math | GLAYINLINE_TEXT_TRANSFORM_UPPERCASE), (std::vector<uint32_t>{99}))
       << "math-auto combines with nothing";
+}
+
+namespace {
+
+/** A `cmap` format 14 subtable: one selector, its non-default glyphs. */
+std::vector<uint8_t> variation_subtable(uint32_t selector, const std::vector<std::pair<uint32_t, uint16_t>> & glyphs) {
+  std::vector<uint8_t> out;
+  auto u24 = [&](uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v >> 16));
+    out.push_back(static_cast<uint8_t>(v >> 8));
+    out.push_back(static_cast<uint8_t>(v));
+  };
+  auto u32 = [&](uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v >> 24));
+    u24(v & 0xFFFFFF);
+  };
+  const uint32_t length = 10 + 11 + 4 + 5 * static_cast<uint32_t>(glyphs.size());
+  out = {0, 14};
+  u32(length);
+  u32(1);
+  u24(selector);
+  u32(0);    // no default sequences
+  u32(21);   // the non-default ones follow the record
+  u32(static_cast<uint32_t>(glyphs.size()));
+  for (const auto & g : glyphs) {
+    u24(g.first);
+    out.push_back(static_cast<uint8_t>(g.second >> 8));
+    out.push_back(static_cast<uint8_t>(g.second));
+  }
+  return out;
+}
+
+/** A `GSUB` or `GPOS` table with one feature, under the default script, of one lookup of one subtable. */
+std::vector<uint8_t> one_lookup(GFNT_Tag feature, uint16_t type, const std::vector<uint8_t> & subtable) {
+  std::vector<uint8_t> out;
+  auto u16 = [&](uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v >> 8));
+    out.push_back(static_cast<uint8_t>(v));
+  };
+  auto tag = [&](GFNT_Tag t) {
+    u16(t >> 16);
+    u16(t & 0xFFFF);
+  };
+  u16(1), u16(0), u16(10), u16(30), u16(44);                         // header: scripts, features, lookups
+  u16(1), tag(GFNT_TAG('D', 'F', 'L', 'T')), u16(8);                 // the script list
+  u16(4), u16(0);                                                    // the script: its default language system
+  u16(0), u16(0xFFFF), u16(1), u16(0);                               // which has feature 0
+  u16(1), tag(feature), u16(8);                                      // the feature list
+  u16(0), u16(1), u16(0);                                            // the feature: lookup 0
+  u16(1), u16(4);                                                    // the lookup list
+  u16(type), u16(0), u16(1), u16(8);                                 // the lookup
+  out.insert(out.end(), subtable.begin(), subtable.end());
+  return out;
+}
+
+/** A `GPOS` table that kerns one pair under `kern`. */
+std::vector<uint8_t> one_kern(uint16_t first, uint16_t second, int16_t x_advance) {
+  const uint16_t words[] = {1, 18, 4, 0, 1, 12,                      // pair adjustment format 1: x advance of the first
+      1, second, static_cast<uint16_t>(x_advance),                    // its one pair set
+      1, 1, first};                                                  // its coverage
+  std::vector<uint8_t> subtable;
+  for (uint16_t w : words) {
+    subtable.push_back(static_cast<uint8_t>(w >> 8));
+    subtable.push_back(static_cast<uint8_t>(w));
+  }
+  return one_lookup(GFNT_TAG('k', 'e', 'r', 'n'), 2, subtable);
+}
+
+/** A `GSUB` table with one feature, under the default script, of one single substitution. */
+std::vector<uint8_t> single_substitution(GFNT_Tag feature, uint16_t from, uint16_t to) {
+  std::vector<uint8_t> out;
+  auto u16 = [&](uint32_t v) {
+    out.push_back(static_cast<uint8_t>(v >> 8));
+    out.push_back(static_cast<uint8_t>(v));
+  };
+  auto tag = [&](GFNT_Tag t) {
+    u16(t >> 16);
+    u16(t & 0xFFFF);
+  };
+  u16(1), u16(0), u16(10), u16(30), u16(44);                         // header: scripts, features, lookups
+  u16(1), tag(GFNT_TAG('D', 'F', 'L', 'T')), u16(8);                 // the script list
+  u16(4), u16(0);                                                    // the script: its default language system
+  u16(0), u16(0xFFFF), u16(1), u16(0);                               // which has feature 0
+  u16(1), tag(feature), u16(8);                                      // the feature list
+  u16(0), u16(1), u16(0);                                            // the feature: lookup 0
+  u16(1), u16(4);                                                    // the lookup list
+  u16(1), u16(0), u16(1), u16(8);                                    // the lookup: single substitution
+  u16(2), u16(8), u16(1), u16(to);                                   // format 2, one glyph
+  u16(1), u16(1), u16(from);                                         // its coverage
+  return out;
+}
+
+/** The glyphs of a one-line paragraph of one span over @p faces, each with the face that shaped it. */
+std::vector<std::pair<uint32_t, const GFNT_Face *>> presented(const std::string & text,
+    std::vector<const GFNT_Face *> faces, GLAYINLINE_FontVariantEmoji value, std::vector<uint32_t> * clusters = nullptr,
+    const std::vector<GFNT_ShapeFeature> & features = {}) {
+  static std::vector<const GFNT_Face *> held;
+  static std::vector<GFNT_ShapeFeature> held_features;
+  held = faces;
+  held_features = features;
+  GLAYINLINE_TextSpan span{};
+  span.style.features = held_features.empty() ? nullptr : held_features.data();
+  span.style.feature_count = held_features.size();
+  span.length = text.size();
+  span.style.faces = held.data();
+  span.style.face_count = held.size();
+  span.style.size = kSize;
+  span.style.font_variant_emoji = value;
+  Para para(text, {span});
+  std::vector<std::pair<uint32_t, const GFNT_Face *>> out;
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  if (para.created != GLAYINLINE_OK) return out;
+  EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+    const auto & run = para.layout.lines[0].runs[r];
+    for (size_t g = 0; g < run.glyph_count; g++) {
+      out.push_back({run.glyphs[g].glyph, run.face});
+      if (clusters) clusters->push_back(run.glyphs[g].cluster);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(LayoutEmojiVariant, AValueShapesAParticipatingCharacterAsIfItsSelectorFollowedIt) {
+  // '#' (text by default) and U+231A WATCH (emoji by default) take glyphs 4 and 5 after U+FE0F; 'a' is not one.
+  Font font({'a', '#', 0x231A, 'Z', 'Y'}, false, 0, 0, {}, {}, variation_subtable(0xFE0F, {{'#', 4}, {0x231A, 5}}));
+  const std::string text = "a#\xE2\x8C\x9A";
+  auto ids = [&](GLAYINLINE_FontVariantEmoji value, std::vector<uint32_t> * clusters = nullptr) {
+    std::vector<uint32_t> out;
+    for (const auto & g : presented(text, {font.face}, value, clusters)) out.push_back(g.first);
+    return out;
+  };
+  EXPECT_EQ(ids(GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL), (std::vector<uint32_t>{1, 2, 3}));
+  EXPECT_EQ(ids(GLAYINLINE_FONT_VARIANT_EMOJI_TEXT), (std::vector<uint32_t>{1, 2, 3}));
+  std::vector<uint32_t> clusters;
+  EXPECT_EQ(ids(GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI, &clusters), (std::vector<uint32_t>{1, 4, 5}));
+  EXPECT_EQ(clusters, (std::vector<uint32_t>{0, 1, 2})) << "the selector is not in the text: no glyph, no index";
+  EXPECT_EQ(ids(GLAYINLINE_FONT_VARIANT_EMOJI_UNICODE), (std::vector<uint32_t>{1, 2, 5})) << "by Emoji_Presentation";
+  // A face with a space glyph draws a selector as that space (font keeps it, so the clusters stay): the selector
+  // the value adds is still not in the text, so it has no glyph.
+  Font spaced({'#', ' '});
+  EXPECT_EQ(presented("#", {spaced.face}, GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI).size(), 1u);
+  EXPECT_EQ(presented("#\xEF\xB8\x8F", {spaced.face}, GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL).size(), 2u)
+      << "control: the text's own selector is drawn as the space";
+  // A feature on part of the span stays on its characters: 'b' (glyph 3) for 'a' under ss01, on the first 'a'.
+  Font featured({'#', 'a', 'b', 'Z'}, false, 0, 0, {},
+      {{GFNT_TAG('G', 'S', 'U', 'B'), single_substitution(GFNT_TAG('s', 's', '0', '1'), 2, 3)}},
+      variation_subtable(0xFE0F, {{'#', 4}}));
+  GFNT_ShapeFeature on_a{};
+  on_a.tag = GFNT_TAG('s', 's', '0', '1');
+  on_a.value = 1;
+  on_a.start = 1;
+  on_a.end = 2;
+  for (const auto value : {GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL, GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI}) {
+    std::vector<uint32_t> got;
+    for (const auto & g : presented("#aa", {featured.face}, value, nullptr, {on_a})) got.push_back(g.first);
+    EXPECT_EQ(got, (std::vector<uint32_t>{value == GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI ? 4u : 1u, 3u, 2u})) << value;
+  }
+  // The selector is asked of the face that draws the character, not of the first in the list.
+  Font missing({'x'});
+  std::vector<uint32_t> drawn;
+  for (const auto & g : presented("#", {missing.face, featured.face}, GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI)) {
+    drawn.push_back(g.first);
+  }
+  EXPECT_EQ(drawn, (std::vector<uint32_t>{4}));
+  // A line break inside a kerned pair shapes the edge of the line again, with the value: '#' stays the variant.
+  Font kerned({'#', 'a', 'V'}, false, 0, 0, {}, {{GFNT_TAG('G', 'P', 'O', 'S'), one_kern(3, 2, -100)}},
+      variation_subtable(0xFE0F, {{'#', 3}}));
+  {
+    static const GFNT_Face * one_face[1];
+    one_face[0] = kerned.face;
+    GLAYINLINE_TextSpan span{};
+    span.length = 2;
+    span.style.faces = one_face;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.font_variant_emoji = GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI;
+    GLAYINLINE_ParagraphOptions o{};
+    o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+    Para broken("#a", {span}, o);
+    ASSERT_EQ(broken.created, GLAYINLINE_OK);
+    ASSERT_EQ(broken.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(broken.layout.lines[0].runs[0].glyph_count, 2u);
+    EXPECT_LT(broken.layout.lines[0].runs[0].glyphs[0].advance, kLetter) << "the pair is kerned";
+    ASSERT_EQ(broken.lay(kLetter * 1.5), GLAYINLINE_OK);
+    ASSERT_EQ(broken.layout.line_count, 2u);
+    ASSERT_EQ(broken.layout.lines[0].runs[0].glyph_count, 1u);
+    EXPECT_EQ(broken.layout.lines[0].runs[0].glyphs[0].glyph, 3u);
+    EXPECT_EQ(broken.layout.lines[0].runs[0].glyphs[0].advance, kLetter) << "shaped again: no pair to kern";
+  }
+  // A selector in the text wins over the value.
+  std::vector<uint32_t> out;
+  for (const auto & g : presented("a#\xEF\xB8\x8F", {font.face}, GLAYINLINE_FONT_VARIANT_EMOJI_TEXT)) {
+    out.push_back(g.first);
+  }
+  ASSERT_FALSE(out.empty());
+  EXPECT_EQ(out[1], 4u);
+  static const GFNT_Face * one[1];
+  one[0] = font.face;
+  GLAYINLINE_TextSpan bad{};
+  bad.length = 1;
+  bad.style.faces = one;
+  bad.style.face_count = 1;
+  bad.style.size = kSize;
+  bad.style.font_variant_emoji = static_cast<GLAYINLINE_FontVariantEmoji>(GLAYINLINE_FONT_VARIANT_EMOJI_UNICODE + 1);
+  Para refused("a", {bad});
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutEmojiVariant, AClusterAskingForAPresentationTakesAFaceThatDrawsInIt) {
+  const uint8_t bitmap_data[] = {0, 3, 0, 0};   // a CBDT header: the face draws in color
+  Font plain({'a', '#'});
+  Font color({'a', '#'}, false, 0, 0, {},
+      {{GFNT_TAG('C', 'B', 'D', 'T'), std::vector<uint8_t>(bitmap_data, bitmap_data + 4)}});
+  auto faces = [&](const std::string & text, std::vector<const GFNT_Face *> list, GLAYINLINE_FontVariantEmoji value) {
+    std::vector<const GFNT_Face *> out;
+    for (const auto & g : presented(text, list, value)) out.push_back(g.second);
+    return out;
+  };
+  const GFNT_Face * p = plain.face;
+  const GFNT_Face * c = color.face;
+  EXPECT_EQ(faces("a#a", {p, c}, GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL), (std::vector<const GFNT_Face *>{p, p, p}));
+  EXPECT_EQ(faces("a#a", {p, c}, GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI), (std::vector<const GFNT_Face *>{p, c, p}))
+      << "only the participating character changes face";
+  EXPECT_EQ(faces("a#a", {c, p}, GLAYINLINE_FONT_VARIANT_EMOJI_TEXT), (std::vector<const GFNT_Face *>{c, p, c}));
+  EXPECT_EQ(faces("a#a", {c, p}, GLAYINLINE_FONT_VARIANT_EMOJI_UNICODE), (std::vector<const GFNT_Face *>{c, p, c}))
+      << "'#' has no Emoji_Presentation";
+  // The implied selector is asked of the face that draws the character, in the order its presentation puts them.
+  Font other({'x'});
+  Font sequenced({'a', '#', 'V'}, false, 0, 0, {},
+      {{GFNT_TAG('C', 'B', 'D', 'T'), std::vector<uint8_t>(bitmap_data, bitmap_data + 4)}},
+      variation_subtable(0xFE0F, {{'#', 3}}));
+  std::vector<uint32_t> ids;
+  for (const auto & g : presented("#", {other.face, sequenced.face}, GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI)) {
+    ids.push_back(g.first);
+  }
+  EXPECT_EQ(ids, (std::vector<uint32_t>{3})) << "the second face draws it";
+  ids.clear();
+  for (const auto & g : presented("#", {p, sequenced.face}, GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI)) {
+    ids.push_back(g.first);
+  }
+  EXPECT_EQ(ids, (std::vector<uint32_t>{3})) << "emoji puts the color face first";
+  const auto explicit_emoji = faces("a#\xEF\xB8\x8F" "a", {p, c}, GLAYINLINE_FONT_VARIANT_EMOJI_NORMAL);
+  ASSERT_GE(explicit_emoji.size(), 3u);
+  EXPECT_EQ(explicit_emoji.front(), p);
+  EXPECT_EQ(explicit_emoji[1], c) << "a selector in the text asks under normal too";
+  EXPECT_EQ(explicit_emoji.back(), p);
 }
 
 TEST(LayoutAnnotation, RubyWidensItsBaseAndProducesASeparatePaintTrack) {

@@ -540,6 +540,7 @@ static bool variation_equal(const GFNT_Variation * a, const GFNT_Variation * b) 
 static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
   if (a->inline_object || b->inline_object || a->face_count != b->face_count || a->size != b->size
       || a->language != b->language || a->caps != b->caps || a->position != b->position
+      || a->font_variant_emoji != b->font_variant_emoji
       || a->forbid_synthesis != b->forbid_synthesis || a->text_orientation != b->text_orientation
       || a->size_adjust.metric != b->size_adjust.metric || a->size_adjust.value != b->size_adjust.value
       || a->size_adjust.from_font != b->size_adjust.from_font
@@ -1997,6 +1998,8 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
 }
 
 /** Bidirectional levels, vertical orientation, item edges and break opportunities. */
+static GLAYINLINE_Result cut_emoji_presentation(CreateState * cs);
+
 static GLAYINLINE_Result create_analyse(CreateState * cs) {
   const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
@@ -2146,6 +2149,9 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       if (cs->comb[i] && (i + 1 == cs->n || cs->comb[i + 1] != 2)) {
         cs->edge[i + 1] = true;
       }
+    }
+    if ((r = cut_emoji_presentation(cs)) != GLAYINLINE_OK) {
+      return r;
     }
     cs->edge[0] = true;
     cs->edge[cs->n] = true;
@@ -2415,6 +2421,65 @@ static size_t split_by_span(const CreateState * cs, const GFNT_FaceRun * f, size
   return n;
 }
 
+/**
+ * `font-variant-emoji`: where a span's faces draw in both presentations, a grapheme cluster that asks for one
+ * (by the value, or by a selector of its own) is shaped apart from one that asks for the other or for none, so
+ * each takes the faces in the order its presentation wants. A cluster asks by its first code point.
+ */
+static GLAYINLINE_Result cut_emoji_presentation(CreateState * cs) {
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+  bool any = false;
+
+  for (size_t s = 0; s < cs->span_count && !any; s++) {
+    const LI_TextStyle * style = &cs->spans[s].style;
+
+    if (style->inline_object || cs->span_cp[s] >= cs->span_cp[s + 1]
+        || !glayinline_lay_faces_mixed(style->faces, style->face_count)) continue;
+    for (size_t i = cs->span_cp[s]; i < cs->span_cp[s + 1] && !any; i++) {
+      bool in_text;
+
+      any = glayinline_lay_emoji_selector(cs->cps, cs->n, i, style->font_variant_emoji, &in_text) != 0;
+    }
+  }
+  if (!any) return GLAYINLINE_OK;
+
+  GUNI_BreakOptions bo;
+  size_t count = 0;
+  size_t * breaks;
+
+  memset(&bo, 0, sizeof bo);
+  bo.kind = GUNI_BREAK_GRAPHEME;
+  (void)guni_break_all_codepoints(&bo, cs->cps, cs->n, NULL, 0, &count);
+  breaks = count ? allocator->malloc_fn(allocator->ctx, count * sizeof *breaks) : NULL;
+  if (count && !breaks) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  if (count && guni_break_all_codepoints(&bo, cs->cps, cs->n, breaks, count, &count) == GUNI_OK) {
+    uint32_t last = 0;
+    size_t span = 0;
+
+    for (size_t b = 0; b < count; b++) {
+      const size_t at = breaks[b];
+      uint32_t wanted = 0;
+
+      if (at >= cs->n) break;
+      while (span + 1 < cs->span_count && cs->span_cp[span + 1] <= at) span++;
+      {
+        const LI_TextStyle * style = &cs->spans[span].style;
+        bool in_text;
+
+        if (!style->inline_object && glayinline_lay_faces_mixed(style->faces, style->face_count)) {
+          wanted = glayinline_lay_emoji_selector(cs->cps, cs->n, at, style->font_variant_emoji, &in_text);
+        }
+      }
+      if (at > 0 && wanted != last && !(cs->comb && cs->comb[at] == 2)) cs->edge[at] = true;   // not inside a composition
+      last = wanted;
+    }
+  }
+  allocator->free_fn(allocator->ctx, breaks);
+  return GLAYINLINE_OK;
+}
+
 /** Shape every item into runs, glyphs and units. */
 static GLAYINLINE_Result create_shape(CreateState * cs) {
   const LI_TextSpan * spans = cs->spans;
@@ -2559,8 +2624,12 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         }
         if (r == GLAYINLINE_OK) {
           gfnt_error_clear(&font_error);
-          shaped = gfnt_faces_shape(flist, fcount, cs->cps + start, end - start, &so, allocator, &fr,
-              &font_error);
+          bool in_text;
+          const uint32_t prefer = glayinline_lay_emoji_selector(cs->cps, cs->n, start, style->font_variant_emoji,
+              &in_text);
+
+          shaped = glayinline_lay_shape_presented(flist, fcount, cs->cps + start, end - start, &so,
+              style->font_variant_emoji, prefer, allocator, &fr, &font_error);
           r = shaped == GFNT_OK ? GLAYINLINE_OK
                                 : glayinline_lay_error_font(error, shaped, &font_error,
                                       p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");

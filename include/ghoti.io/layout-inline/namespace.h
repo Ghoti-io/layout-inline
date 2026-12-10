@@ -180,11 +180,19 @@
 #define glayinline_lay_eff_width GHOTIIO_LAYOUT_INLINE(glayinline_lay_eff_width)
 #define glayinline_lay_eff_width_at                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_eff_width_at)
+#define glayinline_lay_emoji_participates                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_emoji_participates)
+#define glayinline_lay_emoji_selector                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_emoji_selector)
 #define glayinline_lay_error_font                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_error_font)
 #define glayinline_lay_error_nested                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_error_nested)
+#define glayinline_lay_face_is_color                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_face_is_color)
 #define glayinline_lay_face_maps GHOTIIO_LAYOUT_INLINE(glayinline_lay_face_maps)
+#define glayinline_lay_faces_mixed                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_faces_mixed)
 #define glayinline_lay_find_kashida                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_find_kashida)
 #define glayinline_lay_flow_avoid_short_last_line                                                                \
@@ -241,6 +249,8 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_set_inline_metrics)
 #define glayinline_lay_shape_default_emphasis                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_shape_default_emphasis)
+#define glayinline_lay_shape_presented                                                                \
+  GHOTIIO_LAYOUT_INLINE(glayinline_lay_shape_presented)
 #define glayinline_lay_shape_string                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_shape_string)
 #define glayinline_lay_shape_string_dir                                                                \

@@ -366,10 +366,12 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->case_tailoring = s->case_tailoring;
   o->line_height.kind = s->line_height.kind;
   if ((unsigned)s->caps > GFNT_CAPS_TITLING || (unsigned)s->position > GFNT_POSITION_SUPER
+      || (unsigned)s->font_variant_emoji > GLAYINLINE_FONT_VARIANT_EMOJI_UNICODE
       || (s->forbid_synthesis & ~(GFNT_SYNTHESIS_NO_SMALL_CAPS | GFNT_SYNTHESIS_NO_POSITION)) != 0) {
     return GLAYINLINE_ERR_INVALID;
   }
   o->caps = s->caps;
+  o->font_variant_emoji = s->font_variant_emoji;
   if ((unsigned)s->text_orientation > GLAYINLINE_SPAN_ORIENT_SIDEWAYS) {
     return GLAYINLINE_ERR_INVALID;
   }

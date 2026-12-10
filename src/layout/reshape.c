@@ -140,7 +140,8 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   so.feature_count = feature_count;
   memset(&fr, 0, sizeof fr);
   gfnt_error_clear(&font_error);
-  shaped = gfnt_faces_shape(&face, 1, p->cps + cp_lo, cp_hi - cp_lo, &so, allocator, &fr, &font_error);
+  shaped = glayinline_lay_shape_presented(&face, 1, p->cps + cp_lo, cp_hi - cp_lo, &so, style->font_variant_emoji, 0,
+      allocator, &fr, &font_error);
   allocator->free_fn(allocator->ctx, features);
   if (shaped != GFNT_OK) {
     return glayinline_lay_error_font(error, shaped, &font_error, p->cp_byte[cp_lo],
