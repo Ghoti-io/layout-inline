@@ -349,7 +349,7 @@ typedef struct LI_ParagraphOptions {
   bool annotation_text;
   /**
    * Internal: a ruby annotation's text under ruby-align space-between (1) or space-around (2), laid out justified
-   * where it is narrower than its base, at `text-justify: ruby` opportunities (between two CJK characters only);
+   * where it is narrower than its base, at `text-justify: ruby` opportunities (::GLAYINLINE_JUSTIFY_RUBY);
    * under space-around one more share is left over, for its container to split between its ends. Never set by a
    * caller.
    */

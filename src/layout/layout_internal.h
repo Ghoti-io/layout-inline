@@ -724,11 +724,11 @@ void glayinline_lay_ruby_unit_space(const LI_Paragraph * p, const PAnnotation * 
     GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
 
 /**
- * Whether there is a justification opportunity between units @p j and @p j + 1 of @p p for ruby-align: by text-justify
- * @p mode, for Han, Kana and Hangul inter-character under auto; in an annotation's own text (@p annotation, under
- * `text-justify: ruby`), only between two CJK characters.
+ * Whether there is a justification opportunity between units @p j and @p j + 1 of @p p by text-justify @p mode, for
+ * ruby-align (Han, Kana and Hangul inter-character under auto) and for ::GLAYINLINE_JUSTIFY_RUBY, which a ruby
+ * annotation's own text has.
  */
-bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLINE_Justify mode, bool annotation);
+bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLINE_Justify mode);
 
 /** The ruby-align a base takes: its own where it was given one, else its annotation's. */
 GLAYINLINE_AnnotationAlign glayinline_lay_base_align(const PAnnotation * annotation);

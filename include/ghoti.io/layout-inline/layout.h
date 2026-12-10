@@ -893,7 +893,14 @@ typedef enum GLAYINLINE_Justify {
    * published screenshots.
    */
   GLAYINLINE_JUSTIFY_KASHIDA,
-  GLAYINLINE_JUSTIFY_NONE              ///< Not at all: the line is set as if aligned to its start.
+  GLAYINLINE_JUSTIFY_NONE,             ///< Not at all: the line is set as if aligned to its start.
+  /**
+   * CSS `text-justify: ruby`: as ::GLAYINLINE_JUSTIFY_AUTO but for spaces and other word separators, which take
+   * none, and the gap between two Bopomofo characters, which takes none (CSS Text 4). Meant for ruby annotations,
+   * whose own text a ruby container spreads at these opportunities. CSS's `no-compress` needs no value: no
+   * justification here ever reduces spacing.
+   */
+  GLAYINLINE_JUSTIFY_RUBY
 } GLAYINLINE_Justify;
 
 /** @brief How eagerly a line breaks, after CSS `line-break`. */

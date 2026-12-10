@@ -477,8 +477,11 @@ the last. The opportunities are the paragraph's `text-justify` ones, with Han, K
 `ruby-align` where the caller gives one (`base_align`, the `rb`'s), else by its annotation's, and siblings whose bases
 are spread differently are not merged. That room is reported in the base glyphs' `space_before` and `space_after`,
 not in their natural advance. An annotation narrower than its base is spread the same way over the base's width, at the
-opportunities of `text-justify: ruby`, which the UA style sheet gives annotations: between two CJK characters only,
-whatever the paragraph's `text-justify`. Latin or Bopomofo annotation text has none and is centered.
+opportunities of `text-justify: ruby`, which the UA style sheet gives annotations, whatever the paragraph's
+`text-justify`: those of `auto`, but none at a space or other word separator and none between two Bopomofo characters
+(CSS Text 4), so Latin or Bopomofo annotation text has none and is centered. A paragraph may be justified the same way
+(`GLAYINLINE_JUSTIFY_RUBY`). CSS's `no-compress` needs no value of its own: no justification here ever reduces
+spacing, `text-spacing-trim`'s and `text-autospace`'s included, so every value already does not compress.
 
 With AUTO overhang the ruby may hang over the character before its base and the one after, each side by no more than
 the room that side has, half a character of the annotation (JIS X 4051), or half the neighbor, so that ruby on both

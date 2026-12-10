@@ -956,7 +956,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->trim_adjacent > GLAYINLINE_TRIM_ADJACENT_SPACE
       || (unsigned)options->trim_end > GLAYINLINE_TRIM_END_SPACE
       || options->text_autospace_size < 0
-      || (unsigned)options->justify > GLAYINLINE_JUSTIFY_NONE
+      || (unsigned)options->justify > GLAYINLINE_JUSTIFY_RUBY
       || options->space_share < 0 || options->space_share > 0x10000
       || (unsigned)options->writing_mode > GLAYINLINE_WRITING_SIDEWAYS_LR
       || (unsigned)options->text_orientation > GLAYINLINE_ORIENT_MIXED_PANGO

@@ -1034,19 +1034,30 @@ void glayinline_lay_ruby_unit_space(const LI_Paragraph * p, const PAnnotation * 
   ruby_unit_space_in(p, annotation, annotation->unit_start, annotation->unit_end, unit, extra, lead, trail);
 }
 
-bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLINE_Justify mode, bool annotation) {
+/** A character of the Bopomofo script (Scripts.txt: Bopo). */
+static bool is_bopomofo(uint32_t cp) {
+  return (cp >= 0x02EA && cp <= 0x02EB) || (cp >= 0x3105 && cp <= 0x312F) || (cp >= 0x31A0 && cp <= 0x31BF);
+}
+
+bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLINE_Justify mode) {
   const Unit * u = &p->units[j], * v = &p->units[j + 1];
   const bool u_cjk = u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start]);
   const bool v_cjk = v->combined || glayinline_lay_is_ideographic(p->cps[v->cp_start]);
-  if (annotation) return u_cjk && v_cjk;   // `text-justify: ruby`: between two CJK characters only
+  const bool separator = u->space
+      || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]));
   switch (mode) {
     case GLAYINLINE_JUSTIFY_NONE: return false;
     case GLAYINLINE_JUSTIFY_INTER_CHARACTER: return true;
+    case GLAYINLINE_JUSTIFY_RUBY:
+      /* auto, but none at a word separator and none between two Bopomofo characters (CSS Text 4). */
+      if (separator || u->tab || u->replaced || v->tab
+          || (is_bopomofo(p->cps[u->cp_start]) && is_bopomofo(p->cps[v->cp_start]))) {
+        return false;
+      }
+      return u_cjk || (v_cjk && !u->object && !v->space);
     default: break;
   }
-  if (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]))) {
-    return true;
-  }
+  if (separator) return true;
   /* text-justify: auto, which ruby-align takes for Han, Kana and Hangul as inter-character (css-ruby-1). */
   return mode == GLAYINLINE_JUSTIFY_AUTO && (u_cjk || (v_cjk && !u->object && !v->space && !v->tab));
 }
@@ -1072,7 +1083,7 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
   if (align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN || align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) {
     for (size_t j = lo; j + 1 < hi; j++) {
       if (glayinline_lay_in_mark(p, j) || glayinline_lay_in_mark(p, j + 1)
-          || !glayinline_lay_ruby_opportunity(p, j, p->options.justify, false)) continue;
+          || !glayinline_lay_ruby_opportunity(p, j, p->options.justify)) continue;
       if (j < unit) before++;
       opportunities++;
     }
@@ -1082,7 +1093,7 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
   }
   else if (opportunities && align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) {
     if (!last && !glayinline_lay_in_mark(p, unit + 1)
-        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
+        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify)) {
       *trail = (GFNT_F26Dot6)((uint64_t)extra / opportunities + (before < (uint64_t)extra % opportunities ? 1 : 0));
     }
   }
@@ -1093,7 +1104,7 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
     if (first) *lead = end_share / 2;
     if (last) *trail = end_share - end_share / 2;
     if (!last && !glayinline_lay_in_mark(p, unit + 1)
-        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
+        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify)) {
       *trail += (GFNT_F26Dot6)((uint64_t)extra / slots + (before + 1 < (uint64_t)extra % slots ? 1 : 0));
     }
   }

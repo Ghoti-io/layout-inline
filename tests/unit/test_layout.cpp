@@ -4157,6 +4157,39 @@ TEST(LayoutJustify, SpacesGrowSoAFullLineFillsTheWidth) {
   EXPECT_EQ(l1.extent, 2 * kLetter);
 }
 
+TEST(LayoutJustify, RubyTakesAutosOpportunitiesButNoneAtASpaceOrBetweenBopomofo) {
+  // 日本 ㄅㄆ日 set justified wider than it is: which glyphs widen.
+  Font font({0x65e5, 0x672c, 0x3105, 0x3106, 0x20});
+  const std::string text = "日本 \xE3\x84\x85\xE3\x84\x86日";
+  auto widened = [&](GLAYINLINE_Justify justify) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+    o.justify = justify;
+    Para plain(text, {font.face}), set(text, {font.face}, o);
+    EXPECT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(set.lay(plain.layout.lines[0].extent + 6 * kSize), GLAYINLINE_OK);
+    auto room = [](const GLAYINLINE_Line & line) {
+      std::vector<double> r;
+      for (size_t k = 0; k < line.run_count; k++) {
+        for (size_t i = 0; i < line.runs[k].glyph_count; i++) {
+          const auto & g = line.runs[k].glyphs[i];
+          r.push_back(g.advance + g.space_before + g.space_after);
+        }
+      }
+      return r;
+    };
+    const std::vector<double> a = room(plain.layout.lines[0]), b = room(set.layout.lines[0]);
+    std::vector<bool> out;
+    EXPECT_EQ(a.size(), b.size());
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) out.push_back(b[i] > a[i]);
+    return out;
+  };
+  EXPECT_EQ(widened(GLAYINLINE_JUSTIFY_AUTO), (std::vector<bool>{true, true, true, true, true, false}));
+  EXPECT_EQ(widened(GLAYINLINE_JUSTIFY_RUBY), (std::vector<bool>{true, true, false, false, true, false}))
+      << "after the ideographs and before one, but not at the space or between ㄅ and ㄆ";
+}
+
 TEST(LayoutJustify, ALineEndingInANewlineOrWithNoSpaceIsLeftAlone) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions o{};
