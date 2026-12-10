@@ -68,6 +68,7 @@ typedef struct LI_InlineObject {
   GLAYINLINE_BaselineShift baseline_shift;
   int32_t baseline_shift_value;
   bool break_transparent; ///< The opportunities are those of the text without the object.
+  bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   void * user; ///< Caller-owned object identity, returned on its line run.
@@ -239,6 +240,7 @@ typedef struct LI_InlineBox {
   bool has_white_space;              ///< Whether the next two are the box's own; else its parent's.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse;
   bool no_wrap;
+  bool no_strut;                     ///< As ::GLAYINLINE_InlineBox::no_strut.
 } LI_InlineBox;
 
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */
@@ -301,6 +303,7 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_DominantBaseline dominant_baseline; ///< The block's; ::GLAYINLINE_ParagraphOptions::dominant_baseline.
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
+  bool removed_space_no_height; ///< As ::GLAYINLINE_ParagraphOptions::removed_space_no_height.
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
   const LI_TextStyle * strut_style;
   const LI_InlineBox * boxes; ///< Copied during creation.

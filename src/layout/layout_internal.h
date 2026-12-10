@@ -181,6 +181,7 @@ typedef struct {
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
   size_t frag_lo, frag_hi; // its entries in LI_Paragraph.box_frag_at: the units at which a new fragment of it begins
   bool clone, rtl;
+  bool no_strut;     // its strut is not counted in a line's height
   uint8_t ws;        // its white-space pair, as glayinline_lay_ws_pack() makes it
 } PBox;
 

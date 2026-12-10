@@ -367,6 +367,17 @@ whole spans. The spans style their glyphs; a box gives its strut, counted on eve
 inside it. A box shifted to `top` or `bottom` moves as one with its subtree, against the line box, by what of that subtree
 the line holds. A box also has the inline edges, sliced or cloned. A box with no text counts too (below).
 
+**The line height quirks.** Three switches let a caller give the Quirks Mode Standard's line height calculation quirk
+(section 3.3), in rows and in columns alike; which boxes it applies to is the caller's to decide.
+`GLAYINLINE_ParagraphOptions.removed_space_no_height` makes collapsible white space removed at a line's start or end
+(before a forced break included) add nothing to the line's height, neither its own nor its boxes' struts, so only
+characters that stay on the line count. `GLAYINLINE_InlineObject.no_line_height` is an object that is placed but takes
+no part in the height of its line, nor makes its boxes' struts count there (an empty inline box the quirk sets aside).
+`GLAYINLINE_InlineBox.no_strut` is a box whose strut never counts but whose alignment and shift are kept for what it
+holds: one the quirk sets aside but `vertical-align` moves, which leaving out of the tree would lose. Aligned to the
+line's top or bottom, such a box is aligned by its content alone, or by its baseline where it holds nothing on the line.
+A line on which nothing has a height has none (and only what `strut` and its empty boxes give it).
+
 **White space per box.** A box with `has_white_space` has its own `white-space-collapse` and `text-wrap-mode`; the
 others inherit, from the paragraph options at the root. Each character is collapsed, converted, kept or hung as its own
 box says. A run of collapsible white space crosses box boundaries and leaves one space, the first (CSS Text 3 section

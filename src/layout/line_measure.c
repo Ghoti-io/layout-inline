@@ -296,6 +296,48 @@ void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, s
   *end = lo >= n ? p->empty_count : hi < n ? p->units[hi].empty_lo : p->trail_empty_lo;
 }
 
+/** Whether unit @p j is collapsible white space that CSS Text 3 section 4.1.2 removes where it begins or ends a line. */
+static bool removable_space(const LI_Paragraph * p, size_t j) {
+  const Unit * unit = &p->units[j];
+  const PRun * run = &p->runs[unit->run];
+  const GLAYINLINE_WhiteSpaceCollapse collapse = glayinline_lay_unit_collapse(p, unit);
+
+  if (!unit->space || unit->hard || run->object || unit->line_lead || unit->line_trail
+      || (collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE && collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS)) {
+    return false;
+  }
+  for (size_t b = run->box; b; b = p->boxes[b - 1].parent) {
+    const PBox * box = &p->boxes[b - 1];
+    if ((box->first == j + 1 && box->edge_start) || (box->last == j + 1 && box->edge_end)) return false;
+  }
+  return true;
+}
+
+/** The units of a line that add nothing to its height: removed white space at its start and end, under the option. */
+typedef struct {
+  size_t lead_end, trail_lo, trail_hi;
+} HeightSpan;
+
+static HeightSpan height_span(const LI_Paragraph * p, size_t lo, size_t hi) {
+  HeightSpan s = {lo, hi, hi};
+
+  if (!p->options.removed_space_no_height) return s;
+  while (s.lead_end < hi && removable_space(p, s.lead_end)) s.lead_end++;
+  /* A forced break is not white space, and keeps its height; the spaces before it are at the line's end. */
+  if (s.trail_hi > s.lead_end && p->units[s.trail_hi - 1].hard) s.trail_hi--;
+  s.trail_lo = s.trail_hi;
+  while (s.trail_lo > s.lead_end && removable_space(p, s.trail_lo - 1)) s.trail_lo--;
+  return s;
+}
+
+/** Whether unit @p j counts toward its line's height, and makes its boxes' struts count. */
+static bool has_height(const LI_Paragraph * p, const HeightSpan * s, size_t j) {
+  const PRun * run = &p->runs[p->units[j].run];
+
+  if (j < s->lead_end || (j >= s->trail_lo && j < s->trail_hi)) return false;
+  return !(run->object && run->object->no_line_height);
+}
+
 static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation, size_t j);
 static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t anchor, size_t lo,
     size_t hi, bool over, int64_t * out);
@@ -340,17 +382,20 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
 static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi,
     int64_t * top, int64_t * bottom) {
   const PBox * root = &p->boxes[anchor - 1];
+  const HeightSpan span = height_span(p, lo, hi);
 
-  *top = root->metrics.inline_ascent;
-  *bottom = root->metrics.inline_descent;
+  /* A box whose strut is not counted is aligned by what it holds, or by its baseline where it holds nothing. */
+  *top = root->no_strut ? INT64_MIN : root->metrics.inline_ascent;
+  *bottom = root->no_strut ? INT64_MIN : root->metrics.inline_descent;
   for (size_t j = lo; j < hi; j++) {
     const PRun * run = &p->runs[p->units[j].run];
-    if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run)) continue;
+    if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run) || !has_height(p, &span, j)) continue;
     const int64_t at = run_offset(p, run);
     if (run->inline_ascent + at > *top) *top = run->inline_ascent + at;
     if (run->inline_descent - at > *bottom) *bottom = run->inline_descent - at;
     for (size_t b = run->box; b != anchor; b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
+      if (box->no_strut) continue;
       if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
       if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
     }
@@ -361,11 +406,14 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
     for (size_t b = p->empties[e].box + 1; b && b != anchor && p->boxes[b - 1].anchor == anchor;
         b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
+      if (box->no_strut) continue;
       if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
       if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
     }
   }
   anchored_marks(p, anchor, lo, hi, top, bottom);
+  if (*top == INT64_MIN) *top = 0;
+  if (*bottom == INT64_MIN) *bottom = 0;
 }
 
 /** Where box @p index's baseline is above the line's. */
@@ -410,7 +458,7 @@ static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo,
     LayoutLineState * state, bool * any) {
   for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
     const PBox * box = &p->boxes[b - 1];
-    if (!box->anchor != !anchored) continue;
+    if (!box->anchor != !anchored || box->no_strut) continue;
     const int64_t shift = glayinline_lay_box_shift(p, b, lo, hi, state->ascent, state->descent);
     int64_t a, d;
     take_extents(p, (int64_t)box->metrics.inline_ascent + shift, (int64_t)box->metrics.inline_descent - shift, &a, &d);
@@ -431,10 +479,11 @@ static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo,
 static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool anchored,
     LayoutLineState * state, bool * any) {
   size_t last = 0, first, end;
+  const HeightSpan span = height_span(p, lo, hi);
 
   for (size_t j = lo; j < hi; j++) {
     const size_t innermost = p->runs[p->units[j].run].box;
-    if (innermost == last) continue;
+    if (innermost == last || !has_height(p, &span, j)) continue;
     last = innermost;
     add_strut_chain(p, innermost, lo, hi, anchored, state, any);
   }
@@ -711,6 +760,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   GFNT_F26Dot6 pos = 0;
   bool inline_mode = p->options.strut || p->box_count || p->mixed_baselines;
   bool inline_has_box = false, annotation_on_line = false;
+  const HeightSpan span = height_span(p, start, end);
 
   for (size_t j = start; j < end; j++) {
     const PRun * run = &p->runs[p->units[j].run];
@@ -798,6 +848,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (unit->tab) {
       tabadv[unit->g_lo] = ew[j] + refund_here - unit->edge_before - unit->edge_after - (j == start ? unit->line_lead : 0);   /* the tab glyph's own distance */
     }
+    if (!has_height(p, &span, j)) continue;
     if (inline_mode) {
       int64_t a = run->inline_ascent, d = run->inline_descent;
       GFNT_F26Dot6 shift = 0;
@@ -844,18 +895,27 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   if (annotation_on_line) inline_has_box = true;
   if (inline_mode && !inline_has_box && start < end) {
-    const PRun * run = &p->runs[p->units[start].run];
-    int64_t a, d;
-    take_extents(p, run->inline_ascent, run->inline_descent, &a, &d);
-    state.ascent = (GFNT_F26Dot6)a;
-    state.descent = (GFNT_F26Dot6)d;
+    /* Nothing but what moves with the line's top or bottom: the first unit that has a height sets the baseline's place;
+     * with none, the line has no height (all it held was removed white space and objects that take none). */
+    size_t first = start;
+    while (first < end && !has_height(p, &span, first)) first++;
+    if (first < end) {
+      const PRun * run = &p->runs[p->units[first].run];
+      int64_t a, d;
+      take_extents(p, run->inline_ascent, run->inline_descent, &a, &d);
+      state.ascent = (GFNT_F26Dot6)a;
+      state.descent = (GFNT_F26Dot6)d;
+    }
+    else {
+      state.ascent = state.descent = 0;
+    }
   }
   if (inline_mode && start < end) {
     for (size_t j = start; j < end; j++) {
       const PRun * run = &p->runs[p->units[j].run];
       int64_t a, d;
       GFNT_F26Dot6 shift;
-      if (!glayinline_lay_run_anchored(p, run)) continue;
+      if (!glayinline_lay_run_anchored(p, run) || !has_height(p, &span, j)) continue;
       if (!glayinline_lay_inline_shift(p, run, start, end, state.ascent, state.descent, &shift)) {
         state.invalid = true;
         continue;

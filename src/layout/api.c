@@ -267,6 +267,7 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   n->alignment = o->alignment;
   n->baseline_shift = o->baseline_shift;
   n->break_transparent = o->break_transparent;
+  n->no_line_height = o->no_line_height;
   n->break_before = o->break_before;
   n->break_after = o->break_after;
   n->user = o->user;
@@ -462,6 +463,7 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->start = in->start;
   out->end = in->end;
   out->clone = in->clone;
+  out->no_strut = in->no_strut;
   out->has_white_space = in->has_white_space;
   out->white_space_collapse = in->white_space_collapse;
   out->no_wrap = in->no_wrap;
@@ -732,6 +734,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.text_orientation = options->text_orientation;
     o.dominant_baseline = options->dominant_baseline;
     o.strut = options->strut;
+    o.removed_space_no_height = options->removed_space_no_height;
     if (options->strut_style) {
       r = style_in(&c, options->strut_style, &li_strut);
       o.strut_style = &li_strut;

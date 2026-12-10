@@ -230,6 +230,13 @@ typedef struct GLAYINLINE_InlineObject {
    * `break_after`, which still add their opportunities.
    */
   bool break_transparent;
+  /**
+   * The object takes no part in the height of the line box it is on: its own extent is not counted, and it does not
+   * make the struts of the boxes it is in count on that line (another character of theirs still does). It is still
+   * placed by its alignment, so it may stand outside the line box. For an empty inline box that the Quirks Mode
+   * Standard's line height calculation quirk sets aside (section 3.3).
+   */
+  bool no_line_height;
   void * user; ///< Caller-owned object identity, returned on its line run.
 } GLAYINLINE_InlineObject;
 
@@ -604,6 +611,14 @@ typedef struct GLAYINLINE_InlineBox {
   bool has_white_space;
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< Read only with @p has_white_space.
   bool no_wrap;                                       ///< Read only with @p has_white_space.
+  /**
+   * The box's strut is not counted in the height of any line (its content's own characters, and its nested boxes'
+   * struts, still are). Its alignment and baseline shift are kept, placed by its style's metrics as for any box, and
+   * carried by its content. Aligned to the line's top or bottom, it is aligned by its content alone (by its baseline
+   * where it has none on the line). For an inline box that the Quirks Mode Standard's line height calculation quirk
+   * sets aside (section 3.3) but whose `vertical-align` moves it.
+   */
+  bool no_strut;
 } GLAYINLINE_InlineBox;
 
 /** @brief Kind of annotation attached to a source-text range. */
@@ -1111,6 +1126,14 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_DominantBaseline dominant_baseline;
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
+  /**
+   * Collapsible white space removed at a line's start or end (CSS Text 3 section 4.1.2: `white-space-collapse` of
+   * `collapse` or `preserve-breaks`) adds nothing to the line's height: neither its own line height nor, through it,
+   * the strut of a box it is in. A line with nothing else on it has only what @p strut and its empty boxes give it.
+   * Off by default, where such a space is measured as any character. For the Quirks Mode Standard's line height
+   * calculation quirk (section 3.3), under which only characters that stay on a line count toward its height.
+   */
+  bool removed_space_no_height;
   /**
    * The style the strut takes (its faces, size, line height, alignment, baseline shift, line-metrics policy and
    * locations) in place of the first span's, or NULL for the first span's: a root element's own style, when the

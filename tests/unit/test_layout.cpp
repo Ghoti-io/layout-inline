@@ -16549,3 +16549,140 @@ TEST(LayoutRubySelection, ARangeRectangleIsTheTextsOwnHeightWhateverTheAnnotatio
     }
   }
 }
+
+// ---- the line height quirks' primitives (ParagraphOptions::removed_space_no_height, InlineObject::no_line_height,
+// InlineBox::no_strut), in rows and in columns
+
+namespace {
+
+/** The first line's ascent and descent of @p text over @p spans, in @p mode, at @p width. */
+std::pair<double, double> first_line_extents(const std::string & text, std::vector<GLAYINLINE_TextSpan> spans,
+    GLAYINLINE_ParagraphOptions options, GLAYINLINE_WritingMode mode, double width = GLAYINLINE_UNBOUNDED) {
+  options.writing_mode = mode;
+  // The quirk's white space, collapsible, unless the test asks for another.
+  if (options.white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE) {
+    options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  }
+  Para para(text, std::move(spans), options);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  if (para.created != GLAYINLINE_OK || para.lay(width) != GLAYINLINE_OK || !para.layout.line_count) return {-1, -1};
+  return {para.layout.lines[0].ascent, para.layout.lines[0].descent};
+}
+
+const GLAYINLINE_WritingMode kQuirkModes[] = {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL,
+    GLAYINLINE_WRITING_VERTICAL_LR};
+
+}  // namespace
+
+TEST(LayoutQuirks, ASpaceRemovedAtALinesEndOrStartAddsNothingToItsHeight) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    // "AB" small, a space three times the size, "CD" small; the break is at the space, which ends the first line.
+    const auto spans = [&] {
+      return std::vector<GLAYINLINE_TextSpan>{plain_span(font, 2), plain_span(font, 1, 3 * kSize), plain_span(font, 2)};
+    };
+    const auto small = first_line_extents("AB", {plain_span(font, 2)}, {}, mode);
+    const auto big = first_line_extents(" ", {plain_span(font, 1, 3 * kSize)}, {}, mode);
+    GLAYINLINE_ParagraphOptions quirk{};
+    quirk.removed_space_no_height = true;
+    EXPECT_EQ(first_line_extents("AB CD", spans(), {}, mode, 3 * kLetter), big) << "measured as any character " << mode;
+    EXPECT_EQ(first_line_extents("AB CD", spans(), quirk, mode, 3 * kLetter), small) << mode;
+    // At the start of a line, and before a forced break.
+    const auto lead = [&] {
+      return std::vector<GLAYINLINE_TextSpan>{plain_span(font, 1, 3 * kSize), plain_span(font, 2)};
+    };
+    EXPECT_EQ(first_line_extents(" AB", lead(), quirk, mode), small) << mode;
+    const auto before_break = [&] {
+      return std::vector<GLAYINLINE_TextSpan>{plain_span(font, 2), plain_span(font, 1, 3 * kSize), plain_span(font, 3)};
+    };
+    GLAYINLINE_ParagraphOptions breaks = quirk;
+    breaks.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+    EXPECT_EQ(first_line_extents("AB \nCD", before_break(), breaks, mode), small) << mode;
+    breaks.removed_space_no_height = false;
+    EXPECT_EQ(first_line_extents("AB \nCD", before_break(), breaks, mode), big) << mode;
+    // A space between words stays on the line and counts.
+    EXPECT_EQ(first_line_extents("AB CD", spans(), quirk, mode), big) << mode;
+  }
+}
+
+TEST(LayoutQuirks, ARemovedSpaceDoesNotMakeItsBoxsStrutCount) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    // "AB" outside any box, then a box of three times the size holding a space and "CD": the break leaves the box's
+    // space alone on the first line.
+    GLAYINLINE_TextSpan big_box = plain_span(font, 3, 3 * kSize);
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(big_box, 0, 2, 5)};
+    const auto spans = [&] {
+      return std::vector<GLAYINLINE_TextSpan>{plain_span(font, 2), plain_span(font, 1), plain_span(font, 2)};
+    };
+    const auto small = first_line_extents("AB", {plain_span(font, 2)}, {}, mode);
+    GLAYINLINE_ParagraphOptions quirk = boxed(boxes);
+    quirk.removed_space_no_height = true;
+    EXPECT_NE(first_line_extents("AB CD", spans(), boxed(boxes), mode, 3 * kLetter), small) << mode;
+    EXPECT_EQ(first_line_extents("AB CD", spans(), quirk, mode, 3 * kLetter), small) << mode;
+  }
+}
+
+TEST(LayoutQuirks, AnObjectWithNoLineHeightTakesNoPartInItsLine) {
+  Font font(latin());
+  GLAYINLINE_InlineObject object{};
+  object.advance = 0;
+  object.ascent = 2000;
+  object.descent = 1000;
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    const auto spans = [&] {
+      std::vector<GLAYINLINE_TextSpan> s{plain_span(font, 1), plain_span(font, 3), plain_span(font, 1)};
+      s[1].style.inline_object = &object;
+      return s;
+    };
+    const std::string text = "A\xEF\xBF\xBC" "B";
+    const auto small = first_line_extents("AB", {plain_span(font, 2)}, {}, mode);
+    object.no_line_height = false;
+    EXPECT_NE(first_line_extents(text, spans(), {}, mode), small) << mode;
+    object.no_line_height = true;
+    EXPECT_EQ(first_line_extents(text, spans(), {}, mode), small) << mode;
+    // Nor does it make the strut of a box it is in count: here a box three times the size holding only the object.
+    GLAYINLINE_TextSpan big = plain_span(font, 3, 3 * kSize);
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(big, 0, 1, 4)};
+    EXPECT_EQ(first_line_extents(text, spans(), boxed(boxes), mode), small) << mode;
+    object.no_line_height = false;
+    EXPECT_NE(first_line_extents(text, spans(), boxed(boxes), mode), small) << mode;
+    // A line of nothing else has no height.
+    object.no_line_height = true;
+    std::vector<GLAYINLINE_TextSpan> alone{plain_span(font, 3)};
+    alone[0].style.inline_object = &object;
+    EXPECT_EQ(first_line_extents("\xEF\xBF\xBC", alone, {}, mode), std::make_pair(0.0, 0.0)) << mode;
+    // So under a line height, which measures each run's inline box.
+    alone[0].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    alone[0].style.line_height.value = 3 * kSize;
+    EXPECT_EQ(first_line_extents("\xEF\xBF\xBC", alone, {}, mode), std::make_pair(0.0, 0.0)) << mode;
+  }
+}
+
+TEST(LayoutQuirks, ABoxWithNoStrutKeepsItsShiftForItsContent) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    // "A", then a box three times the size, raised 128, holding a small "B".
+    GLAYINLINE_TextSpan big = plain_span(font, 1, 3 * kSize);
+    big.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+    big.style.baseline_shift_value = 128;
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(big, 0, 1, 2)};
+    const auto spans = [&] { return std::vector<GLAYINLINE_TextSpan>{plain_span(font, 1), plain_span(font, 1)}; };
+    // The reference: "B" raised 128 by its own span, with no box.
+    std::vector<GLAYINLINE_TextSpan> raised = spans();
+    raised[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+    raised[1].style.baseline_shift_value = 128;
+    const auto expected = first_line_extents("AB", raised, {}, mode);
+    EXPECT_NE(first_line_extents("AB", spans(), boxed(boxes), mode), expected) << "its strut counts " << mode;
+    boxes[0].no_strut = true;
+    EXPECT_EQ(first_line_extents("AB", spans(), boxed(boxes), mode), expected) << mode;
+    // Aligned to the line's top, it is aligned by its content: the line is as tall as the text alone.
+    boxes[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_TOP;
+    const auto plain = first_line_extents("AB", {plain_span(font, 2)}, {}, mode);
+    const auto top = first_line_extents("AB", spans(), boxed(boxes), mode);
+    EXPECT_EQ(top.first + top.second, plain.first + plain.second) << mode;
+    boxes[0].no_strut = false;
+    const auto counted = first_line_extents("AB", spans(), boxed(boxes), mode);
+    EXPECT_GT(counted.first + counted.second, plain.first + plain.second) << mode;
+  }
+}

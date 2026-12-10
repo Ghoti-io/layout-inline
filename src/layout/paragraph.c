@@ -3232,6 +3232,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->edge_start = in->edge_start;
     box->edge_end = in->edge_end;
     box->clone = in->clone;
+    box->no_strut = in->no_strut;
     box->ws = box_white_space(options, i + 1);
     box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
     if ((r = glayinline_lay_face_size(p, style, 0, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
