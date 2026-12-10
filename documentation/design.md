@@ -574,6 +574,25 @@ characters than the first is not hyphenated (and the hyphenator is not asked abo
 the second before it or the third after it is dropped. A character is a grapheme cluster. Soft hyphens are not
 limited. Zero is no limit, which is how the library behaved before it had them; CSS's `auto` is the user agent's, so a
 caller that wants Chromium's passes 5, 2 and 2.
+The other three `hyphenate-limit-*` properties of css-text-4 6.4 limit the lines, not the points. A line ends at a
+point (a soft hyphen or one the hyphenator names) as a *hyphenated line*; a line after a visible hyphen is not one.
+- `hyphenate_limit_zone` (a length plus `hyphenate_limit_zone_fraction` of the line's width, so a `calc()` of both):
+  a line filled greedily whose last break that is not a point leaves no more than this unfilled ends there, and the
+  word is not pulled back up. Balance and `pretty` leave lines short on purpose and choose points by their own measure,
+  so the zone is a rule of the greedy breaker only.
+- `hyphenate_limit_lines` (with `hyphenate_limit_lines_given`; without, `no-limit`): past that many successive
+  hyphenated lines no point ends a line, which runs on to the next place it may end, overflowing if it must (the spec
+  allows that "user agents may not be able to honor the specified value"). A flow counts across the lines of a box,
+  across its boxes, and from `GLAYINLINE_FlowOptions::hyphenated_lines_before` across calls. Where balance or
+  `pretty` would choose lines that break the limit, the greedy lines are kept.
+- `hyphenate_limit_last`: `always` keeps the last full line, the one before the paragraph's last, from ending at a
+  point. Whether a line is the last full one is asked of the rest of the text *without* points: a rest that only
+  points divide would come back to one line once its own last full line gave its point up, so it counts as one line
+  already ("ABC-DEF-GHI" in four letters keeps none of its points). `column`, `page` and `spread` (and `always`) act
+  at the break a flow stops at, which the caller names as `GLAYINLINE_FlowOptions::fragment` (none, column, page,
+  spread, each one also the ones before it): a flow that stops there with text left lays its last line again without
+  its point, and everything from it, until no such line is left. A paragraph laid out whole ends in no column.
+These three follow the text; no browser was probed for them.
 The library carries no hyphenation data: patterns are a dictionary per language, each file under its own licence, so
 the caller supplies them. What it does carry is the engine that reads them, `glayinline_pattern_hyphenator_create`:
 Liang's algorithm (TeX's), over the plain-text `hyph-xx.pat.txt` and `hyph-xx.hyp.txt` files of the TeX hyphenation

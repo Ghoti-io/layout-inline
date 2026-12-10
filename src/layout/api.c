@@ -741,6 +741,9 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.block_ellipsis_line_start = options->block_ellipsis_line_start;
     o.clamp_end = options->clamp_end;
     o.unicode_bidi = options->unicode_bidi;
+    o.hyphenate_limit_lines = options->hyphenate_limit_lines;
+    o.hyphenate_limit_lines_given = options->hyphenate_limit_lines_given;
+    o.hyphenate_limit_last = options->hyphenate_limit_last;
     if (r == GLAYINLINE_OK && options->box_count && options->boxes) {
       li_boxes = options->box_count <= SIZE_MAX / sizeof *li_boxes
           ? allocator->calloc_fn(allocator->ctx, options->box_count, sizeof *li_boxes) : NULL;
@@ -790,6 +793,9 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     }
     if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
         && (r = to26(options->text_indent, c.scale, true, &o.text_indent)) == GLAYINLINE_OK
+        && (r = to26(options->hyphenate_limit_zone, c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
+        && (r = to16(options->hyphenate_limit_zone_fraction, false, &o.hyphenate_limit_zone_fraction))
+            == GLAYINLINE_OK
         && (r = to16(options->space_share, false, &o.space_share)) == GLAYINLINE_OK) {
       if (o.space_share > 0x10000) {
         r = GLAYINLINE_ERR_INVALID;
@@ -1798,6 +1804,7 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   if ((unsigned)options->policy > GLAYINLINE_FLOW_STOP || max_segments > GLAYINLINE_SEGMENTS_MAX
       || not_finite(options->top) || !(options->search_step >= 0) || not_finite(options->search_step)
       || options->block_limit != options->block_limit
+      || (unsigned)options->fragment > GLAYINLINE_FRAGMENT_SPREAD
       || (options->policy == GLAYINLINE_FLOW_STOP && !(options->block_limit > -INFINITY) )) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the flow options are not valid");
@@ -1822,6 +1829,8 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
     spec.compatible = glayinline_engine_of(options->stop_compatible, &other_scale);
   }
   spec.line_base = options->line_base;
+  spec.fragment = options->fragment;
+  spec.hyphenated_before = options->hyphenated_lines_before;
   spec.max_queries = options->max_queries;
   spec.max_segments = max_segments;
   spec.block_limit = INT32_MAX;

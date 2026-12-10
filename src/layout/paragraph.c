@@ -953,7 +953,9 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || options->space_share < 0 || options->space_share > 0x10000
       || (unsigned)options->writing_mode > GLAYINLINE_WRITING_SIDEWAYS_LR
       || (unsigned)options->text_orientation > GLAYINLINE_ORIENT_MIXED_PANGO
-      || (unsigned)options->dominant_baseline > GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM) {
+      || (unsigned)options->dominant_baseline > GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM
+      || options->hyphenate_limit_zone < 0 || options->hyphenate_limit_zone_fraction < 0
+      || (unsigned)options->hyphenate_limit_last > GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD) {
     return GLAYINLINE_ERR_INVALID;
   }
   if (options->strut_style) {

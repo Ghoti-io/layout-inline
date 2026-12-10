@@ -1022,6 +1022,22 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_pattern_hyphenator_points(void * ctx
 /** @brief The ::GLAYINLINE_Hyphenator that uses @p hyphenator, to set as ::GLAYINLINE_ParagraphOptions::hyphenator. It must outlive the paragraph's creation. */
 GLAYINLINE_API GLAYINLINE_Hyphenator glayinline_pattern_hyphenator_callback(const GLAYINLINE_PatternHyphenator * hyphenator);
 
+/**
+ * @brief CSS `hyphenate-limit-last` (css-text-4 6.4): which last lines may not end at a hyphenation point.
+ *
+ * A paragraph laid out whole ends in no column, page or spread, so for it only ::GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS
+ * does anything: the last full line, the one before the paragraph's last, does not end at a hyphenation point. In a
+ * flow (::glayinline_paragraph_layout_boxes()) the other values act at the break that ::GLAYINLINE_FlowOptions::fragment
+ * says follows the flow's last line.
+ */
+typedef enum GLAYINLINE_HyphenateLimitLast {
+  GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE = 0, ///< No restriction: the initial value.
+  GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS,   ///< The last full line, and the last line before any column, page or spread break.
+  GLAYINLINE_HYPHENATE_LIMIT_LAST_COLUMN,   ///< The last line before any column, page or spread break.
+  GLAYINLINE_HYPHENATE_LIMIT_LAST_PAGE,     ///< The last line before a page or spread break.
+  GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD    ///< The last line before a spread break.
+} GLAYINLINE_HyphenateLimitLast;
+
 /** @brief What a paragraph is, apart from its text and styles. A zeroed one is valid. */
 typedef struct GLAYINLINE_ParagraphOptions {
   GFNT_BidiDirection direction; ///< The base direction, or ::GFNT_BIDI_AUTO.
@@ -1199,6 +1215,28 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * (the side multiple columns start from, and a box's `direction` of ::GFNT_BIDI_AUTO).
    */
   GLAYINLINE_UnicodeBidi unicode_bidi;
+  /**
+   * CSS `hyphenate-limit-zone` (css-text-4 6.4): how much room, in the caller's unit, a line may leave unfilled
+   * (before justification) and still not be ended at a hyphenation point to pull part of the next word back up. A
+   * line filled greedily whose last break that is not a hyphenation point leaves no more room than the zone ends there.
+   * The zone is this length plus @p hyphenate_limit_zone_fraction of the line's width (a percentage as a fraction, so
+   * `calc()` of both can be given). 0 and 0, the initial value, hyphenate wherever a line is fullest. Finite and not
+   * negative. `text-wrap-style: balance` and `pretty` choose their hyphenation points by their own measure, which leaves
+   * lines short on purpose, and are not limited by the zone.
+   */
+  double hyphenate_limit_zone;
+  double hyphenate_limit_zone_fraction; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_zone; less than 32767.
+  /**
+   * CSS `hyphenate-limit-lines`: with @p hyphenate_limit_lines_given, the most successive lines that may end at a
+   * hyphenation point (0: none may); without it, `no-limit`, the initial value. A line that ends at a soft hyphen counts
+   * as one that ends at a point the hyphenator names; a line ending after a visible hyphen (U+002D, U+2010) does not.
+   * A line that cannot end anywhere else overflows rather than end at a point the limit forbids. Where `balance` or
+   * `pretty` would choose lines that break the limit, the paragraph is broken greedily instead.
+   */
+  size_t hyphenate_limit_lines;
+  bool hyphenate_limit_lines_given; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_lines.
+  /** CSS `hyphenate-limit-last`; see ::GLAYINLINE_HyphenateLimitLast. */
+  GLAYINLINE_HyphenateLimitLast hyphenate_limit_last;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */
@@ -1793,6 +1831,14 @@ typedef enum GLAYINLINE_FlowPolicy {
 } GLAYINLINE_FlowPolicy;
 
 /** @brief Where and how a paragraph flows: see ::glayinline_paragraph_layout_boxes(). */
+/** @brief The break a flow's region ends in, as css-break-3 names them (::GLAYINLINE_FlowOptions::fragment). */
+typedef enum GLAYINLINE_FragmentBreak {
+  GLAYINLINE_FRAGMENT_NONE = 0, ///< None the paragraph knows of.
+  GLAYINLINE_FRAGMENT_COLUMN,   ///< A column break.
+  GLAYINLINE_FRAGMENT_PAGE,     ///< A page break (which is a column break too).
+  GLAYINLINE_FRAGMENT_SPREAD    ///< A spread break (which is a page and a column break too).
+} GLAYINLINE_FragmentBreak;
+
 typedef struct GLAYINLINE_FlowOptions {
   GLAYINLINE_LineBoxFn boxes; ///< Required.
   void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
@@ -1842,6 +1888,19 @@ typedef struct GLAYINLINE_FlowOptions {
    */
   uint64_t max_queries;
   size_t max_segments;        ///< Segments a box may have: 0 is 64, at most ::GLAYINLINE_SEGMENTS_MAX, else ::GLAYINLINE_ERR_INVALID.
+  /**
+   * The break that follows the region, for `hyphenate-limit-last`: with ::GLAYINLINE_FLOW_STOP, a flow that stops with
+   * text left over (not for a spent budget) ends its region with this break, and its last line does not end at a
+   * hyphenation point where ::GLAYINLINE_ParagraphOptions::hyphenate_limit_last says so. ::GLAYINLINE_FRAGMENT_NONE (the
+   * default: a shape that is not a column, page or spread) restricts nothing.
+   */
+  GLAYINLINE_FragmentBreak fragment;
+  /**
+   * How many successive lines, the last that the calls this one continues placed and those before it, ended at
+   * hyphenation points: where ::GLAYINLINE_ParagraphOptions::hyphenate_limit_lines starts counting from. 0 for the first
+   * call. (::GLAYINLINE_Line::hyphen says which lines did.)
+   */
+  size_t hyphenated_lines_before;
 } GLAYINLINE_FlowOptions;
 
 /**

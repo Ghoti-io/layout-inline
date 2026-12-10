@@ -417,6 +417,9 @@ typedef struct {
   FragEdge * frag_edges;             // scratch: a line's edges between reordering fragments of cloned boxes
   size_t next_unit;                   // where the text goes on after the lines
   bool * allowed;                     // a flow's: per unit boundary 0..unit_count, whether a line may end there; or NULL (any)
+  bool * no_hyphen;                   // a flow's: per line, that hyphenate-limit-last forbids it a hyphenation point; or NULL
+  size_t hyphen_run;                  // a flow's: successive lines placed so far that ended at hyphenation points
+  bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
   Slice * slices;
@@ -517,11 +520,18 @@ int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin);
 int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos);
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
+/** Whether a line after @p run successive lines ended at hyphenation points may end at one (hyphenate-limit-lines). */
+bool glayinline_lay_hyphenate_ok(const LI_Paragraph * p, size_t run);
+/** Break one line; with @p hyphenate clear, no hyphenation point ends it (hyphenate-limit-lines and -last). */
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
+    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit);
 BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
+    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
+/** Whether lines [first, first + count) keep hyphenate-limit-lines and `hyphenate-limit-last: always` (when @p
+ *  ends_paragraph, the last of them is the paragraph's last). */
+bool glayinline_lay_hyphen_limits_hold(const LI_Paragraph * p, const size_t * starts, const bool * hyphened,
+    size_t first, size_t count, bool ends_paragraph);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
 /** A candidate line against its place: it fits, it is too wide (so is any longer one), or it is unusable for another reason. */
 typedef enum { BALANCE_FITS = 1, BALANCE_TOO_WIDE = 0, BALANCE_UNUSABLE = -1 } BalanceVerdict;
@@ -875,6 +885,8 @@ void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state);
 
 /* boxes.c */
+/** The line `hyphenate-limit-last` forbids the hyphenation point the flow ended it at, or SIZE_MAX. */
+size_t glayinline_lay_flow_last_hyphen(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state);
 GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
     GLAYINLINE_Error * error);
 

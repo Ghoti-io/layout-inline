@@ -94,8 +94,12 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
   return glayinline_phrase_japanese_boundary_score(p->cps, p->length, first->cp_start, left->cp_end);
 }
 
+bool glayinline_lay_hyphenate_ok(const LI_Paragraph * p, size_t run) {
+  return !p->options.hyphenate_limit_lines_given || run < p->options.hyphenate_limit_lines;
+}
+
 BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
+    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit) {
   BreakResult result = {limit, false};
   size_t i = start;
@@ -202,6 +206,18 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         result.end = emergency_at + 1;
         break;
       }
+      if (k && p->units[cand_at[k - 1]].hyphen
+          && (p->options.hyphenate_limit_zone > 0 || p->options.hyphenate_limit_zone_fraction > 0)) {
+        /* css-text-4 hyphenate-limit-zone: a line whose last break before the hyphenation point leaves no more room
+         * than the zone unfilled ends there, and the word is not pulled back up. */
+        const int64_t zone = p->options.hyphenate_limit_zone
+            + (((int64_t)width * p->options.hyphenate_limit_zone_fraction) >> 16);
+        for (size_t c = k - 1; c-- > 0;) {
+          if (p->units[cand_at[c]].hyphen) continue;
+          if ((int64_t)width - cand_fit[c] <= zone) k = c + 1;
+          break;
+        }
+      }
       if (k && p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
         size_t preferred = SIZE_MAX;
 
@@ -234,7 +250,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       }
       break;
     }
-    if (ok && u->opportunity && j + 1 < limit) {
+    if (ok && u->opportunity && j + 1 < limit && (hyphenate || !u->hyphen)) {
       if (bounded && fit > width) {
         result.end = j + 1;
         result.hyphen = u->hyphen;
@@ -251,9 +267,10 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
 }
 
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, size_t * cand_at,
+    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit) {
-  return glayinline_lay_break_one_line_to(p, start, p->unit_count, NULL, width, tab_origin, cand_at, cand_fit);
+  return glayinline_lay_break_one_line_to(p, start, p->unit_count, NULL, width, tab_origin, hyphenate, cand_at,
+      cand_fit);
 }
 
 /**
@@ -286,21 +303,73 @@ bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t star
 
 
 
+/**
+ * Whether the text from @p start is the paragraph's last line when it is line @p line: the line before is then its last
+ * full line. It is asked without hyphenation points, as the last line cannot end at one and the last full line may
+ * not: a rest that only they divide would come to one line again, its last full line being made to give its point up.
+ */
+static bool rest_is_last_line(const LI_Paragraph * p, size_t line, size_t start, GFNT_F26Dot6 width,
+    size_t * cand_at, GFNT_F26Dot6 * cand_fit) {
+  LI_Band band = {0, width, 0};
+
+  if (start >= p->unit_count) return false;
+  if (!glayinline_lay_indent_band(p, line, start, &band)) band.width = width;
+  return glayinline_lay_break_one_line(p, start, band.width, p->options.tabs_from_container ? band.start : 0, false,
+      cand_at, cand_fit).end >= p->unit_count;
+}
+
+/**
+ * Break line @p line of the paragraph from @p start in @p band, after @p *run successive lines that ended at
+ * hyphenation points, as `hyphenate-limit-lines` and `hyphenate-limit-last: always` allow: past the limit no point ends
+ * the line, nor does one end the last full line (the rest fitting on the next line at the measure @p width). Counts
+ * the run on.
+ */
+static BreakResult break_kept(const LI_Paragraph * p, size_t line, size_t start, const LI_Band * band,
+    GFNT_F26Dot6 width, size_t * run, size_t * cand_at, GFNT_F26Dot6 * cand_fit) {
+  const GFNT_F26Dot6 tab_origin = p->options.tabs_from_container ? band->start : 0;
+  BreakResult result = glayinline_lay_break_one_line(p, start, band->width, tab_origin,
+      glayinline_lay_hyphenate_ok(p, *run), cand_at, cand_fit);
+
+  if (result.hyphen && p->options.hyphenate_limit_last == GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS
+      && rest_is_last_line(p, line + 1, result.end, width, cand_at, cand_fit)) {
+    result = glayinline_lay_break_one_line(p, start, band->width, tab_origin, false, cand_at, cand_fit);
+  }
+  *run = result.hyphen ? *run + 1 : 0;
+  return result;
+}
+
+bool glayinline_lay_hyphen_limits_hold(const LI_Paragraph * p, const size_t * starts, const bool * hyphened,
+    size_t first, size_t count, bool ends_paragraph) {
+  size_t run = 0, last;
+
+  for (size_t l = first; l < first + count; l++) {
+    if (hyphened[l] && !glayinline_lay_hyphenate_ok(p, run)) return false;
+    run = hyphened[l] ? run + 1 : 0;
+  }
+  if (!ends_paragraph || p->options.hyphenate_limit_last != GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS || count < 2) {
+    return true;
+  }
+  last = first + count - 1;
+  if (starts[last] >= p->unit_count) {
+    if (last == first) return true;
+    last--;
+  }
+  return last == first || !hyphened[last - 1];
+}
+
 /** Greedy line count for one forced-break group at a candidate measure. */
 static size_t count_group_lines(const LI_Paragraph * p, size_t start, size_t end,
     size_t first_line, GFNT_F26Dot6 width, size_t * starts, bool * hyphened,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths,
     size_t * cand_at, GFNT_F26Dot6 * cand_fit) {
-  size_t lines = 0;
+  size_t lines = 0, run = 0;
 
   while (start < end) {
     LI_Band band = {0, width, 0};
-    GFNT_F26Dot6 tab_origin;
     BreakResult result;
 
     if (!glayinline_lay_indent_band(p, first_line + lines, start, &band)) band.width = width;
-    tab_origin = p->options.tabs_from_container ? band.start : 0;
-    result = glayinline_lay_break_one_line(p, start, band.width, tab_origin, cand_at, cand_fit);
+    result = break_kept(p, first_line + lines, start, &band, width, &run, cand_at, cand_fit);
     if (result.end <= start || result.end > end) return SIZE_MAX;
     starts[first_line + lines] = start;
     hyphened[first_line + lines] = result.hyphen;
@@ -560,7 +629,9 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
       memcpy(group_bounds, group_starts, auto_lines * sizeof *group_bounds);
       memcpy(group_hyphens, group_hyphened, auto_lines * sizeof *group_hyphens);
       if (glayinline_lay_balance_optimum(p, group_start, group_end, auto_lines, group_line_fits, &place,
-              group_bounds, group_hyphens)) {
+              group_bounds, group_hyphens)
+          && glayinline_lay_hyphen_limits_hold(p, group_bounds, group_hyphens, 0, auto_lines,
+              group_end >= p->unit_count)) {
         /* The bands stay: a line's band depends on its number and on whether it follows a forced break, and neither moves. */
         for (size_t l = 0; l < auto_lines; l++) {
           group_starts[l] = group_bounds[l];
@@ -652,7 +723,9 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
             hyphened[lines] = false;
             lines++;
             if (balance_variance(p, group_first_line, auto_lines, group_end,
-                    starts, hyphened, band_starts) < auto_variance) {
+                    starts, hyphened, band_starts) < auto_variance
+                && glayinline_lay_hyphen_limits_hold(p, starts, hyphened, group_first_line, auto_lines,
+                    group_end >= p->unit_count)) {
               group_start = group_end;
               balanced = true;
             }
@@ -661,6 +734,8 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
       }
     }
     if (!balanced) {
+      size_t run = 0;
+
       lines = group_first_line;
       while (group_start < group_end) {
         LI_Band band = {0, width, 0};
@@ -670,8 +745,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
         starts[lines] = group_start;
         band_starts[lines] = band.start;
         band_widths[lines] = band.width;
-        result = glayinline_lay_break_one_line(p, group_start, band.width,
-            p->options.tabs_from_container ? band.start : 0, cand_at, cand_fit);
+        result = break_kept(p, lines, group_start, &band, width, &run, cand_at, cand_fit);
         if (result.end <= group_start || result.end > group_end) {
           result.end = group_end;
           result.hyphen = false;
@@ -695,7 +769,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
 static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths) {
-  size_t lines = 0;
+  size_t lines = 0, run = 0;
   size_t i = 0;
 
   if (p->unit_count == 0) {
@@ -718,8 +792,7 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     }
     band_starts[lines] = band.start;
     band_widths[lines] = band.width;
-    GFNT_F26Dot6 tab_origin = p->options.tabs_from_container ? band.start : 0;
-    result = glayinline_lay_break_one_line(p, i, band.width, tab_origin, cand_at, cand_fit);
+    result = break_kept(p, lines, i, &band, width, &run, cand_at, cand_fit);
     hyphened[lines++] = result.hyphen;
     i = result.end;
   }
@@ -757,7 +830,8 @@ void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, s
 
       memcpy(bounds, starts + first, n * sizeof *bounds);
       memcpy(hyphens, hyphened + first, n * sizeof *hyphens);
-      if (glayinline_lay_balance_optimum(p, starts[first], end, n, group_line_fits, &place, bounds, hyphens)) {
+      if (glayinline_lay_balance_optimum(p, starts[first], end, n, group_line_fits, &place, bounds, hyphens)
+          && glayinline_lay_hyphen_limits_hold(p, bounds, hyphens, 0, n, false)) {
         memcpy(starts + first, bounds, n * sizeof *bounds);
         memcpy(hyphened + first, hyphens, n * sizeof *hyphens);
       }

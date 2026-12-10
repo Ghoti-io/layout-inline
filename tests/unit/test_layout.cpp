@@ -6492,6 +6492,121 @@ TEST(LayoutHyphen, ASoftHyphenWhoseHyphenDoesNotFitIsTakenWhenItIsTheOnlyPlaceTo
   EXPECT_EQ(l.lines[1].start, 5u);
 }
 
+/** Each line's end and whether it ends in a hyphen. */
+static std::vector<std::pair<size_t, bool>> hyphen_lines(const GLAYINLINE_Layout & l) {
+  std::vector<std::pair<size_t, bool>> out;
+  for (size_t i = 0; i < l.line_count; ++i) {
+    bool hyphen = false;
+    for (size_t r = 0; r < l.lines[i].run_count; ++r) hyphen = hyphen || l.lines[i].runs[r].hyphen;
+    out.push_back({l.lines[i].end, hyphen});
+  }
+  return out;
+}
+
+TEST(LayoutHyphen, HyphenateLimitLinesBoundsTheSuccessiveHyphenatedLines) {
+  // "ABC-DEF-GHI-JKL" with soft hyphens (two bytes each), four letters a line: three hyphenated lines with no limit.
+  Font font(latin_hyphen_ascii_only());
+  const std::string text = "ABC\xC2\xAD" "DEF\xC2\xAD" "GHI\xC2\xAD" "JKL";
+  using Lines = std::vector<std::pair<size_t, bool>>;
+  auto lay = [&](bool given, size_t limit) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.hyphenate_limit_lines = limit;
+    o.hyphenate_limit_lines_given = given;
+    Para para(text, {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(1300), GLAYINLINE_OK);
+    return hyphen_lines(para.layout);
+  };
+  EXPECT_EQ(lay(false, 0), (Lines{{5, true}, {10, true}, {15, true}, {18, false}}));
+  EXPECT_EQ(lay(true, 3), (Lines{{5, true}, {10, true}, {15, true}, {18, false}}));
+  // Past the limit no point ends a line, which runs on (overflowing) to the next place it may end: here the text's end.
+  EXPECT_EQ(lay(true, 2), (Lines{{5, true}, {10, true}, {18, false}}));
+  EXPECT_EQ(lay(true, 1), (Lines{{5, true}, {18, false}}));
+  EXPECT_EQ(lay(true, 0), (Lines{{18, false}}));
+  // Balanced, the same: lines that would break the limit are broken greedily.
+  GLAYINLINE_ParagraphOptions balanced{};
+  balanced.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  balanced.hyphenate_limit_lines_given = true;
+  balanced.hyphenate_limit_lines = 1;
+  Para para(text, {font.face}, balanced);
+  ASSERT_EQ(para.lay(1300), GLAYINLINE_OK);
+  EXPECT_EQ(hyphen_lines(para.layout), (Lines{{5, true}, {18, false}}));
+  // "AAA B-BBBBB" in seven letters balances as "AAA B-" and "BBBBB", which a limit of none forbids: greedy, 3 and 6.
+  const std::string even = "AAA B\xC2\xAD" "BBBBB";
+  balanced.hyphenate_limit_lines_given = false;
+  Para free_para(even, {font.face}, balanced);
+  ASSERT_EQ(free_para.lay(2270), GLAYINLINE_OK);
+  EXPECT_EQ(hyphen_lines(free_para.layout), (Lines{{7, true}, {12, false}}));
+  balanced.hyphenate_limit_lines_given = true;
+  balanced.hyphenate_limit_lines = 0;
+  Para none(even, {font.face}, balanced);
+  ASSERT_EQ(none.lay(2270), GLAYINLINE_OK);
+  EXPECT_EQ(hyphen_lines(none.layout), (Lines{{4, false}, {12, false}}));
+}
+
+TEST(LayoutHyphen, HyphenateLimitZoneKeepsAWordWholeWhereTheLineIsFullEnough) {
+  // "AB CD-EFG" in 1950: "AB CD-" is six letters (1920), and the line broken after the space leaves 1310 unfilled.
+  Font font(latin_hyphen_ascii_only());
+  const std::string text = "AB CD\xC2\xAD" "EFG";
+  using Lines = std::vector<std::pair<size_t, bool>>;
+  auto lay = [&](double zone, double fraction) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.hyphenate_limit_zone = zone;
+    o.hyphenate_limit_zone_fraction = fraction;
+    Para para(text, {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(1950), GLAYINLINE_OK);
+    return hyphen_lines(para.layout);
+  };
+  const Lines hyphenated{{7, true}, {10, false}}, whole{{3, false}, {10, false}};
+  EXPECT_EQ(lay(0, 0), hyphenated);
+  EXPECT_EQ(lay(1300, 0), hyphenated) << "1310 unfilled is more than the zone";
+  EXPECT_EQ(lay(1310, 0), whole) << "no more than the zone";
+  EXPECT_EQ(lay(0, 0.7), whole) << "70% of the line is 1365";
+  EXPECT_EQ(lay(0, 0.6), hyphenated) << "60% is 1170";
+  EXPECT_EQ(lay(10, 0.67), whole) << "a length and a percentage together: 10 + 1306.5";
+  EXPECT_EQ(lay(10, 0.66), hyphenated) << "10 + 1287";
+  GLAYINLINE_ParagraphOptions bad{};
+  bad.hyphenate_limit_zone = -1;
+  Para refused(text, {font.face}, bad);
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
+  bad.hyphenate_limit_zone = 0;
+  bad.hyphenate_limit_zone_fraction = -0.5;
+  Para refused_fraction(text, {font.face}, bad);
+  EXPECT_EQ(refused_fraction.created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutHyphen, HyphenateLimitLastAlwaysKeepsTheLastFullLineWhole) {
+  Font font(latin_hyphen_ascii_only());
+  using Lines = std::vector<std::pair<size_t, bool>>;
+  auto lay = [&](const std::string & text, GLAYINLINE_HyphenateLimitLast last, double width) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.hyphenate_limit_last = last;
+    Para para(text, {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    return hyphen_lines(para.layout);
+  };
+  // "AB CD-" ends the last full line, "EFG" being the last: under `always` the word goes down whole.
+  const std::string short_text = "AB CD\xC2\xAD" "EFG";
+  EXPECT_EQ(lay(short_text, GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE, 1950), (Lines{{7, true}, {10, false}}));
+  EXPECT_EQ(lay(short_text, GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS, 1950), (Lines{{3, false}, {10, false}}));
+  // Only the last full line: an earlier one keeps its point.
+  const std::string longer = "AB CD\xC2\xAD" "EFG HI JK\xC2\xAD" "LM";
+  EXPECT_EQ(lay(longer, GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS, 1950),
+      (Lines{{7, true}, {14, false}, {20, false}}));
+  // A paragraph laid whole ends in no column: `column`, `page` and `spread` keep its points.
+  EXPECT_EQ(lay(short_text, GLAYINLINE_HYPHENATE_LIMIT_LAST_COLUMN, 1950), (Lines{{7, true}, {10, false}}));
+  // A rest that only hyphenation points divide is one line: "ABC-DEF-GHI" keeps none of its points.
+  const std::string word = "ABC\xC2\xAD" "DEF\xC2\xAD" "GHI";
+  EXPECT_EQ(lay(word, GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE, 1300), (Lines{{5, true}, {10, true}, {13, false}}));
+  EXPECT_EQ(lay(word, GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS, 1300), (Lines{{13, false}}));
+  GLAYINLINE_ParagraphOptions bad{};
+  bad.hyphenate_limit_last = static_cast<GLAYINLINE_HyphenateLimitLast>(GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD + 1);
+  Para refused(short_text, {font.face}, bad);
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutHyphen, TheHyphenIsU2010FromTheFirstFaceOfTheListThatHasItElseU002D) {
   // The pinned CSS Text 4 (hyphenate-character) leaves the font open ("an appropriate string based on the content language's typographic
   // conventions"; a soft hyphen's is "styled according to the properties applied to it"), so the whole family list
@@ -7663,6 +7778,89 @@ static GLAYINLINE_FlowOptions flow_of(Room & room, GLAYINLINE_FlowPolicy policy 
   o.policy = policy;
   o.block_limit = INFINITY;
   return o;
+}
+
+TEST(LayoutHyphen, HyphenateLimitLinesCountsOnFromTheLinesAnEarlierCallPlaced) {
+  Font font(latin_hyphen_ascii_only());
+  const std::string text = "ABC\xC2\xAD" "DEF\xC2\xAD" "GHI\xC2\xAD" "JKL";
+  GLAYINLINE_ParagraphOptions options{};
+  options.hyphenate_limit_lines = 2;
+  options.hyphenate_limit_lines_given = true;
+  Para para(text, {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  auto flow = [&](size_t before) {
+    Room room;
+    room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 1300}}; };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    o.hyphenated_lines_before = before;
+    GLAYINLINE_Layout l{};
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+    auto out = hyphen_lines(l);
+    glayinline_layout_free(&l);
+    return out;
+  };
+  using Lines = std::vector<std::pair<size_t, bool>>;
+  EXPECT_EQ(flow(0), (Lines{{5, true}, {10, true}, {18, false}}));
+  EXPECT_EQ(flow(1), (Lines{{5, true}, {18, false}})) << "one hyphenated line before: one more may follow";
+  EXPECT_EQ(flow(2), (Lines{{18, false}}));
+  // The lines of one box count too: a box of two segments, each a line, with a limit of one.
+  options.hyphenate_limit_lines = 1;
+  Para once(text, {font.face}, options);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 1300}, {2000, 1300}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(once.p, &o, &l, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(hyphen_lines(l), (Lines{{5, true}, {18, false}})) << "the second segment's line may not end at a point";
+  glayinline_layout_free(&l);
+}
+
+TEST(LayoutHyphen, HyphenateLimitLastActsAtTheBreakAFlowStopsAt) {
+  // Room for one line: "AB CD-" would end it, and the flow stops there.
+  Font font(latin_hyphen_ascii_only());
+  const std::string text = "AB CD\xC2\xAD" "EFG HIJ";
+  using Lines = std::vector<std::pair<size_t, bool>>;
+  auto flow = [&](GLAYINLINE_HyphenateLimitLast last, GLAYINLINE_FragmentBreak fragment) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.hyphenate_limit_last = last;
+    Para para(text, {font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    Room room;
+    room.answer = [](double top, double, double * next) {
+      *next = top;
+      return top < 640 ? std::vector<GLAYINLINE_Segment>{{0, 1950}} : std::vector<GLAYINLINE_Segment>{};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+    o.block_limit = 5000;
+    o.fragment = fragment;
+    GLAYINLINE_Layout l{};
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+    auto out = hyphen_lines(l);
+    glayinline_layout_free(&l);
+    return out;
+  };
+  const Lines kept{{7, true}}, whole{{3, false}};
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE, GLAYINLINE_FRAGMENT_SPREAD), kept);
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_COLUMN, GLAYINLINE_FRAGMENT_NONE), kept) << "a shape, not a column";
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_COLUMN, GLAYINLINE_FRAGMENT_COLUMN), whole);
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS, GLAYINLINE_FRAGMENT_COLUMN), whole);
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_PAGE, GLAYINLINE_FRAGMENT_COLUMN), kept);
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_PAGE, GLAYINLINE_FRAGMENT_PAGE), whole);
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD, GLAYINLINE_FRAGMENT_PAGE), kept);
+  EXPECT_EQ(flow(GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD, GLAYINLINE_FRAGMENT_SPREAD), whole);
+  // `always` in a flow that reaches the text's end: the last full line, as for a paragraph laid whole.
+  GLAYINLINE_ParagraphOptions options{};
+  options.hyphenate_limit_last = GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS;
+  Para para("AB CD\xC2\xAD" "EFG", {font.face}, options);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 1950}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(hyphen_lines(l), (Lines{{3, false}, {10, false}}));
+  glayinline_layout_free(&l);
+  o.fragment = static_cast<GLAYINLINE_FragmentBreak>(GLAYINLINE_FRAGMENT_SPREAD + 1);
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_INVALID);
 }
 
 TEST(LayoutBoxes, TheSegmentsOfABoxAreEachALineAndTheBoxIsAsTallAsItsTallestLine) {

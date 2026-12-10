@@ -123,7 +123,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
     GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
   const bool rtl = glayinline_lay_unit_rtl(p, unit);
   size_t cursor = unit;
-  size_t n = 0;
+  size_t n = 0, run = state->hyphen_run;
   BoxLine fallback;
   bool have_fallback = false;
 
@@ -146,7 +146,9 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
           "line indentation exceeds the supported coordinate range");
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed, band.width, tab_origin, state->cand_at, state->cand_fit);
+    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed, band.width, tab_origin,
+        glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
+        state->cand_at, state->cand_fit);
     line.segment = i;
     line.from = cursor;
     line.to = br.end;
@@ -172,6 +174,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
       continue;
     }
     lines[n++] = line;
+    run = line.hyphen ? run + 1 : 0;
     *fits = true;
     if (line.measured.thickness > *height) {
       *height = line.measured.thickness;
@@ -201,7 +204,10 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
     GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   const GFNT_F26Dot6 tab_origin = 0;
-  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, 0, tab_origin, state->cand_at, state->cand_fit);
+  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, 0, tab_origin,
+      glayinline_lay_hyphenate_ok(p, state->hyphen_run)
+          && !(state->no_hyphen && state->no_hyphen[state->line_count]),
+      state->cand_at, state->cand_fit);
   LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, 0, top, tab_origin, state->ew, state->tabadv,
       state->ruby_reclaim, state->spacing_trim);
   GFNT_F26Dot6 step, lo = top, probe;
@@ -278,7 +284,7 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
   const size_t capacity = spec->max_segments ? spec->max_segments : 64;
@@ -312,6 +318,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
     meter.budget += scan;
   }
   state->line_count = 0;
+  state->hyphen_run = spec->hyphenated_before;
   if (spec->start_unit >= p->unit_count && spec->start_unit > 0) {
     finished = true;   // resumed at the end of the text: nothing is left to lay out
   }
@@ -431,6 +438,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
       }
       state->starts[li] = lines[k].from;
       state->hyphened[li] = lines[k].hyphen;
+      state->hyphen_run = lines[k].hyphen ? state->hyphen_run + 1 : 0;
       state->band_starts[li] = lines[k].band.start;
       state->band_widths[li] = lines[k].band.width;
       state->line_tops[li] = top;
@@ -482,5 +490,62 @@ out:
   }
   allocator->free_fn(allocator->ctx, raw);
   allocator->free_fn(allocator->ctx, lines);
+  return r;
+}
+
+/** Whether the flow stopped at the break after its region and `hyphenate-limit-last` reaches that break. */
+static bool fragment_last_applies(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state) {
+  GLAYINLINE_FragmentBreak least;
+
+  switch (p->options.hyphenate_limit_last) {
+    case GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS:
+    case GLAYINLINE_HYPHENATE_LIMIT_LAST_COLUMN: least = GLAYINLINE_FRAGMENT_COLUMN; break;
+    case GLAYINLINE_HYPHENATE_LIMIT_LAST_PAGE: least = GLAYINLINE_FRAGMENT_PAGE; break;
+    case GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD: least = GLAYINLINE_FRAGMENT_SPREAD; break;
+    default: return false;
+  }
+  return spec->stop && !state->stopped_by_budget && state->next_unit < spec->end_unit && spec->fragment >= least;
+}
+
+size_t glayinline_lay_flow_last_hyphen(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state) {
+  const size_t n = state->line_count;
+  size_t last;
+
+  if (!n) return SIZE_MAX;
+  if (fragment_last_applies(p, spec, state)) return state->hyphened[n - 1] ? n - 1 : SIZE_MAX;
+  /* `always`: the last full line of the paragraph, where the flow reached its end (a call before may have placed it). */
+  if (p->options.hyphenate_limit_last != GLAYINLINE_HYPHENATE_LIMIT_LAST_ALWAYS || spec->end_unit < p->unit_count
+      || state->next_unit < p->unit_count) {
+    return SIZE_MAX;
+  }
+  last = n - 1;
+  if (state->starts[last] >= p->unit_count) {
+    if (!last) return SIZE_MAX;
+    last--;
+  }
+  return last && state->hyphened[last - 1] ? last - 1 : SIZE_MAX;
+}
+
+GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+    GLAYINLINE_Error * error) {
+  GLAYINLINE_Result r = flow_once(p, spec, state, error);
+
+  state->fragment_last = false;
+  /* css-text-4 hyphenate-limit-last: a last line that ends at a hyphenation point is laid again without it, and the
+   * flow from it again. Each time the line is a later one (what comes before it is laid as it was), so this ends. */
+  while (r == GLAYINLINE_OK && p->options.hyphenate_limit_last != GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE) {
+    const size_t line = glayinline_lay_flow_last_hyphen(p, spec, state);
+
+    if (line == SIZE_MAX || (state->no_hyphen && state->no_hyphen[line])) break;
+    if (!state->no_hyphen) {
+      state->no_hyphen = state->allocator->calloc_fn(state->allocator->ctx, p->unit_count + 2, sizeof *state->no_hyphen);
+      if (!state->no_hyphen) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
+      }
+    }
+    state->no_hyphen[line] = true;
+    r = flow_once(p, spec, state, error);
+  }
+  if (r == GLAYINLINE_OK) state->fragment_last = fragment_last_applies(p, spec, state);
   return r;
 }

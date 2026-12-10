@@ -310,6 +310,7 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->kres);
   allocator->free_fn(allocator->ctx, state->spool);
   allocator->free_fn(allocator->ctx, state->hyphened);
+  allocator->free_fn(allocator->ctx, state->no_hyphen);
   allocator->free_fn(allocator->ctx, state->cand_at);
   allocator->free_fn(allocator->ctx, state->cand_fit);
   allocator->free_fn(allocator->ctx, state->lines);

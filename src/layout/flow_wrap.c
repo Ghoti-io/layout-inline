@@ -579,6 +579,16 @@ done:
   p->allocator->free_fn(p->allocator->ctx, table.entries);
 }
 
+/** Whether a group's lines, from line @p first_line of the flow, keep `hyphenate-limit-lines` and `-last`. */
+static bool wrap_limits_hold(const LI_Paragraph * p, const LayoutState * state, const size_t * starts,
+    const bool * hyphened, size_t first_line, size_t group_lines, size_t group_end) {
+  if (state->fragment_last && first_line + group_lines == state->line_count && group_lines
+      && hyphened[group_lines - 1]) {
+    return false;
+  }
+  return glayinline_lay_hyphen_limits_hold(p, starts, hyphened, 0, group_lines, group_end >= p->unit_count);
+}
+
 /** Optimize stable flow groups without changing their greedy line count or forced breaks. */
 void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state) {
@@ -674,7 +684,8 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     if (search.found) {
       bool applied = false;
       uint64_t old_score = flow_wrap_score(p, old_advances, old_room, group_lines);
-      if (search.best_score < old_score) {
+      if (search.best_score < old_score
+          && wrap_limits_hold(p, state, search.best_starts, search.best_hyphened, first_line, group_lines, group_end)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];
           state->hyphened[first_line + i] = search.best_hyphened[i];
@@ -842,7 +853,7 @@ static size_t boxes_greedy_count(const FlowWrapSearch * search, size_t start, in
     bool * hyphens) {
   const LI_Paragraph * p = search->paragraph;
   const FlowSlots * slots = search->slots;
-  size_t cursor = start;
+  size_t cursor = start, run = 0;
 
   for (size_t slot = 0; slot < search->target_lines; slot++) {
     BreakResult line;
@@ -851,8 +862,10 @@ static size_t boxes_greedy_count(const FlowWrapSearch * search, size_t start, in
     if (cursor >= search->group_end) return SIZE_MAX;  /* A narrower measure never makes fewer lines. */
     if (width < 0) return SIZE_MAX;  /* Not a width to ask the breaker for (it would say the same, by overflowing). */
     line = glayinline_lay_break_one_line(p, cursor, (GFNT_F26Dot6)width,
-        p->options.tabs_from_container ? slots->x[slot] : 0, search->state->cand_at, search->state->cand_fit);
+        p->options.tabs_from_container ? slots->x[slot] : 0, glayinline_lay_hyphenate_ok(p, run),
+        search->state->cand_at, search->state->cand_fit);
     if (line.end <= cursor || line.end > search->group_end) return SIZE_MAX;
+    run = line.hyphen ? run + 1 : 0;
     bounds[slot] = cursor;
     hyphens[slot] = line.hyphen;
     cursor = line.end;
@@ -987,7 +1000,8 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
       if ((resumed ? boxes_narrowest_measure(&search, state->starts[first_line], bounds, hyphens)
                    : glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines,
                          boxes_line_fits, &place, bounds, hyphens))
-          && boxes_heights_kept(&search, bounds, hyphens)) {
+          && boxes_heights_kept(&search, bounds, hyphens)
+          && wrap_limits_hold(p, state, bounds, hyphens, first_line, group_lines, group_end)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = bounds[i];
           state->hyphened[first_line + i] = hyphens[i];
@@ -1001,7 +1015,8 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
         flow_wrap_search_dp(&search, state->starts[first_line], 0);
         if (search.found && !boxes_heights_kept(&search, search.best_starts, search.best_hyphened)) search.found = false;
       }
-      if (!search.exhausted && search.found && search.best_score < flow_wrap_score(p, old_advances, slots_room, group_lines)) {
+      if (!search.exhausted && search.found && search.best_score < flow_wrap_score(p, old_advances, slots_room, group_lines)
+          && wrap_limits_hold(p, state, search.best_starts, search.best_hyphened, first_line, group_lines, group_end)) {
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = search.best_starts[i];
           state->hyphened[first_line + i] = search.best_hyphened[i];

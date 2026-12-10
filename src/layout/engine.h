@@ -352,6 +352,11 @@ typedef struct LI_ParagraphOptions {
    */
   unsigned char ruby_spread;
   GLAYINLINE_UnicodeBidi unicode_bidi; ///< As the public option.
+  GFNT_F26Dot6 hyphenate_limit_zone;           ///< As the public option, in 26.6.
+  GFNT_F16Dot16 hyphenate_limit_zone_fraction; ///< As the public option, in 16.16.
+  size_t hyphenate_limit_lines;                ///< As the public option.
+  bool hyphenate_limit_lines_given;            ///< As the public option.
+  GLAYINLINE_HyphenateLimitLast hyphenate_limit_last; ///< As the public option.
 } LI_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */
@@ -408,6 +413,8 @@ typedef struct LI_FlowSpec {
   GFNT_F26Dot6 step;              ///< The search's step; 0 is a quarter of the line box's height.
   uint64_t max_queries;           ///< The callback budget; 0 is the default.
   size_t max_segments;            ///< How many segments a box may have, at most LI_SEGMENTS_MAX.
+  GLAYINLINE_FragmentBreak fragment; ///< The break after the region; ::GLAYINLINE_FlowOptions::fragment.
+  size_t hyphenated_before;       ///< ::GLAYINLINE_FlowOptions::hyphenated_lines_before.
 } LI_FlowSpec;
 
 /** @brief A point in paragraph coordinates, 26.6 pixels, y down. */
