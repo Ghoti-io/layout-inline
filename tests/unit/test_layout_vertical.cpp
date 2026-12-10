@@ -1253,6 +1253,48 @@ const GLAYINLINE_LineRun * composition(const GLAYINLINE_Layout & layout, size_t 
   return nullptr;
 }
 
+/** The `text-fit: grow consistent` factor of a one-line layout: what would make its text fill @p room. */
+static double fit_factor(const GLAYINLINE_Paragraph * p, const GLAYINLINE_Layout & layout) {
+  double factor = 0;
+  size_t count = 0;
+  EXPECT_EQ(glayinline_layout_text_fit(p, &layout, GLAYINLINE_TEXT_FIT_GROW, GLAYINLINE_TEXT_FIT_CONSISTENT, 0, &factor,
+      1, &count), GLAYINLINE_OK);
+  EXPECT_EQ(count, 1u);
+  return factor;
+}
+
+TEST(LayoutVertical, TextFitMeasuresEachRunAlongTheColumnWhateverItsOrientation) {
+  // Ideographs upright and Latin turned in one column (and all upright, and all turned): the factor is the room over
+  // what the text takes along the column, each glyph by the advance it has there.
+  Font font;
+  const std::string text = std::string(kJi) + "AB" + kHon;
+  for (GLAYINLINE_TextOrientation orientation : {GLAYINLINE_ORIENT_MIXED, GLAYINLINE_ORIENT_UPRIGHT,
+           GLAYINLINE_ORIENT_SIDEWAYS}) {
+    for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR}) {
+      Para para(font, text, mode, orientation);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(px(800)), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 1u);
+      const double extent = para.layout.lines[0].extent;
+      ASSERT_GT(extent, 0);
+      EXPECT_NEAR(fit_factor(para.p, para.layout) * extent, px(800), 1) << orientation << " " << mode;
+    }
+  }
+}
+
+TEST(LayoutCombine, TextFitCountsACompositionAsTheEmItTakesAlongTheColumn) {
+  Font font;
+  const std::string text = std::string(kJi) + "ABC" + kHon;
+  CombinePara para(font, text, {3, 3, 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  ASSERT_NE(composition(para.layout), nullptr);
+  const double extent = para.layout.lines[0].extent;
+  EXPECT_NEAR(extent, px(300), 1) << "three ems: the composition is one";
+  EXPECT_NEAR(fit_factor(para.p, para.layout), 2.0, 1e-3);
+}
+
 TEST(LayoutCombine, AnInitialLetterFollowsACompositionsOutlineAtItsSqueeze) {
   Font font;
   CombinePara para(font, "AB", {2}, 0, GLAYINLINE_TEXT_COMBINE_ALL);
