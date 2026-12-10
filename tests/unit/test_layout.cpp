@@ -6617,6 +6617,50 @@ TEST(LayoutHyphen, BalanceKeepsTheZoneAndTheLineLimitsInItsOwnChoice) {
   }
 }
 
+TEST(LayoutHyphen, AFlowTooLongToSearchKeepsTheLineLimitInItsDynamicProgram) {
+  // Ten lines of hyphenatable words are more than the depth-first search's budget, so the balanced lines of the flow
+  // are found by its dynamic program, which must carry the run of hyphenated lines itself: a choice that broke the
+  // limit is refused after, and the greedy lines kept.
+  Font font(latin_hyphen_ascii_only());
+  std::string text;
+  for (int i = 0; i < 46; i++) text += i % 3 ? "AB\xC2\xAD" "AB " : "ABA ";
+  text.pop_back();
+  const double width = 6 * kLetter * 4;
+  auto lay = [&](GLAYINLINE_TextWrapStyle style, size_t limit) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.text_wrap_style = style;
+    o.hyphenate_limit_lines_given = true;
+    o.hyphenate_limit_lines = limit;
+    Para para(text, {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    FlowBands context;
+    context.offset = false;
+    context.width = width;
+    GLAYINLINE_LineConstraint constraint{&context, flow_band};
+    GLAYINLINE_Layout l{};
+    EXPECT_EQ(glayinline_paragraph_layout_flow(para.p, &constraint, &l, nullptr), GLAYINLINE_OK);
+    auto out = hyphen_lines(l);
+    glayinline_layout_free(&l);
+    return out;
+  };
+  for (size_t limit : {0, 1}) {
+    const auto greedy = lay(GLAYINLINE_TEXT_WRAP_AUTO, limit);
+    const auto balanced = lay(GLAYINLINE_TEXT_WRAP_BALANCE, limit);
+    ASSERT_LE(greedy.size(), 10u);
+    ASSERT_GE(greedy.size(), 8u);
+    EXPECT_NE(balanced, greedy) << "balanced, not the greedy lines kept, under a limit of " << limit;
+    size_t run = 0, longest = 0;
+    for (const auto & line : balanced) {
+      run = line.second ? run + 1 : 0;
+      longest = std::max(longest, run);
+    }
+    EXPECT_LE(longest, limit);
+    if (limit) {
+      EXPECT_EQ(longest, limit) << "the limit binds: the balanced lines would hyphenate more in a row";
+    }
+  }
+}
+
 TEST(LayoutHyphen, HyphenateLimitLastAlwaysKeepsTheLastFullLineWhole) {
   Font font(latin_hyphen_ascii_only());
   using Lines = std::vector<std::pair<size_t, bool>>;
