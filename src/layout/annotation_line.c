@@ -306,7 +306,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
 
 /** The cross-axis room the same-side ruby tracks on one base take, and the part before this one. */
 static GLAYINLINE_Result annotation_same_side_extent(const LI_Paragraph * p, const PAnnotation * source,
-    size_t index, size_t base_cp_start, size_t base_cp_end, int64_t * before,
+    size_t index, size_t base_cp_start, size_t base_cp_end, size_t line_lo, size_t line_hi, int64_t * before,
     GLAYINLINE_Error * error) {
   int64_t same_side_total = 0, same_side_before = 0;
   GLAYINLINE_Result r;
@@ -326,7 +326,11 @@ static GLAYINLINE_Result annotation_same_side_extent(const LI_Paragraph * p, con
         return r;
       }
       if (!fragment_present) continue;
-      const int64_t extent = fragment_extent;
+      int64_t extent = fragment_extent;
+      if (other->track_ruby) {
+        const int64_t track = glayinline_lay_annotation_thickness(p, ai, line_lo, line_hi);
+        if (track > extent) extent = track;
+      }
       if (other->descriptor.position != source->descriptor.position) continue;
       if (extent < 0 || same_side_total > INT32_MAX - extent) {
         return GLAYINLINE_ERR_LIMIT;
@@ -342,7 +346,7 @@ static GLAYINLINE_Result annotation_same_side_extent(const LI_Paragraph * p, con
 /** The shifts that put the annotation's line where its base is: along the line and across it. */
 static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnotation * source,
     const LI_Line * base_line, const LI_Line * source_line, bool vertical, GFNT_F26Dot6 lo,
-    int64_t outward, GFNT_F26Dot6 * out_along, GFNT_F26Dot6 * out_across) {
+    int64_t outward, int64_t ascent, int64_t descent, GFNT_F26Dot6 * out_along, GFNT_F26Dot6 * out_across) {
   GFNT_F26Dot6 shift_along, shift_across;
 
   if (vertical) {
@@ -360,10 +364,8 @@ static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnota
     shift_along = (GFNT_F26Dot6)along;
   }
   {
-    /* The annotation's own line, in its level's track: the track's baseline is its own (Issue 4987 (b)). */
+    /* The annotation's own line, in its level's track (@p ascent, @p descent): the track's baseline is its own. */
     const bool over = glayinline_lay_annotation_over(p, source);
-    const int64_t ascent = (int64_t)source_line->ascent + source->track_ascent;
-    const int64_t descent = (int64_t)source_line->descent + source->track_descent;
     const int64_t extent = ascent + descent;
     int64_t value;
     if (vertical) {
@@ -590,6 +592,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   GFNT_F26Dot6 lo = 0, hi = 0, target, shift_along, shift_across, dx, dy;
   int64_t same_side_before = 0;
   bool vertical = p->vertical;
+  size_t line_lo = 0, line_hi = 0;   // the units of the base's line
+  int64_t track_ascent = 0, track_descent = 0;
   size_t text_offset = 0;   // where the text laid out here begins in the annotation's
   bool rtl = source->unit_start < p->unit_count
       && (p->runs[p->units[source->unit_start].run].level & 1);
@@ -650,6 +654,18 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     goto done;
   }
   source_line = &shaped.lines[0];
+  while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
+  for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
+      line_hi++) {}
+  track_ascent = source_line->ascent;
+  track_descent = source_line->descent;
+  if (source->track_ruby) {
+    /* Its level's track of its ruby on this line (Issue 4987 (b)). */
+    GFNT_F26Dot6 a, d;
+    glayinline_lay_annotation_track(p, index, line_lo, line_hi, &a, &d);
+    if (a > track_ascent) track_ascent = a;
+    if (d > track_descent) track_descent = d;
+  }
   if (inter) {
     r = place_inter_character(p, source, index, base_line, base_start, base_end, source_line, &shift_along,
         &shift_across, &dx, &dy, &out->box);
@@ -657,7 +673,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     vertical = true;   // its text is a column, moved as one
     goto placed;
   }
-  r = annotation_same_side_extent(p, source, index, base_cp_start, base_cp_end,
+  r = annotation_same_side_extent(p, source, index, base_cp_start, base_cp_end, line_lo, line_hi,
       &same_side_before, error);
   if (r != GLAYINLINE_OK) {
     goto done;
@@ -676,12 +692,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
     /* The base's room includes what the ruby hangs over its neighbors, which the base gave back. */
     const PAnnotation * head = glayinline_lay_ruby_head(p, source);
-    size_t line_lo = 0, line_hi;
     GFNT_F26Dot6 before, after;
 
-    while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
-    for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
-        line_hi++) {}
     glayinline_lay_ruby_overhang(p, head, line_lo, line_hi, &before, &after);
     lo -= rtl ? after : before;
     hi += rtl ? before : after;
@@ -698,11 +710,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   {
     /* From the baseline, or center, to the annotation's near edge: past its base's content area and
      * whatever stands between. */
-    size_t unit_lo = 0, unit_hi, line_lo = 0, line_hi;
+    size_t unit_lo = 0, unit_hi;
     int64_t edge;
-    while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
-    for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
-        line_hi++) {}
     while (unit_lo < p->unit_count && p->units[unit_lo].cp_end <= base_cp_start) unit_lo++;
     for (unit_hi = unit_lo; unit_hi < p->unit_count && p->units[unit_hi].cp_start < base_cp_end; unit_hi++) {}
     if (!glayinline_lay_base_edge(p, source, unit_lo, unit_hi, glayinline_lay_annotation_over(p, source),
@@ -711,15 +720,15 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       goto done;
     }
     edge += source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
-        ? same_side_before : glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi);
-    r = annotation_shifts(p, source, base_line, source_line, vertical, lo, edge, &shift_along, &shift_across);
+        ? same_side_before : glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi, line_lo, line_hi);
+    r = annotation_shifts(p, source, base_line, source_line, vertical, lo, edge, track_ascent, track_descent,
+        &shift_along, &shift_across);
   }
   if (r != GLAYINLINE_OK) {
     goto done;
   }
   {
-    const int64_t ascent = (int64_t)source_line->ascent + source->track_ascent;
-    const int64_t descent = (int64_t)source_line->descent + source->track_descent;
+    const int64_t ascent = track_ascent, descent = track_descent;
     const int64_t cross_extent = ascent + descent;
     const int64_t box_x = vertical ? shift_across : lo;
     const int64_t box_y = vertical ? lo : (int64_t)shift_across - ascent;
@@ -727,7 +736,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     const int64_t box_height = vertical ? source_line->extent : cross_extent;
     /* In a column the annotation's line box goes where its box is, so its axis is as far into it as in that line,
      * past what its track has beyond it on the near side. */
-    const int64_t near = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? source->track_ascent : source->track_descent;
+    const int64_t near = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? ascent - source_line->ascent
+                                                                   : descent - source_line->descent;
     const int64_t dx64 = vertical ? (int64_t)shift_across + near - source_line->box.x : shift_along;
     const int64_t dy64 = vertical ? shift_along : (int64_t)shift_across - source_line->baseline;
     if (cross_extent < 0 || box_x < INT32_MIN || box_x > INT32_MAX

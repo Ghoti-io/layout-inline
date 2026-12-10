@@ -231,15 +231,15 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       const int64_t at = run_offset(p, run);
       const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
       const int64_t edge = (at_top ? (p->vertical ? half : run->ascent) + at : (p->vertical ? half : run->descent) - at)
-          + glayinline_lay_annotation_inside(p, i, from, to) + annotation->ascent + annotation->descent;
+          + glayinline_lay_annotation_inside(p, i, from, to, lo, hi) + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
     }
     int64_t reach = INT64_MIN;
     anchored_base_edge(p, annotation, anchor, from, to, over, &reach);
     if (reach != INT64_MIN) {
-      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, from, to) + annotation->ascent
-          + annotation->descent;
+      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, from, to, lo, hi)
+          + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
     }
@@ -474,7 +474,30 @@ static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annot
   }
 }
 
-int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi) {
+void glayinline_lay_annotation_track(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi,
+    GFNT_F26Dot6 * ascent, GFNT_F26Dot6 * descent) {
+  const PAnnotation * a = &p->annotations[index];
+  *ascent = a->ascent;
+  *descent = a->descent;
+  if (!a->track_ruby) return;
+  const bool over = glayinline_lay_annotation_over(p, a);
+  for (size_t j = 0; j < p->annotation_count; j++) {
+    const PAnnotation * b = &p->annotations[j];
+    if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
+        || b->unit_end <= line_lo || b->unit_start >= line_hi || glayinline_lay_annotation_over(p, b) != over) continue;
+    if (b->ascent > *ascent) *ascent = b->ascent;
+    if (b->descent > *descent) *descent = b->descent;
+  }
+}
+
+int64_t glayinline_lay_annotation_thickness(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi) {
+  GFNT_F26Dot6 ascent, descent;
+  glayinline_lay_annotation_track(p, index, line_lo, line_hi, &ascent, &descent);
+  return (int64_t)ascent + descent;
+}
+
+int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
+    size_t line_lo, size_t line_hi) {
   const PAnnotation * self = &p->annotations[index];
   const bool over = glayinline_lay_annotation_over(p, self);
   const bool ruby = self->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
@@ -486,7 +509,7 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
         || glayinline_lay_annotation_over(p, other) != over
         || other->unit_end <= unit_lo || other->unit_start >= unit_hi) continue;
     if (ruby ? (!other_ruby || i > index) : (!other_ruby && i > index)) continue;
-    inside += (int64_t)other->ascent + other->descent;
+    inside += glayinline_lay_annotation_thickness(p, i, line_lo, line_hi);
   }
   return inside;
 }
@@ -497,7 +520,8 @@ static bool mark_edge(const LI_Paragraph * p, size_t index, size_t lo, size_t hi
   const PAnnotation * annotation = &p->annotations[index];
   if (!glayinline_lay_base_edge(p, annotation, lo, hi, glayinline_lay_annotation_over(p, annotation), start, end,
           line_ascent, line_descent, out)) return false;
-  *out += glayinline_lay_annotation_inside(p, index, lo, hi) + annotation->ascent + annotation->descent;
+  *out += glayinline_lay_annotation_inside(p, index, lo, hi, start, end)
+      + glayinline_lay_annotation_thickness(p, index, start, end);
   return true;
 }
 

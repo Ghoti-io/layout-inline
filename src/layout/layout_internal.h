@@ -137,8 +137,6 @@ typedef struct {
   size_t cp_start, cp_end;
   size_t unit_start, unit_end;
   GFNT_F26Dot6 advance, ascent, descent, break_extra;
-  /* How much of ascent and descent is the shared track's, past the annotation's own line (track_levels). */
-  GFNT_F26Dot6 track_ascent, track_descent;
   size_t track_ruby, track_level;   // the ruby box it is over (0 for none) and its level on its side there
   GFNT_F26Dot6 alternate_advance, alternate_ascent, alternate_descent;
 } PAnnotation;
@@ -730,7 +728,19 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
  * The thickness of the marks on the same side that stand between the content and annotation @p index:
  * for an emphasis mark every ruby over its units, and for any annotation the earlier ones of its kind.
  */
-int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi);
+int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
+    size_t line_lo, size_t line_hi);
+
+/**
+ * The ascent and descent of the track annotation @p index is in on the line of units [@p line_lo, @p line_hi): its
+ * own, or where it shares its level of one ruby's track, the most of those of the level on that line, for each line
+ * of a ruby broken across lines holds its own annotation containers (css-ruby-1 "Block-axis Interlinear Layout").
+ */
+void glayinline_lay_annotation_track(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi,
+    GFNT_F26Dot6 * ascent, GFNT_F26Dot6 * descent);
+
+/** As glayinline_lay_annotation_track(), its ascent and descent added. */
+int64_t glayinline_lay_annotation_thickness(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi);
 
 /** A run's or box's alignment and shift against @p parent, the strut of what holds it. */
 int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent);

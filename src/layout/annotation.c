@@ -95,8 +95,8 @@ static size_t ruby_of(const LI_Paragraph * p, const PAnnotation * a) {
  * Give the annotations of one level of one ruby one track (Issue 4987 (b)): the annotation container holds its
  * annotations' margin boxes and stands against the base container (css-ruby-1 "Block-axis Interlinear Layout"), so
  * annotations over the ruby's bases, each moved by its own `vertical-align` from the track's baseline, share the
- * union of their extents. A ruby is known by its bases' boxes, whose parent it is; a level is an annotation's place
- * among those on its side over its base, counting outward.
+ * union of their extents on each line (glayinline_lay_annotation_track()). A ruby is known by its bases' boxes, whose
+ * parent it is; a level is an annotation's place among those on its side over its base, counting outward.
  */
 static void track_levels(LI_Paragraph * p) {
   for (size_t i = 0; i < p->annotation_count; i++) {
@@ -109,36 +109,6 @@ static void track_levels(LI_Paragraph * p) {
           && b->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
           && b->cp_start == a->cp_start && b->cp_end == a->cp_end
           && glayinline_lay_annotation_over(p, b) == glayinline_lay_annotation_over(p, a);
-    }
-  }
-  for (size_t i = 0; i < p->annotation_count; i++) {
-    const PAnnotation * a = &p->annotations[i];
-    if (!a->track_ruby) continue;
-    const bool over = glayinline_lay_annotation_over(p, a);
-    GFNT_F26Dot6 ascent = a->ascent, descent = a->descent;
-    bool first = true;
-    for (size_t j = 0; j < p->annotation_count; j++) {
-      const PAnnotation * b = &p->annotations[j];
-      if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
-          || glayinline_lay_annotation_over(p, b) != over) continue;
-      first = first && j >= i;
-      if (b->ascent > ascent) ascent = b->ascent;
-      if (b->descent > descent) descent = b->descent;
-    }
-    if (!first) continue;   // its track was set with the first of the level
-    for (size_t j = i; j < p->annotation_count; j++) {
-      PAnnotation * b = &p->annotations[j];
-      if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
-          || glayinline_lay_annotation_over(p, b) != over) continue;
-      b->track_ascent = ascent - b->ascent;
-      b->track_descent = descent - b->descent;
-    }
-    for (size_t j = i; j < p->annotation_count; j++) {
-      PAnnotation * b = &p->annotations[j];
-      if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
-          || glayinline_lay_annotation_over(p, b) != over) continue;
-      b->ascent = ascent;
-      b->descent = descent;
     }
   }
 }

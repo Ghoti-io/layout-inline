@@ -14944,3 +14944,36 @@ TEST(LayoutRange, AMergedAnnotationsPartsMoveWithItBeyondTheRange) {
   EXPECT_EQ(a.parts[0].box.x, a.box.x);
   EXPECT_EQ(a.parts[1].box.x + a.parts[1].box.width, a.box.x + a.box.width);
 }
+
+TEST(LayoutRubyTrack, EachLineOfARubyBrokenAcrossLinesHasATrackOfItsOwn) {
+  // <ruby><rb>XX </rb><rt>tall</rt><rb>XX</rb><rt>short</rt></ruby>, broken between the bases: each line holds its
+  // own annotation containers (css-ruby-1 "Block-axis Interlinear Layout"), so the tall annotation on the first line
+  // neither thickens the second line's track nor grows its line.
+  Font font({'X', 'p', ' '});
+  const GLAYINLINE_TextSpan three = plain_span(font, 3), two = plain_span(font, 2);
+  auto lay = [&](double first_size) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(three, 0, 0, 5), box_of(three, 1, 0, 3), box_of(two, 1, 3, 5)};
+    GLAYINLINE_Annotation ruby[2] = {ruby_over(three, 0, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                     ruby_over(two, 3, 5, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    ruby[0].style.size = first_size;
+    ruby[1].style.size = kSize / 2;
+    ruby[0].base_box = 2;
+    ruby[1].base_box = 3;
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.annotations = ruby;
+    o.annotation_count = 2;
+    auto para = std::make_unique<Para>("XX XX", std::vector<GLAYINLINE_TextSpan>{three, two}, o);
+    EXPECT_EQ(para->created, GLAYINLINE_OK);
+    EXPECT_EQ(para->lay(2.5 * kLetter), GLAYINLINE_OK);
+    EXPECT_EQ(para->layout.line_count, 2u);
+    return para;
+  };
+  const auto tall = lay(kSize), short_ = lay(kSize / 2);
+  const GLAYINLINE_Line & first = tall->layout.lines[0], & second = tall->layout.lines[1];
+  ASSERT_EQ(first.annotation_count, 1u);
+  ASSERT_EQ(second.annotation_count, 1u);
+  EXPECT_EQ(first.annotations[0].box.height, kSize);
+  EXPECT_EQ(second.annotations[0].box.height, kSize / 2);
+  EXPECT_EQ(second.box.height, short_->layout.lines[1].box.height);
+  EXPECT_GT(first.box.height, short_->layout.lines[0].box.height);
+}

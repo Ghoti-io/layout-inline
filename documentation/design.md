@@ -475,8 +475,9 @@ the baseline of its annotation container's strut, the annotation's style unmoved
 one ruby (the bases' `base_box`es have one parent; a level is an annotation's place outward on its side over its
 base) share one track as thick as the union of theirs, each on the track's baseline and moved by its own shift
 (`LayoutRubyTrack`): the annotation container holds its annotations' margin boxes and stands against the base
-container (css-ruby-1 "Block-axis Interlinear Layout"). The union is taken over the whole ruby, so a ruby broken
-across lines keeps the track's thickness on each line, even where the annotation that made it thicker is on another.
+container (css-ruby-1 "Block-axis Interlinear Layout"). The union is each line's: a ruby broken across lines has
+annotation containers on each line, as thick as the annotations on that line, so a tall annotation on one line
+neither thickens the track nor grows the line of another.
 An annotation over a base of no width (a character with no advance) hangs
 over nothing: it takes the room it needs, not half of it from each neighbor, as Chromium does. A box that begins or
 ends with a ruby base spans that base's column, which the overhanging annotation widens (css-ruby-1 §3.1.1, §5.1): its
