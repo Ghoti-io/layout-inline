@@ -207,6 +207,14 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
         }
       }
     }
+    if (p->ell_balance && p->clamp_unit && width != LI_LAYOUT_UNBOUNDED) {
+      /* css-overflow-4: a clamp with no mark keeps the lines before its cut, which are rebalanced as a set. */
+      size_t n = 0;
+      while (n < state->line_count && state->starts[n] < p->clamp_unit) n++;
+      if (n >= 2 && n <= 10 && n < state->line_count && state->starts[n] == p->clamp_unit) {
+        glayinline_lay_rebalance_kept(p, width, n, p->clamp_unit, 0, state->starts, state->hyphened);
+      }
+    }
     GFNT_F26Dot6 top = 0;
     for (size_t li = 0; li < state->line_count; li++) {
       state->line_tops[li] = top;

@@ -231,6 +231,7 @@ struct LI_Paragraph {
    * line starts at; ell_box_hi is 0 for none. */
   size_t ell_box_lo, ell_box_hi, ell_line_unit;
   bool ell_balance;   // the lines were `balance` before the block ellipsis made them `stable`: rebalanced after the cut
+  size_t clamp_unit;  // ParagraphOptions.clamp_end's unit, the start of the first line not kept; 0 for none
   PAnnotation * annotations;
   size_t annotation_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span

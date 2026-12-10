@@ -15525,3 +15525,67 @@ TEST(LayoutRubyContent, AnAnnotationsWhiteSpaceIsCollapsedAsItsOwnSays) {
   Para control("XXXX", {span}, o);
   EXPECT_EQ(control.created, GLAYINLINE_OK);
 }
+
+TEST(LayoutClamp, AClampWithNoMarkRebalancesTheLinesItKeeps) {
+  // css-overflow-4: under a line clamp the lines are broken stably, cut, and with text-wrap-style: balance what is kept
+  // is rebalanced, with or without a mark. Eight one-letter words and a seven-letter one, seven letters wide: stably
+  // five words, three, and the long one; the clamp keeps two lines, which balance as four and four.
+  Font font(latin());
+  const char * text = "A A A A A A A A XXXXXXX";
+  const GLAYINLINE_TextSpan span = plain_span(font, strlen(text));
+  struct Case { GLAYINLINE_TextWrapStyle style; size_t clamp; size_t second, third; } cases[] = {
+      {GLAYINLINE_TEXT_WRAP_BALANCE, 16, 8, 16},
+      {GLAYINLINE_TEXT_WRAP_STABLE, 16, 10, 16},   // stable: the clamp changes nothing
+      {GLAYINLINE_TEXT_WRAP_BALANCE, 0, 8, 16},    // no clamp: the whole text balances, the same here
+  };
+  for (const Case & c : cases) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.text_wrap_style = c.style;
+    o.clamp_end = c.clamp;
+    Para para(text, {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(7 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 3u) << c.style << " " << c.clamp;
+    EXPECT_EQ(para.layout.lines[1].start, c.second) << c.style << " " << c.clamp;
+    EXPECT_EQ(para.layout.lines[2].start, c.third) << c.style << " " << c.clamp;
+  }
+  // The clamp cuts where the caller says, the lines kept balanced within it: kept three words of the five.
+  GLAYINLINE_ParagraphOptions o{};
+  o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  o.clamp_end = 6;
+  Para one(text, {span}, o);
+  ASSERT_EQ(one.lay(7 * kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(one.layout.lines[1].start, 6u);
+  // The clamp is the base text's: an annotation's text, shorter than the cut is far, is not clamped by it.
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 1, "x", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  o.clamp_end = 16;
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para annotated(text, {span}, o);
+  EXPECT_EQ(annotated.created, GLAYINLINE_OK);
+  o.annotations = nullptr;
+  o.annotation_count = 0;
+  o.clamp_end = strlen(text) + 1;   // past the text
+  Para past(text, {span}, o);
+  EXPECT_EQ(past.created, GLAYINLINE_ERR_INVALID);
+  const char * cjk = "\xE4\xB8\x80";   // a clamp inside a character
+  o.clamp_end = 1;
+  Para inside(cjk, {plain_span(font, 3)}, o);
+  EXPECT_EQ(inside.created, GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutAnnotation, SiblingsWithDifferentWhiteSpaceAreNotMerged) {
+  // One merged annotation is set with one white-space: siblings whose own differ cannot be one under ruby-merge.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  for (bool differ : {false, true}) {
+    std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 5}}, {"x", "yy"}, true);
+    for (auto & r : ruby) r.has_white_space = true;
+    ruby[1].no_wrap = differ;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby.data();
+    o.annotation_count = ruby.size();
+    Para para("AB CD", {font.face}, o);
+    EXPECT_EQ(para.created, differ ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK) << differ;
+  }
+}

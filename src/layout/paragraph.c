@@ -923,6 +923,10 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
           "the spans do not tile the text");
     }
   }
+  if (options->clamp_end && (options->clamp_end > length || options->block_ellipsis_box)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, options->clamp_end, GFNT_GLYPH_NONE,
+        "the clamp's end is past the text, or is given with a block ellipsis box");
+  }
   if (options->block_ellipsis_box && (options->block_ellipsis_box > options->box_count || !options->boxes
           || options->boxes[options->block_ellipsis_box - 1].start >= options->boxes[options->block_ellipsis_box - 1].end
           || options->block_ellipsis_line_start > options->boxes[options->block_ellipsis_box - 1].start)) {
@@ -1182,6 +1186,18 @@ static GLAYINLINE_Result create_block_ellipsis(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * o = cs->options;
 
+  if (o->clamp_end) {
+    const size_t at = unit_at_byte(p, o->clamp_end);
+    if (at == SIZE_MAX || at == 0) {
+      return glayinline_error_set(cs->error, GLAYINLINE_ERR_INVALID, o->clamp_end, GFNT_GLYPH_NONE,
+          "the clamp's end is not between two shaped units");
+    }
+    p->clamp_unit = at;
+    /* css-overflow-4: under a clamp the lines are first laid out as stable; balance is applied after the cut. */
+    p->ell_balance = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
+    if (p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_AUTO) p->options.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
+    return GLAYINLINE_OK;
+  }
   if (!o->block_ellipsis_box) return GLAYINLINE_OK;
   const LI_InlineBox * box = &o->boxes[o->block_ellipsis_box - 1];
   const size_t lo = unit_at_byte(p, box->start), hi = unit_at_byte(p, box->end);

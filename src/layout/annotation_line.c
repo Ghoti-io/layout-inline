@@ -433,6 +433,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.annotation_text = true;
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
+  options.clamp_end = 0;   // the base text's clamp
   glayinline_lay_annotation_white_space(&annotation->descriptor, &options);
   glayinline_lay_annotation_spread(&annotation->descriptor, &options);
   LI_TextStyle strut_style;
@@ -827,6 +828,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.annotation_text = true;
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
+    options.clamp_end = 0;   // the base text's clamp
     glayinline_lay_annotation_white_space(&source->descriptor, &options);
     glayinline_lay_annotation_spread(&source->descriptor, &options);
     LI_TextStyle strut_style;
@@ -1062,6 +1064,7 @@ GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, 
   options.annotation_text = true;
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
+  options.clamp_end = 0;   // the base text's clamp
   options.text_indent = 0;
   options.hanging_indent = false;
   options.annotations = NULL;

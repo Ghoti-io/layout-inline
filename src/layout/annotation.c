@@ -202,6 +202,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.annotation_text = true;
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
   options.block_ellipsis_line_start = 0;
+  options.clamp_end = 0;   // the base text's clamp
   glayinline_lay_annotation_white_space(a, &options);
   LI_TextStyle strut_style;
   glayinline_lay_annotation_strut(a, &options, &strut_style);
@@ -848,6 +849,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     options.annotation_text = true;
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
     options.block_ellipsis_line_start = 0;
+    options.clamp_end = 0;   // the base text's clamp
     glayinline_lay_annotation_white_space(source, &options);
     glayinline_lay_annotation_spread(source, &options);
     LI_TextStyle strut_style;

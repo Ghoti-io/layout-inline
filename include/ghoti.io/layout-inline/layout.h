@@ -1066,6 +1066,14 @@ typedef struct GLAYINLINE_ParagraphOptions {
   /** With @p block_ellipsis_box: the first byte of the line the mark is on, as the layout without the mark gave it. */
   size_t block_ellipsis_line_start;
   /**
+   * A line clamp with no mark (CSS Overflow 4 `block-ellipsis: no-ellipsis`): the byte the clamp cuts at, the end of
+   * the last line kept as the layout without it gave it, or 0 for none. Lines are broken as `stable`, the lines before
+   * end by it and one ends at it, and with `text-wrap-style: balance` the lines kept are rebalanced as a set, as
+   * css-overflow-4 says; the text after it is wrapped on the lines after and reported, as `continue: collapse` needs.
+   * Not with @p block_ellipsis_box, whose line is the clamp's.
+   */
+  size_t clamp_end;
+  /**
    * Indent the first line from its start edge (CSS `text-indent`: the right edge in a right-to-left
    * paragraph); negative outdents. With hanging_indent, indent every later line instead.
    */

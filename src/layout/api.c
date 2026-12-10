@@ -724,6 +724,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.box_count = options->box_count;
     o.block_ellipsis_box = options->block_ellipsis_box;
     o.block_ellipsis_line_start = options->block_ellipsis_line_start;
+    o.clamp_end = options->clamp_end;
     o.unicode_bidi = options->unicode_bidi;
     if (r == GLAYINLINE_OK && options->box_count && options->boxes) {
       li_boxes = options->box_count <= SIZE_MAX / sizeof *li_boxes

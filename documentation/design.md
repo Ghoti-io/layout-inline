@@ -343,7 +343,10 @@ line holds what the cut measured (`LayoutBlockEllipsis`). Lines under a block el
 forced-break group on its own (at most ten lines, as balance is), the mark measured as content of the last; the line
 that holds the mark ends where it did, and a balance that would move the mark's line start past the mark is not
 taken. The number of lines does not change, so the clamp point is not reevaluated (the specification asks for that
-only when rebalancing makes the content taller; lines of mixed sizes could, which is not handled).
+only when rebalancing makes the content taller; lines of mixed sizes could, which is not handled). A clamp with no mark
+(`block-ellipsis: no-ellipsis`) is `clamp_end`, the byte it cuts at: the lines are broken as `stable` and end by it,
+one at it, and with `balance` the lines kept are rebalanced the same way, the text after wrapping on the lines after
+(`LayoutClamp`).
 
 `overflow_ellipsis` cuts the line, so it changes layout. CSS Overflow 4 says `text-overflow` affects rendering only,
 and `glayinline_layout_text_overflow()` is that form: on a finished layout, given a line, the visible area's two edges

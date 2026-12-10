@@ -112,6 +112,11 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = limit;
     }
   }
+  if (p->clamp_unit && start < p->clamp_unit && limit > p->clamp_unit) {
+    /* A clamp with no mark: the lines kept end by its cut. */
+    limit = p->clamp_unit;
+    result.end = limit;
+  }
   /* A line that starts inside a cloned element repeats that element's start edge. */
   GFNT_F26Dot6 total = start < p->unit_count ? p->units[start].line_lead : 0, fit = 0;
   size_t emergency_at = 0;
