@@ -781,6 +781,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.tabs_from_container = options->tabs_from_container;
     o.annotation_count = options->annotation_count;
     o.align_last = options->align_last;
+    o.text_group_align = options->text_group_align;
     o.overflow_wrap = options->overflow_wrap;
     o.word_break = options->word_break;
     o.white_space_collapse = options->white_space_collapse;
@@ -810,6 +811,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     }
     if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
         && (r = to26(options->text_indent, c.scale, true, &o.text_indent)) == GLAYINLINE_OK
+        && (r = to26(options->text_group_space, c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
         && (r = to26(options->hyphenate_limit_zone, c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
         && (r = to16(options->hyphenate_limit_zone_fraction, false, &o.hyphenate_limit_zone_fraction))
             == GLAYINLINE_OK
@@ -1107,6 +1109,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     l->box_index = s->box_index;
     l->segment = s->segment;
     l->last = s->last;
+    l->remaining = from26(s->remaining, p->scale);
     l->rtl = s->rtl;
     l->ink = rect_out(s->ink, p->scale);
     l->annotation_count = s->annotation_count;

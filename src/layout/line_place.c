@@ -273,6 +273,25 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
     GFNT_F26Dot6 band_start, GFNT_F26Dot6 available, GFNT_F26Dot6 block_extent,
     bool vertical) {
   const bool para_rtl = line->rtl;   // the line's own inline base direction (CSS Text 3, 7.3)
+  {
+    /* text-group-align: the group's space as padding on the side or sides it names, no more than the line has left;
+     * the line is then aligned in the room within it. */
+    const int64_t remaining = (int64_t)available - line->natural;
+    line->remaining = remaining > INT32_MAX ? INT32_MAX : remaining < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)remaining;
+    if (p->options.text_group_align != GLAYINLINE_TEXT_GROUP_ALIGN_NONE && remaining > 0) {
+      const GFNT_F26Dot6 pad = p->options.text_group_space < remaining ? p->options.text_group_space : (GFNT_F26Dot6)remaining;
+      GFNT_F26Dot6 left = 0;
+      switch (p->options.text_group_align) {
+        case GLAYINLINE_TEXT_GROUP_ALIGN_START: left = para_rtl ? pad : 0; break;
+        case GLAYINLINE_TEXT_GROUP_ALIGN_END: left = para_rtl ? 0 : pad; break;
+        case GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT: left = pad; break;
+        case GLAYINLINE_TEXT_GROUP_ALIGN_CENTER: left = pad / 2; break;
+        default: break;
+      }
+      band_start += left;
+      available -= pad;
+    }
+  }
   GFNT_F26Dot6 slack = available - line->extent;
   GFNT_F26Dot6 off;
   GLAYINLINE_Align align = p->options.align;

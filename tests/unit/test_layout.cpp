@@ -14165,6 +14165,71 @@ TEST(LayoutLinePadding, EachLinesEndsTakeTheirInnermostBoxsPaddingInsideTheBox) 
   }
 }
 
+// ---- text-group-align
+
+TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {
+  Font font({'A', 'B', 'C', ' '});
+  // At 6 letters: "AAAA " (4 letters, 2 left) and "BB CC" (4.5 letters, 1.5 left).
+  const std::string text = "AAAA BB CC";
+  const double width = 6 * kLetter, group = kLetter + kLetter / 2;
+  auto offsets = [&](GLAYINLINE_TextGroupAlign value, double space, GLAYINLINE_Align align = GLAYINLINE_ALIGN_START,
+                     std::vector<double> * extents = nullptr, std::vector<double> * remaining = nullptr) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    o.text_group_align = value;
+    o.text_group_space = space;
+    o.align = align;
+    Para para(text, {plain_span(font, text.size())}, o);
+    std::vector<double> out;
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (para.created != GLAYINLINE_OK) return out;
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.line_count, 2u);
+    for (size_t l = 0; l < para.layout.line_count; l++) {
+      out.push_back(para.layout.lines[l].offset);
+      if (extents) extents->push_back(para.layout.lines[l].extent);
+      if (remaining) remaining->push_back(para.layout.lines[l].remaining);
+    }
+    return out;
+  };
+  std::vector<double> remaining;
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_NONE, group, GLAYINLINE_ALIGN_START, nullptr, &remaining),
+      (std::vector<double>{0, 0}));
+  EXPECT_EQ(remaining, (std::vector<double>{2 * kLetter, group})) << "what the caller takes the least of";
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_START, group), (std::vector<double>{0, 0}));
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_LEFT, group), (std::vector<double>{0, 0}));
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_END, group), (std::vector<double>{group, group}));
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT, group), (std::vector<double>{group, group}));
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_CENTER, group), (std::vector<double>{group / 2, group / 2}));
+  // text-align works within the room left: right-aligned in the 4.5 letters a start group leaves.
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_START, group, GLAYINLINE_ALIGN_RIGHT),
+      (std::vector<double>{kLetter / 2, 0}));
+  {
+    // Justification too: "A AA " (3.5 letters, 2.5 left) over "BBBB" (2 left) fills 4 letters, not 6.
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    o.text_group_align = GLAYINLINE_TEXT_GROUP_ALIGN_CENTER;
+    o.text_group_space = 2 * kLetter;
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    const std::string spaced = "A AA BBBB";
+    Para para(spaced, {plain_span(font, spaced.size())}, o);
+    ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_TRUE(para.layout.lines[0].justified);
+    EXPECT_EQ(para.layout.lines[0].extent, width - 2 * kLetter);
+    EXPECT_EQ(para.layout.lines[0].offset, kLetter);
+  }
+  // No line is padded past its own remaining space.
+  EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT, 10 * kLetter), (std::vector<double>{2 * kLetter, group}));
+  // Validation.
+  GLAYINLINE_ParagraphOptions bad{};
+  bad.text_group_align = static_cast<GLAYINLINE_TextGroupAlign>(6);
+  EXPECT_NE(Para(text, {plain_span(font, text.size())}, bad).created, GLAYINLINE_OK);
+  bad.text_group_align = GLAYINLINE_TEXT_GROUP_ALIGN_START;
+  bad.text_group_space = -1;
+  EXPECT_NE(Para(text, {plain_span(font, text.size())}, bad).created, GLAYINLINE_OK);
+}
+
 // ---- white-space-trim
 
 namespace {

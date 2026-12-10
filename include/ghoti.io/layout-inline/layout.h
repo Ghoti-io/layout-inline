@@ -1030,6 +1030,25 @@ typedef enum GLAYINLINE_AlignLast {
 } GLAYINLINE_AlignLast;
 
 /**
+ * @brief CSS `text-group-align` (CSS Text 4 section 7.3): to which side the lines are aligned as a group.
+ *
+ * Group alignment pads each line box by the shortest remaining space of all the line boxes it is over, on the side
+ * or sides the value names, and text-align (and justification) then works within the room left. The lines it is
+ * over are all those of the block formatting context, which may be many paragraphs. So the caller finds that
+ * shortest space, from ::GLAYINLINE_Line::remaining of a layout without group alignment, and gives it as
+ * ::GLAYINLINE_ParagraphOptions::text_group_space. Line breaking does not change: no line is padded by more than its
+ * own remaining space.
+ */
+typedef enum GLAYINLINE_TextGroupAlign {
+  GLAYINLINE_TEXT_GROUP_ALIGN_NONE = 0,
+  GLAYINLINE_TEXT_GROUP_ALIGN_START,   ///< Pads each line's inline end side.
+  GLAYINLINE_TEXT_GROUP_ALIGN_END,     ///< Pads each line's inline start side.
+  GLAYINLINE_TEXT_GROUP_ALIGN_LEFT,    ///< Pads each line's line-right side.
+  GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT,   ///< Pads each line's line-left side.
+  GLAYINLINE_TEXT_GROUP_ALIGN_CENTER   ///< Pads each side by half.
+} GLAYINLINE_TextGroupAlign;
+
+/**
  * @brief Where the slack of a justified line goes, after CSS `text-justify`.
  *
  * Every opportunity gets the same share. The last character of a line has none after it, and a
@@ -1376,6 +1395,9 @@ typedef struct GLAYINLINE_ParagraphOptions {
   const GLAYINLINE_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.
   size_t annotation_count;
   GLAYINLINE_AlignLast align_last; ///< CSS `text-align-last`; zero preserves the default `auto` behavior.
+  GLAYINLINE_TextGroupAlign text_group_align; ///< CSS `text-group-align`; zero is `none`.
+  /** With @p text_group_align: the shortest remaining space of the lines grouped, nonnegative, in the caller's unit. */
+  double text_group_space;
   GLAYINLINE_OverflowWrap overflow_wrap; ///< CSS `overflow-wrap`; zero preserves `normal`.
   GLAYINLINE_WordBreak word_break; ///< CSS `word-break`; zero preserves `normal`.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`; zero is `preserve`.
@@ -1741,6 +1763,12 @@ typedef struct GLAYINLINE_Line {
   size_t box_index;       ///< In a flow: the line box it is in. Lines in one box share a block position and thickness; 0 outside a flow.
   size_t segment;         ///< In a flow: its segment's index in the box, in the order the segments lie along the line.
   bool last;              ///< The paragraph's last line, or one that ends at a forced break: what `text-align-last` applies to.
+  /**
+   * The room left on the line before alignment, justification and group alignment: its room less its content's
+   * length (without what hangs). What ::GLAYINLINE_ParagraphOptions::text_group_space is the least of; negative where
+   * the content overflows. For an unbounded width, against the widest line.
+   */
+  double remaining;
   /**
    * Its inline base direction is right to left: what its `start` and `end` alignment, `text-indent` and hanging
    * punctuation are measured from (CSS Text 3, 7.3). The paragraph's direction, except under a block's

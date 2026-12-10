@@ -1116,8 +1116,15 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
           p, allocator, gjf, gk, kres, &spool, &spool_len, &spool_cap
       };
 
+      line->natural = natural;
+      line->group_pad = 0;
+      if (bounded && p->options.text_group_align != GLAYINLINE_TEXT_GROUP_ALIGN_NONE) {
+        /* Group alignment's padding takes room from justification too, never more than the line has left. */
+        const int64_t left = (int64_t)line_width - natural;
+        line->group_pad = left <= 0 ? 0 : p->options.text_group_space < left ? p->options.text_group_space : (GFNT_F26Dot6)left;
+      }
       r = glayinline_lay_justify_line(&justification, line, ua, ub, hang_from, natural,
-          line_width, li, total_lines, bounded, trunc_line,
+          line_width - line->group_pad, li, total_lines, bounded, trunc_line,
           &extra, &extra_rem, error);
       if (r != GLAYINLINE_OK) {
         glayinline_lay_reshape_free(p, &reshape);

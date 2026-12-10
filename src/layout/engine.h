@@ -335,6 +335,8 @@ typedef struct LI_ParagraphOptions {
   const LI_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.
   size_t annotation_count;
   GLAYINLINE_AlignLast align_last; ///< CSS `text-align-last`; zero preserves the default `auto` behavior.
+  GLAYINLINE_TextGroupAlign text_group_align; ///< As ::GLAYINLINE_ParagraphOptions::text_group_align.
+  GFNT_F26Dot6 text_group_space;              ///< As ::GLAYINLINE_ParagraphOptions::text_group_space, in 26.6.
   GLAYINLINE_OverflowWrap overflow_wrap; ///< CSS `overflow-wrap`; zero preserves `normal`.
   GLAYINLINE_WordBreak word_break; ///< CSS `word-break`; zero preserves `normal`.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse; ///< CSS `white-space-collapse`.
@@ -607,6 +609,9 @@ typedef struct LI_Line {
   size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).
   size_t segment;         ///< Its segment's index in the box, in the order the segments lie along the line.
   bool last;              ///< The paragraph's last line, or one that ends at a forced break.
+  GFNT_F26Dot6 remaining; ///< As ::GLAYINLINE_Line::remaining.
+  GFNT_F26Dot6 natural;   ///< Its content's length before justification, without what hangs.
+  GFNT_F26Dot6 group_pad; ///< The group alignment's padding it takes in all, set where it is justified.
   bool rtl;               ///< Its inline base direction is right to left.
   LI_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const LI_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.

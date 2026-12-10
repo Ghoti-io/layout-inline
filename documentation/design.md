@@ -946,6 +946,13 @@ Any pair is accepted. The draft leaves two points open, decided here:
 `discard` removes the characters from break analysis too, so no line breaks
 where they were, and `preserve-spaces` treats the spaces at a line's end as
 `preserve` does. Pinned Chromium implements neither value.
+`text-group-align` (CSS Text 4 7.3) pads every line of a block formatting context by the shortest remaining
+space among them. Those lines may be many paragraphs', so the minimum is the caller's to find. Each line reports
+`remaining` (its room less its content, before alignment and justification), and the caller gives the least as
+`text_group_space` with the value. Each line is padded on the side or sides the value names, by that much or by its
+own remaining space if less, so no line is ever too narrow for what it holds and line breaking does not change.
+Justification and `text-align` then work within the room left.
+
 `line-padding` (CSS Text 4 8.4) is a span's: the computed value of the innermost inline box it is in, or of the
 block. It is room a line takes where it starts or ends at that span's content. So it joins a unit's `line_lead` and
 `line_trail` (the room cloned edges take), and every breaker and measure counts it as it counts those. The greedy

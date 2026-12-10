@@ -961,6 +961,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->unicode_bidi > GLAYINLINE_UNICODE_BIDI_PLAINTEXT
       || (unsigned)options->align > GLAYINLINE_ALIGN_JUSTIFY
       || (unsigned)options->align_last > GLAYINLINE_ALIGN_LAST_JUSTIFY
+      || (unsigned)options->text_group_align > GLAYINLINE_TEXT_GROUP_ALIGN_CENTER
       || (unsigned)options->overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
       || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_MANUAL
       || (unsigned)options->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
