@@ -10391,6 +10391,76 @@ TEST(DominantBaseline, ABoxIsAlignedByItsParentsKindAndItsTextByItsOwn) {
   }
 }
 
+TEST(AlignmentBaseline, ANamedBaselineIsPutOnTheParentsOfTheSameKind) {
+  // A half-size span aligned by a named baseline: its baseline of that kind on the root's. With an x-height of 0.5 em and
+  // no BASE table the root's are, above its alphabetic one: central 192, ideographic -128 (the descent), hanging 384
+  // (.6em), mathematical 160 (half the x-height); the span's are half those, so its alphabetic baseline is raised by the
+  // other half.
+  Font font(latin(), false, 500);
+  const GFNT_Face * faces[1] = {font.face};
+  struct Case { GLAYINLINE_Alignment alignment; double lift; };
+  for (const Case & c : {Case{GLAYINLINE_ALIGNMENT_BASELINE, 0}, Case{GLAYINLINE_ALIGNMENT_ALPHABETIC, 0},
+           Case{GLAYINLINE_ALIGNMENT_CENTRAL, 96}, Case{GLAYINLINE_ALIGNMENT_IDEOGRAPHIC, -64},
+           Case{GLAYINLINE_ALIGNMENT_HANGING, 192}, Case{GLAYINLINE_ALIGNMENT_MATHEMATICAL, 80}}) {
+    GLAYINLINE_TextSpan small = dominant_span(faces, 1, kSize / 2, GLAYINLINE_DOMINANT_BASELINE_AUTO);
+    small.style.alignment = c.alignment;
+    Para para("AB", {dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_AUTO), small});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const std::vector<double> lifts = run_lifts(para.layout);
+    ASSERT_EQ(lifts.size(), 2u);
+    EXPECT_EQ(lifts[0], 0);
+    EXPECT_EQ(lifts[1], c.lift) << c.alignment;
+  }
+  // From a central dominant baseline the same: the parent's metrics are measured from its central baseline, and an
+  // alphabetic alignment puts the span's alphabetic baseline on the root's.
+  GLAYINLINE_ParagraphOptions central{};
+  central.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+  GLAYINLINE_TextSpan small = dominant_span(faces, 1, kSize / 2, GLAYINLINE_DOMINANT_BASELINE_CENTRAL);
+  small.style.alignment = GLAYINLINE_ALIGNMENT_ALPHABETIC;
+  Para para("AB", {dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_CENTRAL), small}, central);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const std::vector<double> lifts = run_lifts(para.layout);
+  ASSERT_EQ(lifts.size(), 2u);
+  EXPECT_EQ(lifts[0], lifts[1]);
+}
+
+TEST(AlignmentBaseline, AnObjectsBaselinesAreWhereAppendixA3PutsAnAtomicInlines) {
+  // An object 300 over and 100 under: its alphabetic and ideographic baselines at its under edge, its central and
+  // mathematical ones halfway (100 over its origin), its hanging one at its over edge.
+  Font font(latin(), false, 500);
+  const GFNT_Face * faces[1] = {font.face};
+  struct Case { GLAYINLINE_Alignment alignment; double lift; };
+  for (const Case & c : {Case{GLAYINLINE_ALIGNMENT_BASELINE, 0}, Case{GLAYINLINE_ALIGNMENT_ALPHABETIC, 100},
+           Case{GLAYINLINE_ALIGNMENT_IDEOGRAPHIC, -128 + 100}, Case{GLAYINLINE_ALIGNMENT_CENTRAL, 192 - 100},
+           Case{GLAYINLINE_ALIGNMENT_MATHEMATICAL, 160 - 100}, Case{GLAYINLINE_ALIGNMENT_HANGING, 384 - 300}}) {
+    GLAYINLINE_InlineObject object{};
+    object.advance = 400;
+    object.ascent = 300;
+    object.descent = 100;
+    object.alignment = c.alignment;
+    GLAYINLINE_TextSpan text = dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_AUTO);
+    GLAYINLINE_TextSpan holder = dominant_span(faces, 3, kSize, GLAYINLINE_DOMINANT_BASELINE_AUTO);
+    holder.style.inline_object = &object;
+    Para para("A\xEF\xBF\xBC", {text, holder});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_EQ(line.baseline - line.runs[1].glyphs[0].pen_y, c.lift) << c.alignment;
+  }
+}
+
+TEST(AlignmentBaseline, AValuePastHangingIsRefused) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span = dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_AUTO);
+  span.style.alignment = static_cast<GLAYINLINE_Alignment>(GLAYINLINE_ALIGNMENT_HANGING + 1);
+  Para para("A", {span});
+  EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(DominantBaseline, AValueOutOfRangeIsRefused) {
   Font font(latin());
   const GFNT_Face * faces[1] = {font.face};

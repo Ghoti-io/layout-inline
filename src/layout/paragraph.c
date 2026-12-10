@@ -836,7 +836,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
   if ((unsigned)s->line_height.kind > GLAYINLINE_LINE_HEIGHT_LENGTH
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
-      || (unsigned)s->alignment > GLAYINLINE_ALIGNMENT_MIDDLE
+      || (unsigned)s->alignment > GLAYINLINE_ALIGNMENT_HANGING
       || (unsigned)s->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM
       || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
       || ((unsigned)s->text_transform & ~0x0fu) != 0
@@ -850,7 +850,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
     const LI_InlineObject * object = s->inline_object;
     if (object->advance < 0 || object->ascent < 0 || object->descent < 0
         || (int64_t)object->ascent + object->descent > INT32_MAX
-        || (unsigned)object->alignment > GLAYINLINE_ALIGNMENT_MIDDLE
+        || (unsigned)object->alignment > GLAYINLINE_ALIGNMENT_HANGING
         || (unsigned)object->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "an inline object has invalid dimensions or alignment");

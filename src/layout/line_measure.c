@@ -176,6 +176,27 @@ static int64_t baseline_of(const PRun * run, uint8_t kind) {
   }
 }
 
+/** The baseline an alignment names. */
+static uint8_t named_kind(GLAYINLINE_Alignment alignment) {
+  switch (alignment) {
+    case GLAYINLINE_ALIGNMENT_IDEOGRAPHIC: return GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC;
+    case GLAYINLINE_ALIGNMENT_CENTRAL: return GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+    case GLAYINLINE_ALIGNMENT_MATHEMATICAL: return GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL;
+    case GLAYINLINE_ALIGNMENT_HANGING: return GLAYINLINE_DOMINANT_BASELINE_HANGING;
+    default: return GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+  }
+}
+
+/** An inline object's baseline @p kind above its origin, as css-inline-3 Appendix A.3 synthesizes an atomic inline's. */
+static int64_t object_baseline(const PRun * run, uint8_t kind) {
+  switch ((GLAYINLINE_DominantBaseline)kind) {
+    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL:
+    case GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL: return ((int64_t)run->ascent - run->descent) / 2;
+    case GLAYINLINE_DOMINANT_BASELINE_HANGING: return run->ascent;
+    default: return -(int64_t)run->descent;
+  }
+}
+
 GLAYINLINE_DominantBaseline glayinline_lay_resolve_baseline(const LI_Paragraph * p, GLAYINLINE_DominantBaseline kind) {
   if (kind != GLAYINLINE_DOMINANT_BASELINE_AUTO) return kind;
   return glayinline_lay_central(p) ? GLAYINLINE_DOMINANT_BASELINE_CENTRAL : GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
@@ -213,6 +234,17 @@ int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
     case GLAYINLINE_ALIGNMENT_MIDDLE:
       shift = ((int64_t)parent->middle - run->inline_ascent + run->inline_descent) / 2;
       break;
+    case GLAYINLINE_ALIGNMENT_ALPHABETIC:
+    case GLAYINLINE_ALIGNMENT_IDEOGRAPHIC:
+    case GLAYINLINE_ALIGNMENT_CENTRAL:
+    case GLAYINLINE_ALIGNMENT_MATHEMATICAL:
+    case GLAYINLINE_ALIGNMENT_HANGING: {
+      /* The run's baseline of that kind on the parent's, each measured from its own origin (css-inline-3 4.2). */
+      const uint8_t kind = named_kind(run->alignment);
+      const int64_t own = run->object ? object_baseline(run, kind) : baseline_of(run, kind) - run->base;
+      shift = (baseline_of(parent, kind) - parent->base) - own;
+      break;
+    }
     default: break;
   }
   return shift + run->shift;

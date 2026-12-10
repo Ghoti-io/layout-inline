@@ -620,13 +620,23 @@ its face's baseline of its span's kind, and every box's from its own; a run or b
 parent's kind (the box's, or the block's), so corresponding baselines meet (section 4), and `text-top`,
 `text-bottom`, `middle` and the line-relative shifts align edges as before. Each face's baselines are its own:
 `ideographic` is BASE `ideo`, else `idtp` less an em, else the descent; `hanging` BASE `hang` (for the run's script,
-else Devanagari, Bengali, Gurmukhi or Tibetan), else .6em; `mathematical` BASE `math`, else halfway to the x-height,
-the Appendix suggesting no number for it; `central` halfway between the ascent and descent, which is where a column
+else Devanagari, Bengali, Gurmukhi or Tibetan), else .6em; `mathematical` BASE `math`, else halfway to the x-height (the Appendix suggests no number for the math baseline and
+leaves the stand-in to the UA: this is the chosen one, as the axis maths is set on lies about there); `central` halfway between the ascent and descent, which is where a column
 centres its glyphs; and BASE values are taken above `romn` where the table moves that off the origin (Appendix A.2).
 An inline object's ascent and descent are the caller's, measured from its parent's dominant baseline (Appendix A.3
 says where for one with no baselines of its own). A line's `baseline` is the block's dominant baseline, and the
 layout's `dominant_baseline_height` says how far that is above the root face's alphabetic one, which decorations are
-offset from; a glyph's `pen_y` and `y` are on its own run's alphabetic baseline. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
+offset from; a glyph's `pen_y` and `y` are on its own run's alphabetic baseline.
+
+`alignment-baseline` (`GLAYINLINE_Alignment`, 4.2) takes every value too: `baseline` is the parent's dominant baseline,
+and `alphabetic`, `ideographic`, `central`, `mathematical` and `hanging` put the box's baseline of that kind on the
+parent's of the same kind, each the face's own as above. `text-top`, `text-bottom` and `middle` keep CSS 2's edge
+alignment (the box's top on the parent's text-over edge, its bottom on the text-under edge, its middle on the x-middle
+baseline). An inline object has no baselines of its caller's, so it takes Appendix A.3's for an atomic inline:
+`alphabetic` and `ideographic` at its under edge, `central` and `mathematical` halfway, `hanging` at its over edge. The
+browsers were not held to here: Chromium 154 applies `alignment-baseline` on an SVG `tspan` and Firefox 153.4 does not
+(measured with the probe that read each character's start position), and neither was probed on HTML inline boxes, so
+the values are built from the text. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
 `text-combine-upright` (`GLAYINLINE_TextStyle::text_combine_upright`, `combine_digits`) composes text into the space
 of one upright character, in the vertical writing modes (not the sideways ones, nor horizontal text, where it has
@@ -1564,10 +1574,6 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
   `initial-letter` beyond the size and place above, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
-- **`alignment-baseline` values beyond `baseline`, `text-top`, `text-bottom` and `middle`.** A box is aligned by
-  its parent's dominant baseline or by an edge; aligning it by another named baseline (`alignment-baseline:
-  hanging`, say) is not offered. Chromium 154 applies `alignment-baseline` on an SVG `tspan` and Firefox 153.4 does
-  not, so there is no common behaviour to hold it to.
 - **Reshaping at a line break, in full** (§2.9 says what is done). The break is chosen from the unit widths as the
   paragraph shaped them, and the edge stretches are reshaped after; a line whose reshaped edges are wider than
   the room is not backed off to the previous opportunity, and the break algorithms (balanced, avoid-short-last,

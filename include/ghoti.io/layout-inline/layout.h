@@ -155,14 +155,24 @@ typedef struct GLAYINLINE_LineHeight {
 } GLAYINLINE_LineHeight;
 
 /**
- * @brief Which of its baselines or edges an inline run is aligned by, after CSS `alignment-baseline`. CSS
- * `vertical-align` is this and a ::GLAYINLINE_BaselineShift together, and both apply.
+ * @brief Which of its baselines or edges an inline run is aligned by, after CSS `alignment-baseline` (css-inline-3 4.2).
+ * CSS `vertical-align` is this and a ::GLAYINLINE_BaselineShift together, and both apply.
+ *
+ * A named baseline puts the box's baseline of that kind on its parent's of the same kind, each the face's own as
+ * ::GLAYINLINE_DominantBaseline says. An inline object, whose caller gives no baselines, has them where css-inline-3
+ * Appendix A.3 puts an atomic inline's: `alphabetic` and `ideographic` at its under edge, `central` and `mathematical`
+ * halfway, `hanging` at its over edge.
  */
 typedef enum GLAYINLINE_Alignment {
-  GLAYINLINE_ALIGNMENT_BASELINE = 0,
-  GLAYINLINE_ALIGNMENT_TEXT_TOP,
-  GLAYINLINE_ALIGNMENT_TEXT_BOTTOM,
-  GLAYINLINE_ALIGNMENT_MIDDLE
+  GLAYINLINE_ALIGNMENT_BASELINE = 0, ///< The parent's dominant baseline.
+  GLAYINLINE_ALIGNMENT_TEXT_TOP,     ///< Its top on the parent's text-over edge.
+  GLAYINLINE_ALIGNMENT_TEXT_BOTTOM,  ///< Its bottom on the parent's text-under edge.
+  GLAYINLINE_ALIGNMENT_MIDDLE,       ///< Its middle on the parent's x-middle baseline (central under upright).
+  GLAYINLINE_ALIGNMENT_ALPHABETIC,
+  GLAYINLINE_ALIGNMENT_IDEOGRAPHIC,  ///< The ideographic-under baselines.
+  GLAYINLINE_ALIGNMENT_CENTRAL,
+  GLAYINLINE_ALIGNMENT_MATHEMATICAL,
+  GLAYINLINE_ALIGNMENT_HANGING
 } GLAYINLINE_Alignment;
 
 /**
