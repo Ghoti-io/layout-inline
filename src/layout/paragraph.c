@@ -3289,14 +3289,15 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) {
     goto done;
   }
+  /* Before the annotations, which leave a block ellipsis mark inside a base out of it. */
+  r = create_block_ellipsis(cs);
+  if (r != GLAYINLINE_OK) goto done;
   r = create_finish(cs);
   if (r == GLAYINLINE_OK) r = create_boxes(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
   }
   create_wrapping(cs);
-  r = create_block_ellipsis(cs);
-  if (r != GLAYINLINE_OK) goto done;
   cs->p->hang_mixed = glayinline_lay_hang_is_mixed(cs->p);
   *out = cs->p;
   cs->p = NULL;

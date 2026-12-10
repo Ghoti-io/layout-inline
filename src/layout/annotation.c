@@ -230,7 +230,9 @@ static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * 
   if (!glayinline_lay_annotation_byte_cp(p, a->base_start, &cp_start)
       || !glayinline_lay_annotation_byte_cp(p, a->base_end, &cp_end)) return false;
   for (size_t u = 0; u < p->unit_count; u++) {
-    if (p->units[u].cp_start >= cp_start && p->units[u].cp_end <= cp_end) *out += p->units[u].width;
+    if (p->units[u].cp_start >= cp_start && p->units[u].cp_end <= cp_end && !glayinline_lay_in_mark(p, u)) {
+      *out += p->units[u].width;
+    }
   }
   return true;
 }
@@ -486,11 +488,15 @@ static bool breakable_within(const PAnnotation * a) {
 
 size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
   const LI_Paragraph * text = a->shaped;
-  const size_t n = text ? text->length : 0, base_count = a->cp_end - a->cp_start;
+  /* A block ellipsis mark inside the base is not of it: the annotation is divided as it is without the mark. */
+  const size_t mark = a->mark_cp_hi - a->mark_cp_lo;
+  const size_t n = text ? text->length : 0, base_count = a->cp_end - a->cp_start - mark;
   if (!n || base_cp <= a->cp_start) return 0;
   if (base_cp >= a->cp_end) return n;
+  size_t before = base_cp - a->cp_start;
+  if (mark && base_cp > a->mark_cp_lo) before -= (base_cp < a->mark_cp_hi ? base_cp : a->mark_cp_hi) - a->mark_cp_lo;
   /* Distances are kept times base_count, so that they are whole numbers. */
-  const uint64_t at = (uint64_t)(base_cp - a->cp_start) * n;
+  const uint64_t at = (uint64_t)before * n;
   size_t best = 0;
   uint64_t best_distance = at;
   for (size_t u = 0; u <= text->unit_count; u++) {
@@ -541,7 +547,7 @@ static bool reserve_ruby_pieces(LI_Paragraph * p, size_t i) {
     size_t room_hi = hi;
     while (room_hi > lo && p->units[room_hi - 1].hard) room_hi--;
     GFNT_F26Dot6 base_width = 0, target;
-    for (size_t k = lo; k < room_hi; k++) base_width += p->units[k].width;
+    for (size_t k = lo; k < room_hi; k++) if (!glayinline_lay_in_mark(p, k)) base_width += p->units[k].width;
     target = base_width;
     for (size_t j = i; j < p->annotation_count; j++) {
       const PAnnotation * b = &p->annotations[j];
@@ -806,6 +812,13 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, source->base_start, GFNT_GLYPH_NONE,
           "an annotation range ends inside a UTF-8 character");
     }
+    if (p->ell_box_hi) {
+      const size_t mark_lo = p->units[p->ell_box_lo].cp_start, mark_hi = p->units[p->ell_box_hi - 1].cp_end;
+      if (mark_lo > annotation->cp_start && mark_hi < annotation->cp_end) {
+        annotation->mark_cp_lo = mark_lo;
+        annotation->mark_cp_hi = mark_hi;
+      }
+    }
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS
         && source->mark_kind != GLAYINLINE_EMPHASIS_MARK_STRING) {
       static const char * const marks[] = {"•", "•", "◦", "◎", "▲", "﹅", ""};
@@ -970,7 +983,9 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     }
     if (!first) continue;
     if (reserve_ruby_pieces(p, i)) continue;
-    for (size_t u = a->unit_start; u < a->unit_end; u++) base_width += p->units[u].width;
+    for (size_t u = a->unit_start; u < a->unit_end; u++) {
+      if (!glayinline_lay_in_mark(p, u)) base_width += p->units[u].width;
+    }
     target = base_width;
     for (size_t j = i; j < p->annotation_count; j++) {
       PAnnotation * b = &p->annotations[j];
@@ -1042,9 +1057,12 @@ GLAYINLINE_AnnotationAlign glayinline_lay_base_align(const PAnnotation * annotat
 
 static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annotation, size_t lo, size_t hi,
     size_t unit, GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail) {
-  const size_t n = hi - lo;
   *lead = *trail = 0;
-  if (!n || extra <= 0 || unit < lo || unit >= hi) return;
+  /* A block ellipsis mark inside the base is not of it, and takes none of the room. */
+  while (lo < hi && glayinline_lay_in_mark(p, lo)) lo++;
+  while (hi > lo && glayinline_lay_in_mark(p, hi - 1)) hi--;
+  const size_t n = hi - lo;
+  if (!n || extra <= 0 || unit < lo || unit >= hi || glayinline_lay_in_mark(p, unit)) return;
   const GLAYINLINE_AnnotationAlign align = glayinline_lay_base_align(annotation);
   const bool first = unit == lo, last = unit + 1 == hi;
   /* css-ruby-1 ruby-align: space-between and space-around spread the room at the base's justification opportunities
@@ -1053,7 +1071,8 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
   uint64_t opportunities = 0, before = 0;
   if (align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN || align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) {
     for (size_t j = lo; j + 1 < hi; j++) {
-      if (!glayinline_lay_ruby_opportunity(p, j, p->options.justify, false)) continue;
+      if (glayinline_lay_in_mark(p, j) || glayinline_lay_in_mark(p, j + 1)
+          || !glayinline_lay_ruby_opportunity(p, j, p->options.justify, false)) continue;
       if (j < unit) before++;
       opportunities++;
     }
@@ -1062,7 +1081,8 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
     if (last) *trail = extra;
   }
   else if (opportunities && align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) {
-    if (!last && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
+    if (!last && !glayinline_lay_in_mark(p, unit + 1)
+        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
       *trail = (GFNT_F26Dot6)((uint64_t)extra / opportunities + (before < (uint64_t)extra % opportunities ? 1 : 0));
     }
   }
@@ -1072,7 +1092,8 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
     const GFNT_F26Dot6 end_share = (GFNT_F26Dot6)((uint64_t)extra / slots + ((uint64_t)extra % slots ? 1 : 0));
     if (first) *lead = end_share / 2;
     if (last) *trail = end_share - end_share / 2;
-    if (!last && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
+    if (!last && !glayinline_lay_in_mark(p, unit + 1)
+        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify, false)) {
       *trail += (GFNT_F26Dot6)((uint64_t)extra / slots + (before + 1 < (uint64_t)extra % slots ? 1 : 0));
     }
   }

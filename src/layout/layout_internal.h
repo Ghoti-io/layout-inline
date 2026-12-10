@@ -140,6 +140,8 @@ typedef struct {
   size_t unit_start, unit_end;
   GFNT_F26Dot6 advance, ascent, descent, break_extra;
   size_t track_ruby, track_level;   // the ruby box it is over (0 for none) and its level on its side there
+  /** The code points of a block ellipsis mark inside its base, which are not the base; equal for none. */
+  size_t mark_cp_lo, mark_cp_hi;
   GFNT_BidiDirection direction;     // its text's base direction: its own, else its container's (css-ruby-1 3.5)
   GFNT_F26Dot6 alternate_advance, alternate_ascent, alternate_descent;
 } PAnnotation;
@@ -638,6 +640,11 @@ void glayinline_lay_annotation_content_release(const GLAYINLINE_Allocator * allo
  * creates the paragraph); else leave @p options as they are.
  */
 void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOptions * options, LI_TextStyle * storage);
+
+/** Whether unit @p u is the block ellipsis mark's (ParagraphOptions.block_ellipsis_box), which is no ruby's base. */
+static inline bool glayinline_lay_in_mark(const LI_Paragraph * p, size_t u) {
+  return p->ell_box_hi && u >= p->ell_box_lo && u < p->ell_box_hi;
+}
 
 /**
  * The base direction of annotation @p a's text in paragraph @p p, read at creation: its own `direction` where it has

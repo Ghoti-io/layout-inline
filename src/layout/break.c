@@ -105,6 +105,9 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     if (start == p->ell_line_unit || (start > p->ell_line_unit && start < p->ell_box_hi)) {
       /* The spaces the cut put after the mark hang at this line's end, which removes them (css-text-4 phase II). */
       result.end = past_hanging_spaces(p, p->ell_box_hi);
+      /* The forced break that ended the line the cut was made on still ends it: the mark goes before it, and the
+       * text after it stays on the next line, not after an empty one. */
+      if (result.end < p->unit_count && p->units[result.end].hard && p->units[result.end].space) result.end++;
       return result;
     }
     if (start < p->ell_line_unit && limit > p->ell_line_unit) {
@@ -777,10 +780,10 @@ size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t star
 
 /**
  * The block ellipsis cut on the line [start, end): at the last soft wrap opportunity (not an overflow-wrap one, not a
- * hyphenation point) at which the units from @p start and @p reserve fit @p room, the unit the mark goes before. The
- * spaces before the opportunity that would hang at a line's end are not measured: css-overflow-4 removes them before
- * the mark goes in, so the mark goes before them, and the line that holds it ends past them (they hang after it).
- * @p start when no opportunity leaves room.
+ * hyphenation point), or before the forced break that ends the line, at which the units from @p start and @p reserve
+ * fit @p room: the unit the mark goes before. The spaces before the opportunity that would hang at a line's end are
+ * not measured: css-overflow-4 removes them before the mark goes in, so the mark goes before them, and the line that
+ * holds it ends past them (they hang after it). @p start when no opportunity leaves room.
  */
 size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
     int64_t room, int64_t reserve) {
@@ -788,13 +791,14 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
 
   for (size_t x = start + 1; x <= end && x <= p->unit_count; x++) {
     const Unit * u = &p->units[x - 1];
-    if (u->hard) break;
-    if (!u->opportunity && x < p->unit_count) continue;
+    /* A forced break is an opportunity too: the line's content ends before it, and the mark can follow that. */
+    if (!u->hard && !u->opportunity && x < p->unit_count) continue;
     size_t content_end = x;
     while (content_end > start && p->units[content_end - 1].space
-        && glayinline_lay_spaces_hang(p, &p->units[content_end - 1])) content_end--;
+        && (p->units[content_end - 1].hard || glayinline_lay_spaces_hang(p, &p->units[content_end - 1]))) content_end--;
     if (units_width(p, start, content_end, tab_origin) + reserve <= room) best = content_end;
     else break;
+    if (u->hard) break;
   }
   return best;
 }

@@ -15748,3 +15748,83 @@ TEST(LayoutRubyAlign, AnAnnotationIsSpreadTheSameWhateverTheBlocksTextJustifyAnd
     EXPECT_GE(a.box.width, 5 * kLetter) << justify;
   }
 }
+
+TEST(LayoutBlockEllipsis, AMarkInsideADividedRubyBaseCutsTheAnnotationToTheKeptPart) {
+  // Layout's 3.9e2: "aa <ruby>bb<br>cc<rt>r s</rt></ruby> dd ee" clamped at its first line. The line ends at the forced
+  // break, which is where the cut goes when the mark fits there (css-overflow-4: the mark follows the line's content),
+  // so the mark lands inside the base's range. The base is then the bytes either side of the mark, and its annotation
+  // is divided as it is without the mark: the first piece centered over "bb" alone, the rest over "cc" on the next
+  // line, which the clamp drops. The forced break still ends the mark's line. A first piece wider than "bb" widens
+  // it as without the mark: the mark is not room for it. So too for a base divided at a soft opportunity, where the
+  // mark goes in at that opportunity and the space before it hangs after the mark.
+  Font font({'a', 'b', 'c', 'd', 'e', 'r', 's', 't', 'u', 'M', ' ', '\n'});
+  struct Case { const char * text; double width; const char * annotation; double size; };
+  for (const Case & c : {Case{"aa bb\ncc dd ee", 9, "r s", 0.5}, Case{"aa bb\ncc dd ee", 9, "r s t u", 0.5},
+           Case{"aa bb\ncc dd ee", 9, "rrr s", 0.5}, Case{"aa bb\ncc dd ee", 9, "rrr s", 1},
+           Case{"aa bb\ncc dd ee", 9, "rrrr s", 1}, Case{"aa bb cc dd ee", 6.5, "r s", 0.5},
+           Case{"aa bb cc dd ee", 6.5, "r s t u", 0.5}, Case{"aa bb cc dd ee", 7.5, "rrrr s", 1}}) {
+    const std::string text = c.text;
+    const char * annotation = c.annotation;
+    GLAYINLINE_TextSpan plain = plain_span(font, text.size());
+    GLAYINLINE_Annotation ruby = ruby_over(plain, 3, 8, annotation, GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize * c.size;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para first(text, {plain}, o);
+    ASSERT_EQ(first.created, GLAYINLINE_OK);
+    ASSERT_EQ(first.lay(c.width * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(first.layout.lines[0].end, 6u) << c.text << " " << annotation;
+    ASSERT_EQ(first.layout.lines[0].annotation_count, 1u) << annotation;
+    const size_t kept = annotation_glyphs(first.layout.lines[0].annotations[0]);
+    const GLAYINLINE_Rect kept_box = first.layout.lines[0].annotations[0].box;
+    size_t cut = SIZE_MAX;
+    ASSERT_EQ(glayinline_layout_block_ellipsis_cut(first.p, &first.layout, 0, 2 * kLetter, &cut), GLAYINLINE_OK);
+    EXPECT_EQ(cut, 5u) << annotation << ": at the end of the line's content";
+    if (cut != 5) continue;
+    const std::string marked = text.substr(0, cut) + "MM" + text.substr(cut);
+    GLAYINLINE_TextSpan mark = plain_span(font, 2);
+    mark.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE;
+    GLAYINLINE_TextSpan before = plain, after = plain;
+    before.length = cut;
+    after.length = text.size() - cut;
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(mark, 0, cut, cut + 2)};
+    GLAYINLINE_Annotation over_mark = ruby;
+    over_mark.base_end += 2;
+    o.annotations = &over_mark;
+    o.boxes = boxes.data();
+    o.box_count = 1;
+    o.block_ellipsis_box = 1;
+    o.block_ellipsis_line_start = 0;
+    Para para(marked, {before, mark, after}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << annotation;
+    ASSERT_EQ(para.lay(c.width * kLetter), GLAYINLINE_OK) << annotation;
+    ASSERT_GE(para.layout.line_count, 2u);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.end, 8u) << annotation << ": the forced break or hanging space ends the mark's line";
+    EXPECT_EQ(para.layout.lines[1].start, 8u) << annotation;
+    EXPECT_EQ(mark_pos(line, cut), first.layout.lines[0].extent) << annotation << " " << c.size;
+    ASSERT_EQ(line.annotation_count, 1u) << annotation;
+    const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+    EXPECT_EQ(annotation_glyphs(a), kept) << annotation << " " << c.size << ": divided as without the mark";
+    // The base's room on the line: from the end of the space before it to the mark.
+    double bb_lo = 0;
+    const double bb_hi = mark_pos(line, cut);
+    for (size_t r = 0; r < line.run_count; r++) {
+      for (size_t g = 0; g < line.runs[r].glyph_count; g++) {
+        const GLAYINLINE_PlacedGlyph & glyph = line.runs[r].glyphs[g];
+        if (glyph.cluster == 2) bb_lo = line.runs[r].pos + glyph.x + glyph.advance;
+      }
+    }
+    if (std::string(c.text).find('\n') != std::string::npos) {
+      // Where the base's piece ends at the forced break, it is placed as without the mark, widened or not.
+      EXPECT_EQ(a.box.x, kept_box.x) << c.text << " " << annotation << " " << c.size;
+    }
+    else {
+      // Without the mark it would be centered over "bb " and the space that hangs; with it, over "bb" alone.
+      EXPECT_NEAR(a.box.x + a.box.width / 2, (bb_lo + bb_hi) / 2, 1) << c.text << " " << annotation << " " << c.size
+          << ": centered over bb";
+    }
+    EXPECT_EQ(a.box.width, kept_box.width) << c.text << " " << annotation << " " << c.size;
+  }
+}

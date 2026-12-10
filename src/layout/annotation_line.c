@@ -192,14 +192,24 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
   return GLAYINLINE_OK;
 }
 
-static bool line_base_extent(const LI_Line * line, size_t base_start, size_t base_end,
+/**
+ * Where the base's glyphs on @p line run. A block ellipsis mark the caller put inside the base is not the base, and
+ * on the mark's line nothing of the base after it is kept (what hangs or ends the line there is not text it shows).
+ */
+static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_t base_start, size_t base_end,
     bool vertical, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
   bool found = false;
+  size_t mark_lo = 0, mark_hi = 0;
+  if (p->ell_box_hi) {
+    mark_lo = p->cp_byte[p->units[p->ell_box_lo].cp_start];
+    mark_hi = line->start <= mark_lo && mark_lo < line->end ? SIZE_MAX : p->cp_byte[p->units[p->ell_box_hi - 1].cp_end];
+  }
   for (size_t ri = 0; ri < line->run_count; ri++) {
     const LI_LineRun * run = &line->runs[ri];
     for (size_t gi = 0; gi < run->glyph_count; gi++) {
       const LI_PlacedGlyph * glyph = &run->glyphs[gi];
       if (glyph->cluster < base_start || glyph->cluster >= base_end) continue;
+      if (glyph->cluster >= mark_lo && glyph->cluster < mark_hi) continue;
       GFNT_F26Dot6 start = vertical ? glyph->pen_y : glyph->pen_x;
       GFNT_F26Dot6 end = start + glyph->advance;
       if (!found || start < *lo) *lo = start;
@@ -671,7 +681,7 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
   int64_t before = 0, total = 0, top, bottom;
   size_t line_lo = 0, line_hi;
 
-  if (!line_base_extent(base_line, base_start, base_end, false, &lo, &hi)) hi = base_line->offset;
+  if (!line_base_extent(p, base_line, base_start, base_end, false, &lo, &hi)) hi = base_line->offset;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * other = &p->annotations[i];
     if (other->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY
@@ -896,7 +906,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (r != GLAYINLINE_OK) {
     goto done;
   }
-  if (!line_base_extent(base_line, base_start, base_end, vertical, &lo, &hi)) {
+  if (!line_base_extent(p, base_line, base_start, base_end, vertical, &lo, &hi)) {
     lo = vertical ? base_line->offset : base_line->offset;
     hi = lo;
   }
