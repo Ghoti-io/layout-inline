@@ -2001,6 +2001,44 @@ TEST(LayoutVerticalBaselines, ASidewaysColumnIsARowsLineBoxTurned) {
   }
 }
 
+/* dominant-baseline overrides auto's choice: a sideways column of central baselines centres each run's turned glyphs on
+ * the axis, and an upright column of alphabetic ones stands them on it, upright glyphs centred their half-way above. */
+TEST(LayoutVerticalBaselines, ADominantBaselineOtherThanAutosIsWhatAColumnAlignsBy) {
+  Font font;
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text = std::string(kJi) + kHon;
+  struct Case { GLAYINLINE_WritingMode mode; GLAYINLINE_DominantBaseline kind; double big, small; };
+  // vertical-text.ttf ascends 0.88 em and descends 0.12: its central baseline is 0.38 em above its alphabetic one.
+  for (const Case & k : {Case{GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_DOMINANT_BASELINE_CENTRAL, -px(38), -px(19)},
+           Case{GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_DOMINANT_BASELINE_AUTO, 0, 0},
+           Case{GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC, px(38), px(19)},
+           Case{GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_DOMINANT_BASELINE_AUTO, 0, 0}}) {
+    GLAYINLINE_TextSpan spans[2]{};
+    for (int i = 0; i < 2; ++i) {
+      spans[i].length = 3;
+      spans[i].style.faces = faces;
+      spans[i].style.face_count = 1;
+      spans[i].style.size = i ? px(50) : kSize;
+      spans[i].style.dominant_baseline = k.kind;
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = k.mode;
+    o.dominant_baseline = k.kind;
+    o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 2, &o, nullptr, &p, nullptr),
+        GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, px(1000), &layout, nullptr), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = layout.lines[0];
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_EQ(line.runs[0].glyphs[0].pen_x, line.baseline + k.big) << k.mode << " " << k.kind;
+    EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline + k.small) << k.mode << " " << k.kind;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
 /* With line-height normal too: the column is as thick as the greatest ascent and the greatest descent. */
 TEST(LayoutVerticalBaselines, ASidewaysColumnOfNormalLineHeightSharesItsBaseline) {
   Font font;

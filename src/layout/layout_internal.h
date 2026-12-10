@@ -74,11 +74,19 @@ typedef struct {
   uint8_t level;
   uint8_t orient;                      // a GLAYINLINE_Orientation: how its glyphs sit
   GFNT_F26Dot6 ascent, descent, gap;   // positive, 26.6
-  /* The layout bounds over and under the dominant baseline: the alphabetic one, or in a column of central baselines
-   * (glayinline_lay_central()) the middle of the content area, on which the column centers the run's glyphs. */
+  /* The layout bounds over and under its dominant baseline (`kind`, `base` above the alphabetic one): under `auto` the
+   * alphabetic one, or in a column of central baselines (glayinline_lay_central()) the middle of the content area, on
+   * which the column centers the run's glyphs. */
   GFNT_F26Dot6 inline_ascent, inline_descent, half_leading, shift;
   GFNT_F26Dot6 x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
   GFNT_F26Dot6 middle;   // twice the height over the dominant baseline at which `middle` puts a child's midpoint
+  /* The baselines the face has, above its alphabetic one, with css-inline-3 Appendix A.2's stand-ins. */
+  GFNT_F26Dot6 ideographic, hanging, math;
+  /* The dominant baseline its metrics are measured from (resolved, never auto; alphabetic for an object, whose
+   * caller measures it from its parent's), and its height above the alphabetic baseline. */
+  uint8_t kind;
+  bool middle_central;   // `middle` is its central baseline (text-orientation: upright)
+  GFNT_F26Dot6 base;
   GFNT_F26Dot6 line_height;
   GLAYINLINE_Alignment alignment;
   GLAYINLINE_BaselineShift baseline_shift;
@@ -220,6 +228,7 @@ struct LI_Paragraph {
   size_t bp_count;
   size_t span_count;
   uint8_t para_level;
+  bool mixed_baselines;        // some span, box or the root is aligned by a baseline other than auto's
   bool hang_mixed;             // hanging-punctuation is on and some unit is at a level other than the paragraph's
   GLAYINLINE_WritingMode mode;
   bool vertical;               // lines are columns
@@ -776,6 +785,12 @@ bool glayinline_lay_annotation_over(const LI_Paragraph * p, const PAnnotation * 
  * them, not the alphabetic ones.
  */
 bool glayinline_lay_central(const LI_Paragraph * p);
+/** @p kind with `auto` resolved for the paragraph: central in a column of glayinline_lay_central(), else alphabetic. */
+GLAYINLINE_DominantBaseline glayinline_lay_resolve_baseline(const LI_Paragraph * p, GLAYINLINE_DominantBaseline kind);
+/** @p style's dominant baseline, `auto` resolved by its own text-orientation in a column. */
+GLAYINLINE_DominantBaseline glayinline_lay_style_baseline(const LI_Paragraph * p, const LI_TextStyle * style);
+/** The height of @p run's face's baseline @p kind above its alphabetic baseline. */
+int64_t glayinline_lay_baseline_height(const LI_Paragraph * p, const PRun * run, GLAYINLINE_DominantBaseline kind);
 /** The characters a line broken at a hyphenation opportunity in span @p span shows: its hyphenate-character. */
 const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span, size_t * count);
 

@@ -373,6 +373,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     return GLAYINLINE_ERR_INVALID;
   }
   o->text_orientation = s->text_orientation;
+  if ((unsigned)s->dominant_baseline > GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM) return GLAYINLINE_ERR_INVALID;
+  o->dominant_baseline = s->dominant_baseline;
   if ((unsigned)s->unicode_bidi > GLAYINLINE_UNICODE_BIDI_PLAINTEXT
       || (unsigned)s->direction > GLAYINLINE_SPAN_DIRECTION_RTL) {
     return GLAYINLINE_ERR_INVALID;
@@ -728,6 +730,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.justify_last = options->justify_last;
     o.writing_mode = options->writing_mode;
     o.text_orientation = options->text_orientation;
+    o.dominant_baseline = options->dominant_baseline;
     o.strut = options->strut;
     if (options->strut_style) {
       r = style_in(&c, options->strut_style, &li_strut);
@@ -1089,6 +1092,8 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   out->line_count = engine->line_count;
   out->writing_mode = engine->writing_mode;
   out->text_orientation = engine->text_orientation;
+  out->dominant_baseline = engine->dominant_baseline;
+  out->dominant_baseline_height = from26(engine->dominant_baseline_height, p->scale);
   out->width = from26(engine->width, p->scale);
   out->height = from26(engine->height, p->scale);
   out->truncated = engine->truncated;

@@ -143,9 +143,11 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   last = &layout->lines[layout->line_count - 1];
   if (!vertical) {
     // `leading` is the line box's own edge: nothing is trimmed on that side.
-    *trim_start = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : (first->baseline - first->box.y) - over_height;
+    /* The edges are measured from the root's alphabetic baseline, under the line's (dominant) one by the root's height. */
+    const double lift = layout->dominant_baseline_height;
+    *trim_start = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : (first->baseline + lift - first->box.y) - over_height;
     *trim_end = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0
-        : (last->box.y + last->box.height - last->baseline) - under_depth;
+        : (last->box.y + last->box.height - last->baseline - lift) - under_depth;
     return GLAYINLINE_OK;
   }
   {
@@ -155,14 +157,12 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
      * changing nothing). In `vertical-lr` the first line is on the under side.
      */
     const bool start_is_over = layout->writing_mode != GLAYINLINE_WRITING_VERTICAL_LR;
-    /* The axis is the line's descent from its left edge and its ascent from its right. The content area is centred on
-     * it where the dominant baseline is central, and stands on it where it is alphabetic (the sideways modes and
-     * text-orientation: sideways), its ascent toward the over side. */
+    /* The axis is the line's descent from its left edge and its ascent from its right. The content area is about the
+     * dominant baseline there: centred on a central one, standing on an alphabetic one (the sideways modes and
+     * text-orientation: sideways under `auto`), its ascent toward the over side. */
     const bool over_left = layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
-    const bool alphabetic = layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_RL || over_left
-        || layout->text_orientation == GLAYINLINE_ORIENT_SIDEWAYS;
-    const double half = (ascent + descent) / 2;
-    const double over_reach = alphabetic ? ascent : half, under_reach = alphabetic ? descent : half;
+    const double over_reach = ascent - layout->dominant_baseline_height;
+    const double under_reach = descent + layout->dominant_baseline_height;
     const double first_over = (over_left ? first->descent : first->ascent) - over_reach;
     const double first_under = (over_left ? first->ascent : first->descent) - under_reach;
     const double last_over = (over_left ? last->descent : last->ascent) - over_reach;

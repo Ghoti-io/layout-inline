@@ -324,6 +324,8 @@ static void layout_state_finish(LayoutState * state, LI_Layout * out,
   out->line_count = line_count;
   out->writing_mode = p->mode;
   out->text_orientation = p->options.text_orientation;
+  out->dominant_baseline = glayinline_lay_resolve_baseline(p, p->options.dominant_baseline);
+  out->dominant_baseline_height = p->fallback_metrics.base;
   out->width = vertical ? y : width == LI_LAYOUT_UNBOUNDED ? widest : width;
   out->height = vertical ? (width == LI_LAYOUT_UNBOUNDED ? widest : width) : y;
   out->truncated = truncated;
@@ -691,12 +693,14 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
 
     /* A column's baseline is across from its center, which alignment adds. */
     piece->baseline = saturate_coordinate(state->vertical ? shift : (int64_t)line->baseline - shift);
-    piece->ascent = box->metrics.ascent;
-    piece->descent = box->metrics.descent;
-    if (state->vertical) {
-      const int64_t whole = (int64_t)box->metrics.ascent + box->metrics.descent;
-      piece->ascent = (GFNT_F26Dot6)(whole / 2);
-      piece->descent = (GFNT_F26Dot6)(whole - whole / 2);
+    /* Its content area about its dominant baseline: standing on an alphabetic one, centred on a central one. In
+     * sideways-lr, placed turned half a turn, the feet are on the side a line's ascent is. */
+    {
+      const GFNT_F26Dot6 tops = box->metrics.ascent - box->metrics.base;
+      const GFNT_F26Dot6 feet = box->metrics.descent + box->metrics.base;
+      const bool turned = state->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+      piece->ascent = turned ? feet : tops;
+      piece->descent = turned ? tops : feet;
     }
     state->boxes_on_line[piece->box].used = false;
     state->boxes_on_line[piece->box].piece = 0;

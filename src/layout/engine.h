@@ -158,6 +158,7 @@ typedef struct LI_TextStyle {
   bool hyphenate_character_given; ///< CSS `hyphenate-character` is a string, not `auto`.
   uint8_t hyphenate_character_count; ///< Its characters, at most 8.
   uint32_t hyphenate_character[8];
+  GLAYINLINE_DominantBaseline dominant_baseline;
 } LI_TextStyle;
 
 /** @brief A stretch of the text and how it is set. The spans tile the text. */
@@ -297,6 +298,7 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_WritingMode writing_mode;   ///< Which way lines run and stack.
   /** How characters sit in a vertical mode; ignored for ::GLAYINLINE_WRITING_HORIZONTAL_TB. */
   GLAYINLINE_TextOrientation text_orientation;
+  GLAYINLINE_DominantBaseline dominant_baseline; ///< The block's; ::GLAYINLINE_ParagraphOptions::dominant_baseline.
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
@@ -595,6 +597,8 @@ typedef struct LI_Layout {
   size_t line_count;     ///< How many; at least one.
   GLAYINLINE_WritingMode writing_mode; ///< What the paragraph was made with.
   GLAYINLINE_TextOrientation text_orientation; ///< What the paragraph was made with.
+  GLAYINLINE_DominantBaseline dominant_baseline; ///< The paragraph's, resolved.
+  GFNT_F26Dot6 dominant_baseline_height; ///< Its height above the root's alphabetic baseline.
   /**
    * The typographic box. For a row layout the width is the room laid out to (or the widest line
    * when unbounded) and the height the lines stacked. For a column layout the height is the room

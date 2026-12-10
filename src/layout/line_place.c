@@ -193,16 +193,18 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         placed->space_after = placed->advance - before - natural;
         if (!state->vertical) {
           placed->pen_x = state->cursor;
-          placed->pen_y = line->baseline - shift;
+          /* Its alphabetic baseline, as far under the baseline its metrics are measured from as that is high. */
+          placed->pen_y = line->baseline - shift + pr->base;
           placed->x = origin + pg->dx;
-          placed->y = line->baseline - shift - pg->dy;
+          placed->y = line->baseline - shift + pr->base - pg->dy;
           l = placed->x + pg->ix0; t = placed->y - pg->iy1;
           r = placed->x + pg->ix1; b = placed->y - pg->iy0;
         }
         else if (pr->orient == GLAYINLINE_ORIENT_RUN_UPRIGHT) {
-          /* Centred on its central baseline: the column's axis, or in a column of alphabetic baselines halfway
-           * between the run's ascent and descent from it. An object is placed by the baseline it is measured from. */
-          const GFNT_F26Dot6 across = glayinline_lay_central(p) || pr->object ? 0 : (pr->ascent - pr->descent) / 2;
+          /* Centred on its central baseline, which is the axis where that is the dominant baseline, and halfway between
+           * the run's ascent and descent from its alphabetic one. An object is placed by the baseline it is measured
+           * from. */
+          const GFNT_F26Dot6 across = pr->object ? 0 : (pr->ascent - pr->descent) / 2 - pr->base;
           placed->pen_x = across + shift;
           placed->pen_y = state->cursor;
           placed->x = placed->pen_x + pg->dx;
@@ -211,9 +213,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           r = placed->x + pg->ix1; b = placed->y - pg->iy0;
         }
         else {
-          /* Its alphabetic baseline: on the axis in a column of alphabetic baselines, or as far from it as centres
-           * its ascent and descent on it. */
-          placed->pen_x = (glayinline_lay_central(p) ? -(pr->ascent - pr->descent) / 2 : 0) + shift;
+          /* Its alphabetic baseline: as far from the baseline its metrics are measured from as that is high (none on
+           * an alphabetic one; on a central one, as far as centres its ascent and descent on it). */
+          placed->pen_x = shift - pr->base;
           placed->pen_y = state->cursor;
           placed->x = placed->pen_x + pg->dy;
           placed->y = origin + pg->dx;

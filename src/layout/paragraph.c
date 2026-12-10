@@ -337,6 +337,36 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
   else {
     return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
   }
+  {
+    /* The face's BASE baselines, above its alphabetic one (`romn`, where the table puts that off the origin), for the
+     * script the run is in, else the one they are usually given for; css-inline-3 Appendix A.2's stand-ins without. */
+    static const GFNT_Tag hanging_scripts[] = {GFNT_TAG('d', 'e', 'v', 'a'), GFNT_TAG('b', 'e', 'n', 'g'),
+        GFNT_TAG('g', 'u', 'r', 'u'), GFNT_TAG('t', 'i', 'b', 't')};
+    const GFNT_Variation * variation = glayinline_lay_face_variation(style, run->face_index);
+    int32_t value, romn = 0, top;
+    bool have;
+    if (!(run->script && gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, run->script, variation, 0, &romn))
+        && !gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, GFNT_TAG('l', 'a', 't', 'n'), variation, 0, &romn)) {
+      romn = 0;
+    }
+    have = (run->script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, run->script, variation, 0, &value))
+        || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &value);
+    if (have) run->ideographic = gfnt_units_to_pixels(value - romn, scale);
+    else if ((run->script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, run->script, variation, 0, &top))
+        || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 't', 'p'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &top)) {
+      run->ideographic = gfnt_units_to_pixels(top - romn - (int32_t)upem, scale);   /* 1em apart (A.2) */
+    }
+    else run->ideographic = -run->descent;   /* a CJK face's descent is its ideographic-under (A.2) */
+    have = run->script && gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, run->script, variation, 0, &value);
+    for (size_t i = 0; !have && i < sizeof hanging_scripts / sizeof hanging_scripts[0]; i++) {
+      have = gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, hanging_scripts[i], variation, 0, &value);
+    }
+    run->hanging = have ? gfnt_units_to_pixels(value - romn, scale) : (GFNT_F26Dot6)(((int64_t)run->size * 3) / 5);
+    have = (run->script && gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, run->script, variation, 0, &value))
+        || gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, GFNT_TAG('m', 'a', 't', 'h'), variation, 0, &value);
+    /* No numeric stand-in is suggested for the math baseline: the axis maths is set on is about halfway to the x-height. */
+    run->math = have ? gfnt_units_to_pixels(value - romn, scale) : run->x_height / 2;
+  }
   return GLAYINLINE_OK;
 }
 
@@ -382,18 +412,24 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   run->line_height = (GFNT_F26Dot6)height;
   inline_ascent = (int64_t)run->ascent + run->half_leading;
   inline_descent = run->object ? (int64_t)run->descent : height - inline_ascent;
-  run->middle = run->x_height;
-  if (glayinline_lay_central(p)) {
-    /* css-inline-3 4.1 (dominant-baseline: auto) and Appendix A.2: in a column of upright or mixed text every box is
-     * aligned by its central baseline, halfway between its ascent and descent, where the column centers its glyphs
-     * (a turned run is drawn from that same quotient, line_place.c). `middle` takes the x-middle baseline, or the
-     * central baseline itself under text-orientation: upright. An inline object's ascent and descent are already
-     * measured from the baseline it is aligned by, which is where it is placed. */
-    const int64_t central = run->object ? 0 : ((int64_t)run->ascent - run->descent) / 2;
-    inline_ascent -= central;
-    inline_descent += central;
-    run->middle = p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT
-        ? 0 : (GFNT_F26Dot6)(run->x_height - 2 * central);
+  /* css-inline-3 4.1: the metrics are measured from the dominant baseline (in a column of upright or mixed text under
+   * `auto`, the central one, halfway between the ascent and descent, where the column centres its glyphs). `middle`
+   * takes the x-middle baseline, or the central one under text-orientation: upright. An inline object's ascent and
+   * descent are already measured from the baseline it is aligned by, which is where it is placed. */
+  run->middle_central = p->vertical && p->mode != GLAYINLINE_WRITING_SIDEWAYS_RL && p->mode != GLAYINLINE_WRITING_SIDEWAYS_LR
+      && (style->text_orientation == GLAYINLINE_SPAN_ORIENT_PARAGRAPH
+          ? p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT
+          : style->text_orientation == GLAYINLINE_SPAN_ORIENT_UPRIGHT);
+  run->kind = (uint8_t)(run->object ? GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC : glayinline_lay_style_baseline(p, style));
+  const int64_t base = run->object ? 0 : glayinline_lay_baseline_height(p, run, (GLAYINLINE_DominantBaseline)run->kind);
+  if (base < INT32_MIN || base > INT32_MAX) return false;
+  run->base = (GFNT_F26Dot6)base;
+  inline_ascent -= base;
+  inline_descent += base;
+  {
+    const int64_t middle = (run->middle_central ? 2 * (((int64_t)run->ascent - run->descent) / 2) : run->x_height) - 2 * base;
+    if (middle < INT32_MIN || middle > INT32_MAX) return false;
+    run->middle = (GFNT_F26Dot6)middle;
   }
   if (inline_ascent < INT32_MIN || inline_ascent > INT32_MAX
       || inline_descent < INT32_MIN || inline_descent > INT32_MAX) return false;
@@ -905,7 +941,8 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->justify > GLAYINLINE_JUSTIFY_NONE
       || options->space_share < 0 || options->space_share > 0x10000
       || (unsigned)options->writing_mode > GLAYINLINE_WRITING_SIDEWAYS_LR
-      || (unsigned)options->text_orientation > GLAYINLINE_ORIENT_MIXED_PANGO) {
+      || (unsigned)options->text_orientation > GLAYINLINE_ORIENT_MIXED_PANGO
+      || (unsigned)options->dominant_baseline > GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM) {
     return GLAYINLINE_ERR_INVALID;
   }
   if (options->strut_style) {
@@ -3120,7 +3157,17 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
     }
   }
   {
-    const LI_TextStyle * root = p->has_strut_style ? &p->strut_style : &spans[0].style;
+    /* The root inline box is aligned by the block's dominant baseline, whatever style gives its metrics. */
+    LI_TextStyle root_style = p->has_strut_style ? p->strut_style : spans[0].style;
+    const LI_TextStyle * root = &root_style;
+    const GLAYINLINE_DominantBaseline usual = glayinline_lay_resolve_baseline(p, GLAYINLINE_DOMINANT_BASELINE_AUTO);
+
+    root_style.dominant_baseline = p->options.dominant_baseline;
+    root_style.text_orientation = GLAYINLINE_SPAN_ORIENT_PARAGRAPH;
+    p->mixed_baselines = glayinline_lay_resolve_baseline(p, p->options.dominant_baseline) != usual;
+    for (size_t s = 0; s < p->span_count; s++) {
+      if (glayinline_lay_style_baseline(p, &p->styles[s]) != usual) p->mixed_baselines = true;
+    }
 
     p->fallback_metrics.face = root->faces[0];
     if ((r = glayinline_lay_face_size(p, root, 0, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
@@ -3171,6 +3218,9 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
         || (r = glayinline_lay_scale_metrics(box->metrics.face, style, &box->metrics, NULL, 0, error))
             != GLAYINLINE_OK) {
       return r;
+    }
+    if (glayinline_lay_style_baseline(p, style) != glayinline_lay_resolve_baseline(p, GLAYINLINE_DOMINANT_BASELINE_AUTO)) {
+      p->mixed_baselines = true;
     }
     if (!glayinline_lay_set_inline_metrics(p, &box->metrics, style)) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,

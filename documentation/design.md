@@ -610,7 +610,23 @@ modes, and `text-orientation: sideways`, have an alphabetic dominant baseline: t
 turned, its runs on one alphabetic baseline, which is then the line's `baseline`, with the line gap shared out as in
 a row and an upright glyph centred halfway between its run's ascent and descent from it. `sideways-lr` lays its lines
 out as `sideways-rl` and turns them half a turn, so its `ascent`, still to the right, is the side of the glyphs' feet.
-The layout's `text_orientation` says which baseline a column has. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
+The layout's `text_orientation` says which baseline a column has.
+
+`dominant-baseline` (`GLAYINLINE_ParagraphOptions::dominant_baseline` for the block,
+`GLAYINLINE_TextStyle::dominant_baseline` for a span or box) takes every value CSS Inline 3 4.1 defines, in rows and
+columns alike; `auto` is the choice above, made by a span's or box's own `text-orientation` where it has one, so a
+sideways span in a column of mixed text is aligned by its alphabetic baseline. Every run's metrics are measured from
+its face's baseline of its span's kind, and every box's from its own; a run or box is aligned by the baseline of its
+parent's kind (the box's, or the block's), so corresponding baselines meet (section 4), and `text-top`,
+`text-bottom`, `middle` and the line-relative shifts align edges as before. Each face's baselines are its own:
+`ideographic` is BASE `ideo`, else `idtp` less an em, else the descent; `hanging` BASE `hang` (for the run's script,
+else Devanagari, Bengali, Gurmukhi or Tibetan), else .6em; `mathematical` BASE `math`, else halfway to the x-height,
+the Appendix suggesting no number for it; `central` halfway between the ascent and descent, which is where a column
+centres its glyphs; and BASE values are taken above `romn` where the table moves that off the origin (Appendix A.2).
+An inline object's ascent and descent are the caller's, measured from its parent's dominant baseline (Appendix A.3
+says where for one with no baselines of its own). A line's `baseline` is the block's dominant baseline, and the
+layout's `dominant_baseline_height` says how far that is above the root face's alphabetic one, which decorations are
+offset from; a glyph's `pen_y` and `y` are on its own run's alphabetic baseline. `SIDEWAYS_LR` (text reads upward, columns stack from the left, glyphs turned the other way)
 is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing turns the point back.
 `text-combine-upright` (`GLAYINLINE_TextStyle::text_combine_upright`, `combine_digits`) composes text into the space
 of one upright character, in the vertical writing modes (not the sideways ones, nor horizontal text, where it has
@@ -1538,19 +1554,10 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 - **Properties that touch shaping or the style:** `font-optical-sizing`,
   `initial-letter` beyond the size and place above, and synthetic bold and oblique.
 - **Kashida** in vertical text, and the `JSTF` table.
-- **A span's own dominant baseline.** A sideways span in a mixed or upright
-  vertical paragraph is set on the line's central baseline, as the paragraph's
-  own sideways characters are. CSS gives such a span the alphabetic dominant
-  baseline and aligns that to its parent's, and Chromium moves it by half its
-  ascent less its descent (19 px of a 50 px font), thickening the line; the
-  baseline model (`dominant-baseline`, `alignment-baseline`) is not built, and
-  is left to the caller on purpose: in SVG text, Chromium 154 applies
-  `alignment-baseline` on a `tspan` and Firefox 153.4 does not, while Firefox
-  applies a `dominant-baseline` set on a `tspan` (the probe read each character's
-  start position, which does not show a shift of the whole element), so there is
-  no common behaviour to hold a model to. A caller that wants one shifts each run by the
-  baseline of the run's own face, which `GLAYINLINE_LineRun::face`, `size` and
-  `variation` give it, and the line box then ignores the shift.
+- **`alignment-baseline` values beyond `baseline`, `text-top`, `text-bottom` and `middle`.** A box is aligned by
+  its parent's dominant baseline or by an edge; aligning it by another named baseline (`alignment-baseline:
+  hanging`, say) is not offered. Chromium 154 applies `alignment-baseline` on an SVG `tspan` and Firefox 153.4 does
+  not, so there is no common behaviour to hold it to.
 - **Reshaping at a line break, in full** (§2.9 says what is done). The break is chosen from the unit widths as the
   paragraph shaped them, and the edge stretches are reshaped after; a line whose reshaped edges are wider than
   the room is not backed off to the previous opportunity, and the break algorithms (balanced, avoid-short-last,

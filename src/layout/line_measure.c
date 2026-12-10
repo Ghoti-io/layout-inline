@@ -162,10 +162,52 @@ typedef struct {
   GFNT_F26Dot6 l, t, r, b;
 } InkBox;
 
+/** @p run's face's baseline @p kind (resolved) above its alphabetic baseline; `middle` as the run's own resolved. */
+static int64_t baseline_of(const PRun * run, uint8_t kind) {
+  switch ((GLAYINLINE_DominantBaseline)kind) {
+    case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: return run->ascent;
+    case GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM: return -(int64_t)run->descent;
+    case GLAYINLINE_DOMINANT_BASELINE_CENTRAL: return ((int64_t)run->ascent - run->descent) / 2;
+    case GLAYINLINE_DOMINANT_BASELINE_MIDDLE: return run->middle_central ? ((int64_t)run->ascent - run->descent) / 2 : run->x_height / 2;
+    case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC: return run->ideographic;
+    case GLAYINLINE_DOMINANT_BASELINE_HANGING: return run->hanging;
+    case GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL: return run->math;
+    default: return 0;
+  }
+}
+
+GLAYINLINE_DominantBaseline glayinline_lay_resolve_baseline(const LI_Paragraph * p, GLAYINLINE_DominantBaseline kind) {
+  if (kind != GLAYINLINE_DOMINANT_BASELINE_AUTO) return kind;
+  return glayinline_lay_central(p) ? GLAYINLINE_DOMINANT_BASELINE_CENTRAL : GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+}
+
+GLAYINLINE_DominantBaseline glayinline_lay_style_baseline(const LI_Paragraph * p, const LI_TextStyle * style) {
+  if (style->dominant_baseline != GLAYINLINE_DOMINANT_BASELINE_AUTO || !p->vertical
+      || p->mode == GLAYINLINE_WRITING_SIDEWAYS_RL || p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR) {
+    return glayinline_lay_resolve_baseline(p, style->dominant_baseline);
+  }
+  /* `auto` follows the element's own text-orientation (css-inline-3 4.1): a sideways span in a column of mixed text is
+   * aligned by its alphabetic baseline, and a mixed or upright one in a sideways column by its central one. */
+  switch (style->text_orientation) {
+    case GLAYINLINE_SPAN_ORIENT_SIDEWAYS: return GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+    case GLAYINLINE_SPAN_ORIENT_PARAGRAPH: return glayinline_lay_resolve_baseline(p, GLAYINLINE_DOMINANT_BASELINE_AUTO);
+    default: return GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+  }
+}
+
+int64_t glayinline_lay_baseline_height(const LI_Paragraph * p, const PRun * run, GLAYINLINE_DominantBaseline kind) {
+  return baseline_of(run, (uint8_t)glayinline_lay_resolve_baseline(p, kind));
+}
+
 int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
   int64_t shift = 0;
 
   switch (run->alignment) {
+    case GLAYINLINE_ALIGNMENT_BASELINE:
+      /* Its baseline of the parent's kind on the parent's (css-inline-3 4: corresponding baselines are matched); its
+       * own metrics are measured from its dominant one. An object's are measured from its parent's already. */
+      if (!run->object) shift = (int64_t)run->base - (run->kind == parent->kind ? run->base : baseline_of(run, parent->kind));
+      break;
     case GLAYINLINE_ALIGNMENT_TEXT_TOP: shift = (int64_t)parent->inline_ascent - run->inline_ascent; break;
     case GLAYINLINE_ALIGNMENT_TEXT_BOTTOM: shift = (int64_t)run->inline_descent - parent->inline_descent; break;
     case GLAYINLINE_ALIGNMENT_MIDDLE:
@@ -205,7 +247,9 @@ static int64_t run_offset(const LI_Paragraph * p, const PRun * run) {
   if (!run->box) return glayinline_lay_own_shift(run, &p->fallback_metrics);
 
   const PBox * box = &p->boxes[run->box - 1];
-  return box->offset + (run->object ? glayinline_lay_own_shift(run, &box->metrics) : 0);
+  /* Text puts its baseline of the box's kind on the box's; its metrics are measured from its own dominant one. */
+  return box->offset + (run->object ? glayinline_lay_own_shift(run, &box->metrics)
+      : run->kind == box->metrics.kind ? 0 : (int64_t)run->base - baseline_of(run, box->metrics.kind));
 }
 
 void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, size_t * first, size_t * end) {
@@ -244,9 +288,7 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run)
           || !mark_on_unit(p, annotation, j)) continue;
       const int64_t at = run_offset(p, run);
-      const int64_t half = ((int64_t)run->ascent + run->descent) / 2;
-      const bool central = glayinline_lay_central(p);
-      const int64_t edge = (at_top ? (central ? half : run->ascent) + at : (central ? half : run->descent) - at)
+      const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at : (int64_t)run->descent + run->base - at)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi) + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
@@ -434,16 +476,11 @@ bool glayinline_lay_central(const LI_Paragraph * p) {
  * alphabetic baselines it stands on it, as in a row.
  */
 static int64_t content_reach(const LI_Paragraph * p, const PRun * m, bool over, int64_t shift) {
-  int64_t tops, feet, ascent, descent;
-  if (glayinline_lay_central(p)) {
-    const int64_t half = ((int64_t)m->ascent + m->descent) / 2;
-    tops = half + shift;
-    feet = half - shift;
-  }
-  else {
-    tops = (int64_t)m->ascent + shift;
-    feet = (int64_t)m->descent - shift;
-  }
+  int64_t ascent, descent;
+  /* From the baseline its metrics are measured from: the content area stands on an alphabetic one and is centred on a
+   * central one. */
+  const int64_t tops = (int64_t)m->ascent - m->base + shift;
+  const int64_t feet = (int64_t)m->descent + m->base - shift;
   take_extents(p, tops, feet, &ascent, &descent);
   return over ? ascent : descent;
 }
@@ -640,7 +677,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim) {
   LayoutLineState state = {0};
   GFNT_F26Dot6 pos = 0;
-  bool inline_mode = p->options.strut || p->box_count;
+  bool inline_mode = p->options.strut || p->box_count || p->mixed_baselines;
   bool inline_has_box = false, annotation_on_line = false;
 
   for (size_t j = start; j < end; j++) {

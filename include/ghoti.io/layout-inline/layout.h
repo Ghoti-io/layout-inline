@@ -165,6 +165,27 @@ typedef enum GLAYINLINE_Alignment {
   GLAYINLINE_ALIGNMENT_MIDDLE
 } GLAYINLINE_Alignment;
 
+/**
+ * @brief CSS `dominant-baseline` (css-inline-3 4.1): the baseline a box's text is aligned by, and the one its inline
+ * boxes and objects are aligned by unless their ::GLAYINLINE_Alignment says otherwise.
+ *
+ * Each baseline is the face's own: `ideographic` its BASE `ideo`, else `idtp` less an em, else its descent; `hanging`
+ * its BASE `hang`, else .6em; `mathematical` its BASE `math`, else halfway to its x-height; `central` halfway between its
+ * ascent and descent; `middle` halfway to its x-height, or `central` under ::GLAYINLINE_ORIENT_UPRIGHT; `text-top` and
+ * `text-bottom` its ascent and descent (css-inline-3 Appendix A.2).
+ */
+typedef enum GLAYINLINE_DominantBaseline {
+  GLAYINLINE_DOMINANT_BASELINE_AUTO = 0, ///< `central` in a column of mixed or upright text, else `alphabetic`.
+  GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC,
+  GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC,
+  GLAYINLINE_DOMINANT_BASELINE_MIDDLE,
+  GLAYINLINE_DOMINANT_BASELINE_CENTRAL,
+  GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL,
+  GLAYINLINE_DOMINANT_BASELINE_HANGING,
+  GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP,
+  GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM
+} GLAYINLINE_DominantBaseline;
+
 /** @brief How far an inline run is moved from where its alignment puts it, after CSS `baseline-shift`. */
 typedef enum GLAYINLINE_BaselineShift {
   GLAYINLINE_BASELINE_SHIFT_NONE = 0,
@@ -184,8 +205,8 @@ typedef enum GLAYINLINE_BaselineShift {
  */
 typedef struct GLAYINLINE_InlineObject {
   double advance; ///< Length along the line; zero is allowed.
-  double ascent;  ///< Distance above the baseline (or half-thickness in vertical text).
-  double descent; ///< Distance below the baseline (or half-thickness in vertical text).
+  double ascent;  ///< Distance above its parent's dominant baseline, which it is aligned by (in a column of central baselines, toward the line's ascent).
+  double descent; ///< Distance below it.
   GLAYINLINE_Alignment alignment; ///< As a text style's.
   GLAYINLINE_BaselineShift baseline_shift; ///< As a text style's.
   double baseline_shift_value; ///< As a text style's.
@@ -447,6 +468,14 @@ typedef struct GLAYINLINE_TextStyle {
    * `sideways-lr` every character is sideways, whatever this says.
    */
   GLAYINLINE_SpanOrientation text_orientation;
+  /**
+   * CSS `dominant-baseline`, its computed value. A span's text is aligned by it: each face's run puts that baseline of
+   * its own where the span's sits, and the span, where it is aligned on its own (outside any box), is aligned by the
+   * baseline of its parent's kind, the paragraph's ::GLAYINLINE_ParagraphOptions::dominant_baseline. A box's is
+   * what the boxes, objects and text inside it are aligned by; the box itself is aligned by its parent's kind (the
+   * parent box's, or the paragraph's), so each of its baselines lines up with the same one of its parent's.
+   */
+  GLAYINLINE_DominantBaseline dominant_baseline;
   /**
    * CSS `unicode-bidi` for this span; zero is `normal`. A paragraph whose direction is ::GFNT_BIDI_AUTO finds
    * its direction from the text without any span's formatting characters, which the spans whose direction is
@@ -1048,6 +1077,12 @@ typedef struct GLAYINLINE_ParagraphOptions {
   GLAYINLINE_WritingMode writing_mode;   ///< Which way lines run and stack.
   /** How characters sit in a vertical mode; ignored for ::GLAYINLINE_WRITING_HORIZONTAL_TB. */
   GLAYINLINE_TextOrientation text_orientation;
+  /**
+   * The block's CSS `dominant-baseline`: what the spans and boxes outside any box are aligned by, the root inline box's
+   * (and the strut's) baseline, and the one each line's ::GLAYINLINE_Line::baseline is. ::GLAYINLINE_TextStyle has the
+   * spans' and boxes' own.
+   */
+  GLAYINLINE_DominantBaseline dominant_baseline;
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   /**
@@ -1239,9 +1274,9 @@ typedef struct GLAYINLINE_PlacedGlyph {
   uint32_t glyph;        ///< The glyph ID in the run's face.
   uint32_t cluster;      ///< The byte offset in the text of the first character it stands for.
   double pen_x;    ///< The pen position before the glyph: along a horizontal line, else on its axis.
-  double pen_y;    ///< The pen position's y: the baseline for a horizontal line, the place along a vertical one.
+  double pen_y;    ///< The pen position's y: its run's alphabetic baseline on a horizontal line, the place along a vertical one.
   double x;        ///< The glyph origin's x.
-  double y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
+  double y;        ///< The glyph origin's y; on its run's alphabetic baseline when the font has no offset.
   double advance;  ///< How far the pen moves along the line (right, or down); negative for a kern, or spacing past it.
   /**
    * ::GFNT_SYNTHETIC_SMALL_CAP and ::GFNT_SYNTHETIC_POSITION, or 0: a synthetic form, drawn at its run's
@@ -1391,8 +1426,8 @@ typedef struct GLAYINLINE_BoxPiece {
   bool start_edge;  ///< Whether the box's `edge_start` is in this piece.
   bool end_edge;    ///< Whether its `edge_end` is.
   double baseline;  ///< The box's baseline, as ::GLAYINLINE_Line::baseline.
-  double ascent;    ///< Its content area above that, from its first face at its size; in a column, to one side.
-  double descent;   ///< Below it, positive; in a column, to the other.
+  double ascent;    ///< Its content area above that (its own dominant baseline), from its first face at its size; in a column, toward the line's ascent.
+  double descent;   ///< Below it, positive; in a column, toward the line's descent.
 } GLAYINLINE_BoxPiece;
 
 /**
@@ -1422,10 +1457,10 @@ typedef struct GLAYINLINE_Line {
   double extent;
   GLAYINLINE_Rect box;          ///< The line box.
   /**
-   * The baseline: the y of the alphabetic baseline of a row; the x of the central axis of a
-   * column, on which its upright glyphs are centred; the x of the alphabetic baseline of a
-   * column of the sideways modes or ::GLAYINLINE_ORIENT_SIDEWAYS, whose dominant baseline it is
-   * (::GLAYINLINE_Layout::text_orientation).
+   * The baseline: the y of a row's, the x of a column's, of the paragraph's dominant baseline
+   * (::GLAYINLINE_Layout::dominant_baseline), as the root inline box's face has it. With `auto` that is a row's
+   * alphabetic baseline; a column's central axis, on which its upright glyphs are centred; and the alphabetic baseline
+   * of a column of the sideways modes or ::GLAYINLINE_ORIENT_SIDEWAYS.
    */
   double baseline;
   /**
@@ -1464,6 +1499,17 @@ typedef struct GLAYINLINE_Layout {
    * alphabetic one in the sideways modes and under ::GLAYINLINE_ORIENT_SIDEWAYS, else the central one.
    */
   GLAYINLINE_TextOrientation text_orientation;
+  /**
+   * The paragraph's ::GLAYINLINE_ParagraphOptions::dominant_baseline, `auto` resolved: the baseline each line's
+   * ::GLAYINLINE_Line::baseline is.
+   */
+  GLAYINLINE_DominantBaseline dominant_baseline;
+  /**
+   * How far that baseline is above the root inline box's face's alphabetic baseline (negative below it): the root's
+   * alphabetic baseline, which a decoration's offset is measured from, is this far from each line's baseline toward
+   * its glyphs' feet (down in a row).
+   */
+  double dominant_baseline_height;
   /**
    * The typographic box. For a row layout the width is the room laid out to (or the widest line
    * when unbounded) and the height the lines stacked. For a column layout the height is the room

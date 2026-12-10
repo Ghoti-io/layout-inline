@@ -10206,6 +10206,138 @@ struct BasePara {
 
 }  // namespace
 
+namespace {
+
+/** Where each run's first glyph's alphabetic baseline is above the line's baseline (row units, up). */
+std::vector<double> run_lifts(const GLAYINLINE_Layout & layout) {
+  std::vector<double> lifts;
+  const GLAYINLINE_Line & line = layout.lines[0];
+  for (size_t i = 0; i < line.run_count; ++i) {
+    if (line.runs[i].glyph_count) lifts.push_back(line.baseline - line.runs[i].glyphs[0].pen_y);
+  }
+  return lifts;
+}
+
+GLAYINLINE_TextSpan dominant_span(const GFNT_Face * const * faces, size_t length, double size,
+    GLAYINLINE_DominantBaseline kind) {
+  GLAYINLINE_TextSpan span{};
+  span.length = length;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = size;
+  span.style.dominant_baseline = kind;
+  return span;
+}
+
+}  // namespace
+
+TEST(DominantBaseline, EachKindIsTheFacesOwnBaselineAndTheLineIsMeasuredFromIt) {
+  // The face ascends 0.8 em and descends 0.2, with an x-height of 0.5 em: 512, 128 and 320 at kSize.
+  Font font(latin(), false, 500);
+  const GFNT_Face * faces[1] = {font.face};
+  struct Case { GLAYINLINE_DominantBaseline kind; double height; };
+  for (const Case & c : {Case{GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC, 0}, Case{GLAYINLINE_DOMINANT_BASELINE_CENTRAL, 192},
+           Case{GLAYINLINE_DOMINANT_BASELINE_MIDDLE, 160}, Case{GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP, 512},
+           Case{GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM, -128},
+           Case{GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC, -128},   // no BASE: the descent (A.2)
+           Case{GLAYINLINE_DOMINANT_BASELINE_HANGING, 384},        // no BASE: .6em
+           Case{GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL, 160}}) { // no BASE: halfway to the x-height
+    GLAYINLINE_ParagraphOptions options{};
+    options.dominant_baseline = c.kind;
+    Para para("AB", {dominant_span(faces, 2, kSize, c.kind)}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.dominant_baseline, c.kind);
+    EXPECT_EQ(para.layout.dominant_baseline_height, c.height) << c.kind;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.ascent, 512 - c.height) << c.kind;
+    EXPECT_EQ(line.descent, 128 + c.height) << c.kind;
+    EXPECT_EQ(line.runs[0].glyphs[0].pen_y, line.baseline + c.height) << "drawn on its alphabetic baseline";
+    EXPECT_EQ(line.runs[0].glyphs[0].y, line.baseline + c.height);
+  }
+}
+
+TEST(DominantBaseline, RunsOfTwoSizesLineUpTheirBaselinesOfThatKind) {
+  // CSS Inline 3 4: corresponding baselines are matched. A half-size run's central baseline is on the other's.
+  Font font(latin(), false, 500);
+  const GFNT_Face * faces[1] = {font.face};
+  for (GLAYINLINE_DominantBaseline kind : {GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC, GLAYINLINE_DOMINANT_BASELINE_CENTRAL,
+           GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP}) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.dominant_baseline = kind;
+    Para para("AB", {dominant_span(faces, 1, kSize, kind), dominant_span(faces, 1, kSize / 2, kind)}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const std::vector<double> lifts = run_lifts(para.layout);
+    ASSERT_EQ(lifts.size(), 2u);
+    const double big = kind == GLAYINLINE_DOMINANT_BASELINE_CENTRAL ? 192 : kind == GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP ? 512 : 0;
+    EXPECT_EQ(lifts[0], -big) << kind;
+    EXPECT_EQ(lifts[1], -big / 2) << kind;
+  }
+}
+
+TEST(DominantBaseline, TheFacesBaseTableGivesTheIdeographicHangingAndMathBaselines) {
+  // ideo -150, hang 700 and math 300 per mille: -96, 448 and 192 at kSize; an idtp of 900 alone puts ideo an em under.
+  Font tabled(latin(), false, 500, 0, {}, {base_table({{"hang", 700}, {"ideo", -150}, {"math", 300}}, "DFLT")});
+  Font top_only(latin(), false, 500, 0, {}, {base_table({{"idtp", 900}})});
+  const GFNT_Face * faces[1] = {tabled.face};
+  const GFNT_Face * top_faces[1] = {top_only.face};
+  struct Case { GLAYINLINE_DominantBaseline kind; const GFNT_Face * const * faces; double height; };
+  for (const Case & c : {Case{GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC, faces, -96},
+           Case{GLAYINLINE_DOMINANT_BASELINE_HANGING, faces, 448}, Case{GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL, faces, 192},
+           Case{GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC, top_faces, -64}}) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.dominant_baseline = c.kind;
+    Para para("A", {dominant_span(c.faces, 1, kSize, c.kind)}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.dominant_baseline_height, c.height) << c.kind;
+  }
+}
+
+TEST(DominantBaseline, ABoxIsAlignedByItsParentsKindAndItsTextByItsOwn) {
+  // A central box in an alphabetic paragraph: the box's alphabetic baseline is on the line's, and its half-size text's
+  // central baseline on the box's, 192 above the line's, so that text stands 96 above it. An alphabetic box keeps it
+  // on the line's baseline.
+  Font font(latin(), false, 500);
+  const GFNT_Face * faces[1] = {font.face};
+  for (GLAYINLINE_DominantBaseline kind : {GLAYINLINE_DOMINANT_BASELINE_CENTRAL, GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC}) {
+    GLAYINLINE_InlineBox box{};
+    box.start = 1;
+    box.end = 2;
+    box.style = dominant_span(faces, 0, kSize, kind).style;
+    GLAYINLINE_ParagraphOptions options{};
+    options.boxes = &box;
+    options.box_count = 1;
+    Para para("AB", {dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_AUTO),
+                         dominant_span(faces, 1, kSize / 2, kind)}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const std::vector<double> lifts = run_lifts(para.layout);
+    ASSERT_EQ(lifts.size(), 2u);
+    EXPECT_EQ(lifts[0], 0);
+    EXPECT_EQ(lifts[1], kind == GLAYINLINE_DOMINANT_BASELINE_CENTRAL ? 96 : 0);
+    ASSERT_EQ(para.layout.lines[0].box_count, 1u);
+    const GLAYINLINE_BoxPiece & piece = para.layout.lines[0].boxes[0];
+    const double central = kind == GLAYINLINE_DOMINANT_BASELINE_CENTRAL ? 192 : 0;
+    EXPECT_EQ(piece.baseline, para.layout.lines[0].baseline - central) << "the piece's baseline is the box's own";
+    EXPECT_EQ(piece.ascent, 512 - central);
+    EXPECT_EQ(piece.descent, 128 + central);
+  }
+}
+
+TEST(DominantBaseline, AValueOutOfRangeIsRefused) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  const auto bad = static_cast<GLAYINLINE_DominantBaseline>(GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM + 1);
+  Para span_bad("A", {dominant_span(faces, 1, kSize, bad)});
+  EXPECT_EQ(span_bad.created, GLAYINLINE_ERR_INVALID);
+  GLAYINLINE_ParagraphOptions options{};
+  options.dominant_baseline = bad;
+  Para root_bad("A", {dominant_span(faces, 1, kSize, GLAYINLINE_DOMINANT_BASELINE_AUTO)}, options);
+  EXPECT_EQ(root_bad.created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(TextBoxTrim, TheIdeographicEdgesAreTheFacesBaseTableEntries) {
   // The face ascends 0.8 em and descends 0.2; at 640 the line is 1408 tall, so the text sits 384 below the line's top
   // (the half-leading, a whole 6 px) with its baseline 512 further down. The BASE table puts idtp at 900, ideo at -100, icft at 750
