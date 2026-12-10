@@ -1086,6 +1086,11 @@ static void shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, d
   for (size_t i = 0; i < count; i++) {
     if (vertical) items[i].box.y += d;
     else items[i].box.x += d;
+    for (size_t k = 0; k < items[i].part_count; k++) {
+      GLAYINLINE_AnnotationPart * part = (GLAYINLINE_AnnotationPart *)&items[i].parts[k];
+      if (vertical) part->box.y += d;
+      else part->box.x += d;
+    }
     shift_runs((GLAYINLINE_LineRun *)items[i].runs, items[i].run_count, d, vertical);
     shift_annotations((GLAYINLINE_LineAnnotation *)items[i].children, items[i].child_count, d, vertical);
   }

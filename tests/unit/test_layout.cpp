@@ -14922,3 +14922,25 @@ TEST(LayoutRubyTrack, TheAnnotationsOfALevelOfOneRubyShareATrackEachMovedByItsOw
     }
   }
 }
+
+TEST(LayoutRange, AMergedAnnotationsPartsMoveWithItBeyondTheRange) {
+  // A width beyond the grid's range lays the paragraph out at the range's end and moves each line by what the real
+  // width adds: the parts of a merged annotation go with its box.
+  Font font(latin());
+  const GLAYINLINE_TextSpan span = plain_span(font, 4);
+  GLAYINLINE_Annotation ruby[2] = {ruby_over(span, 0, 2, "ab", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                   ruby_over(span, 2, 4, "cd", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  for (auto & r : ruby) r.merge = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_END;
+  o.annotations = ruby;
+  o.annotation_count = 2;
+  Para para("ABCD", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(1e12), GLAYINLINE_OK);
+  const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+  ASSERT_EQ(a.part_count, 2u);
+  EXPECT_GT(a.box.x, 1e11);
+  EXPECT_EQ(a.parts[0].box.x, a.box.x);
+  EXPECT_EQ(a.parts[1].box.x + a.parts[1].box.width, a.box.x + a.box.width);
+}
