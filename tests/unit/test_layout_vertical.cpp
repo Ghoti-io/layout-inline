@@ -1906,3 +1906,43 @@ TEST(LayoutVerticalBaselines, MiddleUnderUprightPutsTheMidpointOnTheParentsAxis)
   ASSERT_EQ(line.run_count, 2u);
   EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline);
 }
+
+/* An inline object's ascent and descent are measured from the baseline it is aligned by, the point it is placed at, so
+ * in a column they are taken about the axis as given: 60 px to the right and 20 px to the left of it, beside text 50 px
+ * either side, make a column 110 px thick with the axis 50 px from its left. */
+TEST(LayoutVerticalBaselines, AnObjectIsAlignedByTheBaselineItsMetricsAreMeasuredFrom) {
+  Font font;
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = px(100);
+  object.ascent = px(60);
+  object.descent = px(20);
+  const std::string text = std::string(kJi) + "\xEF\xBF\xBC";
+  GLAYINLINE_TextSpan spans[2]{};
+  for (int i = 0; i < 2; ++i) {
+    spans[i].length = 3;
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, px(100)};
+  spans[1].style.inline_object = &object;
+  GLAYINLINE_ParagraphOptions o{};
+  o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+  GLAYINLINE_Paragraph * p = nullptr;
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 2, &o, nullptr, &p, nullptr),
+      GLAYINLINE_OK);
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout(p, px(1000), &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 1u);
+  const GLAYINLINE_Line & line = layout.lines[0];
+  EXPECT_EQ(line.box.width, px(110));
+  EXPECT_EQ(line.ascent, px(60));
+  EXPECT_EQ(line.descent, px(50));
+  EXPECT_EQ(line.baseline, line.box.x + px(50));
+  ASSERT_EQ(line.run_count, 2u);
+  EXPECT_EQ(line.runs[1].glyphs[0].pen_x, line.baseline) << "the object's origin on the axis";
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}

@@ -384,8 +384,9 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
     /* css-inline-3 4.1 (dominant-baseline: auto) and Appendix A.2: in a column of upright or mixed text every box is
      * aligned by its central baseline, halfway between its ascent and descent, where the column centers its glyphs
      * (a turned run is drawn from that same quotient, line_place.c). `middle` takes the x-middle baseline, or the
-     * central baseline itself under text-orientation: upright. */
-    const int64_t central = ((int64_t)run->ascent - run->descent) / 2;
+     * central baseline itself under text-orientation: upright. An inline object's ascent and descent are already
+     * measured from the baseline it is aligned by, which is where it is placed. */
+    const int64_t central = run->object ? 0 : ((int64_t)run->ascent - run->descent) / 2;
     inline_ascent -= central;
     inline_descent += central;
     run->middle = p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT
