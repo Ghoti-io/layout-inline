@@ -95,6 +95,30 @@ static uint32_t full_size_kana_scalar(uint32_t cp) {
   }
 }
 
+/*
+ * MathML Core's italic mapping table ("italic mappings", tables/mathvariants-italic.html at w3c/mathml-core
+ * 41fc7bb115190397debcdfe00512759cf9c354b2), as runs: `count` characters from `from` map to as many from `to`.
+ */
+static const struct {
+  uint32_t from, to, count;
+} kMathItalic[] = {
+  {0x0041, 0x1D434, 26}, {0x0061, 0x1D44E, 7}, {0x0068, 0x0210E, 1}, {0x0069, 0x1D456, 18},
+  {0x0131, 0x1D6A4, 1}, {0x0237, 0x1D6A5, 1}, {0x0391, 0x1D6E2, 17}, {0x03F4, 0x1D6F3, 1},
+  {0x03A3, 0x1D6F4, 7}, {0x2207, 0x1D6FB, 1}, {0x03B1, 0x1D6FC, 25}, {0x2202, 0x1D715, 1},
+  {0x03F5, 0x1D716, 1}, {0x03D1, 0x1D717, 1}, {0x03F0, 0x1D718, 1}, {0x03D5, 0x1D719, 1},
+  {0x03F1, 0x1D71A, 1}, {0x03D6, 0x1D71B, 1},
+};
+
+/** @p cp as the italic table has it, or itself where the table has no row for it. */
+static uint32_t math_italic_scalar(uint32_t cp) {
+  for (size_t i = 0; i < sizeof kMathItalic / sizeof kMathItalic[0]; i++) {
+    if (cp >= kMathItalic[i].from && cp - kMathItalic[i].from < kMathItalic[i].count) {
+      return kMathItalic[i].to + (cp - kMathItalic[i].from);
+    }
+  }
+  return cp;
+}
+
 /** Apply CSS text transforms while retaining a monotone map to source UTF-8 bytes. */
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
@@ -140,6 +164,11 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
     style = &spans[span].style;
     tailoring = (GUNI_CaseTailoring)style->case_tailoring;
     piece[0] = source[i];
+    if (style->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO) {
+      /* Only a span (a text node) of this one character. */
+      const size_t span_end = span + 1 < span_count ? source_span_cp[span + 1] : source_length;
+      if (source_span_cp[span] == i && span_end == i + 1) piece[0] = math_italic_scalar(source[i]);
+    }
     const unsigned case_mode = (unsigned)style->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK;
     if (case_mode == GLAYINLINE_TEXT_TRANSFORM_UPPERCASE) {
       if (guni_to_upper_at(source, source_length, i, tailoring, piece,

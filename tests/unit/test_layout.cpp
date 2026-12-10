@@ -111,12 +111,20 @@ struct Font {
       order.push_back({chars[i], static_cast<uint16_t>(i + 1)});
     }
     std::sort(order.begin(), order.end());
+    // Format 4 maps the Basic Multilingual Plane; a face with characters beyond it takes format 12 for all of them.
+    std::vector<glayinlinetest::Group12> groups;
     for (const auto & o : order) {
+      groups.push_back({o.first, o.first, o.second});
+      if (o.first > 0xFFFF) continue;
       segments.push_back({static_cast<uint16_t>(o.first),
           static_cast<uint16_t>(o.first),
           static_cast<int16_t>(o.second - o.first), {}});
     }
     segments.push_back({0xFFFF, 0xFFFF, 1, {}});
+    std::vector<glayinlinetest::CmapRecord> cmaps = {{3, 1, glayinlinetest::build_cmap_format4(segments)}};
+    if (!order.empty() && order.back().first > 0xFFFF) {
+      cmaps.push_back({3, 10, glayinlinetest::build_cmap_format12(groups)});
+    }
     const uint16_t glyphs = static_cast<uint16_t>(chars.size() + 1);
     // The glyphs that have outlines are squares from x = 50, so their left side
     // bearing is 50: a glyph is placed with its origin (xMin less the bearing) at
@@ -159,7 +167,7 @@ struct Font {
         {GFNT_TAG('h', 'm', 't', 'x'), glayinlinetest::build_hmtx(metrics)},
         {GFNT_TAG('m', 'a', 'x', 'p'), glayinlinetest::build_maxp(glyphs)},
         {GFNT_TAG('c', 'm', 'a', 'p'),
-            glayinlinetest::build_cmap({{3, 1, glayinlinetest::build_cmap_format4(segments)}})},
+            glayinlinetest::build_cmap(cmaps)},
     };
     if (x_height > 0) {
       glayinlinetest::Os2Spec os2;
@@ -474,6 +482,45 @@ TEST(Layout, FullWidthAndFullSizeKanaTransformations) {
     glayinline_layout_free(&layout);
     glayinline_paragraph_free(paragraph);
   }
+}
+
+TEST(LayoutTransform, MathAutoSetsALoneCharacterInItsMathematicalItalic) {
+  // MathML Core's math-auto: "x" alone is U+1D465 and "h" U+210E; "xx" is unchanged, a span (text node) at a time.
+  Font font({0x1D465, 'x', 0x210E, 'h', ' '});
+  auto glyphs = [&](std::vector<std::string> pieces, unsigned transform) {
+    static const GFNT_Face * faces[1];
+    faces[0] = font.face;
+    std::string text;
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (const auto & piece : pieces) {
+      GLAYINLINE_TextSpan span{};
+      span.length = piece.size();
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+      span.style.text_transform = static_cast<GLAYINLINE_TextTransform>(transform);
+      spans.push_back(span);
+      text += piece;
+    }
+    Para para(text, spans);
+    std::vector<uint32_t> out;
+    if (para.created != GLAYINLINE_OK) return std::vector<uint32_t>{99};
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      for (size_t g = 0; g < para.layout.lines[0].runs[r].glyph_count; g++) {
+        out.push_back(para.layout.lines[0].runs[r].glyphs[g].glyph);
+      }
+    }
+    return out;
+  };
+  const unsigned math = GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO;
+  EXPECT_EQ(glyphs({"x"}, math), (std::vector<uint32_t>{1}));
+  EXPECT_EQ(glyphs({"h"}, math), (std::vector<uint32_t>{3}));
+  EXPECT_EQ(glyphs({"x"}, 0), (std::vector<uint32_t>{2}));
+  EXPECT_EQ(glyphs({"xx"}, math), (std::vector<uint32_t>{2, 2})) << "two characters are a name, not a variable";
+  EXPECT_EQ(glyphs({"x", " ", "hh", "h"}, math), (std::vector<uint32_t>{1, 5, 4, 4, 3}));
+  EXPECT_EQ(glyphs({"x"}, math | GLAYINLINE_TEXT_TRANSFORM_UPPERCASE), (std::vector<uint32_t>{99}))
+      << "math-auto combines with nothing";
 }
 
 TEST(LayoutAnnotation, RubyWidensItsBaseAndProducesASeparatePaintTrack) {

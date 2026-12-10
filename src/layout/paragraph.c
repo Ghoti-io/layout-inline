@@ -846,7 +846,9 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
       || (unsigned)s->alignment > GLAYINLINE_ALIGNMENT_HANGING
       || (unsigned)s->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM
       || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
-      || ((unsigned)s->text_transform & ~0x0fu) != 0
+      || ((unsigned)s->text_transform & ~0x1fu) != 0
+      || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
+          && (unsigned)s->text_transform != GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
       || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK) == GLAYINLINE_TEXT_TRANSFORM_NONE
           && s->case_tailoring != GLAYINLINE_CASE_TAILORING_NONE)) {

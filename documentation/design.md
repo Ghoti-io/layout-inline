@@ -977,6 +977,13 @@ font, which has the needed glyphs. Firefox's Range boxes have a 5px line-box
 offset for this fixture, so the comparison excludes that vertical coordinate;
 inline positions, advances and range-box sizes agree. Chromium does not support
 these values, so its unchanged text is not used as an oracle for them.
+`math-auto` (MathML Core, "The math-auto transform") sets a text node of a
+single character as the italic mapping table's mathematical italic, and leaves
+any other unchanged; a span stands for the text node. The table is MathML
+Core's `tables/mathvariants-italic.html` at w3c/mathml-core
+41fc7bb115190397debcdfe00512759cf9c354b2 (SHA-256 58de02cc1b4d2600fd6f54900fd2e672d494b3430e50432240087d70d1ee0597),
+the commit the MathML Core text is pinned at elsewhere in the suite, carried as
+eighteen runs in `transform.c`. No browser was probed for it.
 `GLAYINLINE_TEXT_WRAP_BALANCE` implements CSS `text-wrap-style: balance` for
 static-width paragraphs. It preserves the greedy line count for groups of up to
 ten resulting lines, balances each forced-break group independently, and uses

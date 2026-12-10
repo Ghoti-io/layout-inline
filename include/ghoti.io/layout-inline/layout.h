@@ -247,7 +247,14 @@ typedef enum GLAYINLINE_TextTransform {
   GLAYINLINE_TEXT_TRANSFORM_UPPERCASE, ///< Apply full Unicode uppercase mappings.
   GLAYINLINE_TEXT_TRANSFORM_LOWERCASE, ///< Apply full Unicode lowercase mappings.
   GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH = 4, ///< Map to full-width forms; may combine with case modes.
-  GLAYINLINE_TEXT_TRANSFORM_FULL_SIZE_KANA = 8 ///< Enlarge small Kana; may combine with other modes.
+  GLAYINLINE_TEXT_TRANSFORM_FULL_SIZE_KANA = 8, ///< Enlarge small Kana; may combine with other modes.
+  /**
+   * CSS `math-auto` (MathML Core, "The math-auto transform"): a span of a single character that the italic mapping
+   * table has is set as that table's mathematical italic character (`x` as U+1D465, `h` as U+210E); any other span is
+   * unchanged. The text means a text node of one character, so a caller gives a text node as one span. Combines with
+   * nothing else.
+   */
+  GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO = 16
 } GLAYINLINE_TextTransform;
 
 /** @brief Mask for the mutually exclusive casing values in GLAYINLINE_TextTransform. */
