@@ -46,7 +46,7 @@ static double absd(double v) {
 
 /** @p v to the nearest integer, ties away from zero; the caller keeps |v| well inside the range of an int64. */
 static int64_t round_i64(double v) {
-  return (int64_t)(v < 0 ? v - 0.5 : v + 0.5);
+  return glayinline_lay_i64(v < 0 ? v - 0.5 : v + 0.5);
 }
 
 typedef struct { int64_t from, to; } Span;
@@ -626,8 +626,8 @@ GLAYINLINE_Result glayinline_shape_extent(const GLAYINLINE_Shape * shape, double
   if (!shape || !top || !bottom) {
     return GLAYINLINE_ERR_INVALID;
   }
-  *top = (double)(shape->top + shape->padding) / shape->scale;
-  *bottom = (double)(shape->bottom - shape->padding) / shape->scale;
+  *top = glayinline_lay_f64(shape->top + shape->padding) / shape->scale;
+  *bottom = glayinline_lay_f64(shape->bottom - shape->padding) / shape->scale;
   return GLAYINLINE_OK;
 }
 
@@ -655,7 +655,7 @@ GLAYINLINE_Result glayinline_shape_boxes(void * ctx, double top, double height, 
   // The shape's top edge is in the shape: a box of no height on it is not above it.
   if (b + shape->padding < shape->top || (b + shape->padding == shape->top && !(b == t && shape->padding == 0))) {
     // Above the shape: nothing until the box (and the disc round it) reaches it.
-    const double reach = (double)(shape->top - shape->padding - (b - t)) / shape->scale;
+    const double reach = glayinline_lay_f64(shape->top - shape->padding - (b - t)) / shape->scale;
 
     if (reach > top) {
       *next_top = reach;
@@ -680,8 +680,8 @@ GLAYINLINE_Result glayinline_shape_boxes(void * ctx, double top, double height, 
         if (out == capacity) {
           return GLAYINLINE_ERR_LIMIT;
         }
-        segments[out].start = (double)allowed[i].from / shape->scale;
-        segments[out].width = (double)(allowed[i].to - allowed[i].from) / shape->scale;
+        segments[out].start = glayinline_lay_f64(allowed[i].from) / shape->scale;
+        segments[out].width = glayinline_lay_f64(allowed[i].to - allowed[i].from) / shape->scale;
         out++;
       }
     }

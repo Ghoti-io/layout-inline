@@ -81,8 +81,8 @@ static double times_pow2(double v, int e) {
 
 /** @p v rounded to the nearest integer, halves away from zero; |v| under 2^52. */
 static int64_t round_half_away(double v) {
-  int64_t t = (int64_t)v;   /* toward zero */
-  double frac = v - (double)t; /* exact */
+  int64_t t = glayinline_lay_i64(v);   /* toward zero */
+  double frac = v - glayinline_lay_f64(t); /* exact */
 
   if (frac >= 0.5) {
     t++;
@@ -155,12 +155,12 @@ static double choose_scale(double size, double upem, double lo, double hi) {
    * most four times the usual cap, that makes the scale a whole number of units per caller unit; none, keep the
    * power of two. */
   const double base = times_pow2(upem, j) / size;
-  if (base != (double)(int64_t)base && jcap >= 0 && j >= 0 && j < 30) {
+  if (base != glayinline_lay_f64(glayinline_lay_i64(base)) && jcap >= 0 && j >= 0 && j < 30) {
     const double k0 = times_pow2(1.0, j);
     for (double k = k0 + 1.0; k <= k0 + 4096.0 && hi * upem * k / size <= 4.0 * API_MAX_EM; k += 1.0) {
       const double scale = upem * k / size;
 
-      if (scale == (double)(int64_t)scale) {
+      if (scale == glayinline_lay_f64(glayinline_lay_i64(scale))) {
         return scale;
       }
     }

@@ -281,7 +281,7 @@ static GLAYINLINE_Result initial_letter_exclusion_inner(const GLAYINLINE_Layout 
         if (!(cells < 9e15)) {
           return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "the grid's unit is too small for the letter's width");
         }
-        whole = (double)(int64_t)cells;
+        whole = glayinline_lay_f64(glayinline_lay_i64(cells));
         if (whole < cells - 1e-9) whole += 1;   /* a rounding error of a part in a billion is not a further cell */
         *width = whole * options->grid;
       }

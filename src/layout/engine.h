@@ -40,6 +40,27 @@ extern "C" {
 #define LI_LAYOUT_UNBOUNDED INT32_MAX
 
 
+/*
+ * Between a double and an int64 in exact steps with 32-bit integers only: on 32-bit x86 the plain conversions go through
+ * the x87 unit whatever -mfpmath says, and this library's arithmetic stays out of it.
+ */
+/** @p v toward zero; |v| under 2^63. */
+static inline int64_t glayinline_lay_i64(double v) {
+  const double a = v < 0 ? -v : v;
+  const int32_t high = (int32_t)(a / 4294967296.0);
+  const double rest = a - (double)high * 4294967296.0;   // exact, and under 2^32
+  const uint32_t low = rest < 2147483648.0 ? (uint32_t)(int32_t)rest
+      : (uint32_t)(int32_t)(rest - 2147483648.0) + 0x80000000u;
+  const int64_t t = (int64_t)(((uint64_t)(uint32_t)high << 32) | low);
+  return v < 0 ? -t : t;
+}
+
+/** @p v as the nearest double: one rounding, of the sum of two exact halves. */
+static inline double glayinline_lay_f64(int64_t v) {
+  const double low = (double)(int32_t)((uint32_t)v ^ 0x80000000u) + 2147483648.0;   // exact
+  return (double)(int32_t)(v >> 32) * 4294967296.0 + low;
+}
+
 /** @brief A rectangle in the paragraph's coordinates, 26.6 pixels, y down. */
 typedef struct LI_Rect {
   GFNT_F26Dot6 x;       ///< The left edge.

@@ -61,7 +61,7 @@ static double raw_factor(const LI_Paragraph * p, const LI_Layout * l, const LI_L
   const int64_t room = vertical ? line->box.height : line->box.width;
   const int64_t scalable = scalable_size(p, line);
   /* The room left over, counting the spaces that hang: negative where the text overflows. */
-  const double raw = scalable > 0 ? (double)(scalable + room - line->extent) / (double)scalable : 1.0;
+  const double raw = scalable > 0 ? glayinline_lay_f64(scalable + room - line->extent) / glayinline_lay_f64(scalable) : 1.0;
 
   return raw < 0 ? 0 : raw;
 }

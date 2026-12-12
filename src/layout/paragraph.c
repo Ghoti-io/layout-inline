@@ -424,7 +424,7 @@ static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
     const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(run->face, variation,
         style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio, error);
     if (r != GLAYINLINE_OK) return r;
-    over = (int64_t)(ratio * (double)run->size + 0.5);
+    over = glayinline_lay_i64(ratio * (double)run->size + 0.5);
   }
   if (style->line_fit_under == GLAYINLINE_TEXT_EDGE_ALPHABETIC) under = 0;
   for (int side = 0; side < 2; side++) {
@@ -433,8 +433,8 @@ static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
     if ((edge != GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC && edge != GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) || !upem
         || !glayinline_lay_ideographic_baseline(run->face, variation, edge, !side, &coordinate)) continue;
     const double at = coordinate * (double)run->size / upem;
-    if (side) under = (int64_t)(-at + (at < 0 ? 0.5 : -0.5));
-    else over = (int64_t)(at + (at < 0 ? -0.5 : 0.5));
+    if (side) under = glayinline_lay_i64(-at + (at < 0 ? 0.5 : -0.5));
+    else over = glayinline_lay_i64(at + (at < 0 ? -0.5 : 0.5));
   }
   if (style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL) {
     const int64_t leading = (int64_t)run->line_height - (over + under);
@@ -483,10 +483,10 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
   /* The height and the font's metrics are each rounded to the grid, so a half-leading less than half a step short of a
    * whole pixel is that pixel: 15 px must not become 14 because the grid holds it as 14.9999. */
-  const double half = (double)leading / 2.0;
-  const double whole = (double)(int64_t)((half + (half < 0 ? -0.5 : 0.5)) / css_px) * css_px;
+  const double half = glayinline_lay_f64(leading) / 2.0;
+  const double whole = glayinline_lay_f64(glayinline_lay_i64((half + (half < 0 ? -0.5 : 0.5)) / css_px)) * css_px;
   if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
-  int64_t half_leading = (int64_t)(whole + (whole < 0 ? -0.5 : 0.5));
+  int64_t half_leading = glayinline_lay_i64(whole + (whole < 0 ? -0.5 : 0.5));
   if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
   /* An atomic inline's layout bounds are its margin box (CSS 2 10.8.1, css-inline-3 4.1): its line-height adds no
    * leading, though a percentage shift is still of it. */

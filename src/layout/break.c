@@ -52,7 +52,7 @@ int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin) {
   const int64_t edges = (int64_t)u->edge_before + u->edge_after;
 
-  const int64_t own = u->tab && p->cp_rules ? (int64_t)glayinline_lay_cp_rules(p, u->cp_start)->tab_width : 0;
+  const int64_t own = u->tab && p->cp_rules ? glayinline_lay_i64(glayinline_lay_cp_rules(p, u->cp_start)->tab_width) : 0;
   const int64_t stop = own > 0 ? own : p->tab_width;
 
   if (!u->tab || stop <= 0) {
@@ -84,10 +84,10 @@ static int64_t zone_of(const LI_Paragraph * p, int64_t width) {
     return p->options.hyphenate_limit_zone + ((width * p->options.hyphenate_limit_zone_fraction) >> 16);
   }
   const double units = p->options.units_per_caller > 0 ? p->options.units_per_caller : 64;
-  const double zone = p->options.hyphenate_limit_zone_of(p->options.hyphenate_limit_zone_ctx, (double)width / units)
+  const double zone = p->options.hyphenate_limit_zone_of(p->options.hyphenate_limit_zone_ctx, glayinline_lay_f64(width) / units)
       * units;
   if (!(zone > 0)) return 0;
-  return zone < (double)INT32_MAX ? (int64_t)zone : INT32_MAX;
+  return zone < (double)INT32_MAX ? glayinline_lay_i64(zone) : INT32_MAX;
 }
 
 /** The width of a unit measured from the line start (the legacy tab origin). */

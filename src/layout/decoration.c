@@ -298,7 +298,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
         && line != GLAYINLINE_DECORATION_LINE_THROUGH) {
       /* At least one CSS pixel each side, which is caller_scale of the engine's units (64 unscaled). */
       const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
-      const int64_t one_px = (int64_t)(css_px + 0.5);
+      const int64_t one_px = glayinline_lay_i64(css_px + 0.5);
       const int64_t clearance = thickness > one_px ? thickness : one_px;
       for (size_t i = 0; i < count; i++) {
         if (glyphs[i].has_ink) {
