@@ -738,6 +738,8 @@ GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator *
 
 /** Whether box @p b (1-based) is a ruby's base box, or inside one, within [@p base_start, @p base_end) bytes. */
 bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_start, size_t base_end);
+/** Whether box @p b holds, or is, an outer ruby's base box that holds @p base_box: its edges are not that column's. */
+bool glayinline_lay_box_outside_base(const LI_Paragraph * p, size_t b, size_t base_box);
 
 /** Point the @p children of annotation @p a at its boxes as cut to [@p start, @p end) of its text. */
 void glayinline_lay_annotation_cut_base_boxes(const LI_Annotation * a, size_t start, size_t end,

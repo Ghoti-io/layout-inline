@@ -197,7 +197,7 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
  * on the mark's line nothing of the base after it is kept (what hangs or ends the line there is not text it shows).
  */
 static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_t base_start, size_t base_end,
-    bool vertical, GFNT_F26Dot6 hang_lo, GFNT_F26Dot6 hang_hi, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
+    bool vertical, size_t base_box, GFNT_F26Dot6 hang_lo, GFNT_F26Dot6 hang_hi, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
   bool found = false;
   size_t mark_lo = 0, mark_hi = 0;
   if (p->ell_box_hi) {
@@ -225,7 +225,8 @@ static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_
   /* So are the margins, borders and paddings of the base boxes, whose pieces already reach out over what hangs. */
   for (size_t k = 0; k < line->box_count; k++) {
     const LI_BoxPiece * piece = &line->boxes[k];
-    if (!glayinline_lay_box_in_base(p, piece->box + 1, base_start, base_end)) continue;
+    if (!glayinline_lay_box_in_base(p, piece->box + 1, base_start, base_end)
+        || glayinline_lay_box_outside_base(p, piece->box + 1, base_box)) continue;
     if (!found || piece->pos < *lo) *lo = piece->pos;
     if (!found || piece->pos + piece->size > *hi) *hi = piece->pos + piece->size;
     found = true;
@@ -698,7 +699,7 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
   int64_t before = 0, total = 0, top, bottom;
   size_t line_lo = 0, line_hi;
 
-  if (!line_base_extent(p, base_line, base_start, base_end, false, 0, 0, &lo, &hi)) hi = base_line->offset;
+  if (!line_base_extent(p, base_line, base_start, base_end, false, source->descriptor.base_box, 0, 0, &lo, &hi)) hi = base_line->offset;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * other = &p->annotations[i];
     if (other->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY
@@ -928,7 +929,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
     glayinline_lay_ruby_overhang(p, glayinline_lay_ruby_head(p, source), line_lo, line_hi, &before, &after);
   }
-  if (!line_base_extent(p, base_line, base_start, base_end, vertical, rtl ? after : before, rtl ? before : after,
+  if (!line_base_extent(p, base_line, base_start, base_end, vertical, source->descriptor.base_box, rtl ? after : before, rtl ? before : after,
           &lo, &hi)) {
     lo = base_line->offset - (rtl ? after : before);
     hi = base_line->offset + (rtl ? before : after);

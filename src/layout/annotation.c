@@ -634,6 +634,14 @@ bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_st
   return false;
 }
 
+bool glayinline_lay_box_outside_base(const LI_Paragraph * p, size_t b, size_t base_box) {
+  if (!base_box || base_box > p->box_count) return false;
+  size_t outer = p->boxes[base_box - 1].parent;
+  while (outer && !is_base_box(p, outer)) outer = p->boxes[outer - 1].parent;
+  for (; outer; outer = p->boxes[outer - 1].parent) if (outer == b) return true;
+  return false;
+}
+
 /*
  * The inline-axis margins, borders and paddings inside the bases of units [lo, hi): a ruby column is as wide as its
  * base box's margin box (css-ruby-1 3.1.1), which the units' own widths leave out. It is read while the paragraph is

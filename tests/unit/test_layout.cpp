@@ -18822,3 +18822,29 @@ TEST(LayoutQuirks, ABoxWithNoStrutKeepsItsShiftForItsContent) {
     EXPECT_GT(counted.first + counted.second, plain.first + plain.second) << mode;
   }
 }
+
+TEST(LayoutRubyBaseBox, ARubyInABaseKeepsOutOfTheOuterBasesEdges) {
+  // The outer column is widened to sixteen letters; the inner ruby's column is what is left inside the outer base
+  // box's padding, and its annotation is spread over that alone.
+  Font font({'X', 'p', 0x4E00});
+  const GLAYINLINE_TextSpan one = plain_span(font, 1);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(one, 0, 0, 1, 320, 320), box_of(one, 1, 0, 1)};
+  GLAYINLINE_Annotation outer = ruby_over(one, 0, 1, "pppppppppppppppp", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND);
+  GLAYINLINE_Annotation inner = ruby_over(one, 0, 1, "\xE4\xB8\x80\xE4\xB8\x80", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND);
+  outer.style.size = inner.style.size = kSize / 2;
+  outer.base_box = 1;
+  inner.base_box = 2;
+  const std::vector<GLAYINLINE_Annotation> all = {inner, outer};
+  GLAYINLINE_ParagraphOptions o = boxed(boxes);
+  o.annotations = all.data();
+  o.annotation_count = all.size();
+  Para para("X", {one}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 2u);
+  EXPECT_EQ(line.extent, 2560);
+  EXPECT_EQ(line.annotations[0].annotation_index, 0u);
+  EXPECT_EQ(line.annotations[0].box.x, 720) << "half a share of the 1920 column inside the padding, not of 2560";
+  EXPECT_EQ(line.annotations[0].box.width, 1120);
+}

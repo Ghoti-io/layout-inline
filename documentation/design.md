@@ -487,6 +487,8 @@ opportunities of `text-justify: ruby`, which the UA style sheet gives annotation
 (CSS Text 4), so Latin or Bopomofo annotation text has none and is centered. A paragraph may be justified the same way
 (`GLAYINLINE_JUSTIFY_RUBY`). CSS's `no-compress` needs no value of its own: no justification here ever reduces
 spacing, `text-spacing-trim`'s and `text-autospace`'s included, so every value already does not compress.
+A ruby in another ruby's base has a column inside the outer base box: that box's margins, borders and paddings,
+and those of the boxes round it, are not part of it.
 
 With AUTO overhang the ruby may hang over the character before its base and the one after, each side by no more than
 the room that side has, half a character of the annotation (JIS X 4051), or half the neighbor, so that ruby on both
