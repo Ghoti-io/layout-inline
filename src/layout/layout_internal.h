@@ -905,7 +905,7 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
  * for an emphasis mark every ruby over its units, and for any annotation the earlier ones of its kind.
  */
 int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
-    size_t line_lo, size_t line_hi);
+    size_t line_lo, size_t line_hi, bool nested_only);
 
 /**
  * The ascent and descent of the track annotation @p index is in on the line of units [@p line_lo, @p line_hi): its

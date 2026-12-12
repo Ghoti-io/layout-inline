@@ -383,14 +383,14 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
           || !mark_on_unit(p, annotation, j)) continue;
       const int64_t at = run_offset(p, run);
       const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at : (int64_t)run->descent + run->base - at)
-          + glayinline_lay_annotation_inside(p, i, from, to, lo, hi) + glayinline_lay_annotation_thickness(p, i, lo, hi);
+          + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false) + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
     }
     int64_t reach = INT64_MIN;
     anchored_base_edge(p, annotation, anchor, from, to, over, &reach);
     if (reach != INT64_MIN) {
-      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, from, to, lo, hi)
+      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false)
           + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
@@ -680,20 +680,36 @@ int64_t glayinline_lay_annotation_thickness(const LI_Paragraph * p, size_t index
   return (int64_t)ascent + descent;
 }
 
+/* Whether @p inner's base is inside @p outer's and smaller. */
+static bool base_within(const PAnnotation * inner, const PAnnotation * outer) {
+  return inner->cp_start >= outer->cp_start && inner->cp_end <= outer->cp_end
+      && (inner->cp_start != outer->cp_start || inner->cp_end != outer->cp_end);
+}
+
 int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
-    size_t line_lo, size_t line_hi) {
+    size_t line_lo, size_t line_hi, bool nested_only) {
   const PAnnotation * self = &p->annotations[index];
   const bool over = glayinline_lay_annotation_over(p, self);
   const bool ruby = self->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
   int64_t inside = 0;
-  for (size_t i = 0; i < p->annotation_count; i++) {
-    const PAnnotation * other = &p->annotations[i];
-    const bool other_ruby = other->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
-    if (i == index || other->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
-        || glayinline_lay_annotation_over(p, other) != over
-        || other->unit_end <= unit_lo || other->unit_start >= unit_hi) continue;
-    if (ruby ? (!other_ruby || i > index) : (!other_ruby && i > index)) continue;
-    inside += glayinline_lay_annotation_thickness(p, i, line_lo, line_hi);
+
+  /* What stands inside stacks where it is over one character: side by side it does not add up. */
+  for (size_t j = unit_lo; j < unit_hi; j++) {
+    int64_t here = 0;
+    for (size_t i = 0; i < p->annotation_count; i++) {
+      const PAnnotation * other = &p->annotations[i];
+      const bool other_ruby = other->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
+      if (i == index || other->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
+          || glayinline_lay_annotation_over(p, other) != over
+          || other->unit_start > j || other->unit_end <= j) continue;
+      if (ruby) {
+        if (!other_ruby || base_within(self, other)) continue;
+        if (!base_within(other, self) && (nested_only || i > index)) continue;
+      }
+      else if (nested_only || (!other_ruby && i > index)) continue;
+      here += glayinline_lay_annotation_thickness(p, i, line_lo, line_hi);
+    }
+    if (here > inside) inside = here;
   }
   return inside;
 }
@@ -704,7 +720,7 @@ static bool mark_edge(const LI_Paragraph * p, size_t index, size_t lo, size_t hi
   const PAnnotation * annotation = &p->annotations[index];
   if (!glayinline_lay_base_edge(p, annotation, lo, hi, glayinline_lay_annotation_over(p, annotation), start, end,
           line_ascent, line_descent, out)) return false;
-  *out += glayinline_lay_annotation_inside(p, index, lo, hi, start, end)
+  *out += glayinline_lay_annotation_inside(p, index, lo, hi, start, end, false)
       + glayinline_lay_annotation_thickness(p, index, start, end);
   return true;
 }

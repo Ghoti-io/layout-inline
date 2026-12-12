@@ -17155,6 +17155,43 @@ TEST(LayoutAnnotation, AMergedAnnotationBrokenAcrossLinesHasThePartsWhoseBasesAr
   EXPECT_EQ(cd.box.x, second.annotations[0].box.x);
 }
 
+TEST(LayoutRubyNested, ARubyInsideARubysBaseStandsBetweenIt) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 3);
+  auto lay = [&](size_t outer_first) {
+    GLAYINLINE_Annotation outer = ruby_over(one, 0, 3, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    GLAYINLINE_Annotation left = ruby_over(one, 0, 1, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    GLAYINLINE_Annotation right = ruby_over(one, 2, 3, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    for (GLAYINLINE_Annotation * r : {&outer, &left, &right}) r->style.size = kSize / 2;
+    std::vector<GLAYINLINE_Annotation> all = outer_first ? std::vector<GLAYINLINE_Annotation>{outer, left, right}
+        : std::vector<GLAYINLINE_Annotation>{left, right, outer};
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = all.data();
+    o.annotation_count = all.size();
+    Para para("XXX", {one}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    std::vector<GLAYINLINE_Rect> boxes(3);
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    EXPECT_EQ(l.annotation_count, 3u);
+    for (size_t i = 0; i < l.annotation_count && i < 3; i++) boxes[i] = l.annotations[i].box;
+    const size_t o_at = outer_first ? 0 : 2, a = outer_first ? 1 : 0;
+    /* The inner two stand side by side over the base; the outer one stands on them, one annotation up, not two. */
+    EXPECT_EQ(boxes[a].y, boxes[a + 1].y) << outer_first;
+    EXPECT_EQ(boxes[o_at].y + boxes[o_at].height, boxes[a].y) << outer_first;
+  };
+  lay(0);
+  lay(1);
+  /* Crossing bases are refused. */
+  GLAYINLINE_Annotation first = ruby_over(one, 0, 2, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  GLAYINLINE_Annotation crossing = ruby_over(one, 1, 3, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  std::vector<GLAYINLINE_Annotation> bad = {first, crossing};
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = bad.data();
+  o.annotation_count = bad.size();
+  EXPECT_EQ(Para("XXX", {one}, o).created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesThickenItsTrack) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);

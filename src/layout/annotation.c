@@ -162,8 +162,14 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
       const bool disjoint = a->base_end <= b->base_start || b->base_end <= a->base_start;
       const bool coincident = a->base_start == b->base_start && a->base_end == b->base_end;
       /* Emphasis marks are per cluster, so emphasis may cross a ruby's base edges (css-text-decor-4 sets marks and
-       * ruby over one text); annotations of one kind nest only by coinciding. */
-      if (!disjoint && !coincident && a->kind == b->kind) return false;
+       * ruby over one text); annotations of one kind nest by coinciding, and ruby also by one base holding the other
+       * (ruby inside a ruby base), which an inter-character column has no room for. Bases never cross. */
+      const bool contains = a->kind == GLAYINLINE_ANNOTATION_RUBY
+          && a->position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
+          && b->position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
+          && ((a->base_start <= b->base_start && b->base_end <= a->base_end)
+              || (b->base_start <= a->base_start && a->base_end <= b->base_end));
+      if (!disjoint && !coincident && !contains && a->kind == b->kind) return false;
     }
     if (!glayinline_lay_annotation_tree_valid(a->children, a->child_count,
             a->text_length, 0, a->text_length, depth + 1)) return false;
@@ -966,8 +972,11 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     }
   }
   /* Reserve the full annotation advance for breaking. AUTO overhang is decided from the
-   * actual rendered line below; it must never reduce this paragraph-wide reservation. */
+   * actual rendered line below; it must never reduce this paragraph-wide reservation.
+   * An inner base first, so that an outer base is measured with the room its inner ones took. */
+  for (size_t length = 1; length <= p->unit_count; length++)
   for (size_t i = 0; i < p->annotation_count; i++) {
+    if (p->annotations[i].unit_end - p->annotations[i].unit_start != length) continue;
     PAnnotation * a = &p->annotations[i];
     if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY) continue;
     if (a->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
