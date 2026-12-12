@@ -617,8 +617,8 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     if (items[i].kind != GLAYINLINE_ANNOTATION_RUBY
         || (items[i].position != GLAYINLINE_ANNOTATION_ALTERNATE && !under_first)) continue;
     for (size_t j = i; j-- > 0;) {
-      /* Siblings are disjoint or coincide, so one that ends where this one does is on the same base. */
-      if (items[j].kind == GLAYINLINE_ANNOTATION_RUBY
+      /* Only the same range is the same base: a base that contains this one may end where it does. */
+      if (items[j].kind == GLAYINLINE_ANNOTATION_RUBY && items[j].base_start == items[i].base_start
           && items[j].base_end == items[i].base_end && items[j].position != GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
         have_previous = true;
         previous_under = items[j].position == GLAYINLINE_ANNOTATION_UNDER;

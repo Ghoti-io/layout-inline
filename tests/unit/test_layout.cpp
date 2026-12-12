@@ -12877,6 +12877,18 @@ TEST(LayoutRubyAlternate, LevelsOnOneBaseAlternateStartingOverOrUnder) {
   ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.lines[0].annotations[0].position, O);
   EXPECT_EQ(para.layout.lines[0].annotations[1].position, O);
+  // A base containing another is not the same base, though both end at one place.
+  RubyRows nested;
+  nested.add(0, 2, "x", A);
+  nested.add(0, 1, "y", A);
+  nested.add(1, 2, "z", A);
+  options.annotations = nested.items.data();
+  options.annotation_count = 3;
+  Para inner("AB", {nested.font.face}, options);
+  ASSERT_EQ(inner.created, GLAYINLINE_OK);
+  ASSERT_EQ(inner.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(inner.layout.lines[0].annotation_count, 3u);
+  for (size_t i = 0; i < 3; i++) EXPECT_EQ(inner.layout.lines[0].annotations[i].position, O) << i;
 }
 
 TEST(LayoutRubyAlternate, AnEmphasisMarkOrAValueBeyondTheEnumIsRefused) {
