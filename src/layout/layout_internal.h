@@ -198,6 +198,8 @@ typedef struct {
   size_t anchor;     // 1 + the nearest box at or above it aligned to the line's top or bottom, or 0
   int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
   GFNT_F26Dot6 edge_start, edge_end;
+  GFNT_F26Dot6 edge_over, edge_under;
+  int64_t margins_over, margins_under; // the negative block margins of this box and of those that hold it
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
   size_t frag_lo, frag_hi; // its entries in LI_Paragraph.box_frag_at: the units at which a new fragment of it begins
   bool clone, rtl;

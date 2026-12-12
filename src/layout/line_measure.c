@@ -637,8 +637,10 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
   for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
     const size_t b = base_box_on(p, annotation, k, unit_lo, unit_hi);
     if (!b) continue;
+    /* Its margin box: css-ruby-1 has the base container hold its bases' margin boxes. */
     const int64_t edge = box_edge(p, b, over,
-        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent));
+        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent))
+        + (over ? p->boxes[b - 1].edge_over : p->boxes[b - 1].edge_under);
     if (edge > *out) *out = edge;
   }
   return true;
@@ -650,7 +652,8 @@ static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annot
   for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
     const size_t b = base_box_on(p, annotation, k, lo, hi);
     if (!b || (b != anchor && p->boxes[b - 1].anchor != anchor)) continue;
-    const int64_t edge = box_edge(p, b, over, b == anchor ? 0 : p->boxes[b - 1].offset);
+    const int64_t edge = box_edge(p, b, over, b == anchor ? 0 : p->boxes[b - 1].offset)
+        + (over ? p->boxes[b - 1].edge_over : p->boxes[b - 1].edge_under);
     if (edge > *out) *out = edge;
   }
 }

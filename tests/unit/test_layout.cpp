@@ -14290,6 +14290,61 @@ TEST(LayoutLineBox, ABoxBoundsSpanAddsItsBoxsHeightNotItsOwn) {
   }
 }
 
+// ---- line-fit-edge
+
+TEST(LayoutLineFitEdge, AnInlineBoxsBoundsAreItsEdgesMetricsAndItsBlockEdges) {
+  Font font(latin());
+  struct Out { double ascent, height; };
+  auto lay = [&](GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double line_height, double edge_over,
+                 double edge_under, double margin_over = 0) {
+    GLAYINLINE_TextSpan span = plain_span(font, 2);
+    span.style.line_fit_over = over;
+    span.style.line_fit_under = under;
+    if (line_height > 0) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, line_height};
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 2)};
+    boxes[0].edge_over = edge_over;
+    boxes[0].edge_under = edge_under;
+    boxes[0].margin_over = margin_over;
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    Para para("AB", {span}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (para.created != GLAYINLINE_OK) return Out{0, 0};
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    return Out{para.layout.lines[0].baseline - para.layout.lines[0].box.y, para.layout.lines[0].box.height};
+  };
+  using E = GLAYINLINE_TextEdge;
+  const E text = GLAYINLINE_TEXT_EDGE_TEXT, alpha = GLAYINLINE_TEXT_EDGE_ALPHABETIC, lead = GLAYINLINE_TEXT_EDGE_AUTO;
+  const Out plain = lay(lead, lead, 0, 0, 0);
+  const double ascent = plain.ascent, descent = plain.height - plain.ascent;
+  // Leading ignores the box's block edges and takes the whole half-leading.
+  EXPECT_EQ(lay(lead, lead, 4 * kSize, 100, 100).height, 4 * kSize);
+  // text/text: the metrics, no positive half-leading, the edges added.
+  Out got = lay(text, text, 4 * kSize, 100, 40);
+  EXPECT_EQ(got.ascent, ascent + 100);
+  EXPECT_EQ(got.height, ascent + descent + 140);
+  // text/alphabetic: nothing under the baseline.
+  got = lay(text, alpha, 0, 0, 0);
+  EXPECT_EQ(got.ascent, ascent);
+  EXPECT_EQ(got.height, ascent);
+  // A negative half-leading still shrinks them.
+  got = lay(text, text, (ascent + descent) / 2, 0, 0);
+  EXPECT_EQ(got.height, (ascent + descent) / 2);
+  EXPECT_EQ(got.ascent, ascent - (ascent + descent) / 4);
+  // ex and cap give a lower over edge than text does here.
+  EXPECT_LT(lay(GLAYINLINE_TEXT_EDGE_EX, alpha, 0, 0, 0).height, ascent);
+  // A negative margin is in the sum once, however many of the box's own runs and strut it reaches.
+  got = lay(text, text, 0, -64, 0, -64);
+  EXPECT_EQ(got.ascent, ascent - 64);
+  // Both edges leading or neither, and each its own side's.
+  for (auto [over, under] : {std::pair<E, E>{text, lead}, {lead, text}, {alpha, text},
+           {text, GLAYINLINE_TEXT_EDGE_CAP}}) {
+    GLAYINLINE_TextSpan span = plain_span(font, 2);
+    span.style.line_fit_over = over;
+    span.style.line_fit_under = under;
+    EXPECT_EQ(Para("AB", {span}).created, GLAYINLINE_ERR_INVALID) << over << " " << under;
+  }
+}
+
 // ---- text-group-align
 
 TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {
@@ -16924,6 +16979,26 @@ TEST(LayoutAnnotation, AMergedAnnotationBrokenAcrossLinesHasThePartsWhoseBasesAr
   EXPECT_EQ(cd.base_end, 5u);
   EXPECT_EQ(cd.box.width, 2 * kLetter);
   EXPECT_EQ(cd.box.x, second.annotations[0].box.x);
+}
+
+TEST(LayoutRubyBaseBox, AnAnnotationStandsOnItsBaseBoxsMarginBox) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  auto reach = [&](double edge) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(one, 0, 0, 2)};
+    boxes[0].edge_over = edge;
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.base_box = 1;
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    return l.runs[0].glyphs[0].y - (l.annotations[0].box.y + l.annotations[0].box.height);
+  };
+  EXPECT_EQ(reach(100), reach(0) + 100);
 }
 
 TEST(LayoutRubyBaseBox, AnAnnotationStandsAgainstItsBaseBoxAndItsTextMovedTowardIt) {

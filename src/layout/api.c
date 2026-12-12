@@ -359,6 +359,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->content_language = s->content_language;
   o->hyphenation_key = s->hyphenation_key;
   o->box_bounds = s->box_bounds;
+  o->line_fit_over = s->line_fit_over;
+  o->line_fit_under = s->line_fit_under;
   o->features = s->features;
   o->feature_count = s->feature_count;
   o->variation = s->variation;
@@ -481,8 +483,12 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->no_wrap = in->no_wrap;
   out->direction = in->direction;
   if ((r = style_in(c, &in->style, &out->style)) == GLAYINLINE_OK
-      && (r = to26(in->edge_start, c->scale, true, &out->edge_start)) == GLAYINLINE_OK) {
-    r = to26(in->edge_end, c->scale, true, &out->edge_end);
+      && (r = to26(in->edge_start, c->scale, true, &out->edge_start)) == GLAYINLINE_OK
+      && (r = to26(in->edge_end, c->scale, true, &out->edge_end)) == GLAYINLINE_OK
+      && (r = to26(in->edge_over, c->scale, true, &out->edge_over)) == GLAYINLINE_OK
+      && (r = to26(in->edge_under, c->scale, true, &out->edge_under)) == GLAYINLINE_OK
+      && (r = to26(in->margin_over, c->scale, true, &out->margin_over)) == GLAYINLINE_OK) {
+    r = to26(in->margin_under, c->scale, true, &out->margin_under);
   }
   return r;
 }

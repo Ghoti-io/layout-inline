@@ -388,6 +388,71 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
   return GLAYINLINE_OK;
 }
 
+/* `line-fit-edge`: both edges leading, or an over edge and an under edge of the metrics. */
+static bool line_fit_valid(const LI_TextStyle * s) {
+  const GLAYINLINE_TextEdge over = s->line_fit_over, under = s->line_fit_under;
+  const bool leading = over == GLAYINLINE_TEXT_EDGE_AUTO || over == GLAYINLINE_TEXT_EDGE_LEADING;
+
+  if (leading) return under == GLAYINLINE_TEXT_EDGE_AUTO || under == GLAYINLINE_TEXT_EDGE_LEADING;
+  return (unsigned)over <= GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK && over != GLAYINLINE_TEXT_EDGE_ALPHABETIC
+      && (under == GLAYINLINE_TEXT_EDGE_TEXT || under == GLAYINLINE_TEXT_EDGE_ALPHABETIC
+          || under == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || under == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK);
+}
+
+static bool line_fit_leading(const LI_TextStyle * s) {
+  return s->line_fit_over == GLAYINLINE_TEXT_EDGE_AUTO || s->line_fit_over == GLAYINLINE_TEXT_EDGE_LEADING;
+}
+
+/*
+ * css-inline-3 4.1 for an inline box whose `line-fit-edge` is not `leading`: its layout bounds are the edges' metrics,
+ * less half of any negative leading on each side (a positive one is not added), plus its margin, border and padding.
+ */
+static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
+    int64_t over_extra, int64_t under_extra, GLAYINLINE_Error * error) {
+  const GFNT_Variation * variation = glayinline_lay_face_variation(style, run->face_index);
+  int64_t over = run->ascent, under = run->descent;
+  GFNT_Error font_error;
+  GFNT_Result got;
+  uint16_t upem = 0;
+
+  gfnt_error_clear(&font_error);
+  if ((got = gfnt_face_units_per_em(run->face, &upem, &font_error)) != GFNT_OK) {
+    return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
+  }
+  if (style->line_fit_over == GLAYINLINE_TEXT_EDGE_CAP || style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX) {
+    double ratio;
+    const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(run->face, variation,
+        style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio, error);
+    if (r != GLAYINLINE_OK) return r;
+    over = (int64_t)(ratio * (double)run->size + 0.5);
+  }
+  if (style->line_fit_under == GLAYINLINE_TEXT_EDGE_ALPHABETIC) under = 0;
+  for (int side = 0; side < 2; side++) {
+    const GLAYINLINE_TextEdge edge = side ? style->line_fit_under : style->line_fit_over;
+    double coordinate;
+    if ((edge != GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC && edge != GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) || !upem
+        || !glayinline_lay_ideographic_baseline(run->face, variation, edge, !side, &coordinate)) continue;
+    const double at = coordinate * (double)run->size / upem;
+    if (side) under = (int64_t)(-at + (at < 0 ? 0.5 : -0.5));
+    else over = (int64_t)(at + (at < 0 ? -0.5 : 0.5));
+  }
+  if (style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL) {
+    const int64_t leading = (int64_t)run->line_height - (over + under);
+    if (leading < 0) {
+      over += leading / 2;
+      under += leading - leading / 2;
+    }
+  }
+  const int64_t ascent = over - run->base + over_extra, descent = under + run->base + under_extra;
+  if (ascent < INT32_MIN || ascent > INT32_MAX || descent < INT32_MIN || descent > INT32_MAX) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "line-fit-edge bounds exceed the range held");
+  }
+  run->inline_ascent = (GFNT_F26Dot6)ascent;
+  run->inline_descent = (GFNT_F26Dot6)descent;
+  return GLAYINLINE_OK;
+}
+
 /* Prepare the per-run inline box. Arithmetic is kept in 64 bits until range checked. */
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style) {
   int64_t content = (int64_t)run->ascent + run->descent;
@@ -847,6 +912,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
       || (unsigned)s->alignment > GLAYINLINE_ALIGNMENT_HANGING
       || (unsigned)s->baseline_shift > GLAYINLINE_BASELINE_SHIFT_CENTER
+      || !line_fit_valid(s)
       || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
       || ((unsigned)s->text_transform & ~0x1fu) != 0
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
@@ -3512,6 +3578,50 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
 }
 
 /** Each box's strut and baseline, and the box each span and run is in. */
+/* `line-fit-edge` on the boxes' struts and on the text in them, with negative block margins reaching inside. */
+static GLAYINLINE_Result take_line_fit(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * options = cs->options;
+  GLAYINLINE_Result r;
+
+  for (size_t i = 0; i < p->box_count; i++) {
+    const LI_InlineBox * in = &options->boxes[i];
+    PBox * box = &p->boxes[i];
+    const PBox * parent = box->parent ? &p->boxes[box->parent - 1] : NULL;
+    const bool fit = !line_fit_leading(&in->style);
+
+    box->margins_over = (parent ? parent->margins_over : 0) + (fit && in->margin_over < 0 ? in->margin_over : 0);
+    box->margins_under = (parent ? parent->margins_under : 0) + (fit && in->margin_under < 0 ? in->margin_under : 0);
+    if (fit) {
+      /* Its own margins are in edge_over and edge_under: only its holders' are added. */
+      r = fit_run_bounds(&box->metrics, &in->style,
+          (int64_t)in->edge_over + (parent ? parent->margins_over : 0),
+          (int64_t)in->edge_under + (parent ? parent->margins_under : 0), cs->error);
+      if (r != GLAYINLINE_OK) return r;
+    }
+    else if (box->margins_over || box->margins_under) {
+      box->metrics.inline_ascent += (GFNT_F26Dot6)box->margins_over;
+      box->metrics.inline_descent += (GFNT_F26Dot6)box->margins_under;
+    }
+  }
+  for (size_t i = 0; i < p->run_count; i++) {
+    PRun * run = &p->runs[i];
+    if (run->object || !run->box) continue;
+    const PBox * box = &p->boxes[run->box - 1];
+    const LI_TextStyle * style = &p->styles[run->span];
+    if (!line_fit_leading(style)) {
+      if ((r = fit_run_bounds(run, style, box->margins_over, box->margins_under, cs->error)) != GLAYINLINE_OK) {
+        return r;
+      }
+    }
+    else {
+      run->inline_ascent += (GFNT_F26Dot6)box->margins_over;
+      run->inline_descent += (GFNT_F26Dot6)box->margins_under;
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 /* A `box_bounds` span's runs take the layout bounds of the box they are in, or of the root's strut. */
 static void take_box_bounds(CreateState * cs) {
   LI_Paragraph * p = cs->p;
@@ -3558,6 +3668,8 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->edge_end = in->edge_end;
     box->clone = in->clone;
     box->no_strut = in->no_strut;
+    box->edge_over = in->edge_over;
+    box->edge_under = in->edge_under;
     box->ws = box_white_space(options, i + 1);
     box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
     if ((r = glayinline_lay_face_size(p, style, 0, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
@@ -3600,8 +3712,11 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   for (size_t i = 0; i < p->run_count; i++) {
     p->runs[i].box = p->span_box[p->runs[i].span];
   }
-  take_box_bounds(cs);
-  GLAYINLINE_Result edges = set_box_edges(cs);
+  GLAYINLINE_Result edges = take_line_fit(cs);
+  if (edges == GLAYINLINE_OK) {
+    take_box_bounds(cs);
+    edges = set_box_edges(cs);
+  }
   // The paragraph holds what it needs of them, and a paragraph made from these options later has none.
   p->options.boxes = NULL;
   p->options.box_count = 0;

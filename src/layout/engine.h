@@ -122,6 +122,8 @@ typedef struct LI_TextStyle {
   GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
   uint32_t hyphenation_key;        ///< As ::GLAYINLINE_TextStyle::hyphenation_key.
   bool box_bounds;                 ///< As ::GLAYINLINE_TextStyle::box_bounds.
+  GLAYINLINE_TextEdge line_fit_over;  ///< As ::GLAYINLINE_TextStyle::line_fit_over.
+  GLAYINLINE_TextEdge line_fit_under;
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
@@ -245,6 +247,7 @@ typedef struct LI_InlineBox {
   LI_TextStyle style;
   GFNT_BidiDirection direction;      ///< Whose start edge_start is; AUTO is the paragraph's.
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
+  GFNT_F26Dot6 edge_over, edge_under, margin_over, margin_under;
   bool clone;
   bool has_white_space;              ///< Whether the next two are the box's own; else its parent's.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse;

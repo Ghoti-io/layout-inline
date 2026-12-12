@@ -551,6 +551,29 @@ typedef struct GLAYINLINE_TextSpacingValues {
 } GLAYINLINE_TextSpacingValues;
 
 /**
+ * @brief An edge of the text box for CSS `text-box-edge`, which `text-box-trim` trims the first and last line boxes to.
+ *
+ * The over edge may be ::GLAYINLINE_TEXT_EDGE_TEXT, CAP, EX, IDEOGRAPHIC, IDEOGRAPHIC_INK or LEADING; the under edge TEXT,
+ * ALPHABETIC, IDEOGRAPHIC, IDEOGRAPHIC_INK or LEADING.
+ * ::GLAYINLINE_TEXT_EDGE_AUTO is `auto`, which Chromium 156 treats as `text`.
+ */
+typedef enum GLAYINLINE_TextEdge {
+  GLAYINLINE_TEXT_EDGE_AUTO = 0,
+  GLAYINLINE_TEXT_EDGE_LEADING,    ///< The line box's own edge: nothing is trimmed on that side.
+  GLAYINLINE_TEXT_EDGE_TEXT,       ///< The font's ascent (over) or descent (under), by the style's `line_metrics`.
+  GLAYINLINE_TEXT_EDGE_CAP,        ///< The cap height above the baseline (over only).
+  GLAYINLINE_TEXT_EDGE_EX,         ///< The x-height above the baseline (over only).
+  GLAYINLINE_TEXT_EDGE_ALPHABETIC, ///< The baseline (under only).
+  /**
+   * The ideographic em box's edge: the face's BASE `idtp` (over) or `ideo` (under) baseline. A face without one has the
+   * ascent or descent stand in, as CSS Inline 3 (Appendix A) allows and Firefox 158.0.1 does (it ignores BASE).
+   */
+  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC,
+  /** The ideographic character face's edge: BASE `icft` or `icfb`, else as ::GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC. */
+  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK
+} GLAYINLINE_TextEdge;
+
+/**
  * @brief How a stretch of text is set. Nothing here is owned: it all outlives the paragraph.
  *
  * A zeroed style is not valid: @p faces and @p size must be given.
@@ -579,6 +602,17 @@ typedef struct GLAYINLINE_TextStyle {
    * ::GLAYINLINE_ParagraphOptions::strut.
    */
   bool box_bounds;
+  /**
+   * CSS `line-fit-edge` (css-inline-3 4.1): the metrics an inline box's layout bounds are made from, over and under,
+   * and so for the spans in one. ::GLAYINLINE_TEXT_EDGE_AUTO (0) and ::GLAYINLINE_TEXT_EDGE_LEADING are the initial
+   * `leading`, which takes the ascent and descent with the whole half-leading and ignores the box's margin, border and
+   * padding. Any other edge gives the over edge its metric (TEXT, CAP, EX or IDEOGRAPHIC, IDEOGRAPHIC_INK) and the
+   * under edge its (TEXT, ALPHABETIC or IDEOGRAPHIC, IDEOGRAPHIC_INK); a positive half-leading is not added; and the
+   * box's ::GLAYINLINE_InlineBox::edge_over and `edge_under` are part of the bounds. Both must be leading or neither.
+   * The root's strut and text outside every box are always `leading`.
+   */
+  GLAYINLINE_TextEdge line_fit_over;
+  GLAYINLINE_TextEdge line_fit_under; ///< As @p line_fit_over, on the under side.
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
@@ -782,6 +816,19 @@ typedef struct GLAYINLINE_InlineBox {
   bool no_strut;
   /** CSS `white-space-trim` on the box: GLAYINLINE_WhiteSpaceTrim bits; zero is `none`. */
   unsigned white_space_trim;
+  /**
+   * The box's margin, border and padding on its over side (up in horizontal text), summed: signed, in the caller's
+   * unit, 0 for none. Part of its layout bounds unless its style's line-fit-edge is `leading`, and where a ruby
+   * stands on a base box, of that box's margin box.
+   */
+  double edge_over;
+  double edge_under; ///< As @p edge_over, on the under side.
+  /**
+   * The margins alone on the same sides. Only a negative one counts: it is also added to the layout bounds of the
+   * boxes and text inside (css-inline-3 4.1), where line-fit-edge is not `leading`.
+   */
+  double margin_over;
+  double margin_under;
   GLAYINLINE_WrapBreak wrap_before;  ///< CSS `wrap-before` on the box.
   GLAYINLINE_WrapBreak wrap_after;   ///< CSS `wrap-after` on the box.
   GLAYINLINE_WrapInside wrap_inside; ///< CSS `wrap-inside` on the box.
@@ -2381,29 +2428,6 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLI
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_first_letter_length(const char * text, size_t length, size_t * out,
     GLAYINLINE_Error * error);
-
-/**
- * @brief An edge of the text box for CSS `text-box-edge`, which `text-box-trim` trims the first and last line boxes to.
- *
- * The over edge may be ::GLAYINLINE_TEXT_EDGE_TEXT, CAP, EX, IDEOGRAPHIC, IDEOGRAPHIC_INK or LEADING; the under edge TEXT,
- * ALPHABETIC, IDEOGRAPHIC, IDEOGRAPHIC_INK or LEADING.
- * ::GLAYINLINE_TEXT_EDGE_AUTO is `auto`, which Chromium 156 treats as `text`.
- */
-typedef enum GLAYINLINE_TextEdge {
-  GLAYINLINE_TEXT_EDGE_AUTO = 0,
-  GLAYINLINE_TEXT_EDGE_LEADING,    ///< The line box's own edge: nothing is trimmed on that side.
-  GLAYINLINE_TEXT_EDGE_TEXT,       ///< The font's ascent (over) or descent (under), by the style's `line_metrics`.
-  GLAYINLINE_TEXT_EDGE_CAP,        ///< The cap height above the baseline (over only).
-  GLAYINLINE_TEXT_EDGE_EX,         ///< The x-height above the baseline (over only).
-  GLAYINLINE_TEXT_EDGE_ALPHABETIC, ///< The baseline (under only).
-  /**
-   * The ideographic em box's edge: the face's BASE `idtp` (over) or `ideo` (under) baseline. A face without one has the
-   * ascent or descent stand in, as CSS Inline 3 (Appendix A) allows and Firefox 158.0.1 does (it ignores BASE).
-   */
-  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC,
-  /** The ideographic character face's edge: BASE `icft` or `icfb`, else as ::GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC. */
-  GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK
-} GLAYINLINE_TextEdge;
 
 /**
  * @brief How much `text-box-trim` takes from the first line box's over side and the last line box's under side, in the
