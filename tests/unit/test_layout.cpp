@@ -17192,6 +17192,26 @@ TEST(LayoutRubyNested, ARubyInsideARubysBaseStandsBetweenIt) {
   EXPECT_EQ(Para("XXX", {one}, o).created, GLAYINLINE_ERR_INVALID);
 }
 
+TEST(LayoutRubyNested, AnEmptyBaseIsAnObjectOfNoAdvance) {
+  Font font({'X', 'p'});
+  GLAYINLINE_InlineObject nothing{};
+  nothing.no_line_height = true;
+  std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, 1), plain_span(font, 3), plain_span(font, 1)};
+  spans[1].style.inline_object = &nothing;
+  GLAYINLINE_Annotation ruby = ruby_over(spans[0], 1, 4, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("X\xEF\xBF\xBC" "X", spans, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & l = para.layout.lines[0];
+  ASSERT_EQ(l.annotation_count, 1u);
+  EXPECT_GT(l.annotations[0].box.width, 0);
+  EXPECT_EQ(l.extent, 2 * kLetter + l.annotations[0].box.width) << "the empty base takes its annotation's width";
+}
+
 TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesThickenItsTrack) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);
