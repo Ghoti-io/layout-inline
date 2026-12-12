@@ -16981,6 +16981,28 @@ TEST(LayoutAnnotation, AMergedAnnotationBrokenAcrossLinesHasThePartsWhoseBasesAr
   EXPECT_EQ(cd.box.x, second.annotations[0].box.x);
 }
 
+TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesThickenItsTrack) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  struct Out { double track, gap; };
+  auto lay = [&](double over, double under) {
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.edge_over = over;
+    ruby.edge_under = under;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    return Out{l.annotations[0].box.height, l.runs[0].glyphs[0].y - l.annotations[0].runs[0].glyphs[0].pen_y};
+  };
+  const Out plain = lay(0, 0), padded = lay(100, 40);
+  EXPECT_EQ(padded.track, plain.track + 140);
+  EXPECT_EQ(padded.gap, plain.gap + 40) << "the under edge stands between the base and the annotation's text";
+}
+
 TEST(LayoutRubyBaseBox, AnAnnotationStandsOnItsBaseBoxsMarginBox) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);

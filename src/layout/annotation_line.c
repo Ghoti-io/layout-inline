@@ -886,8 +886,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   while (line_lo < p->unit_count && p->cp_byte[p->units[line_lo].cp_end] <= base_line->start) line_lo++;
   for (line_hi = line_lo; line_hi < p->unit_count && p->cp_byte[p->units[line_hi].cp_start] < base_line->end;
       line_hi++) {}
-  track_ascent = source_line->ascent;
-  track_descent = source_line->descent;
+  track_ascent = (int64_t)source_line->ascent + source->descriptor.edge_over;
+  track_descent = (int64_t)source_line->descent + source->descriptor.edge_under;
   if (source->track_ruby) {
     /* Its level's track of its ruby on this line (Issue 4987 (b)). */
     GFNT_F26Dot6 a, d;
@@ -1102,8 +1102,8 @@ GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, 
   if (r == GLAYINLINE_OK) r = glayinline_engine_paragraph_layout(shaped->shaped, LI_LAYOUT_UNBOUNDED,
       &layout, error);
   if (r == GLAYINLINE_OK && layout.line_count) {
-    shaped->ascent = layout.lines[0].ascent;
-    shaped->descent = layout.lines[0].descent;
+    shaped->ascent = layout.lines[0].ascent + shaped->descriptor.edge_over;
+    shaped->descent = layout.lines[0].descent + shaped->descriptor.edge_under;
   }
   glayinline_engine_layout_free(&layout);
   if (r != GLAYINLINE_OK) glayinline_engine_paragraph_free(shaped->shaped);

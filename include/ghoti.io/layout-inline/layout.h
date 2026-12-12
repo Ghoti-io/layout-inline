@@ -1034,6 +1034,13 @@ typedef struct GLAYINLINE_Annotation {
    */
   size_t base_box;
   /**
+   * The annotation's margin, border and padding on its over and under sides, each summed, signed, in the caller's
+   * unit; 0 for none. Its annotation container holds its margin box (css-ruby-1 "Block-axis Interlinear Layout"), so
+   * its track is that much thicker on each side. Ruby only.
+   */
+  double edge_over;
+  double edge_under; ///< As @p edge_over, on the under side.
+  /**
    * The annotation's own content, where it is more than text in @p style (`<rt>a<b>b</b><img></rt>`): spans over
    * @p text, as a paragraph's (styles, inline objects), their lengths summing to @p text_length; NULL and 0 for
    * @p style throughout. @p style stays the annotation container's: its strut, its own `vertical-align`, and what

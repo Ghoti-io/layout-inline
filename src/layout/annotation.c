@@ -75,6 +75,7 @@ static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * 
       && a->has_white_space == b->has_white_space
       && (!a->has_white_space || (a->white_space_collapse == b->white_space_collapse && a->no_wrap == b->no_wrap))
       && a->group_break == b->group_break && a->overhang == b->overhang
+      && a->edge_over == b->edge_over && a->edge_under == b->edge_under
       && a->style.direction == b->style.direction
       && !a->child_count && !b->child_count
       && annotation_style_equal(&a->style, &b->style);
@@ -924,8 +925,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not measure ruby annotation text");
     }
-    annotation->ascent = annotation_layout.lines[0].ascent;
-    annotation->descent = annotation_layout.lines[0].descent;
+    annotation->ascent = annotation_layout.lines[0].ascent + source->edge_over;
+    annotation->descent = annotation_layout.lines[0].descent + source->edge_under;
     glayinline_engine_layout_free(&annotation_layout);
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS) {
       if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT) {
