@@ -2679,6 +2679,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   memset(glyph, 0, sizeof *glyph);
   glyph->glyph = GFNT_GLYPH_NONE;
   glyph->cluster = (uint32_t)p->cp_byte[start];
+  glyph->unit = p->unit_count;
   glyph->advance = object->advance;
   glyph->has_ink = false;
   unit = &p->units[p->unit_count++];

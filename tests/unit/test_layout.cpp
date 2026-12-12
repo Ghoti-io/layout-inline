@@ -12805,6 +12805,35 @@ struct RubyRows {
 };
 }  // namespace
 
+// An object after a letter takes the room a wider annotation over it makes, as a letter would.
+TEST(LayoutRubyObject, AnObjectAwayFromTheLineStartMovesByItsBaseAlignment) {
+  Font font{latin()};
+  for (GLAYINLINE_AnnotationAlign align : {GLAYINLINE_ANNOTATION_ALIGN_CENTER, GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND}) {
+    RubyRows rows;
+    rows.add(1, 4, "xxxxxxxx", GLAYINLINE_ANNOTATION_OVER);
+    rows.items[0].align = align;
+    static int identity;
+    GLAYINLINE_InlineObject object{};
+    object.advance = 2 * kLetter;
+    object.ascent = 640;
+    object.user = &identity;
+    GLAYINLINE_TextSpan letter = plain_span(font, 1), placeholder = plain_span(font, 3);
+    placeholder.style.inline_object = &object;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = rows.items.data();
+    options.annotation_count = 1;
+    Para para("a\xEF\xBF\xBC", {letter, placeholder}, options);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].run_count, 2u);
+    const GLAYINLINE_PlacedGlyph & glyph = para.layout.lines[0].runs[1].glyphs[0];
+    // The annotation is six letters wider than the object, half of that on each side.
+    EXPECT_EQ(glyph.pen_x, kLetter);
+    EXPECT_EQ(glyph.x, kLetter + 3 * kLetter);
+    EXPECT_EQ(glyph.space_before, 3 * kLetter);
+    EXPECT_EQ(glyph.natural_advance, 2 * kLetter);
+  }
+}
+
 // An annotation's own vertical-align moves its text in its track from its container's strut: up for a positive length.
 TEST(LayoutRubyShift, AnAnnotationsBaselineShiftRaisesItsText) {
   auto baseline = [](double shift, double * track_height) {
