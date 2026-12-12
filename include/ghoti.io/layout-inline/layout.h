@@ -1626,7 +1626,12 @@ typedef struct GLAYINLINE_LineRun {
    */
   double edge_before;
   double edge_after;
-  void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
+  /**
+   * Caller identity for an inline object; NULL for text. Object pixels are not ink. An object is at its glyph's
+   * ::GLAYINLINE_PlacedGlyph::x (and @c y), not at the run's `pos`: justification and ruby can put room before it,
+   * which the run's advance holds.
+   */
+  void * object;
   double small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0 when it has none.
   double position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0 when it has none.
   /** The location its face was shaped at (the style's, borrowed), or NULL for the face's default. */

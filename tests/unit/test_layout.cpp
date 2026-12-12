@@ -14819,6 +14819,34 @@ TEST(LayoutRubyAlign, AnAnnotationNarrowerThanItsBaseIsSpreadBetweenItsCJKCharac
   }
 }
 
+// An atomic inline that begins a spread base moves with the room put before it, as a letter does.
+TEST(LayoutRubyAlign, AnObjectBeginningASpreadBaseMovesWithTheRoomBeforeIt) {
+  Font font({'A', 'x'});
+  int identity = 0;
+  GLAYINLINE_InlineObject object{};
+  object.advance = kLetter;
+  object.ascent = 640;
+  object.descent = 128;
+  object.user = &identity;
+  GLAYINLINE_TextSpan span = plain_span(font, 3);
+  span.style.inline_object = &object;
+  GLAYINLINE_Annotation ruby = ruby_over(plain_span(font, 3), 0, 3, "xxxx", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.base_align = GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND;
+  ruby.base_align_set = true;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("\xEF\xBF\xBC", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.extent, 4 * kLetter);
+  // The run starts where the room does: the object is at its glyph, past the room put before it.
+  EXPECT_EQ(line.runs[0].pos, 0);
+  EXPECT_EQ(line.runs[0].glyphs[0].x, 1.5 * kLetter);
+  EXPECT_EQ(line.runs[0].glyphs[0].space_before, 1.5 * kLetter);
+}
+
 TEST(LayoutRubyAlign, ABaseOfOneCharacterAlignedSpaceBetweenIsCentered) {
   Font font(latin());
   const GLAYINLINE_TextSpan span = plain_span(font, 1);
