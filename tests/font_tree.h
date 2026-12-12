@@ -254,7 +254,7 @@ private:
   bool dirty_ = false;
 };
 
-GFNT_FontQuery query(const char * family, GFNT_F16Dot16 weight = 0, GFNT_F16Dot16 width = 0,
+[[maybe_unused]] GFNT_FontQuery query(const char * family, GFNT_F16Dot16 weight = 0, GFNT_F16Dot16 width = 0,
     GFNT_Slant slant = GFNT_SLANT_ROMAN) {
   static const char * families[1];
   families[0] = family;
