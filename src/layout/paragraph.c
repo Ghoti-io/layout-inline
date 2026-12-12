@@ -3330,10 +3330,21 @@ static bool box_holds_unit(const PBox * box, size_t unit) {
   return box->first && unit + 1 >= box->first && unit + 1 <= box->last;
 }
 
+/** Whether a box holding @p box starts its text at unit @p unit, which is after the first one. */
+static bool opens_around(const LI_Paragraph * p, size_t box, size_t unit) {
+  for (size_t b = p->boxes[box].parent; b; b = p->boxes[b - 1].parent) {
+    const PBox * around = &p->boxes[b - 1];
+    if (around->first && box_holds_unit(around, unit) && !box_holds_unit(around, unit - 1)) return true;
+  }
+  return false;
+}
+
 /**
  * Say which unit each box without units of its own stays beside: the one that follows it, unless a box that
- * holds the one before it, and not that one, holds it too, so that it stays inside that box. At the end of the
- * text it follows the last unit, or after a forced break it is alone on the last line.
+ * holds the one before it, and not that one, holds it too, so that it stays inside that box; or unless a line may
+ * wrap between the two, when it stays on the line before, as browsers set it, but for one a box starting at the
+ * following unit holds. At the end of the text it follows the last unit, or after a forced break it is alone on the
+ * last line.
  */
 static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
   LI_Paragraph * p = cs->p;
@@ -3370,8 +3381,11 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     PEmpty * empty = &found[e++];
     empty->box = i;
     empty->unit = lo;
-    if (lo && ((around && box_holds_unit(around, lo - 1) && !box_holds_unit(around, lo))
-            || (lo == n && !p->units[n - 1].hard))) {
+    const Unit * before = lo ? &p->units[lo - 1] : NULL;
+    if (before && ((around && box_holds_unit(around, lo - 1) && !box_holds_unit(around, lo))
+            || (lo == n && !before->hard)
+            || (lo < n && (before->opportunity || before->emergency) && !before->hard && !before->forced
+                && !opens_around(p, i, lo)))) {
       empty->unit = lo - 1;
       empty->after = true;
     }

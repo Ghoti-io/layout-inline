@@ -1343,8 +1343,10 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   break is only taken where the cloned end edge fits too). A line that ends at a hyphen has the end edge after the hyphen.
   min-content counts what each word's line would repeat; max-content, the one line's.
 - **Empty boxes.** A box with no text of its own (`start` equal to `end`, or holding only such boxes) keeps its place:
-  both edges take room there and its strut counts on that line. It goes with the text that follows it, onto the next
-  line where a line wraps between them, unless it is inside a box that ends there, when it stays with the text before.
+  both edges take room there and its strut counts on that line. It goes with the text that follows it, except where a
+  line may wrap between it and the text before, or it is inside a box that ends there: then it stays with the text
+  before. Where a box holding it starts its text at that point, it goes with that text. Chromium does the same
+  (probed with `XX <span></span>YYY` and its variants).
   At the end of the text it follows the last character; after a final forced break it is on the last line, which holds
   nothing else.
 - **Lines with no height** (CSS 2 section 9.4.2). In a paragraph with boxes, a line that holds only boxes without edges

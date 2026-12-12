@@ -10332,21 +10332,34 @@ TEST(LayoutEmptyBoxes, ItsEdgesTakeRoomWhereItStandsInTheText) {
   EXPECT_EQ(line.runs[1].edge_after, 400);
 }
 
-TEST(LayoutEmptyBoxes, ItGoesWithTheTextAfterItUnlessItIsInsideTheBoxBefore) {
+TEST(LayoutEmptyBoxes, ItStaysOnTheLineBeforeAWrapAndGoesWithTheTextOtherwise) {
+  // As Chromium sets XX <span></span>YYY and its variants: the box is on the line before the wrap, with its edges,
+  // unless a box that starts at the following text holds it.
   Font font(latin());
   GLAYINLINE_TextSpan word = plain_span(font, 3), rest = plain_span(font, 2);
   const std::vector<GLAYINLINE_InlineBox> after_space = {box_of(word, 0, 3, 3, 80)};
-  Para next("AB CD", {word, rest}, boxed(after_space));
-  ASSERT_EQ(next.lay(2 * kLetter + 40), GLAYINLINE_OK);
-  ASSERT_EQ(next.layout.line_count, 2u);
-  EXPECT_EQ(next.layout.lines[0].extent, 2 * kLetter);
-  EXPECT_EQ(next.layout.lines[1].extent, 2 * kLetter + 80);
-  const std::vector<GLAYINLINE_InlineBox> held = {box_of(word, 0, 0, 3), box_of(word, 1, 3, 3, 80)};
-  Para stays("AB CD", {word, rest}, boxed(held));
-  ASSERT_EQ(stays.lay(3 * kLetter + 80), GLAYINLINE_OK);
+  Para stays("AB CD", {word, rest}, boxed(after_space));
+  ASSERT_EQ(stays.lay(2 * kLetter + 80), GLAYINLINE_OK);
   ASSERT_EQ(stays.layout.line_count, 2u);
   EXPECT_EQ(stays.layout.lines[0].extent, 2 * kLetter + 80);
   EXPECT_EQ(stays.layout.lines[1].extent, 2 * kLetter);
+  const std::vector<GLAYINLINE_InlineBox> opened = {box_of(word, 0, 3, 5), box_of(word, 1, 3, 3, 80)};
+  Para goes("AB CD", {word, rest}, boxed(opened));
+  ASSERT_EQ(goes.lay(2 * kLetter + 80), GLAYINLINE_OK);
+  ASSERT_EQ(goes.layout.line_count, 2u);
+  EXPECT_EQ(goes.layout.lines[0].extent, 2 * kLetter);
+  EXPECT_EQ(goes.layout.lines[1].extent, 2 * kLetter + 80);
+  // With no wrap there, it goes with what follows as before.
+  const std::vector<GLAYINLINE_InlineBox> inside_word = {box_of(word, 0, 1, 1, 80)};
+  Para within("ABC", {plain_span(font, 1), plain_span(font, 2)}, boxed(inside_word));
+  ASSERT_EQ(within.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(within.layout.lines[0].runs[1].edge_before, 80);
+  const std::vector<GLAYINLINE_InlineBox> held = {box_of(word, 0, 0, 3), box_of(word, 1, 3, 3, 80)};
+  Para inside("AB CD", {word, rest}, boxed(held));
+  ASSERT_EQ(inside.lay(3 * kLetter + 80), GLAYINLINE_OK);
+  ASSERT_EQ(inside.layout.line_count, 2u);
+  EXPECT_EQ(inside.layout.lines[0].extent, 2 * kLetter + 80);
+  EXPECT_EQ(inside.layout.lines[1].extent, 2 * kLetter);
 }
 
 TEST(LayoutEmptyBoxes, ItsStrutCountsOnItsLineAndOnNoOther) {
@@ -10357,12 +10370,12 @@ TEST(LayoutEmptyBoxes, ItsStrutCountsOnItsLineAndOnNoOther) {
   Para para("AB CD", {word, rest}, boxed(boxes));
   ASSERT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 2u);
-  EXPECT_EQ(para.layout.lines[0].box.height, 640);
-  EXPECT_EQ(para.layout.lines[1].box.height, 2000);
+  EXPECT_EQ(para.layout.lines[0].box.height, 2000);
+  EXPECT_EQ(para.layout.lines[1].box.height, 640);
   boxes[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_TOP;
   Para top("AB CD", {word, rest}, boxed(boxes));
   ASSERT_EQ(top.lay(2 * kLetter), GLAYINLINE_OK);
-  EXPECT_EQ(top.layout.lines[1].box.height, 2000);
+  EXPECT_EQ(top.layout.lines[0].box.height, 2000);
 }
 
 TEST(LayoutEmptyBoxes, ALineOfBoxesWithoutEdgesHasNoHeight) {
