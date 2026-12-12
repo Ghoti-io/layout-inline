@@ -73,10 +73,31 @@ static bool shifts_from_strut(const LI_TextStyle * style) {
       || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUB || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUPER;
 }
 
+/* The text the annotations of one level are over, and the boxes their base boxes are among. */
+typedef struct {
+  const char * text;
+  const LI_InlineBox * boxes;
+  size_t box_count;
+} Bases;
+
+/* Whether two bases are next to each other in one ruby: touching, or with only white space between them where their
+ * base boxes show them to be bases of one ruby box. */
+static bool bases_adjacent(const Bases * bases, const LI_Annotation * a, const LI_Annotation * b) {
+  if (a->base_end >= b->base_start) return a->base_end == b->base_start;
+  if (!a->base_box || !b->base_box || a->base_box > bases->box_count || b->base_box > bases->box_count
+      || !bases->boxes[a->base_box - 1].parent
+      || bases->boxes[a->base_box - 1].parent != bases->boxes[b->base_box - 1].parent) return false;
+  const char * text = bases->text;
+  for (size_t i = a->base_end; i < b->base_start; i++) {
+    if (text[i] != ' ' && text[i] != '\t' && text[i] != '\n' && text[i] != '\r' && text[i] != '\f') return false;
+  }
+  return true;
+}
+
 /** Whether two adjacent ruby siblings could be one merged annotation, whichever way `ruby-merge` is set. */
-static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * b) {
+static bool annotation_mergeable(const Bases * bases, const LI_Annotation * a, const LI_Annotation * b) {
   return a->kind == GLAYINLINE_ANNOTATION_RUBY
-      && b->kind == GLAYINLINE_ANNOTATION_RUBY && a->base_end == b->base_start
+      && b->kind == GLAYINLINE_ANNOTATION_RUBY && bases_adjacent(bases, a, b)
       && a->position == b->position && a->align == b->align
       && (a->base_align_set ? a->base_align : a->align) == (b->base_align_set ? b->base_align : b->align)
       && a->has_text_justify == b->has_text_justify && (!a->has_text_justify || a->text_justify == b->text_justify)
@@ -89,8 +110,8 @@ static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * 
       && annotation_style_equal(&a->style, &b->style);
 }
 
-static bool annotation_merge_compatible(const LI_Annotation * a, const LI_Annotation * b) {
-  return a->merge && b->merge && annotation_mergeable(a, b);
+static bool annotation_merge_compatible(const Bases * bases, const LI_Annotation * a, const LI_Annotation * b) {
+  return a->merge && b->merge && annotation_mergeable(bases, a, b);
 }
 
 /**
@@ -126,9 +147,10 @@ static void track_levels(LI_Paragraph * p) {
   }
 }
 
-bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
-    size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
+bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox * boxes, size_t box_count,
+    const LI_Annotation * items, size_t count, size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
   if (depth > 64 || (count && !items)) return false;
+  const Bases bases = {text, boxes, boxes ? box_count : 0};
   for (size_t i = 0; i < count; i++) {
     const LI_Annotation * a = &items[i];
     const bool text_mark = a->kind == GLAYINLINE_ANNOTATION_RUBY
@@ -164,8 +186,8 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
       covered += a->spans[k].length;
     }
     if (a->span_count && covered != a->text_length) return false;
-    if (a->merge && !((i && annotation_merge_compatible(&items[i - 1], a))
-            || (i + 1 < count && annotation_merge_compatible(a, &items[i + 1])))) return false;
+    if (a->merge && !((i && annotation_merge_compatible(&bases, &items[i - 1], a))
+            || (i + 1 < count && annotation_merge_compatible(&bases, a, &items[i + 1])))) return false;
     for (size_t j = 0; j < i; j++) {
       const LI_Annotation * b = &items[j];
       const bool disjoint = a->base_end <= b->base_start || b->base_end <= a->base_start;
@@ -180,7 +202,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
               || (b->base_start <= a->base_start && a->base_end <= b->base_end));
       if (!disjoint && !coincident && !contains && a->kind == b->kind) return false;
     }
-    if (!glayinline_lay_annotation_tree_valid(a->children, a->child_count,
+    if (!glayinline_lay_annotation_tree_valid(a->text, a->boxes, a->box_count, a->children, a->child_count,
             a->text_length, 0, a->text_length, depth + 1)) return false;
   }
   return true;
@@ -254,7 +276,8 @@ static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * 
   return true;
 }
 
-static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_Annotation * items,
+static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const char * base,
+    const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
 
 /** Whether ruby @p a is hidden: asked to be, or its text is its base's (css-ruby-1 "Hiding Annotations"). */
@@ -265,7 +288,8 @@ static bool annotation_hidden(const char * text, const LI_Annotation * a) {
       && memcmp(a->text, text + a->base_start, a->text_length) == 0;
 }
 
-static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
+static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const char * text,
+    const LI_Annotation * items, size_t count,
     GLAYINLINE_Error * error);
 
 /** Whether box @p k of annotation @p a has a part in the slice [@p start, @p end) of its text. */
@@ -532,6 +556,12 @@ size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
   const size_t n = text ? text->length : 0, base_count = a->cp_end - a->cp_start - mark;
   if (!n || base_cp <= a->cp_start) return 0;
   if (base_cp >= a->cp_end) return n;
+  /* A merged annotation divided between two of its bases, or in the white space between them, is divided there: each
+   * part of the text stays over its own base. */
+  for (size_t k = 1; k < a->part_count; k++) {
+    if (base_cp < a->parts[k - 1].cp_end || base_cp > a->parts[k].cp_start) continue;
+    for (size_t c = 0; c <= n; c++) if (text->cp_byte[c] == a->parts[k].text_start) return c;
+  }
   size_t before = base_cp - a->cp_start;
   if (mark && base_cp > a->mark_cp_lo) before -= (base_cp < a->mark_cp_hi ? base_cp : a->mark_cp_hi) - a->mark_cp_lo;
   /* Distances are kept times base_count, so that they are whole numbers. */
@@ -711,7 +741,7 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
   for (size_t i = 0; i < count; i++) {
     shown += !annotation_hidden(text, &items[i]);
   }
-  if (shown == count) return create_annotations_shown(p, items, count, error);
+  if (shown == count) return create_annotations_shown(p, text, items, count, error);
   /* A hidden annotation is left out: what was beside it is now apart, since merging needs bases that touch. Under
    * emphasis marks on its side it is kept as an empty one instead, which takes no room along the line and joins
    * nothing, so that the marks go outside it as they do outside a shown one (css-text-decor-4: "This includes
@@ -732,19 +762,21 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
       k++;
     }
   }
-  r = create_annotations_shown(p, kept, shown, error);
+  r = create_annotations_shown(p, text, kept, shown, error);
   if (kept) p->allocator->free_fn(p->allocator->ctx, kept);
   return r;
 }
 
-static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
+static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const char * text,
+    const LI_Annotation * items, size_t count,
     GLAYINLINE_Error * error) {
   LI_Annotation * work = NULL;
   GLAYINLINE_Result r;
   bool any_auto = false;
 
   for (size_t i = 0; i < count; i++) any_auto = any_auto || items[i].merge_auto;
-  if (!any_auto) return create_annotations_resolved(p, items, count, error);
+  const Bases bases = {text, p->options.boxes, p->options.boxes ? p->options.box_count : 0};
+  if (!any_auto) return create_annotations_resolved(p, text, items, count, error);
   /* `ruby-merge: auto` (CSS Ruby 1, the specification's simplest rule): a run of compatible siblings is laid out
    * as separate when every annotation fits within the advance of its base, which is what `separate` gives, and as
    * merged when any is wider. The run is decided here; what follows sees `merge` or not. */
@@ -755,7 +787,7 @@ static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Ann
     size_t end = i + 1;
     bool wide = false;
 
-    while (work[i].merge_auto && end < count && work[end].merge_auto && annotation_mergeable(&work[end - 1], &work[end])) end++;
+    while (work[i].merge_auto && end < count && work[end].merge_auto && annotation_mergeable(&bases, &work[end - 1], &work[end])) end++;
     /* A run of one has nothing to merge with, so nothing is shaped for it (the result would be the same). */
     for (size_t k = i; end > i + 1 && k < end; k++) {
       GFNT_F26Dot6 advance = 0;
@@ -772,7 +804,7 @@ static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Ann
     }
     i = end;
   }
-  r = create_annotations_resolved(p, work, count, error);
+  r = create_annotations_resolved(p, text, work, count, error);
   p->allocator->free_fn(p->allocator->ctx, work);
   return r;
 }
@@ -844,7 +876,8 @@ static void merged_content_free(const GLAYINLINE_Allocator * allocator, LI_Annot
   allocator->free_fn(allocator->ctx, (void *)merged->box_cut);
 }
 
-static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_Annotation * items,
+static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const char * base,
+    const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   if (!count) return GLAYINLINE_OK;
@@ -855,9 +888,10 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
   for (size_t i = 0; i < count; i++) {
     LI_Annotation merged_source;
     const LI_Annotation * source = &items[i];
+    const Bases bases = {base, p->options.boxes, p->options.boxes ? p->options.box_count : 0};
     size_t group_end = i + 1;
     size_t merged_text_length = source->text_length;
-    while (group_end < count && annotation_merge_compatible(&items[group_end - 1],
+    while (group_end < count && annotation_merge_compatible(&bases, &items[group_end - 1],
             &items[group_end])) {
       merged_text_length += items[group_end].text_length;
       group_end++;
@@ -956,6 +990,11 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
         part->index = items[j].index;
         part->base_start = items[j].base_start;
         part->base_end = items[j].base_end;
+        if (!glayinline_lay_annotation_byte_cp(p, part->base_start, &part->cp_start)
+            || !glayinline_lay_annotation_byte_cp(p, part->base_end, &part->cp_end)) {
+          return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, part->base_start, GFNT_GLYPH_NONE,
+              "an annotation range ends inside a UTF-8 character");
+        }
         part->base_box = items[j].base_box;
         part->text_start = at;
         part->box_first = box_at;

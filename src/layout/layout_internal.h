@@ -156,6 +156,7 @@ typedef struct {
   size_t index;
   size_t base_start, base_end;
   size_t text_start, text_end;
+  size_t cp_start, cp_end;       // its base in the paragraph's code points
   size_t base_box;
   size_t box_first, box_count;   // its boxes among the merged annotation's
 } PMergePart;
@@ -701,7 +702,8 @@ GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph 
     const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);
 
 /* annotation.c */
-bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count,
+bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox * boxes, size_t box_count,
+    const LI_Annotation * items, size_t count,
     size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
 /**

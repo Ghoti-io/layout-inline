@@ -12919,6 +12919,45 @@ TEST(LayoutRubyShift, AMergedAnnotationWithContentIsShiftedOnce) {
   for (size_t i = 0; i < plain.size(); i++) EXPECT_EQ(moved[i], plain[i] + 64) << i;
 }
 
+// White space between two bases is of their segment: their merged annotations are still one text over both.
+TEST(LayoutRubyShift, AnnotationsMergeOverWhiteSpaceBetweenBases) {
+  RubyRows rows;
+  rows.add(0, 1, "xx", GLAYINLINE_ANNOTATION_OVER);
+  rows.add(2, 3, "xx", GLAYINLINE_ANNOTATION_OVER);
+  for (size_t i = 0; i < rows.items.size(); i++) {
+    rows.items[i].merge = true;
+    rows.items[i].group_break = false;
+    rows.items[i].base_box = i + 2;
+  }
+  // The ruby's box and its two bases'.
+  const GLAYINLINE_TextSpan span = plain_span(rows.font, 3);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 3), box_of(span, 1, 0, 1), box_of(span, 1, 2, 3)};
+  GLAYINLINE_ParagraphOptions options = boxed(boxes);
+  const GLAYINLINE_TextSpan one = plain_span(rows.font, 1);
+  options.annotations = rows.items.data();
+  options.annotation_count = rows.items.size();
+  Para para("a b", {one, one, one}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 1u);
+  ASSERT_EQ(line.annotations[0].run_count, 1u);
+  EXPECT_EQ(line.annotations[0].runs[0].glyph_count, 4u);
+  // Between other text they are apart.
+  Para apart("acb", {one, one, one}, options);
+  EXPECT_EQ(apart.created, GLAYINLINE_ERR_INVALID);
+  // A forced break at the white space divides the merged annotation, each part over its own base.
+  Para broken("a\nb", {one, one, one}, options);
+  ASSERT_EQ(broken.created, GLAYINLINE_OK);
+  ASSERT_EQ(broken.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(broken.layout.line_count, 2u);
+  for (size_t l = 0; l < 2; l++) {
+    ASSERT_EQ(broken.layout.lines[l].annotation_count, 1u) << l;
+    ASSERT_EQ(broken.layout.lines[l].annotations[0].run_count, 1u) << l;
+    EXPECT_EQ(broken.layout.lines[l].annotations[0].runs[0].glyph_count, 2u) << l;
+  }
+}
+
 // CSS Ruby 1, `ruby-position: alternate`: the levels on one base alternate between over and under.
 // Firefox 158.0.1 lays these out the same way (Chromium 156 drops the declaration): three `alternate` levels are over, under,
 // over; `alternate under` is under, over, under; `alternate` after an `under` level is over.
