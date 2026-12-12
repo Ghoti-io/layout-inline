@@ -18961,3 +18961,21 @@ TEST(LayoutTextOverflow, AClusterSeenElsewhereIsJudgedWhereItIsSeen) {
   o.extents = &bad;
   EXPECT_EQ(text_overflow(para, 0, o).result, GLAYINLINE_ERR_INVALID);
 }
+
+TEST(LayoutEmptyBoxes, ABoxOfCollapsedSpaceAloneStaysOnTheLineBeforeAWrap) {
+  // XX <span> </span>YYY: the box's space collapses into the one before it, so the box holds nothing, and as an empty
+  // one it is on the line before the wrap.
+  Font font(latin());
+  GLAYINLINE_TextSpan word = plain_span(font, 3), inside = plain_span(font, 1), rest = plain_span(font, 2);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(word, 0, 3, 4, 80)};
+  GLAYINLINE_ParagraphOptions o = boxed(boxes);
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  Para para("AB  CD", {word, inside, rest}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(2 * kLetter + 80), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter + 80);
+  EXPECT_EQ(para.layout.lines[1].extent, 2 * kLetter);
+  ASSERT_EQ(para.layout.lines[0].box_count, 1u);
+  EXPECT_EQ(para.layout.lines[1].box_count, 0u);
+}

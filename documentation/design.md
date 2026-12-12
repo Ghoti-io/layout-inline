@@ -1346,7 +1346,8 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   not hang) has the other after it, in the line's extent, in every width consumer, and as a candidate end in breaking (a
   break is only taken where the cloned end edge fits too). A line that ends at a hyphen has the end edge after the hyphen.
   min-content counts what each word's line would repeat; max-content, the one line's.
-- **Empty boxes.** A box with no text of its own (`start` equal to `end`, or holding only such boxes) keeps its place:
+- **Empty boxes.** A box with no text of its own (`start` equal to `end`, or holding only such boxes or white space that
+  collapsed away) keeps its place:
   both edges take room there and its strut counts on that line. It goes with the text that follows it, except where a
   line may wrap between it and the text before, or it is inside a box that ends there: then it stays with the text
   before. Where a box holding it starts its text at that point, it goes with that text. Chromium does the same

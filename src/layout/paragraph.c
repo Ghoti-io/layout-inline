@@ -3382,12 +3382,19 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     PEmpty * empty = &found[e++];
     empty->box = i;
     empty->unit = lo;
-    const Unit * before = lo ? &p->units[lo - 1] : NULL;
-    if (before && ((around && box_holds_unit(around, lo - 1) && !box_holds_unit(around, lo))
-            || (lo == n && !before->hard)
-            || (lo < n && (before->opportunity || before->emergency) && !before->hard && !before->forced
-                && !opens_around(p, i, lo)))) {
-      empty->unit = lo - 1;
+    /* The units on lines before and after it, past what collapsed away. */
+    size_t prev = lo, next = lo;
+    while (prev && p->units[prev - 1].collapsed_away) prev--;
+    while (next < n && p->units[next].collapsed_away) next++;
+    const Unit * before = prev ? &p->units[prev - 1] : NULL;
+    bool wraps = false;
+    for (size_t u = prev; prev && u <= next; u++) {
+      wraps = wraps || p->units[u - 1].opportunity || p->units[u - 1].emergency;
+    }
+    if (before && ((around && box_holds_unit(around, prev - 1) && !box_holds_unit(around, next))
+            || (next == n && !before->hard)
+            || (next < n && wraps && !before->hard && !before->forced && !opens_around(p, i, next)))) {
+      empty->unit = prev - 1;
       empty->after = true;
     }
     at[empty->unit + 1]++;
@@ -3563,10 +3570,20 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   LI_Paragraph * p = cs->p;
 
   for (size_t k = 0; k < p->unit_count; k++) {
+    /* White space that collapsed away is on no line, so a box holding only that is one with nothing in it. */
+    if (p->units[k].collapsed_away) continue;
     for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
       PBox * box = &p->boxes[b - 1];
       if (!box->first) box->first = k + 1;
       box->last = k + 1;
+    }
+  }
+  /* Under the quirk a removed space adds no height, so a box it alone was in, without edges, gives none either. */
+  for (size_t k = 0; cs->options->removed_space_no_height && k < p->unit_count; k++) {
+    if (!p->units[k].collapsed_away) continue;
+    for (size_t b = p->runs[p->units[k].run].box; b; b = p->boxes[b - 1].parent) {
+      PBox * box = &p->boxes[b - 1];
+      if (!box->first && !box->edge_start && !box->edge_end) box->no_strut = true;
     }
   }
   if (!set_box_fragments(cs)) {

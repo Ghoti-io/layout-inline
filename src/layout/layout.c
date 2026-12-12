@@ -694,11 +694,14 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     size_t depth = 0;
 
     if (slice->ellipsis) continue;
-    for (size_t b = slice->pr->box; b; b = p->boxes[b - 1].parent) depth++;
-    for (size_t b = slice->pr->box, d = depth; b; b = p->boxes[b - 1].parent) state->box_chain[--d] = b - 1;
+    /* A box of collapsed white space alone has no unit: it is placed as an empty one, not around this slice. */
+    size_t inner = slice->pr->box;
+    while (inner && !p->boxes[inner - 1].first) inner = p->boxes[inner - 1].parent;
+    for (size_t b = inner; b; b = p->boxes[b - 1].parent) depth++;
+    for (size_t b = inner, d = depth; b; b = p->boxes[b - 1].parent) state->box_chain[--d] = b - 1;
     /* A box's reordering fragments are pieces of their own even where the line puts them side by side
      * (CSS Writing Modes 4, 2.4.4). */
-    for (size_t b = slice->pr->box; b && slice->u_lo != SIZE_MAX; b = p->boxes[b - 1].parent) {
+    for (size_t b = inner; b && slice->u_lo != SIZE_MAX; b = p->boxes[b - 1].parent) {
       BoxOnLine * on = &state->boxes_on_line[b - 1];
       const size_t frag = glayinline_lay_box_fragment(p, b - 1, slice->u_lo);
       if (on->piece && frag != on->piece_frag) on->piece = 0;
@@ -709,7 +712,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     const int64_t pad_left = at == state->pad_left_at ? state->pad_left : 0;
     const int64_t pad_right = at == state->pad_right_at ? state->pad_right : 0;
     add_side(&out, slice, at, depth, true, (int64_t)run->pos - run->edge_before);
-    if (slice->pr->box) add_to_pieces(&out, slice->pr->box, run->pos - pad_left, run->advance + pad_left + pad_right, slice);
+    if (inner) add_to_pieces(&out, inner, run->pos - pad_left, run->advance + pad_left + pad_right, slice);
     else out.item++;   // text of no box still comes between the pieces of one
     add_side(&out, slice, at, depth, false, (int64_t)run->pos + run->advance + pad_right);
   }
