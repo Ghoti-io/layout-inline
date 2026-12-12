@@ -121,6 +121,7 @@ typedef struct LI_TextStyle {
   GFNT_Tag language;               ///< The OpenType language system tag, or 0.
   GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
   uint32_t hyphenation_key;        ///< As ::GLAYINLINE_TextStyle::hyphenation_key.
+  bool box_bounds;                 ///< As ::GLAYINLINE_TextStyle::box_bounds.
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.

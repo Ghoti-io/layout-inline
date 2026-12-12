@@ -571,6 +571,14 @@ typedef struct GLAYINLINE_TextStyle {
    * `font-language-override`) tells them apart by it. Its values are the caller's.
    */
   uint32_t hyphenation_key;
+  /**
+   * The span's layout bounds, what it adds to its line's height, are its inline box's (the innermost
+   * ::GLAYINLINE_InlineBox it is in, or the root's strut style) in place of its own: for the text of a
+   * `display: contents` element, which is placed by its box's bounds (CSS Inline 3 section 4.6) whatever its own
+   * font and size. Its glyphs stay where its own metrics put them. No effect outside every box with no
+   * ::GLAYINLINE_ParagraphOptions::strut.
+   */
+  bool box_bounds;
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.

@@ -358,6 +358,7 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->language = s->language;
   o->content_language = s->content_language;
   o->hyphenation_key = s->hyphenation_key;
+  o->box_bounds = s->box_bounds;
   o->features = s->features;
   o->feature_count = s->feature_count;
   o->variation = s->variation;

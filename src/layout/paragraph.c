@@ -3512,6 +3512,19 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
 }
 
 /** Each box's strut and baseline, and the box each span and run is in. */
+/* A `box_bounds` span's runs take the layout bounds of the box they are in, or of the root's strut. */
+static void take_box_bounds(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+
+  for (size_t i = 0; i < p->run_count; i++) {
+    PRun * run = &p->runs[i];
+    if (run->object || !p->styles[run->span].box_bounds || (!run->box && !cs->options->strut)) continue;
+    const PRun * of = run->box ? &p->boxes[run->box - 1].metrics : &p->fallback_metrics;
+    run->inline_ascent = of->inline_ascent;
+    run->inline_descent = of->inline_descent;
+  }
+}
+
 static GLAYINLINE_Result create_boxes(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * options = cs->options;
@@ -3519,6 +3532,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   GLAYINLINE_Error * error = cs->error;
 
   if (!options->box_count) {
+    take_box_bounds(cs);
     /* No box edges: only line-padding, the block's or a span's, is room a line's ends take. */
     for (size_t k = 0; k < p->unit_count; k++) {
       const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
@@ -3586,6 +3600,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   for (size_t i = 0; i < p->run_count; i++) {
     p->runs[i].box = p->span_box[p->runs[i].span];
   }
+  take_box_bounds(cs);
   GLAYINLINE_Result edges = set_box_edges(cs);
   // The paragraph holds what it needs of them, and a paragraph made from these options later has none.
   p->options.boxes = NULL;

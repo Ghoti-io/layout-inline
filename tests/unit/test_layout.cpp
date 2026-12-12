@@ -14267,6 +14267,29 @@ TEST(LayoutLinePadding, EachLinesEndsTakeTheirInnermostBoxsPaddingInsideTheBox) 
   }
 }
 
+// A `box_bounds` span is placed on its line by its box's layout bounds, its glyphs by its own metrics.
+TEST(LayoutLineBox, ABoxBoundsSpanAddsItsBoxsHeightNotItsOwn) {
+  Font font(latin());
+  for (const bool boxed_one : {false, true}) {
+    GLAYINLINE_TextSpan a = plain_span(font, 1), big = plain_span(font, 1);
+    big.style.size = 4 * kSize;
+    big.style.box_bounds = true;
+    GLAYINLINE_ParagraphOptions o{};
+    o.strut = !boxed_one;
+    o.strut_style = &a.style;
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 1, 2)};
+    if (boxed_one) {
+      o.boxes = boxes.data();
+      o.box_count = 1;
+    }
+    Para alone("A", {a}), para("AB", {a, big}, o);
+    ASSERT_EQ(alone.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << boxed_one;
+    EXPECT_EQ(para.layout.lines[0].box.height, alone.layout.lines[0].box.height) << boxed_one;
+    EXPECT_EQ(para.layout.lines[0].baseline, alone.layout.lines[0].baseline) << boxed_one;
+  }
+}
+
 // ---- text-group-align
 
 TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {
