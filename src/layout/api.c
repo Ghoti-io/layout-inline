@@ -267,6 +267,7 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   n->alignment = o->alignment;
   n->baseline_shift = o->baseline_shift;
   n->break_transparent = o->break_transparent;
+  n->leader = o->leader;
   n->no_line_height = o->no_line_height;
   n->wrap_before = o->wrap_before;
   n->wrap_after = o->wrap_after;
@@ -994,6 +995,8 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->edge_before = from26(in[i].edge_before, c->scale);
     r->edge_after = from26(in[i].edge_after, c->scale);
     r->object = in[i].object;
+    r->leader_count = in[i].leader_count;
+    r->leader_pos = from26(in[i].leader_pos, c->scale);
     r->small_caps_scale = (double)in[i].small_caps_scale / 16384.0;   /* 2.14 to a ratio: exact */
     r->position_scale = (double)in[i].position_scale / 16384.0;
     r->variation = in[i].variation;

@@ -276,6 +276,15 @@ typedef struct GLAYINLINE_InlineObject {
   void * user; ///< Caller-owned object identity, returned on its line run.
   GLAYINLINE_WrapBreak wrap_before; ///< CSS `wrap-before` on the object.
   GLAYINLINE_WrapBreak wrap_after;  ///< CSS `wrap-after` on the object.
+  /**
+   * CSS `leader()` (css-content-3 5): the object is a leader, and `advance` is one copy of its string, which the caller
+   * measures (with its newlines left out) and draws. A line it is on, under a bounded width, gives it all the room the
+   * line has left (shared where there are several), so the text after it stands at the line's end whatever `text-align`
+   * is; the line breaks before it where one copy does not fit, never between it and what follows. The line run that
+   * holds it says where the copies go (::GLAYINLINE_LineRun::leader_count). Set `ascent` and `descent` to the string's
+   * own metrics: it is text, and takes part in the line's height as such. `break_before` and `break_after` are not read.
+   */
+  bool leader;
 } GLAYINLINE_InlineObject;
 
 /** @brief Source-preserving CSS text transformations for a text span. */
@@ -1761,6 +1770,14 @@ typedef struct GLAYINLINE_LineRun {
   bool combined;
   /** For a composition: the scale to draw each glyph's outline at across the column, about its origin, or 0 when they fit as they are. */
   double combine_scale;
+  /**
+   * For a leader (::GLAYINLINE_InlineObject::leader): how many whole copies of its string to draw, and the position
+   * along the line (as ::GLAYINLINE_LineRun::pos) where the first starts; copy k starts `advance of the object * k`
+   * past it. The copies stand on a grid from the line's end edge (the left one of a right-to-left line), so leaders on
+   * several lines line up; where no grid copy lies wholly in the leader, one is placed at its end. 0 otherwise.
+   */
+  size_t leader_count;
+  double leader_pos;
 } GLAYINLINE_LineRun;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */

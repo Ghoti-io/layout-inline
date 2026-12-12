@@ -963,6 +963,50 @@ static void layout_process_finish(LayoutState * state, const LI_Paragraph * p,
       state->band_starts, state->band_widths, width, widest, y, vertical);
 }
 
+/* Give the leaders of units [from, to) the room the line has left; the glyphs' advances go into @p tabadv. */
+static GFNT_F26Dot6 fill_leaders(const LI_Paragraph * p, size_t from, size_t to, GFNT_F26Dot6 natural,
+    GFNT_F26Dot6 width, GFNT_F26Dot6 * tabadv) {
+  int64_t count = 0;
+
+  for (size_t j = from; j < to; j++) count += p->units[j].leader;
+  if (!count) return natural;
+  const int64_t slack = width > natural ? (int64_t)width - natural : 0;
+  int64_t k = 0;
+  for (size_t j = from; j < to; j++) {
+    const Unit * u = &p->units[j];
+    if (!u->leader) continue;
+    tabadv[u->g_lo] = (GFNT_F26Dot6)(p->glyphs[u->g_lo].advance + slack / count + (k < slack % count ? 1 : 0));
+    k++;
+  }
+  return (GFNT_F26Dot6)(natural + slack);
+}
+
+/* The whole copies each leader on the line shows, on a grid from the line's end edge. */
+static void place_leaders(LI_Line * line, size_t run_count) {
+  int64_t end = 0;
+
+  for (size_t i = 0; i < run_count && i < line->run_count; i++) {
+    const int64_t right = (int64_t)line->runs[i].pos + line->runs[i].advance + line->runs[i].edge_after;
+    if (right > end) end = right;
+  }
+  for (size_t i = 0; i < line->run_count; i++) {
+    LI_LineRun * run = (LI_LineRun *)&line->runs[i];   /* this layout owns them */
+    const int64_t w = run->leader_width, x0 = run->pos, x1 = x0 + run->advance;
+
+    if (w <= 0 || run->advance < w) continue;
+    const int64_t edge = line->rtl ? 0 : end;
+    /* The grid point at or past x0: edge - k * w from the right, edge + k * w from the left. */
+    int64_t first = x0 - edge;
+    first = edge + (first >= 0 ? (first + w - 1) / w : -(-first / w)) * w;
+    int64_t count = first <= x1 ? (x1 - first) / w : 0;
+    if (!count) {
+      first = x1 - w;
+      count = 1;
+    }
+    run->leader_pos = (GFNT_F26Dot6)first;
+    run->leader_count = (size_t)count;
+  }
+}
 /** Run measurement, justification, visual-run construction, placement, then alignment. */
 static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
     bool vertical, LayoutState * state, GLAYINLINE_Error * error) {
@@ -1111,6 +1155,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       goto fail;
     }
     natural += reshape.delta;
+    if (bounded) natural = fill_leaders(p, ua, hang_from, natural, line_width, tabadv);
     {
       JustificationState justification = {
           p, allocator, gjf, gk, kres, &spool, &spool_len, &spool_cap
@@ -1188,6 +1233,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     line->segment = state->seg_of[li];
     line->last = ub >= p->unit_count || (ub > ua && glayinline_lay_ends_line(&p->units[ub - 1]));
     line->rtl = glayinline_lay_unit_rtl(p, ua);
+    place_leaders(line, line->run_count);
     line->offset = line_state.start_offset - placement.lead;
     if (ua == p->unit_count && p->trail_empty_width > 0) line->extent = p->trail_empty_width;
     if (line->extent > widest) {

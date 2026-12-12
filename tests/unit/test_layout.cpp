@@ -14449,6 +14449,42 @@ TEST(LayoutTextRules, ABoxBreaksItsOwnTextByItsOwnRules) {
   EXPECT_EQ(Para("AB", {span}, boxed(boxes)).created, GLAYINLINE_ERR_INVALID);
 }
 
+// ---- leaders
+
+TEST(LayoutLeader, ALeaderTakesTheLinesRoomAndShowsWholeCopies) {
+  Font font({'A', 'B', ' '});
+  GLAYINLINE_InlineObject dots{};
+  dots.advance = kLetter;
+  dots.ascent = 64;
+  dots.leader = true;
+  auto spans_of = [&](size_t before, size_t after) {
+    std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, before), plain_span(font, 3), plain_span(font, after)};
+    spans[1].style.inline_object = &dots;
+    return spans;
+  };
+  const std::string text = "AB\xEF\xBF\xBC" "A";
+  Para para(text, spans_of(2, 1));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(8 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 3u);
+  const GLAYINLINE_LineRun & leader = line.runs[1];
+  EXPECT_EQ(leader.advance, 5 * kLetter);
+  EXPECT_EQ(line.runs[2].pos, 7 * kLetter) << "what follows is at the line's end";
+  EXPECT_EQ(leader.leader_count, 5u);
+  EXPECT_EQ(leader.leader_pos, 2 * kLetter);
+  /* A width that is not a whole number of copies: the grid is from the end edge. */
+  ASSERT_EQ(para.lay(8 * kLetter + kLetter / 2), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].runs[1].leader_count, 5u);
+  EXPECT_EQ(para.layout.lines[0].runs[1].leader_pos, 2 * kLetter + kLetter / 2);
+  /* One copy does not fit after "AB": the leader and what follows go to the next line together. */
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[1].start, 2u);
+  EXPECT_EQ(para.layout.lines[1].runs[0].advance, 2 * kLetter);
+}
+
 // ---- text-group-align
 
 TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {

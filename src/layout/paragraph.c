@@ -2689,6 +2689,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   unit->g_lo = p->glyph_count;
   unit->g_hi = p->glyph_count + 1;
   unit->object = true;
+  unit->leader = glyph->leader = object->leader;
   if ((int64_t)object->advance + style->letter_spacing < INT32_MIN
       || (int64_t)object->advance + style->letter_spacing > INT32_MAX) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, p->cp_byte[start], GFNT_GLYPH_NONE,
@@ -3260,6 +3261,15 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
           && rules->line_break != GLAYINLINE_LINE_BREAK_ANYWHERE && u->cp_end < cs->n
           && glayinline_lay_keep_all_pair(cs->cps[u->cp_end - 1], cs->cps[u->cp_end], letters)) {
         u->opportunity = false;
+      }
+      /* A leader is broken before, never after (css-content-3 5): the content after it goes where it does. */
+      if (u->leader) u->opportunity = false;
+      else if (u->cp_end < cs->n) {
+        const LI_InlineObject * next = NULL;
+        for (size_t s = 0; s < cs->span_count; s++) {
+          if (cs->span_cp[s] == u->cp_end && cs->spans[s].length) next = cs->spans[s].style.inline_object;
+        }
+        if (next && next->leader && !(p->cp_ws[u->cp_end] & GLAYINLINE_WS_NO_WRAP)) u->opportunity = true;
       }
       u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last)
           && !(last == 0x0D && u->cp_end < cs->n && glayinline_lay_css_segment_break(cs->cps[u->cp_end]));

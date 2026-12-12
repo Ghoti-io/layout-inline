@@ -59,6 +59,7 @@ typedef struct {
   GFNT_F26Dot6 advance, dx, dy;
   bool expand;        // a justification opportunity: the space this stands for
   bool tab;           // a tab: its advance is the distance to the next stop
+  bool leader;        // a leader: its advance is its share of the line's room
   bool has_ink;
   uint8_t synthetic;  // GFNT_SYNTHETIC_*: a synthetic small capital or sub- or superscript
   GFNT_F26Dot6 spacing; // the letter- and word-spacing folded into advance (advance less this is the shaper's)
@@ -126,6 +127,7 @@ typedef struct {
   bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
   uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
   bool tab;                    // one tab character
+  bool leader;                 // a leader: see GLAYINLINE_InlineObject::leader
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool object;                 // one synthetic glyph stands for a caller-owned object
   bool combined;               // a text-combine-upright composition: one unit of several glyphs

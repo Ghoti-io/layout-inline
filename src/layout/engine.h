@@ -69,6 +69,7 @@ typedef struct LI_InlineObject {
   int32_t baseline_shift_value;
   bool break_transparent; ///< The opportunities are those of the text without the object.
   bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
+  bool leader;            ///< As ::GLAYINLINE_InlineObject::leader.
   GLAYINLINE_WrapBreak wrap_before; ///< As ::GLAYINLINE_InlineObject::wrap_before.
   GLAYINLINE_WrapBreak wrap_after;  ///< As ::GLAYINLINE_InlineObject::wrap_after.
   bool break_before; ///< Permit a line break immediately before this object.
@@ -536,6 +537,9 @@ typedef struct LI_LineRun {
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
+  GFNT_F26Dot6 leader_width; ///< A leader's one copy, or 0.
+  GFNT_F26Dot6 leader_pos;
+  size_t leader_count;
   GFNT_F2Dot14 small_caps_scale; ///< The scale of the run's synthetic small capitals, or 0.
   GFNT_F2Dot14 position_scale;   ///< The scale of its synthetic sub- and superscripts, or 0.
   const GFNT_Variation * variation; ///< The location its face was shaped at, or NULL.
