@@ -209,7 +209,7 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
  * it, which was made stable at creation so the cut is found first and what is kept is balanced after.
  */
 static bool wrap_balance(const LI_Paragraph * p) {
-  return p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE || (p->ell_balance && p->ell_box_hi);
+  return p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE || (p->ell_balance && (p->ell_box_hi || p->clamp_unit));
 }
 
 /**
@@ -217,8 +217,14 @@ static bool wrap_balance(const LI_Paragraph * p) {
  * What is kept ends with that line, so it ends the group that holds it, and nothing after it is rebalanced.
  */
 static size_t wrap_mark_line(const LI_Paragraph * p, const size_t * starts, size_t count, size_t * end) {
-  if (!p->ell_balance || !p->ell_box_hi) return SIZE_MAX;
+  if (!p->ell_balance || (!p->ell_box_hi && !p->clamp_unit)) return SIZE_MAX;
   for (size_t i = 0; i < count; i++) {
+    /* A clamp with no mark: the line that ends at its cut is the last one kept. */
+    if (p->clamp_unit && starts[i + 1] == p->clamp_unit) {
+      *end = p->clamp_unit;
+      return i;
+    }
+    if (p->clamp_unit) continue;
     if (starts[i] == p->ell_line_unit) {
       *end = starts[i + 1];
       return i;
@@ -746,7 +752,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     }
     if (marked) {
       /* A line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
-      if (state->starts[mark_line] > p->ell_box_lo) failed = true;
+      if (p->ell_box_hi && state->starts[mark_line] > p->ell_box_lo) failed = true;
       break;   // what follows the mark is not kept
     }
     group_start = group_end;
@@ -1065,7 +1071,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     }
     if (marked) {
       /* A line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
-      if (state->starts[mark_line] > p->ell_box_lo && mark_line <= FLOW_WRAP_LINES_MAX) {
+      if (p->ell_box_hi && state->starts[mark_line] > p->ell_box_lo && mark_line <= FLOW_WRAP_LINES_MAX) {
         memcpy(state->starts, stable_starts, (mark_line + 1) * sizeof *stable_starts);
         memcpy(state->hyphened, stable_hyphened, (mark_line + 1) * sizeof *stable_hyphened);
       }

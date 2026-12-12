@@ -17510,6 +17510,30 @@ TEST(LayoutClamp, AClampWithNoMarkRebalancesTheLinesItKeeps) {
     EXPECT_EQ(para.layout.lines[1].start, c.second) << c.style << " " << c.clamp;
     EXPECT_EQ(para.layout.lines[2].start, c.third) << c.style << " " << c.clamp;
   }
+  // The same in line boxes and in a flow, whose optimizers rebalance on their own.
+  for (const Case & c : cases) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.text_wrap_style = c.style;
+    o.clamp_end = c.clamp;
+    Para para(text, {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    Room room;
+    room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 7 * kLetter}}; };
+    GLAYINLINE_FlowOptions boxes = flow_of(room);
+    FlowBands context;
+    context.offset = false;
+    context.width = 7 * kLetter;
+    GLAYINLINE_LineConstraint constraint{&context, flow_band};
+    for (bool flow : {false, true}) {
+      GLAYINLINE_Layout l{};
+      ASSERT_EQ(flow ? glayinline_paragraph_layout_flow(para.p, &constraint, &l, nullptr)
+                     : glayinline_paragraph_layout_boxes(para.p, &boxes, &l, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(l.line_count, 3u) << flow << " " << c.style << " " << c.clamp;
+      EXPECT_EQ(l.lines[1].start, c.second) << flow << " " << c.style << " " << c.clamp;
+      EXPECT_EQ(l.lines[2].start, c.third) << flow << " " << c.style << " " << c.clamp;
+      glayinline_layout_free(&l);
+    }
+  }
   // The clamp cuts where the caller says, the lines kept balanced within it: kept three words of the five.
   GLAYINLINE_ParagraphOptions o{};
   o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
