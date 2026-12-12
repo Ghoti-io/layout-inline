@@ -15868,7 +15868,8 @@ TEST(LayoutRubyEmpty, AnEmptyBaseIsAnObjectOfNoAdvanceAndTheAnnotationTakesItsWi
 
 TEST(LayoutRubyHidden, AHiddenAnnotationIsLeftOutAndSeparatesWhatIsBesideIt) {
   // Three bases with merged ruby; the middle one hidden. It is not laid out, its base is plain text, and the merging
-  // stops at it: the two others are each over their own base, not one annotation across all three.
+  // stops at it: the two others are each over their own base, not one annotation across all three. A ruby whose text is
+  // its base's is hidden the same way, except under `ruby-merge: merge`, where css-ruby-1 disables hiding.
   Font font({0x4E00, 0x4E8C, 0x4E09});
   const GLAYINLINE_TextSpan span = plain_span(font, 9);
   const auto rubies = [&](bool hide_middle, bool auto_hide) {
@@ -15877,13 +15878,14 @@ TEST(LayoutRubyHidden, AHiddenAnnotationIsLeftOutAndSeparatesWhatIsBesideIt) {
         ruby_over(span, 6, 9, "二", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
     for (auto & a : r) {
       a.style.size = kSize / 2;
-      a.merge = true;
+      a.merge = !auto_hide;
     }
     r[1].hidden = hide_middle;
     return r;
   };
-  for (int mode = 0; mode < 3; ++mode) {
+  for (int mode = 0; mode < 4; ++mode) {
     std::vector<GLAYINLINE_Annotation> a = rubies(mode == 1, mode == 2);
+    if (mode == 3) a[1].text = "二";   // equal to its base, and merged: shown
     GLAYINLINE_ParagraphOptions o{};
     o.annotations = a.data();
     o.annotation_count = a.size();
@@ -15891,7 +15893,7 @@ TEST(LayoutRubyHidden, AHiddenAnnotationIsLeftOutAndSeparatesWhatIsBesideIt) {
     ASSERT_EQ(para.created, GLAYINLINE_OK) << mode;
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     const GLAYINLINE_Line & line = para.layout.lines[0];
-    if (mode == 0) {
+    if (mode == 0 || mode == 3) {
       ASSERT_EQ(line.annotation_count, 1u) << "merged over the three bases";
       EXPECT_EQ(line.annotations[0].box.width, 3 * kLetter / 2);
       continue;

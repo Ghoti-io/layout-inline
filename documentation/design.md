@@ -495,7 +495,7 @@ text, across a change of bidirectional level, or over a neighbor whose content a
 than the base's does (CSS Ruby 1 section 5.1 allows no collision). The base gives back the room it hung, in line
 breaking and in placement alike, and the annotation stays aligned over its base. Chromium 154 limits overhang the same
 way; Firefox 153 does not overhang. A hidden annotation (`hidden`, `visibility: collapse`, or a ruby whose text is its base's,
-auto-hidden) is left out before anything is measured: its base is plain text, a ruby beside it may hang over it, and
+auto-hidden, which `ruby-merge: merge` turns off) is left out before anything is measured: its base is plain text, a ruby beside it may hang over it, and
 merging does not join across it, which is css-ruby-1's "as if ... an intervening inline" (`LayoutRubyHidden`). An empty annotation (a ruby with no text) is nothing along the line and keeps its track
 across it, which is also how an empty annotation container is given (css-ruby-1 sizes either as if it held one empty
 annotation). An empty base is an inline object of no advance with `break_transparent`, since a base range cannot be

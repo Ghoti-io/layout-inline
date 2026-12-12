@@ -1104,7 +1104,8 @@ typedef struct GLAYINLINE_Annotation {
    * A hidden ruby annotation (css-ruby-1 "Hiding Annotations": `visibility: collapse`). It is not laid out and has no
    * effect but to separate what is on either side: its base is set as plain text, a ruby beside it may hang over it,
    * and ruby merging does not join across it. A ruby whose text is byte for byte its base's is hidden without this
-   * (auto-hidden). Its children are hidden with it. Ignored for emphasis.
+   * (auto-hidden), except
+   * with @p merge, under which css-ruby-1 disables hiding. Its children are hidden with it. Ignored for emphasis.
    */
   bool hidden;
   /**
