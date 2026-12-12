@@ -12836,12 +12836,28 @@ TEST(LayoutRubyObject, AnObjectAwayFromTheLineStartMovesByItsBaseAlignment) {
 
 // An annotation's own vertical-align moves its text in its track from its container's strut: up for a positive length.
 TEST(LayoutRubyShift, AnAnnotationsBaselineShiftRaisesItsText) {
-  auto baseline = [](double shift, double * track_height) {
+  int form = 0;   // its text in its own style, in a span, or in a span in a box
+  auto baseline = [&form](double shift, double * track_height) {
+    GLAYINLINE_TextSpan span{};
+    GLAYINLINE_InlineBox box{};
     RubyRows rows;
     rows.add(0, 2, "x", GLAYINLINE_ANNOTATION_OVER);
     if (shift != 0) {
       rows.items[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
       rows.items[0].style.baseline_shift_value = shift;
+    }
+    if (form) {
+      span.length = 1;
+      span.style = rows.items[0].style;
+      span.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
+      rows.items[0].spans = &span;
+      rows.items[0].span_count = 1;
+    }
+    if (form == 2) {
+      box.end = 1;
+      box.style = span.style;
+      rows.items[0].boxes = &box;
+      rows.items[0].box_count = 1;
     }
     GLAYINLINE_ParagraphOptions options{};
     options.annotations = rows.items.data();
@@ -12854,13 +12870,16 @@ TEST(LayoutRubyShift, AnAnnotationsBaselineShiftRaisesItsText) {
     // The baseline's height above the base's.
     return line.baseline - line.annotations[0].runs[0].glyphs[0].pen_y;
   };
-  double plain_track, raised_track, lowered_track;
-  const double plain = baseline(0, &plain_track);
-  EXPECT_EQ(baseline(64, &raised_track), plain + 64);
-  EXPECT_EQ(raised_track, plain_track + 64);
-  // Lowered, the text stays where the strut has it and the track grows toward the base, so it stands higher by as much.
-  EXPECT_EQ(baseline(-64, &lowered_track), plain);
-  EXPECT_EQ(lowered_track, plain_track + 64);
+  for (form = 0; form < 3; form++) {
+    SCOPED_TRACE(form);
+    double plain_track, raised_track, lowered_track;
+    const double plain = baseline(0, &plain_track);
+    EXPECT_EQ(baseline(64, &raised_track), plain + 64);
+    EXPECT_EQ(raised_track, plain_track + 64);
+    // Lowered, the text stays where the strut has it and the track grows toward the base, so it stands higher by as much.
+    EXPECT_EQ(baseline(-64, &lowered_track), plain);
+    EXPECT_EQ(lowered_track, plain_track + 64);
+  }
 }
 
 // CSS Ruby 1, `ruby-position: alternate`: the levels on one base alternate between over and under.

@@ -327,6 +327,9 @@ typedef struct LI_ParagraphOptions {
   bool removed_space_no_height; ///< As ::GLAYINLINE_ParagraphOptions::removed_space_no_height.
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
   const LI_TextStyle * strut_style;
+  /** A shift of all the content from the strut: an annotation's own, over spans that carry their own styles. */
+  GLAYINLINE_BaselineShift root_shift;
+  int32_t root_shift_value;
   const LI_InlineBox * boxes; ///< Copied during creation.
   size_t box_count;
   size_t block_ellipsis_box;        ///< As the public option.

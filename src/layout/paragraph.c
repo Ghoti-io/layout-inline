@@ -3657,6 +3657,17 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
           "the root span has an invalid line-height or vertical alignment");
       return r;
     }
+    p->root_offset = 0;
+    if (p->options.root_shift != GLAYINLINE_BASELINE_SHIFT_NONE) {
+      PRun raised = p->fallback_metrics;
+      root_style.baseline_shift = p->options.root_shift;
+      root_style.baseline_shift_value = p->options.root_shift_value;
+      if (!glayinline_lay_set_inline_metrics(p, &raised, &root_style)) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+            "an annotation has an invalid vertical alignment");
+      }
+      p->root_offset = raised.shift;
+    }
   }
   return r;
 }
@@ -3776,7 +3787,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     else {
       const PBox * parent = box->parent ? &p->boxes[box->parent - 1] : NULL;
       box->anchor = parent ? parent->anchor : 0;
-      box->offset = (parent ? parent->offset : 0)
+      box->offset = (parent ? parent->offset : p->root_offset)
           + glayinline_lay_own_shift(&box->metrics, parent ? &parent->metrics : &p->fallback_metrics);
       if (box->offset < INT32_MIN || box->offset > INT32_MAX) {
         return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,

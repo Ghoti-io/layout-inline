@@ -456,6 +456,14 @@ void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOption
   storage->baseline_shift_value = 0;
   options->strut = true;
   options->strut_style = storage;
+  /* Spans carry their own styles, so the annotation's shift is not in them; without spans the text is in its style. */
+  if (a->span_count && (a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_LENGTH
+          || a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_PERCENTAGE
+          || a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUB
+          || a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUPER)) {
+    options->root_shift = a->style.baseline_shift;
+    options->root_shift_value = a->style.baseline_shift_value;
+  }
 }
 
 void glayinline_lay_annotation_writing_mode(const LI_Annotation * a, LI_ParagraphOptions * options) {

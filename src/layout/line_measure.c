@@ -294,7 +294,7 @@ bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run) {
 
 /** A run's baseline above that of its box's anchor, or the paragraph's. Text in a box sits on the box's baseline. */
 static int64_t run_offset(const LI_Paragraph * p, const PRun * run) {
-  if (!run->box) return glayinline_lay_own_shift(run, &p->fallback_metrics);
+  if (!run->box) return p->root_offset + glayinline_lay_own_shift(run, &p->fallback_metrics);
 
   const PBox * box = &p->boxes[run->box - 1];
   /* Text puts its baseline of the box's kind on the box's; its metrics are measured from its own dominant one. */

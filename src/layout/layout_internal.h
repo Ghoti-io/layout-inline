@@ -291,6 +291,7 @@ struct LI_Paragraph {
   size_t kcount;
   GFNT_F26Dot6 kmin_adv;       // the shortest tatweel among the points
   PRun fallback_metrics;       // the strut style's (the first span's when none) first face, for an empty text
+  GFNT_F26Dot6 root_offset;     ///< What LI_ParagraphOptions::root_shift raises every baseline by.
   LI_TextStyle strut_style;    // the strut's own style, when the options gave one
   bool has_strut_style;
 };
