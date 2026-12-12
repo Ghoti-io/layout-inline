@@ -80,9 +80,30 @@
 #include <ghoti.io/layout-inline/layout.h>
 #include <ghoti.io/font/outline.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/** One line of @p in into *line, without the newline; false at the end. getline is POSIX, so this is its stand-in. */
+static bool read_line(char ** line, size_t * cap, FILE * in) {
+  size_t n = 0;
+  for (;;) {
+    if (n + 2 > *cap) {
+      const size_t grown = *cap ? 2 * *cap : 256;
+      char * bigger = realloc(*line, grown);
+      if (!bigger) return false;
+      *line = bigger;
+      *cap = grown;
+    }
+    const int c = getc(in);
+    if (c == EOF && !n) return false;
+    if (c == EOF || c == '\n') break;
+    (*line)[n++] = (char)c;
+  }
+  (*line)[n] = 0;
+  return true;
+}
 
 static int hexval(int c) {
   if (c >= '0' && c <= '9') return c - '0';
@@ -98,9 +119,9 @@ static int decoration_length(const char * text, double * out) {
 
   errno = 0;
   value = strtod(text, &end);
-  if (errno || end == text || *end || !isfinite(value)) return 0;
+  if (errno || end == text || *end || !__builtin_isfinite(value)) return 0;
   scaled = value * 64.0;
-  if (!isfinite(scaled) || scaled < INT32_MIN || scaled > INT32_MAX) return 0;
+  if (!__builtin_isfinite(scaled) || scaled < INT32_MIN || scaled > INT32_MAX) return 0;
   scaled = round(scaled);
   if (scaled < INT32_MIN || scaled > INT32_MAX) return 0;
   *out = (double)scaled;
@@ -467,7 +488,6 @@ int main(int argc, char ** argv) {
   GFNT_Error font_error;
   char * line = NULL;
   size_t cap = 0;
-  long got;
 
   memset(&options, 0, sizeof options);
   /* This driver measures in 64ths of a CSS pixel (its 26.6 output format), so it says so. */
@@ -847,7 +867,7 @@ int main(int argc, char ** argv) {
     gfnt_blob_destroy(fallback_blob);
     return 1;
   }
-  while ((got = getline(&line, &cap, stdin)) >= 0) {
+  while (read_line(&line, &cap, stdin)) {
     char * tab = strchr(line, '\t');
     double width;
     char * hex;

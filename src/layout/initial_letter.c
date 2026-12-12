@@ -110,8 +110,8 @@ static GLAYINLINE_Result body_args_valid(const GLAYINLINE_TextStyle * body, GLAY
   if ((unsigned)align > GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's alignment is not known");
   }
-  if (!isfinite(pitch) || !(pitch > 0) || !isfinite(first_baseline) || first_baseline < 0 || !isfinite(body->size)
-      || !(body->size > 0) || !(lines >= 1) || !isfinite(lines)) {
+  if (!__builtin_isfinite(pitch) || !(pitch > 0) || !__builtin_isfinite(first_baseline) || first_baseline < 0 || !__builtin_isfinite(body->size)
+      || !(body->size > 0) || !(lines >= 1) || !__builtin_isfinite(lines)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
@@ -272,7 +272,7 @@ static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_
     return r;
   }
   const double top = first_baseline - start, bottom = first_baseline + (double)(lines - 1) * pitch + end;
-  if (!isfinite(top) || !isfinite(bottom)) {
+  if (!__builtin_isfinite(top) || !__builtin_isfinite(bottom)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "an initial letter's place is out of range");
   }
   *over = top;
@@ -336,8 +336,8 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
         "an initial letter's face has no height between its alignment points");
   }
   size = ((double)(lines - 1) * pitch + body_start + body_end) / (letter_start + letter_end);
-  if (!isfinite(size) || !(size > 0)) {
-    return glayinline_error_set(error, isinf(size) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+  if (!__builtin_isfinite(size) || !(size > 0)) {
+    return glayinline_error_set(error, __builtin_isinf(size) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's size is out of range");
   }
   GLAYINLINE_InitialLetterBox box = *out;
@@ -352,7 +352,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
     box.baseline = first_baseline - body_start + letter_start * size;
   }
   box.extent = (double)sink * pitch;
-  if (!isfinite(box.baseline) || !isfinite(box.extent)) {
+  if (!__builtin_isfinite(box.baseline) || !__builtin_isfinite(box.extent)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "an initial letter's place is out of range");
   }
   *out = box;

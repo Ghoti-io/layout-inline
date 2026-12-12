@@ -50,7 +50,7 @@ constexpr double kSpace = 160;
 void snapshot_layout(const std::string & text, double width, const GLAYINLINE_Layout & layout) {
   const char * path = std::getenv("GHOTI_UNIT_LAYOUT_SNAPSHOT");
   if (!path || !*path) return;
-  std::ofstream out(path, std::ios::app);
+  std::ofstream out(path, std::ios::app | std::ios::binary);   // the same bytes on every host
   if (!out) return;
   out << std::setprecision(17);
   out << "{\"text\":\"";

@@ -70,7 +70,7 @@ GLAYINLINE_Result glayinline_engine_text_fit(const LI_Paragraph * p, const LI_La
     double limit, double * out, size_t capacity, size_t * count) {
   double smallest = 1.0;
 
-  if (mode > 2 || scope > 2 || !count || (capacity && !out) || !(limit >= 0) || isinf(limit)) {
+  if (mode > 2 || scope > 2 || !count || (capacity && !out) || !(limit >= 0) || __builtin_isinf(limit)) {
     return GLAYINLINE_ERR_INVALID;
   }
   *count = l->line_count;

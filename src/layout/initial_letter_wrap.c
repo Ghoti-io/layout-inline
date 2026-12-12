@@ -256,10 +256,10 @@ static GLAYINLINE_Result initial_letter_exclusion_inner(const GLAYINLINE_Layout 
   if (!layout || !options || !width || !layout->lines || !layout->line_count) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((unsigned)options->wrap > GLAYINLINE_INITIAL_LETTER_WRAP_LENGTH || !isfinite(top) || !isfinite(height) || !(height > 0)
-      || !isfinite(options->letter_baseline) || !isfinite(options->margin_start) || !isfinite(options->margin_end)
-      || !isfinite(options->shape_margin) || options->shape_margin < 0 || !isfinite(options->grid) || options->grid < 0
-      || !isfinite(options->adjust)) {
+  if ((unsigned)options->wrap > GLAYINLINE_INITIAL_LETTER_WRAP_LENGTH || !__builtin_isfinite(top) || !__builtin_isfinite(height) || !(height > 0)
+      || !__builtin_isfinite(options->letter_baseline) || !__builtin_isfinite(options->margin_start) || !__builtin_isfinite(options->margin_end)
+      || !__builtin_isfinite(options->shape_margin) || options->shape_margin < 0 || !__builtin_isfinite(options->grid) || options->grid < 0
+      || !__builtin_isfinite(options->adjust)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial-letter-wrap option is not finite, or a band is empty, or a margin or grid is negative");
   }

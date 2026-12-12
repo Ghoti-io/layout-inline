@@ -86,7 +86,9 @@ for f in "$@"; do
     exit 1
   fi
   case "$f" in
-    *.so | *.so.* | *.dll | *.dylib) syms="$("$NM" -D "$f" 2>/dev/null)" ;;
+    # A PE DLL has no dynamic symbol table that nm reads; its own symbol table,
+    # which names what it links, is there unless it was stripped.
+    *.so | *.so.* | *.dylib) syms="$("$NM" -D "$f" 2>/dev/null)" ;;
     *) syms="$("$NM" "$f" 2>/dev/null)" ;;
   esac
   rc=$?
