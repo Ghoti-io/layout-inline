@@ -14541,6 +14541,8 @@ TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {
     EXPECT_EQ(para.layout.line_count, 2u);
     for (size_t l = 0; l < para.layout.line_count; l++) {
       out.push_back(para.layout.lines[l].offset);
+      const GLAYINLINE_Line & line = para.layout.lines[l];
+      EXPECT_EQ(line.runs[0].glyphs[0].pen_x, line.offset) << "the glyphs move with their line, " << l;
       if (extents) extents->push_back(para.layout.lines[l].extent);
       if (remaining) remaining->push_back(para.layout.lines[l].remaining);
     }
@@ -14572,6 +14574,20 @@ TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {
     EXPECT_TRUE(para.layout.lines[0].justified);
     EXPECT_EQ(para.layout.lines[0].extent, width - 2 * kLetter);
     EXPECT_EQ(para.layout.lines[0].offset, kLetter);
+  }
+  // Sideways-lr runs up the page: line-left is the bottom. LEFT pads line-right (the top), RIGHT the bottom.
+  for (GLAYINLINE_TextGroupAlign value : {GLAYINLINE_TEXT_GROUP_ALIGN_LEFT, GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT}) {
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_LR;
+    o.text_group_align = value;
+    o.text_group_space = group;
+    Para para("AA", {plain_span(font, 2)}, o);
+    ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    const double pad = value == GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT ? group : 0;
+    EXPECT_EQ(line.runs[0].glyphs[0].pen_y, width - pad);
+    EXPECT_EQ(line.box.y, value == GLAYINLINE_TEXT_GROUP_ALIGN_LEFT ? group : 0);
+    EXPECT_EQ(line.box.height, width - group);
   }
   // No line is padded past its own remaining space.
   EXPECT_EQ(offsets(GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT, 10 * kLetter), (std::vector<double>{2 * kLetter, group}));

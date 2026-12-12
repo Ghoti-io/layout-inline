@@ -276,6 +276,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
     GFNT_F26Dot6 band_start, GFNT_F26Dot6 available, GFNT_F26Dot6 block_extent,
     bool vertical) {
   const bool para_rtl = line->rtl;   // the line's own inline base direction (CSS Text 3, 7.3)
+  const GFNT_F26Dot6 whole_start = band_start, whole = available;
   {
     /* text-group-align: the group's space as padding on the side or sides it names, no more than the line has left;
      * the line is then aligned in the room within it. */
@@ -333,7 +334,8 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
     off = align == GLAYINLINE_ALIGN_RIGHT ? slack
         : align == GLAYINLINE_ALIGN_CENTER ? slack / 2 : 0;
   }
-  shift = off + line->offset;
+  /* The line's content was placed from the band's start: the group's line-left padding moves it too. */
+  shift = off + line->offset + (band_start - whole_start);
   line->offset = band_start + off;
   if (vertical) {
     const GFNT_F26Dot6 before = line->box.x;
@@ -385,9 +387,10 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
     }
   }
   if (p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR) {
-    const GFNT_F26Dot6 bw = block_extent, bh = band_start + available;
+    const GFNT_F26Dot6 bw = block_extent, bh = whole_start + whole;
 
     line->box.x = bw - (line->box.x + line->box.width);
+    line->box.y = bh - (line->box.y + line->box.height);
     line->offset = bh - (line->offset + line->extent);
     line->baseline = bw - line->baseline;
     if (line->ink.width || line->ink.height) {
