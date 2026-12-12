@@ -57,7 +57,7 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
       || !pr->script) {
     return false;
   }
-  if (may_justify && (p->kcount || p->options.justify == GLAYINLINE_JUSTIFY_INTER_CHARACTER)) {
+  if (may_justify && (p->kcount || (p->any_justify & (1u << GLAYINLINE_JUSTIFY_INTER_CHARACTER)))) {
     return false;
   }
   for (size_t j = s; j <= e; j++) {

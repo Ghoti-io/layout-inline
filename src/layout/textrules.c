@@ -535,7 +535,7 @@ static size_t hang_visual_end(const LI_Paragraph * p, size_t a, size_t b, unsign
 }
 
 bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p) {
-  if (!p->options.hanging_punctuation) return false;
+  if (!p->any_hanging) return false;
   for (size_t j = 0; j < p->unit_count; j++) {
     if (hang_level(p, j) != glayinline_lay_level_at(p, p->units[j].cp_start)) return true;
   }
@@ -552,7 +552,8 @@ static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   const Unit * unit;
 
-  if (!(p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST) || j != 0 || j >= p->unit_count) return false;
+  if (j != 0 || j >= p->unit_count
+      || !(glayinline_lay_cp_rules(p, p->units[j].cp_start)->hanging_punctuation & GLAYINLINE_HANGING_FIRST)) return false;
   /* A paragraph with a mark at another level has its edges found line by line, from the visual order. */
   if (p->hang_mixed) return false;
   unit = &p->units[j];
@@ -580,7 +581,7 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line
     int64_t width) {
   const Unit * unit = &p->units[last];
   const uint32_t cp = hang_cp(p, unit);
-  const unsigned mode = p->options.hanging_punctuation;
+  const unsigned mode = glayinline_lay_cp_rules(p, unit->cp_start)->hanging_punctuation;
   bool final_line = true;
 
   if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
@@ -628,7 +629,7 @@ int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t en
   su = glayinline_lay_unit_rtl(p, start) ? right : left;
   eu = glayinline_lay_unit_rtl(p, start) ? left : right;
   /* The first formatted line only: an opening mark at the start edge, with nothing between it and the edge. */
-  if (start == 0 && (p->options.hanging_punctuation & GLAYINLINE_HANGING_FIRST)
+  if (start == 0 && (p->any_hanging & GLAYINLINE_HANGING_FIRST)
       && hang_opening(hang_cp(p, &p->units[su])) && hang_facing_edge(p, su, false) == 0
       && (su != 0 || p->units[0].line_lead == p->units[0].line_pad)) {
     sa = (effective ? effective[su] : p->units[su].width) - hang_facing_edge(p, su, true);

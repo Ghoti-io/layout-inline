@@ -390,7 +390,7 @@ GLAYINLINE_Result glayinline_lay_find_kashida(LI_Paragraph * p, GLAYINLINE_Error
   KashidaProbe probe;
   size_t i;
 
-  if (p->options.justify != GLAYINLINE_JUSTIFY_KASHIDA || p->vertical || p->length < 2) {
+  if (!(p->any_justify & (1u << GLAYINLINE_JUSTIFY_KASHIDA)) || p->vertical || p->length < 2) {
     return GLAYINLINE_OK;
   }
   unit_at = a->calloc_fn(a->ctx, p->length + 1, sizeof *unit_at);
@@ -424,7 +424,7 @@ GLAYINLINE_Result glayinline_lay_find_kashida(LI_Paragraph * p, GLAYINLINE_Error
     }
     probe.word = i;
     probe.word_end = end;
-    if (glayinline_kashida_point(&p->cps[i], end - i, &before, NULL, kashida_allowed, &probe)
+    if (glayinline_lay_cp_rules(p, i)->justify == GLAYINLINE_JUSTIFY_KASHIDA && glayinline_kashida_point(&p->cps[i], end - i, &before, NULL, kashida_allowed, &probe)
         && probe.r == GLAYINLINE_OK) {
       p->kpoints[p->kcount] = probe.pt;
       if (!p->kcount || probe.pt.adv1 < p->kmin_adv) {

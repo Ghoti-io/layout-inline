@@ -14401,6 +14401,46 @@ TEST(LayoutTextRules, ABoxBreaksItsOwnTextByItsOwnRules) {
   const std::string word = "AB\xC2\xAD" "AB";
   EXPECT_EQ(ruled_lines(shy, word, 3 * kLetter, 0, word.size(), nullptr), (V{0, 4}));
   EXPECT_EQ(ruled_lines(shy, word, 3 * kLetter, 0, word.size(), &none), (V{0}));
+  // `tab-size`: the box's stops for its tabs; 0 keeps the paragraph's.
+  GLAYINLINE_TextRules tabbed{};
+  tabbed.tab_width = 4 * kLetter;
+  GLAYINLINE_ParagraphOptions stops{};
+  stops.tab_width = 2 * kLetter;
+  EXPECT_EQ(ruled_lines(font, "A\tABBA", 5 * kLetter, 1, 2, nullptr, stops), (V{0, 2}));
+  EXPECT_EQ(ruled_lines(font, "A\tAB", 5 * kLetter, 1, 2, &tabbed, stops), (V{0, 2}));
+  EXPECT_EQ(ruled_lines(font, "A\tAB", 5 * kLetter, 1, 2, nullptr, stops), (V{0}));
+  // `text-justify` and `hanging-punctuation` come from the box that holds the character.
+  Font marks({'A', ' ', '('});
+  auto first_x = [&](const std::string & t, size_t start, size_t end, const GLAYINLINE_TextRules * rules, size_t glyph) {
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (size_t at : {start, end - start, t.size() - end}) {
+      if (at) spans.push_back(plain_span(marks, at));
+    }
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[0], 0, start, end)};
+    boxes[0].text_rules = rules;
+    GLAYINLINE_ParagraphOptions o{};
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+    Para para(t, spans, boxed(boxes, o));
+    EXPECT_EQ(para.lay(5 * kLetter), GLAYINLINE_OK);
+    double x = 0;
+    size_t seen = 0;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++, seen++) {
+        if (seen == glyph) x = run.glyphs[g].x;
+      }
+    }
+    return x;
+  };
+  GLAYINLINE_TextRules unjustified{};
+  unjustified.justify = GLAYINLINE_JUSTIFY_NONE;
+  EXPECT_EQ(first_x("A A", 1, 2, nullptr, 2), 4 * kLetter);
+  EXPECT_EQ(first_x("A A", 1, 2, &unjustified, 2), kLetter + kLetter / 2) << "the space keeps its own advance";
+  GLAYINLINE_TextRules hung{};
+  hung.hanging_punctuation = GLAYINLINE_HANGING_FIRST;
+  EXPECT_EQ(first_x("(A", 0, 1, nullptr, 0), 0);
+  EXPECT_EQ(first_x("(A", 0, 1, &hung, 0), -(double)kLetter);
   GLAYINLINE_TextRules bad{};
   bad.hyphens = (GLAYINLINE_Hyphens)99;
   const GLAYINLINE_TextSpan span = plain_span(font, 2);

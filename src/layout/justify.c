@@ -62,19 +62,26 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     }
     return n;
   }
-  if (mode == GLAYINLINE_JUSTIFY_NONE) {
-    return 0;
-  }
   for (size_t j = ua; j < hang_from; j++) {
     const Unit * u = &p->units[j];
     const size_t first = u->g_lo, last = u->g_hi - 1;
     const bool rtl = (p->runs[u->run].level & 1) != 0;
     const bool more = j + 1 < hang_from;
 
-    if (u->g_hi <= u->g_lo || u->tab) {
+    /* The unit's own `text-justify`, which a box may give. */
+    const GLAYINLINE_Justify own = p->cp_rules ? glayinline_lay_cp_rules(p, u->cp_start)->justify : mode;
+
+    if (u->g_hi <= u->g_lo || u->tab || own == GLAYINLINE_JUSTIFY_NONE) {
       continue;
     }
-    if (mode == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
+    if (own == GLAYINLINE_JUSTIFY_RUBY) {
+      if (more && glayinline_lay_ruby_opportunity(p, j, own)) {
+        gjf[rtl ? first : last] |= rtl ? 1 : 2;
+        n++;
+      }
+      continue;
+    }
+    if (own == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
       if (more) {
         // After the unit in the text: its far edge as the glyphs are placed.
         gjf[rtl ? first : last] |= rtl ? 1 : 2;
@@ -91,7 +98,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
       n++;
       continue;
     }
-    if (mode == GLAYINLINE_JUSTIFY_AUTO && more) {
+    if (own == GLAYINLINE_JUSTIFY_AUTO && more) {
       const Unit * v = &p->units[j + 1];
 
       if (u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start])) {

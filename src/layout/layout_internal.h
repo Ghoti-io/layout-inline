@@ -237,7 +237,9 @@ struct LI_Paragraph {
    * innermost box holding both sides of the boundary before a character. */
   GLAYINLINE_TextRules * rules;
   uint32_t * cp_rules, * bound_rules;
-  bool any_phrase; ///< Whether any of the rules is `word-break: auto-phrase`.              // the code points
+  bool any_phrase; ///< Whether any of the rules is `word-break: auto-phrase`.
+  unsigned any_hanging;    ///< Every `hanging-punctuation` value of any of the rules, ORed.
+  unsigned any_justify;    ///< Bit (1 << mode) for each GLAYINLINE_Justify of any of the rules.              // the code points
   LI_TextStyle * styles;     // one per span, copied
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change

@@ -1085,7 +1085,7 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
   if (align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN || align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) {
     for (size_t j = lo; j + 1 < hi; j++) {
       if (glayinline_lay_in_mark(p, j) || glayinline_lay_in_mark(p, j + 1)
-          || !glayinline_lay_ruby_opportunity(p, j, p->options.justify)) continue;
+          || !glayinline_lay_ruby_opportunity(p, j, glayinline_lay_cp_rules(p, p->units[j].cp_start)->justify)) continue;
       if (j < unit) before++;
       opportunities++;
     }
@@ -1095,7 +1095,7 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
   }
   else if (opportunities && align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) {
     if (!last && !glayinline_lay_in_mark(p, unit + 1)
-        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify)) {
+        && glayinline_lay_ruby_opportunity(p, unit, glayinline_lay_cp_rules(p, p->units[unit].cp_start)->justify)) {
       *trail = (GFNT_F26Dot6)((uint64_t)extra / opportunities + (before < (uint64_t)extra % opportunities ? 1 : 0));
     }
   }
@@ -1106,7 +1106,7 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
     if (first) *lead = end_share / 2;
     if (last) *trail = end_share - end_share / 2;
     if (!last && !glayinline_lay_in_mark(p, unit + 1)
-        && glayinline_lay_ruby_opportunity(p, unit, p->options.justify)) {
+        && glayinline_lay_ruby_opportunity(p, unit, glayinline_lay_cp_rules(p, p->units[unit].cp_start)->justify)) {
       *trail += (GFNT_F26Dot6)((uint64_t)extra / slots + (before + 1 < (uint64_t)extra % slots ? 1 : 0));
     }
   }

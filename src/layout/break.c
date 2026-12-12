@@ -52,13 +52,16 @@ int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
     int64_t pos, int64_t origin) {
   const int64_t edges = (int64_t)u->edge_before + u->edge_after;
 
-  if (!u->tab || p->tab_width <= 0) {
+  const int64_t own = u->tab && p->cp_rules ? (int64_t)glayinline_lay_cp_rules(p, u->cp_start)->tab_width : 0;
+  const int64_t stop = own > 0 ? own : p->tab_width;
+
+  if (!u->tab || stop <= 0) {
     return u->width + edges;
   }
   /* The tab's glyph starts after its start edge, and goes to the next stop from there. */
-  int64_t remainder = (pos + u->edge_before + origin) % p->tab_width;
-  if (remainder < 0) remainder += p->tab_width;
-  return p->tab_width - remainder + u->ruby_added + edges;
+  int64_t remainder = (pos + u->edge_before + origin) % stop;
+  if (remainder < 0) remainder += stop;
+  return stop - remainder + u->ruby_added + edges;
 }
 
 /** Past the spaces at @p at that would hang at a line's end: what css-overflow-4 removes before a block ellipsis. */

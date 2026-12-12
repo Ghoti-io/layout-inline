@@ -983,7 +983,11 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
     if (box->has_text_rules && ((unsigned)box->text_rules.line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
             || (unsigned)box->text_rules.word_break > GLAYINLINE_WORD_BREAK_MANUAL
             || (unsigned)box->text_rules.overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
-            || (unsigned)box->text_rules.hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO)) {
+            || (unsigned)box->text_rules.hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
+            || (unsigned)box->text_rules.justify > GLAYINLINE_JUSTIFY_RUBY
+            || (box->text_rules.hanging_punctuation & ~15u)
+            || ((box->text_rules.hanging_punctuation & GLAYINLINE_HANGING_FORCE_END)
+                && (box->text_rules.hanging_punctuation & GLAYINLINE_HANGING_ALLOW_END)))) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an unknown text rule on a box");
     }
     if (box->has_white_space && (unsigned)box->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
@@ -1388,13 +1392,17 @@ static GLAYINLINE_Result create_text_rules(CreateState * cs) {
   }
   p->rules[0] = (GLAYINLINE_TextRules){options->line_break, options->word_break, options->overflow_wrap,
       options->hyphens, options->hyphenate_limit_word, options->hyphenate_limit_before,
-      options->hyphenate_limit_after};
+      options->hyphenate_limit_after, (double)options->tab_width, options->hanging_punctuation, options->justify};
   p->any_phrase = options->word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  p->any_hanging = options->hanging_punctuation;
+  p->any_justify = 1u << options->justify;
   if (!own) return GLAYINLINE_OK;
   for (size_t b = 0; b < options->box_count; b++) {
     const LI_InlineBox * box = &options->boxes[b];
     p->rules[b + 1] = box->has_text_rules ? box->text_rules : p->rules[box->parent <= b ? box->parent : 0];
     p->any_phrase = p->any_phrase || p->rules[b + 1].word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+    p->any_hanging |= p->rules[b + 1].hanging_punctuation;
+    p->any_justify |= 1u << p->rules[b + 1].justify;
   }
   p->cp_rules = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n + 1, sizeof *p->cp_rules);
   p->bound_rules = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n + 1, sizeof *p->bound_rules);

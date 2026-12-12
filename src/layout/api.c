@@ -476,7 +476,12 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->no_strut = in->no_strut;
   out->white_space_trim = in->white_space_trim;
   out->has_text_rules = in->text_rules != NULL;
-  if (in->text_rules) out->text_rules = *in->text_rules;
+  if (in->text_rules) {
+    GFNT_F26Dot6 tab = 0;
+    out->text_rules = *in->text_rules;
+    if ((r = to26(in->text_rules->tab_width, c->scale, false, &tab)) != GLAYINLINE_OK) return r;
+    out->text_rules.tab_width = tab;   /* 26.6 from here on */
+  }
   out->wrap_before = in->wrap_before;
   out->wrap_after = in->wrap_after;
   out->wrap_inside = in->wrap_inside;

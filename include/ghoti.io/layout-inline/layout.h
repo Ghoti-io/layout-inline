@@ -1270,6 +1270,10 @@ struct GLAYINLINE_TextRules {
   size_t hyphenate_limit_word;
   size_t hyphenate_limit_before;
   size_t hyphenate_limit_after;
+  /** CSS `tab-size` as a length, in the caller's unit: the stops of the tabs in this text; 0 for the paragraph's. */
+  double tab_width;
+  unsigned hanging_punctuation; ///< Of the characters in this text, as the paragraph's field says.
+  GLAYINLINE_Justify justify;   ///< Where this text takes justification space, by the unit's first character.
 };
 
 /**
