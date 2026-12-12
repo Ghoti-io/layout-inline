@@ -31,9 +31,6 @@
 #include <string.h>
 #include "layout_internal.h"
 
-/** The most lines an initial letter may span. */
-#define LETTER_LINES_MAX 1000
-
 static GLAYINLINE_Result cap_ratio(const GLAYINLINE_TextStyle * style, const char * what, double * out,
     GLAYINLINE_Error * error) {
   const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
@@ -114,7 +111,7 @@ static GLAYINLINE_Result body_args_valid(const GLAYINLINE_TextStyle * body, GLAY
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's alignment is not known");
   }
   if (!isfinite(pitch) || !(pitch > 0) || !isfinite(first_baseline) || first_baseline < 0 || !isfinite(body->size)
-      || !(body->size > 0) || !(lines >= 1) || !(lines <= LETTER_LINES_MAX)) {
+      || !(body->size > 0) || !(lines >= 1) || !isfinite(lines)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
@@ -274,8 +271,12 @@ static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_
       || (r = body_sides(&frame, body, align, pitch, &start, &end, error)) != GLAYINLINE_OK) {
     return r;
   }
-  *over = first_baseline - start;
-  *under = first_baseline + (double)(lines - 1) * pitch + end;
+  const double top = first_baseline - start, bottom = first_baseline + (double)(lines - 1) * pitch + end;
+  if (!isfinite(top) || !isfinite(bottom)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "an initial letter's place is out of range");
+  }
+  *over = top;
+  *under = bottom;
   return GLAYINLINE_OK;
 }
 
@@ -312,11 +313,10 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
       || (r = body_args_valid(body, align, pitch, first_baseline, lines, error)) != GLAYINLINE_OK) {
     return r;
   }
-  if (sink > LETTER_LINES_MAX) {
-    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-        "an initial letter's lines, pitch, baseline or body size is out of range");
-  }
   if (!sink) {
+    if (lines >= (double)SIZE_MAX) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "an initial letter's sink is too large");
+    }
     sink = (size_t)lines;   // css-inline-3: a sink left out is the size rounded down
   }
   if (!body->faces || !body->face_count || !body->faces[0] || !letter->faces || !letter->face_count || !letter->faces[0]) {
@@ -337,20 +337,25 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
   }
   size = ((double)(lines - 1) * pitch + body_start + body_end) / (letter_start + letter_end);
   if (!isfinite(size) || !(size > 0)) {
-    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+    return glayinline_error_set(error, isinf(size) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's size is out of range");
   }
-  out->size = size;
+  GLAYINLINE_InitialLetterBox box = *out;
+  box.size = size;
   if ((double)sink <= lines) {
     /* Its under point meets the body's on line `sink` (css-inline-3 7.4.1): its block-end side, which is the over side
      * where that faces the block end. */
-    out->baseline = first_baseline + (double)(sink - 1) * pitch + body_end - letter_end * size;
+    box.baseline = first_baseline + (double)(sink - 1) * pitch + body_end - letter_end * size;
   }
   else {
     /* Sunk further than it is tall: its over point meets the first line's (its block-start side). */
-    out->baseline = first_baseline - body_start + letter_start * size;
+    box.baseline = first_baseline - body_start + letter_start * size;
   }
-  out->extent = (double)sink * pitch;
+  box.extent = (double)sink * pitch;
+  if (!isfinite(box.baseline) || !isfinite(box.extent)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "an initial letter's place is out of range");
+  }
+  *out = box;
   return GLAYINLINE_OK;
 }
 

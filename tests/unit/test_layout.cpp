@@ -8860,7 +8860,7 @@ TEST(InitialLetter, AFractionalSizeSpansThatFractionOfAPitch) {
   EXPECT_EQ(between.extent, two.extent);
   EXPECT_EQ(between.baseline, two.baseline);
   GLAYINLINE_InitialLetterBox bad{};
-  for (double lines : {0.5, 1000.5, std::numeric_limits<double>::quiet_NaN()}) {
+  for (double lines : {0.5, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
     EXPECT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, lines, 0, &bad, nullptr), GLAYINLINE_ERR_INVALID);
   }
 }
@@ -9238,8 +9238,6 @@ TEST(InitialLetter, WhatItCannotGiveItRefuses) {
   EXPECT_EQ(call(&body, &body, 20, -1, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&body, &body, 20, nan, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&body, &body, 20, 15, 0, 0), GLAYINLINE_ERR_INVALID) << "no lines";
-  EXPECT_EQ(call(&body, &body, 20, 15, 1001, 0), GLAYINLINE_ERR_INVALID);
-  EXPECT_EQ(call(&body, &body, 20, 15, 3, 1001), GLAYINLINE_ERR_INVALID) << "a sink past the most lines";
   EXPECT_EQ(call(&none, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&body, &none, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&nosize, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
@@ -19151,4 +19149,25 @@ TEST(LayoutRubyNested, AMergedRubyWithBaseBoxesSurvivesADividedAnnotation) {
   ASSERT_EQ(para.layout.line_count, 2u);
   ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
   EXPECT_EQ(para.layout.lines[0].annotations[0].child_count, 1u);
+}
+
+TEST(InitialLetter, HasNoMostLinesAndRefusesOnlyWhatIsNotANumber) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle body{};
+  body.faces = faces;
+  body.face_count = 1;
+  body.size = kSize;
+  GLAYINLINE_InitialLetterBox two{}, many{};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 2, 0, &two, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 5000, 6000, &many, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(many.extent, 20 * 6000.0);
+  EXPECT_NEAR(many.size - kSize, 4999 * (two.size - kSize), 1e-6);
+  double over = 0, under = 0;
+  EXPECT_EQ(glayinline_initial_letter_alignment_points(&body, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, 20, 15, 5000, &over,
+      &under, nullptr), GLAYINLINE_OK);
+  // Too large for a double, or for a sink when it is the size rounded down.
+  EXPECT_EQ(glayinline_initial_letter_box(&body, &body, 1e10, 15, 1e300, 1, &many, nullptr), GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 1e30, 0, &many, nullptr), GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(many.extent, 20 * 6000.0) << "written only on success";
 }
