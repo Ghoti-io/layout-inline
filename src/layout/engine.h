@@ -216,6 +216,9 @@ typedef struct LI_Annotation {
   const char * text; ///< UTF-8 ruby text or the mark for each eligible emphasis cluster.
   size_t text_length; ///< Explicit UTF-8 byte length; required for ruby and STRING marks.
   GLAYINLINE_AnnotationAlign align;
+  bool has_merged_align, has_merged_text_justify;
+  GLAYINLINE_AnnotationAlign merged_align;
+  GLAYINLINE_Justify merged_text_justify;
   GLAYINLINE_AnnotationAlign base_align;  ///< The base's own ruby-align, when @p base_align_set.
   bool base_align_set;
   bool has_text_justify;  ///< Its own text-justify, as the public fields.

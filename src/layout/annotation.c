@@ -94,13 +94,26 @@ static bool bases_adjacent(const Bases * bases, const LI_Annotation * a, const L
   return true;
 }
 
+/* What a merged run over @p a is aligned by. */
+static GLAYINLINE_AnnotationAlign merged_align_of(const LI_Annotation * a) {
+  return a->has_merged_align ? a->merged_align : a->align;
+}
+
+static bool merged_justify_equal(const LI_Annotation * a, const LI_Annotation * b) {
+  const bool has_a = a->has_merged_text_justify || a->has_text_justify;
+  const bool has_b = b->has_merged_text_justify || b->has_text_justify;
+  if (has_a != has_b) return false;
+  return !has_a || (a->has_merged_text_justify ? a->merged_text_justify : a->text_justify)
+          == (b->has_merged_text_justify ? b->merged_text_justify : b->text_justify);
+}
+
 /** Whether two adjacent ruby siblings could be one merged annotation, whichever way `ruby-merge` is set. */
 static bool annotation_mergeable(const Bases * bases, const LI_Annotation * a, const LI_Annotation * b) {
   return a->kind == GLAYINLINE_ANNOTATION_RUBY
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && bases_adjacent(bases, a, b)
-      && a->position == b->position && a->align == b->align
+      && a->position == b->position && merged_align_of(a) == merged_align_of(b)
       && !a->column_count && !b->column_count
-      && a->has_text_justify == b->has_text_justify && (!a->has_text_justify || a->text_justify == b->text_justify)
+      && merged_justify_equal(a, b)
       && a->has_white_space == b->has_white_space
       && (!a->has_white_space || (a->white_space_collapse == b->white_space_collapse && a->no_wrap == b->no_wrap))
       && a->group_break == b->group_break && a->overhang == b->overhang
@@ -179,6 +192,8 @@ bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox 
         || (unsigned)a->align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND
         || (a->base_align_set && (unsigned)a->base_align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND)
         || (a->has_text_justify && (unsigned)a->text_justify > GLAYINLINE_JUSTIFY_RUBY)
+        || (a->has_merged_align && (unsigned)a->merged_align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND)
+        || (a->has_merged_text_justify && (unsigned)a->merged_text_justify > GLAYINLINE_JUSTIFY_RUBY)
         || (a->column_count && !columns_valid(a))
         || (a->has_white_space && ((unsigned)a->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
                                       || a->kind != GLAYINLINE_ANNOTATION_RUBY))
@@ -926,6 +941,11 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     bool merged_own = false;   // merged_source holds spans and boxes of the siblings', to be freed below
     if (group_end > i + 1) {
       merged_source = *source;
+      merged_source.align = merged_align_of(source);
+      if (source->has_merged_text_justify) {
+        merged_source.has_text_justify = true;
+        merged_source.text_justify = source->merged_text_justify;
+      }
       merged_source.base_end = items[group_end - 1].base_end;
       merged_source.text_length = merged_text_length;
       merged_source.white_space = false;   /* a joined text is set as text, its white space already one space */

@@ -1087,6 +1087,16 @@ typedef struct GLAYINLINE_Annotation {
    */
   bool merge_auto;
   /**
+   * The annotation container's `ruby-align` and `text-justify`, where they are not this annotation's: a merged run is
+   * aligned by them (css-ruby-1 3.1.1), and one that stays separate by its own. Every sibling of a run must give the
+   * same, and with them given its own `align` and `text-justify` may differ from its neighbours'. Ignored for an
+   * annotation that is not merged.
+   */
+  bool has_merged_align;
+  GLAYINLINE_AnnotationAlign merged_align; ///< Read only with @p has_merged_align.
+  bool has_merged_text_justify;
+  GLAYINLINE_Justify merged_text_justify;  ///< Read only with @p has_merged_text_justify.
+  /**
    * The annotation's own `text-justify`, where it is not the sheet's `ruby`: the opportunities at which
    * space-around and space-between spread a ruby text narrower than its column; with none it is centered.
    */

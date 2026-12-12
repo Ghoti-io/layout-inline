@@ -18848,3 +18848,43 @@ TEST(LayoutRubyBaseBox, ARubyInABaseKeepsOutOfTheOuterBasesEdges) {
   EXPECT_EQ(line.annotations[0].box.x, 720) << "half a share of the 1920 column inside the padding, not of 2560";
   EXPECT_EQ(line.annotations[0].box.width, 1120);
 }
+
+TEST(LayoutRubyMerge, AMergedRunIsAlignedByTheContainersRubyAlignAndTextJustify) {
+  // css-ruby-1 3.1.1: merged content is aligned by the annotation container's ruby-align, not by its boxes', which may
+  // differ. The run below is short of its bases' width, so the alignment shows.
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  auto lay = [&](GLAYINLINE_AnnotationAlign first, GLAYINLINE_AnnotationAlign second, bool container, bool auto_merge) {
+    std::vector<GLAYINLINE_Annotation> all = {ruby_over(one, 0, 1, "p", first), ruby_over(one, 1, 2, "p", second)};
+    for (auto & a : all) {
+      a.style.size = kSize / 2;
+      a.merge = !auto_merge;
+      a.merge_auto = auto_merge;
+      a.has_merged_align = container;
+      a.merged_align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = all.data();
+    o.annotation_count = all.size();
+    Para para("XX", {one}, o);
+    if (para.created != GLAYINLINE_OK) return std::vector<double>{-1};
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    std::vector<double> out;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    for (size_t i = 0; i < line.annotation_count; i++) {
+      out.push_back(line.annotations[i].box.x);
+      out.push_back(line.annotations[i].box.width);
+    }
+    return out;
+  };
+  const auto start = GLAYINLINE_ANNOTATION_ALIGN_START;
+  const auto center = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+  EXPECT_EQ(lay(start, center, false, false), std::vector<double>{-1}) << "no neighbor to merge with";
+  const std::vector<double> merged = lay(center, center, false, false);
+  ASSERT_EQ(merged.size(), 2u);
+  EXPECT_EQ(merged, lay(start, center, true, false));
+  EXPECT_NE(merged, lay(start, start, false, false)) << "the control: start alignment stands elsewhere";
+  // `auto` with room for each over its base stays separate, each aligned by its own.
+  EXPECT_EQ(lay(start, start, true, true), lay(start, start, false, true));
+  EXPECT_EQ(lay(start, center, true, true).size(), 4u);
+}
