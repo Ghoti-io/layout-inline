@@ -18888,3 +18888,49 @@ TEST(LayoutRubyMerge, AMergedRunIsAlignedByTheContainersRubyAlignAndTextJustify)
   EXPECT_EQ(lay(start, start, true, true), lay(start, start, false, true));
   EXPECT_EQ(lay(start, center, true, true).size(), 4u);
 }
+
+TEST(LayoutRubyMerge, AMergedRunKeepsTheRubiesAndMarksOfItsAnnotations) {
+  // Two merged annotations, each with a ruby of its own over its letter: the joined text has both, each over its own.
+  Font font({0x4E00, 'p', 'q', ' '});
+  const GLAYINLINE_TextSpan one = plain_span(font, 6), small = plain_span(font, 2);
+  GLAYINLINE_Annotation inner_a = ruby_over(small, 0, 1, "q", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  GLAYINLINE_Annotation inner_b = ruby_over(small, 1, 2, "q", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  inner_a.style.size = inner_b.style.size = kSize / 4;
+  auto lay = [&](bool merge, std::vector<double> * out, double width = GLAYINLINE_UNBOUNDED) {
+    std::vector<GLAYINLINE_Annotation> all = {ruby_over(one, 0, 3, "pp ", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(one, 3, 6, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    for (auto & a : all) {
+      a.style.size = kSize / 2;
+      a.merge = merge;
+    }
+    /* The inner ruby of the second is over the second letter of its own text. */
+    all[0].children = &inner_a;
+    all[1].children = &inner_b;
+    all[0].child_count = all[1].child_count = 1;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = all.data();
+    o.annotation_count = all.size();
+    Para para("\xE4\xB8\x80\xE4\xB8\x80", {one}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
+    for (size_t l = 0; l < para.layout.line_count; l++)
+    for (size_t i = 0; i < para.layout.lines[l].annotation_count; i++) {
+      const GLAYINLINE_Line & line = para.layout.lines[l];
+      const GLAYINLINE_LineAnnotation & a = line.annotations[i];
+      out->push_back((double)a.child_count);
+      for (size_t c = 0; c < a.child_count; c++) out->push_back(a.children[c].box.x);
+    }
+  };
+  std::vector<double> apart, joined;
+  lay(false, &apart);
+  lay(true, &joined);
+  ASSERT_EQ(joined.size(), 3u) << "one annotation with both inner ones";
+  EXPECT_EQ(joined[0], 2);
+  EXPECT_LT(joined[1], joined[2]);
+  // Broken between the bases, each line keeps its own.
+  std::vector<double> broken;
+  lay(true, &broken, kLetter);
+  ASSERT_EQ(broken.size(), 4u) << "two lines, one inner ruby on each";
+  EXPECT_EQ(broken[0], 1);
+  EXPECT_EQ(broken[2], 1);
+}

@@ -83,10 +83,11 @@ typedef struct {
 /* Whether two bases are next to each other in one ruby: touching, or with only white space between them where their
  * base boxes show them to be bases of one ruby box. */
 static bool bases_adjacent(const Bases * bases, const LI_Annotation * a, const LI_Annotation * b) {
+  const bool boxed = a->base_box && b->base_box && a->base_box <= bases->box_count && b->base_box <= bases->box_count;
+  if (boxed && bases->boxes[a->base_box - 1].parent != bases->boxes[b->base_box - 1].parent) return false;
   if (a->base_end >= b->base_start) return a->base_end == b->base_start;
   if (!a->base_box || !b->base_box || a->base_box > bases->box_count || b->base_box > bases->box_count
-      || !bases->boxes[a->base_box - 1].parent
-      || bases->boxes[a->base_box - 1].parent != bases->boxes[b->base_box - 1].parent) return false;
+      || !bases->boxes[a->base_box - 1].parent) return false;
   const char * text = bases->text;
   for (size_t i = a->base_end; i < b->base_start; i++) {
     if (text[i] != ' ' && text[i] != '\t' && text[i] != '\n' && text[i] != '\r' && text[i] != '\f') return false;
@@ -119,7 +120,6 @@ static bool annotation_mergeable(const Bases * bases, const LI_Annotation * a, c
       && a->group_break == b->group_break && a->overhang == b->overhang
       && a->edge_over == b->edge_over && a->edge_under == b->edge_under
       && a->style.direction == b->style.direction
-      && !a->child_count && !b->child_count
       && annotation_style_equal(&a->style, &b->style);
 }
 
@@ -867,6 +867,10 @@ static GLAYINLINE_Result merged_content(const GLAYINLINE_Allocator * allocator, 
   merged->box_count = 0;
   merged->box_from = NULL;
   merged->box_cut = NULL;
+  merged->children = NULL;
+  merged->child_count = 0;
+  size_t children = 0;
+  for (size_t j = first; j < last; j++) children += items[j].child_count;
   for (size_t j = first; j < last; j++) {
     spans += items[j].span_count ? items[j].span_count : 1;
     boxes += items[j].box_count;
@@ -876,12 +880,14 @@ static GLAYINLINE_Result merged_content(const GLAYINLINE_Allocator * allocator, 
   LI_InlineBox * b = boxes ? allocator->calloc_fn(allocator->ctx, boxes, sizeof *b) : NULL;
   size_t * local = boxes ? allocator->calloc_fn(allocator->ctx, boxes, sizeof *local) : NULL;
   unsigned char * c = cut ? allocator->calloc_fn(allocator->ctx, boxes, sizeof *c) : NULL;
+  LI_Annotation * kids = children ? allocator->calloc_fn(allocator->ctx, children, sizeof *kids) : NULL;
+  merged->children = kids;
   merged->spans = s;
   merged->boxes = b;
   merged->box_cut = c;
   *part_box = local;
-  if (!s || (boxes && (!b || !local)) || (cut && !c)) return GLAYINLINE_ERR_OOM;
-  size_t at = 0, ns = 0, nb = 0;
+  if (!s || (boxes && (!b || !local)) || (cut && !c) || (children && !kids)) return GLAYINLINE_ERR_OOM;
+  size_t at = 0, ns = 0, nb = 0, nk = 0;
   for (size_t j = first; j < last; j++) {
     const LI_Annotation * a = &items[j];
     if (!a->span_count) {
@@ -904,10 +910,18 @@ static GLAYINLINE_Result merged_content(const GLAYINLINE_Allocator * allocator, 
       local[nb] = a->box_from ? a->box_from[k] : k;
       if (c && a->box_cut) c[nb] = a->box_cut[k];
     }
+    /* A nested ruby or emphasis marks stay over the same text, and on the same boxes, of the joined one. */
+    for (size_t k = 0; k < a->child_count; k++, nk++) {
+      kids[nk] = a->children[k];
+      kids[nk].base_start += at;
+      kids[nk].base_end += at;
+      if (kids[nk].base_box) kids[nk].base_box += box_base;
+    }
     at += a->text_length;
   }
   merged->span_count = ns;
   merged->box_count = nb;
+  merged->child_count = nk;
   return GLAYINLINE_OK;
 }
 
@@ -950,14 +964,17 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
       merged_source.text_length = merged_text_length;
       merged_source.white_space = false;   /* a joined text is set as text, its white space already one space */
       bool content = false;
-      for (size_t j = i; j < group_end; j++) content = content || items[j].span_count || items[j].box_count;
+      for (size_t j = i; j < group_end; j++) content = content || items[j].span_count || items[j].box_count || items[j].child_count;
       if (content) {
         GLAYINLINE_Result mr = merged_content(allocator, items, i, group_end, &merged_source, &annotation->part_box);
         if (mr != GLAYINLINE_OK) {
           merged_content_free(allocator, &merged_source);
+          allocator->free_fn(allocator->ctx, (void *)merged_source.children);
           return glayinline_error_set(error, mr, source->base_start, GFNT_GLYPH_NONE, "out of memory");
         }
         merged_own = true;
+        /* Read while the annotation's own paragraph is made, below; the paragraph owns it from here. */
+        annotation->merged_children = (void *)merged_source.children;
       }
       source = &merged_source;
     }

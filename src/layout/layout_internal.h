@@ -175,6 +175,7 @@ typedef struct {
   PColumn * columns;    // its bases, in order, where it has more than one; or NULL
   size_t column_count;
   GLAYINLINE_RubyColumn * given_columns;   // the descriptor's, kept for its pieces
+  struct LI_Annotation * merged_children;   // a merged annotation's siblings' children, joined; or NULL
   size_t * part_box;    // for each of a merged annotation's boxes, its index among its own sibling's; or NULL
   char * text;
   LI_Paragraph * shaped;

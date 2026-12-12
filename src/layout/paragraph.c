@@ -646,6 +646,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
     allocator->free_fn(allocator->ctx, p->annotations[i].text);
     allocator->free_fn(allocator->ctx, p->annotations[i].parts);
     allocator->free_fn(allocator->ctx, p->annotations[i].part_box);
+    allocator->free_fn(allocator->ctx, p->annotations[i].merged_children);
     allocator->free_fn(allocator->ctx, p->annotations[i].columns);
     allocator->free_fn(allocator->ctx, p->annotations[i].given_columns);
     glayinline_lay_annotation_content_release(allocator, &p->annotations[i].descriptor);

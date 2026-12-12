@@ -1079,7 +1079,7 @@ typedef struct GLAYINLINE_Annotation {
    */
   const GLAYINLINE_RubyColumn * columns;
   size_t column_count;
-  bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children): `ruby-merge: merge`. Bases with only white space between them are adjacent where both have a @p base_box and the two boxes have one parent (one ruby).
+  bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement): `ruby-merge: merge`; their children are joined. Bases with only white space between them are adjacent where both have a @p base_box and the two boxes have one parent (one ruby).
   /**
    * `ruby-merge: auto` for compatible adjacent ruby siblings (as for @p merge, with @p merge_auto set on each): they
    * are laid out as separate, each in the columns of its own base, when every annotation fits within the advance of
