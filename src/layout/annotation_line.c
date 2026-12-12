@@ -217,6 +217,14 @@ static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_
       found = true;
     }
   }
+  /* The margins, borders and paddings of the base boxes are part of the column. */
+  for (size_t k = 0; k < line->box_count; k++) {
+    const LI_BoxPiece * piece = &line->boxes[k];
+    if (!glayinline_lay_box_in_base(p, piece->box + 1, base_start, base_end)) continue;
+    if (!found || piece->pos < *lo) *lo = piece->pos;
+    if (!found || piece->pos + piece->size > *hi) *hi = piece->pos + piece->size;
+    found = true;
+  }
   return found;
 }
 

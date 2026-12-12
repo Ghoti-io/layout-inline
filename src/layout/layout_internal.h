@@ -177,6 +177,7 @@ typedef struct {
   size_t mark_cp_lo, mark_cp_hi;
   GFNT_BidiDirection direction;     // its text's base direction: its own, else its container's (css-ruby-1 3.5)
   GFNT_F26Dot6 alternate_advance, alternate_ascent, alternate_descent;
+  GFNT_F26Dot6 base_edges; ///< The inline-axis edges inside its bases, on the first of the annotations over one base.
 } PAnnotation;
 
 /** Where a word can be stretched: the units it is shaped as, and what a tatweel there measures. */
@@ -720,6 +721,9 @@ typedef struct {
 /** Cut annotation @p a's spans and boxes to its text bytes [@p start, @p end) (see LI_AnnotationContent). */
 GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator * allocator, const LI_Annotation * a,
     const LI_TextStyle * style, size_t start, size_t end, LI_AnnotationContent * out);
+
+/** Whether box @p b (1-based) is a ruby's base box, or inside one, within [@p base_start, @p base_end) bytes. */
+bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_start, size_t base_end);
 
 /** Point the @p children of annotation @p a at its boxes as cut to [@p start, @p end) of its text. */
 void glayinline_lay_annotation_cut_base_boxes(const LI_Annotation * a, size_t start, size_t end,

@@ -17473,6 +17473,32 @@ TEST(LayoutRubyBaseBox, AChildsBaseBoxFollowsItsPieceOfADividedAnnotation) {
   EXPECT_EQ(para.layout.lines[1].annotations[0].child_count, 1u);
 }
 
+TEST(LayoutRubyBaseBox, AColumnIsAsWideAsItsBaseBoxsMarginBox) {
+  // css-ruby-1 3.1.1: the base box's inline-axis edges are part of the column, so a wider annotation spreads less, and
+  // a narrower one is centered on the margin box.
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  auto lay = [&](const char * text, double start, double end) {
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(one, 0, 0, 2, start, end)};
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, text, GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.base_box = 1;
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    return std::vector<double>{line.extent, line.annotations[0].runs[0].glyphs[0].x, line.runs[0].glyphs[0].x};
+  };
+  // Narrower: centered over the margin box, which the start edge of 3 letters begins.
+  EXPECT_EQ(lay("p", 3 * kLetter, kLetter), (std::vector<double>{6 * kLetter, 2.5 * kLetter, 3 * kLetter}));
+  // Wider than the text but not than the box with its edges: the base is not spread.
+  EXPECT_EQ(lay("pppp", kLetter, kLetter), (std::vector<double>{4 * kLetter, 0, kLetter}));
+  // Wider than the margin box: what is over is shared out inside the edges.
+  EXPECT_EQ(lay("pppppp", kLetter, kLetter), (std::vector<double>{6 * kLetter, 0, 2 * kLetter}));
+}
+
 TEST(LayoutRubyBaseBox, ABaseAlignedToTheLinesTopIsAlignedWithTheAnnotationOnItsBox) {
   // <rb style='vertical-align: top'><span style='vertical-align: -15px'>XX</span></rb><rt>pp</rt>: the annotation
   // stands on the rb, not on its lowered text, and the rb is aligned to the line's top by all that moves with it, its

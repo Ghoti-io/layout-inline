@@ -561,6 +561,50 @@ static GFNT_F26Dot6 annotation_piece_advance(const PAnnotation * a, size_t lo, s
   return sum > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)sum;
 }
 
+/* Whether box @p b (1-based) is some annotation's base box. */
+static bool is_base_box(const LI_Paragraph * p, size_t b) {
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY) continue;
+    if (!a->part_count && a->descriptor.base_box == b) return true;
+    for (size_t k = 0; k < a->part_count; k++) if (a->parts[k].base_box == b) return true;
+  }
+  return false;
+}
+
+bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_start, size_t base_end) {
+  for (size_t c = b; c; c = p->boxes[c - 1].parent) {
+    const PBox * box = &p->boxes[c - 1];
+    if (!box->first || p->cp_byte[p->units[box->first - 1].cp_start] < base_start
+        || p->cp_byte[p->units[box->last - 1].cp_end] > base_end) return false;
+    if (is_base_box(p, c)) return true;
+  }
+  return false;
+}
+
+/*
+ * The inline-axis margins, borders and paddings inside the bases of units [lo, hi): a ruby column is as wide as its
+ * base box's margin box (css-ruby-1 3.1.1), which the units' own widths leave out. It is read while the paragraph is
+ * created, when its boxes are still the given ones.
+ */
+static GFNT_F26Dot6 base_edges(const LI_Paragraph * p, size_t lo, size_t hi) {
+  if (!p->options.boxes || hi <= lo) return 0;
+  const size_t start = p->cp_byte[p->units[lo].cp_start], end = p->cp_byte[p->units[hi - 1].cp_end];
+  int64_t sum = 0;
+  for (size_t b = 1; b <= p->options.box_count; b++) {
+    const LI_InlineBox * box = &p->options.boxes[b - 1];
+    if (box->start == box->end && (box->start <= start || box->start >= end)) continue;
+    for (size_t c = b; c && c <= p->options.box_count; c = p->options.boxes[c - 1].parent) {
+      const LI_InlineBox * holder = &p->options.boxes[c - 1];
+      if (holder->start < start || holder->end > end) break;
+      if (!is_base_box(p, c)) continue;
+      sum += (int64_t)box->edge_start + box->edge_end;
+      break;
+    }
+  }
+  return sum > INT32_MAX ? INT32_MAX : sum < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)sum;
+}
+
 /**
  * Reserve room for the ruby over base @p a piece by piece, where a forced break inside the base divides it: each piece
  * of the base is on a line of its own with its piece of each level (css-ruby-1, "Breaking Within Bases"), so each is
@@ -583,6 +627,7 @@ static bool reserve_ruby_pieces(LI_Paragraph * p, size_t i) {
     while (room_hi > lo && p->units[room_hi - 1].hard) room_hi--;
     GFNT_F26Dot6 base_width = 0, target;
     for (size_t k = lo; k < room_hi; k++) if (!glayinline_lay_in_mark(p, k)) base_width += p->units[k].width;
+    base_width += base_edges(p, lo, room_hi);
     target = base_width;
     for (size_t j = i; j < p->annotation_count; j++) {
       const PAnnotation * b = &p->annotations[j];
@@ -1024,6 +1069,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const LI_
     for (size_t u = a->unit_start; u < a->unit_end; u++) {
       if (!glayinline_lay_in_mark(p, u)) base_width += p->units[u].width;
     }
+    p->annotations[i].base_edges = base_edges(p, a->unit_start, a->unit_end);
+    base_width += p->annotations[i].base_edges;
     target = base_width;
     for (size_t j = i; j < p->annotation_count; j++) {
       PAnnotation * b = &p->annotations[j];
@@ -1204,6 +1251,7 @@ void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * he
       || head->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
       || head->unit_end <= head->unit_start) return;
   for (size_t u = head->unit_start; u < head->unit_end; u++) base_width += p->units[u].base_width;
+  base_width += head->base_edges;
   /* Nothing stands under the annotation, so there is no base for it to overhang from: it sits between its
    * neighbors, and what it needs is room, not a claim on theirs (css-ruby-1 5.1). */
   if (base_width <= 0) return;
