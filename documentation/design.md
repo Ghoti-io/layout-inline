@@ -478,8 +478,9 @@ than its ruby takes the whole difference as room around its content, placed as `
 the last. The opportunities are the paragraph's `text-justify` ones, with Han, Kana and Hangul inter-character under
 `auto` (CSS Ruby 1): a space or word separator under `inter-word`, every unit under `inter-character`, none under
 `none`; a base with none (a Latin word under `auto`) is centered, as browsers do. The base is spread by its own
-`ruby-align` where the caller gives one (`base_align`, the `rb`'s), else by its annotation's, and siblings whose bases
-are spread differently are not merged. That room is reported in the base glyphs' `space_before` and `space_after`,
+`ruby-align` where the caller gives one (`base_align`, the `rb`'s), else by its annotation's. A spanning annotation
+given its `columns`, and a merged one over its siblings' bases, gives each column an equal share of what it is longer by,
+and each base places its share by its own `ruby-align` (CSS Ruby 1, column sizing). That room is reported in the base glyphs' `space_before` and `space_after`,
 not in their natural advance. An annotation narrower than its base is spread the same way over the base's width, at the
 opportunities of `text-justify: ruby`, which the UA style sheet gives annotations, whatever the paragraph's
 `text-justify`: those of `auto`, but none at a space or other word separator and none between two Bopomofo characters
