@@ -17640,6 +17640,38 @@ TEST(LayoutForcedBreak, AnAnnotationsTextTakesNoForcedBreak) {
   }
 }
 
+// A base box's piece already reaches out over what the ruby hangs: the column counts the overhang once.
+TEST(LayoutRubyBaseBox, AnOverhangingAnnotationsColumnIsTheSameWithABaseBox) {
+  Font font({'X', 'Y', 'p'});
+  for (GLAYINLINE_AnnotationAlign align : {GLAYINLINE_ANNOTATION_ALIGN_START, GLAYINLINE_ANNOTATION_ALIGN_CENTER}) {
+    SCOPED_TRACE(align);
+    GLAYINLINE_Rect boxes_off[2]{};
+    for (int with_box = 0; with_box < 2; with_box++) {
+      SCOPED_TRACE(with_box);
+      const GLAYINLINE_TextSpan one = plain_span(font, 1);
+      GLAYINLINE_Annotation ruby = ruby_over(one, 1, 2, "pppp", align);
+      ruby.style.size = kSize / 2;
+      ruby.base_align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+      ruby.base_align_set = true;
+      std::vector<GLAYINLINE_InlineBox> boxes;
+      GLAYINLINE_ParagraphOptions o{};
+      if (with_box) {
+        boxes = {box_of(one, 0, 1, 2)};
+        o = boxed(boxes);
+        ruby.base_box = 1;
+      }
+      o.annotations = &ruby;
+      o.annotation_count = 1;
+      Para para("YXY", {one, one, one}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      boxes_off[with_box] = para.layout.lines[0].annotations[0].box;
+    }
+    EXPECT_EQ(boxes_off[1].x, boxes_off[0].x);
+    EXPECT_EQ(boxes_off[1].width, boxes_off[0].width);
+  }
+}
+
 TEST(LayoutRubyBaseBox, AColumnIsAsWideAsItsBaseBoxsMarginBox) {
   // css-ruby-1 3.1.1: the base box's inline-axis edges are part of the column, so a wider annotation spreads less, and
   // a narrower one is centered on the margin box.

@@ -197,7 +197,7 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
  * on the mark's line nothing of the base after it is kept (what hangs or ends the line there is not text it shows).
  */
 static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_t base_start, size_t base_end,
-    bool vertical, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
+    bool vertical, GFNT_F26Dot6 hang_lo, GFNT_F26Dot6 hang_hi, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
   bool found = false;
   size_t mark_lo = 0, mark_hi = 0;
   if (p->ell_box_hi) {
@@ -217,7 +217,12 @@ static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_
       found = true;
     }
   }
-  /* The margins, borders and paddings of the base boxes are part of the column. */
+  /* What the ruby hangs over its neighbors, which the base's content gave back, is part of the column. */
+  if (found) {
+    *lo -= hang_lo;
+    *hi += hang_hi;
+  }
+  /* So are the margins, borders and paddings of the base boxes, whose pieces already reach out over what hangs. */
   for (size_t k = 0; k < line->box_count; k++) {
     const LI_BoxPiece * piece = &line->boxes[k];
     if (!glayinline_lay_box_in_base(p, piece->box + 1, base_start, base_end)) continue;
@@ -693,7 +698,7 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
   int64_t before = 0, total = 0, top, bottom;
   size_t line_lo = 0, line_hi;
 
-  if (!line_base_extent(p, base_line, base_start, base_end, false, &lo, &hi)) hi = base_line->offset;
+  if (!line_base_extent(p, base_line, base_start, base_end, false, 0, 0, &lo, &hi)) hi = base_line->offset;
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * other = &p->annotations[i];
     if (other->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY
@@ -919,9 +924,14 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (r != GLAYINLINE_OK) {
     goto done;
   }
-  if (!line_base_extent(p, base_line, base_start, base_end, vertical, &lo, &hi)) {
-    lo = vertical ? base_line->offset : base_line->offset;
-    hi = lo;
+  GFNT_F26Dot6 before = 0, after = 0;
+  if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
+    glayinline_lay_ruby_overhang(p, glayinline_lay_ruby_head(p, source), line_lo, line_hi, &before, &after);
+  }
+  if (!line_base_extent(p, base_line, base_start, base_end, vertical, rtl ? after : before, rtl ? before : after,
+          &lo, &hi)) {
+    lo = base_line->offset - (rtl ? after : before);
+    hi = base_line->offset + (rtl ? before : after);
   }
   else if (!vertical) {
     /* An inter-character annotation's column after the base is not the base. */
@@ -929,15 +939,6 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       const Unit * unit = &p->units[u];
       if (unit->inter_after && unit->cp_start >= base_cp_start && unit->cp_start < base_cp_end) hi -= unit->inter_after;
     }
-  }
-  if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
-    /* The base's room includes what the ruby hangs over its neighbors, which the base gave back. */
-    const PAnnotation * head = glayinline_lay_ruby_head(p, source);
-    GFNT_F26Dot6 before, after;
-
-    glayinline_lay_ruby_overhang(p, head, line_lo, line_hi, &before, &after);
-    lo -= rtl ? after : before;
-    hi += rtl ? before : after;
   }
   target = hi - lo;
   if (placement->shaped->options.ruby_spread && target > source_line->extent) {
