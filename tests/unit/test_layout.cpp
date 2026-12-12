@@ -1543,8 +1543,8 @@ TEST(LayoutAnnotation, RejectsRangesInsideUtf8AndOverlappingSiblings) {
   EXPECT_EQ(breakable_nested.layout.lines[0].annotations[0].child_count, 0u);
   ASSERT_EQ(breakable_nested.layout.lines[1].annotation_count, 1u);
   ASSERT_EQ(breakable_nested.layout.lines[1].annotations[0].child_count, 1u);
-  EXPECT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].base_start, 0u);
-  EXPECT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].base_end, 1u);
+  EXPECT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].base_start, 3u) << "in the whole annotation text";
+  EXPECT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].base_end, 4u);
   ASSERT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].run_count, 1u);
   ASSERT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].runs[0].glyph_count, 1u);
   EXPECT_EQ(breakable_nested.layout.lines[1].annotations[0].children[0].runs[0].glyphs[0].glyph, 1u);
@@ -19081,4 +19081,31 @@ TEST(LayoutRubyInterCharacter, TheAnnotationsUnderEdgeIsOnTheColumnsLeft) {
   const auto plain = lay(0), edged = lay(100);
   EXPECT_EQ(edged.first, plain.first + 100);
   EXPECT_EQ(edged.second, plain.second + 100);
+}
+
+TEST(LayoutRubyNested, APieceOfADividedAnnotationCountsInItsWholeText) {
+  // A wrapping annotation holding a ruby, divided by a forced break in its base: each piece's bytes and its child's
+  // base are offsets in the whole annotation text.
+  Font font({'X', 'p', 'r', ' ', '\n'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 17);
+  GLAYINLINE_Annotation inner = ruby_over(one, 8, 9, "r", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  inner.style.size = kSize / 4;
+  GLAYINLINE_Annotation outer = ruby_over(one, 0, 17, "p p p p p p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  outer.style.size = kSize / 2;
+  outer.children = &inner;
+  outer.child_count = 1;
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  o.annotations = &outer;
+  o.annotation_count = 1;
+  Para para("XXXXXXXX\nXXXXXXXX", {one}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_LineAnnotation & second = para.layout.lines[1].annotations[0];
+  ASSERT_EQ(second.run_count, 1u);
+  EXPECT_EQ(second.runs[0].glyphs[0].cluster, 6u);
+  ASSERT_EQ(second.child_count, 1u);
+  EXPECT_EQ(second.children[0].base_start, 8u);
+  EXPECT_EQ(second.children[0].base_end, 9u);
 }

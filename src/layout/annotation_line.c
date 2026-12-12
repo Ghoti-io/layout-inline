@@ -290,6 +290,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
     copy->base_start = start - byte_start;
     copy->base_end = end - byte_start;
     copy->column_origin = descriptor->column_origin - (ptrdiff_t)(start - descriptor->base_start);
+    copy->text_origin = descriptor->text_origin;
     copy->merge = false;
     copy->merge_auto = false;
     /* Its own spans keep the container's style apart from its text's; otherwise what its text was shaped in. */
@@ -308,6 +309,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
               &text_start, &text_end)) continue;
       copy->text = source->text + text_start;
       copy->text_length = text_end - text_start;
+      copy->text_origin += text_start;
       if (descriptor->span_count || descriptor->box_count) {
         LI_AnnotationContent content;
         GLAYINLINE_Result r = glayinline_lay_annotation_content(allocator, descriptor, &copy->style, text_start,
@@ -811,6 +813,26 @@ static GLAYINLINE_Result merged_parts(const GLAYINLINE_Allocator * allocator, co
   return GLAYINLINE_OK;
 }
 
+/**
+ * Say where things are in the annotation's whole text, for a piece of it that was laid out on its own from @p origin:
+ * its runs' bytes and clusters, and the bases of its children, which are in that text. The children's own runs were
+ * rebased when they were made.
+ */
+static void rebase_annotation_text(LI_LineAnnotation * out, size_t origin) {
+  if (!origin) return;
+  for (size_t ri = 0; ri < out->run_count; ri++) {
+    LI_LineRun * run = (LI_LineRun *)&out->runs[ri];
+    run->start += origin;
+    run->end += origin;
+    for (size_t gi = 0; gi < run->glyph_count; gi++) ((LI_PlacedGlyph *)run->glyphs)[gi].cluster += origin;
+  }
+  for (size_t c = 0; c < out->child_count; c++) {
+    LI_LineAnnotation * child = (LI_LineAnnotation *)&out->children[c];
+    child->base_start += origin;
+    child->base_end += origin;
+  }
+}
+
 static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PAnnotation * source,
     size_t index, LI_Line * base_line, size_t base_start, size_t base_end,
     size_t base_cp_start, size_t base_cp_end,
@@ -1064,6 +1086,7 @@ placed:
   if (r == GLAYINLINE_OK && source->part_count) {
     r = merged_parts(allocator, source, text_offset, base_start, base_end, vertical, out);
   }
+  if (r == GLAYINLINE_OK) rebase_annotation_text(out, source->descriptor.text_origin + text_offset);
 done:
   glayinline_engine_layout_free(&shaped);
   glayinline_engine_paragraph_free(fragment_paragraph);
