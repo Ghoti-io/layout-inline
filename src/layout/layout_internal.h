@@ -715,9 +715,7 @@ GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph 
     const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);
 
 /* annotation.c */
-bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox * boxes, size_t box_count,
-    const LI_Annotation * items, size_t count,
-    size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
+bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count, size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
 bool glayinline_lay_annotation_byte_cp(const LI_Paragraph * p, size_t byte, size_t * cp);
 /**
  * What a slice of an annotation's text is shaped with: its own spans and boxes cut to the slice (@p from giving each

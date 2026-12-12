@@ -1048,7 +1048,9 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
     options.annotations = ruby;
     options.annotation_count = 2;
     Para para("AB", {font.face}, options);
-    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID) << change.first << " differs, and they merged";
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << change.first;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << change.first;
+    EXPECT_EQ(para.layout.lines[0].annotation_count, 2u) << change.first << " differs, and they merged";
   }
 }
 
@@ -1493,8 +1495,8 @@ TEST(LayoutAnnotation, RejectsRangesInsideUtf8AndOverlappingSiblings) {
   siblings[0].merge = true;
   options.annotations = siblings;
   options.annotation_count = 1;
-  Para unsupported_merge("ABC", {font.face}, options);
-  EXPECT_EQ(unsupported_merge.created, GLAYINLINE_ERR_INVALID);
+  Para lone_merge("ABC", {font.face}, options);
+  EXPECT_EQ(lone_merge.created, GLAYINLINE_OK) << "a level of one merges with nothing";
 
   siblings[0].merge = false;
   siblings[0].position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;   // ruby's only: no emphasis mark is inter-character
@@ -12891,7 +12893,9 @@ TEST(LayoutRubyShift, AnnotationsMergeOverWhiteSpaceBetweenBases) {
   EXPECT_EQ(line.annotations[0].runs[0].glyph_count, 4u);
   // Between other text they are apart.
   Para apart("acb", {one, one, one}, options);
-  EXPECT_EQ(apart.created, GLAYINLINE_ERR_INVALID);
+  ASSERT_EQ(apart.created, GLAYINLINE_OK);
+  ASSERT_EQ(apart.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(apart.layout.lines[0].annotation_count, 2u);
   // A forced break at the white space divides the merged annotation, each part over its own base.
   Para broken("a\nb", {one, one, one}, options);
   ASSERT_EQ(broken.created, GLAYINLINE_OK);
@@ -15879,6 +15883,24 @@ TEST(LayoutRubyEmpty, AnEmptyBaseIsAnObjectOfNoAdvanceAndTheAnnotationTakesItsWi
   EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
 }
 
+TEST(LayoutRubyHidden, ALoneMergedAnnotationEqualToItsBaseIsShown) {
+  // <ruby style="ruby-merge:merge"><rb>X</rb><rt>X</rt></ruby>: a level of one, with hiding disabled.
+  Font font({0x4E00, 0x4E8C});
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 3, "\xE4\xB8\x80", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  for (bool merge : {false, true}) {
+    ruby.merge = merge;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("\xE4\xB8\x80", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].annotation_count, merge ? 1u : 0u);
+  }
+}
+
 TEST(LayoutRubyHidden, AHiddenAnnotationIsLeftOutAndSeparatesWhatIsBesideIt) {
   // Three bases with merged ruby; the middle one hidden. It is not laid out, its base is plain text, and the merging
   // stops at it: the two others are each over their own base, not one annotation across all three. A ruby whose text is
@@ -18376,7 +18398,9 @@ TEST(LayoutAnnotation, SiblingsWithDifferentWhiteSpaceAreNotMerged) {
     o.annotations = ruby.data();
     o.annotation_count = ruby.size();
     Para para("AB CD", {font.face}, o);
-    EXPECT_EQ(para.created, differ ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK) << differ;
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << differ;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].annotation_count, differ ? 2u : 1u) << differ;
   }
 }
 
@@ -18879,7 +18903,7 @@ TEST(LayoutRubyMerge, AMergedRunIsAlignedByTheContainersRubyAlignAndTextJustify)
   };
   const auto start = GLAYINLINE_ANNOTATION_ALIGN_START;
   const auto center = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
-  EXPECT_EQ(lay(start, center, false, false), std::vector<double>{-1}) << "no neighbor to merge with";
+  EXPECT_EQ(lay(start, center, false, false).size(), 4u) << "they differ, so each merges alone";
   const std::vector<double> merged = lay(center, center, false, false);
   ASSERT_EQ(merged.size(), 2u);
   EXPECT_EQ(merged, lay(start, center, true, false));

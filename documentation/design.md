@@ -444,8 +444,8 @@ lists, not a control, format or unassigned character. That is the initial
 `glayinline_emphasis_marks_unit_skipping`). The line's mark records are counted
 by the same predicate that places them.
 `merge=true` concatenates consecutive adjacent ruby siblings when both records
-request merging, have no children, and have identical style, position, alignment,
-overhang, and group-breaking descriptors. A merged run is aligned by the annotation container's `ruby-align` and `text-justify` (`has_merged_align`,
+request merging and have identical style, position, alignment,
+overhang, and group-breaking descriptors. One with no such neighbor merges with nothing and is shown, hiding being disabled. A merged run is aligned by the annotation container's `ruby-align` and `text-justify` (`has_merged_align`,
 `has_merged_text_justify`) where a sibling gives its own, which css-ruby-1 3.1.1 says are ignored when merged. The nested rubies and emphasis marks of merged siblings stay over the same text, and on the same boxes, of the joined one.
 `merge_auto` is `ruby-merge: auto`, by the specification's simplest
 conforming rule: a run of such siblings is laid out as separate (identical to `separate`, as the specification

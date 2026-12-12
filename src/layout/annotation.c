@@ -176,10 +176,8 @@ static bool columns_valid(const LI_Annotation * a) {
   return a->column_origin ? covered >= before && covered - before >= base : covered == base;
 }
 
-bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox * boxes, size_t box_count,
-    const LI_Annotation * items, size_t count, size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
+bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count, size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
   if (depth > 64 || (count && !items)) return false;
-  const Bases bases = {text, boxes, boxes ? box_count : 0};
   for (size_t i = 0; i < count; i++) {
     const LI_Annotation * a = &items[i];
     const bool text_mark = a->kind == GLAYINLINE_ANNOTATION_RUBY
@@ -218,8 +216,6 @@ bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox 
       covered += a->spans[k].length;
     }
     if (a->span_count && covered != a->text_length) return false;
-    if (a->merge && !((i && annotation_merge_compatible(&bases, &items[i - 1], a))
-            || (i + 1 < count && annotation_merge_compatible(&bases, a, &items[i + 1])))) return false;
     for (size_t j = 0; j < i; j++) {
       const LI_Annotation * b = &items[j];
       const bool disjoint = a->base_end <= b->base_start || b->base_end <= a->base_start;
@@ -234,8 +230,9 @@ bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox 
               || (b->base_start <= a->base_start && a->base_end <= b->base_end));
       if (!disjoint && !coincident && !contains && a->kind == b->kind) return false;
     }
-    if (!glayinline_lay_annotation_tree_valid(a->text, a->boxes, a->box_count, a->children, a->child_count,
-            a->text_length, 0, a->text_length, depth + 1)) return false;
+    if (!glayinline_lay_annotation_tree_valid(a->children, a->child_count, a->text_length, 0, a->text_length, depth + 1)) {
+      return false;
+    }
   }
   return true;
 }
@@ -953,13 +950,16 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     }
     PAnnotation * annotation = &p->annotations[out_i];
     bool merged_own = false;   // merged_source holds spans and boxes of the siblings', to be freed below
-    if (group_end > i + 1) {
+    /* A merged box is aligned by its container's values, a run of one included. */
+    if (group_end > i + 1 || source->merge) {
       merged_source = *source;
       merged_source.align = merged_align_of(source);
       if (source->has_merged_text_justify) {
         merged_source.has_text_justify = true;
         merged_source.text_justify = source->merged_text_justify;
       }
+    }
+    if (group_end > i + 1) {
       merged_source.base_end = items[group_end - 1].base_end;
       merged_source.text_length = merged_text_length;
       merged_source.white_space = false;   /* a joined text is set as text, its white space already one space */
@@ -978,6 +978,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
       }
       source = &merged_source;
     }
+    else if (source->merge) source = &merged_source;
     LI_ParagraphOptions options = p->options;
     GLAYINLINE_Error child_error;
     LI_Layout annotation_layout = {0};

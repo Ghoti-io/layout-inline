@@ -1302,8 +1302,7 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
       cs->n = transformed_length;
     }
   }
-  if (!glayinline_lay_annotation_tree_valid(cs->text, options->boxes, options->box_count, options->annotations, options->annotation_count,
-          length, 0, length, 0)) {
+  if (!glayinline_lay_annotation_tree_valid(options->annotations, options->annotation_count, length, 0, length, 0)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "annotation ranges or descriptors are invalid");
     return r;
