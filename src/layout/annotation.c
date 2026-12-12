@@ -72,6 +72,7 @@ static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * 
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && a->base_end == b->base_start
       && a->position == b->position && a->align == b->align
       && (a->base_align_set ? a->base_align : a->align) == (b->base_align_set ? b->base_align : b->align)
+      && a->has_text_justify == b->has_text_justify && (!a->has_text_justify || a->text_justify == b->text_justify)
       && a->has_white_space == b->has_white_space
       && (!a->has_white_space || (a->white_space_collapse == b->white_space_collapse && a->no_wrap == b->no_wrap))
       && a->group_break == b->group_break && a->overhang == b->overhang
@@ -132,6 +133,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (unsigned)a->position > GLAYINLINE_ANNOTATION_INTER_CHARACTER
         || (unsigned)a->align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND
         || (a->base_align_set && (unsigned)a->base_align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND)
+        || (a->has_text_justify && (unsigned)a->text_justify > GLAYINLINE_JUSTIFY_RUBY)
         || (a->has_white_space && ((unsigned)a->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
                                       || a->kind != GLAYINLINE_ANNOTATION_RUBY))
         || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_STRING
@@ -324,6 +326,8 @@ void glayinline_lay_annotation_spread(const LI_Annotation * a, LI_ParagraphOptio
   if (a->align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) options->ruby_spread = 1;
   else if (a->align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) options->ruby_spread = 2;
   else return;
+  /* The sheet's `rt { text-justify: ruby }`, unless it has its own. */
+  options->justify = a->has_text_justify ? a->text_justify : GLAYINLINE_JUSTIFY_RUBY;
   /* Justified only when laid out as wide as its base: an unbounded layout (its own width) is not. */
   options->align = GLAYINLINE_ALIGN_JUSTIFY;
   options->align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;

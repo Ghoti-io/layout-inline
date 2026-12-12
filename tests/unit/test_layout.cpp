@@ -15191,6 +15191,7 @@ TEST(LayoutRubyAlign, AnAnnotationNarrowerThanItsBaseIsSpreadBetweenItsCJKCharac
     const char * text;
     GLAYINLINE_AnnotationAlign align;
     double x0, x1;   // where its two glyphs are, in letters of the text
+    int justify = -1;   // the annotation's own text-justify, where it has one
   } cases[] = {
       {"一二", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 0, 3.5},
       {"一二", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, 0.75, 2.75},
@@ -15198,10 +15199,15 @@ TEST(LayoutRubyAlign, AnAnnotationNarrowerThanItsBaseIsSpreadBetweenItsCJKCharac
       {"一二", GLAYINLINE_ANNOTATION_ALIGN_START, 0, 0.5},
       {"AB", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 1.5, 2},
       {"AB", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND, 1.5, 2},
+      {"AB", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 0, 3.5, GLAYINLINE_JUSTIFY_INTER_CHARACTER},
+      {"一二", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 1.5, 2, GLAYINLINE_JUSTIFY_NONE},
+      {"一二", GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, 1.5, 2, GLAYINLINE_JUSTIFY_INTER_WORD},
   };
   for (const Case & c : cases) {
     GLAYINLINE_Annotation ruby = ruby_over(span, 0, 12, c.text, c.align);
     ruby.style.size = kSize / 2;
+    ruby.has_text_justify = c.justify >= 0;
+    if (ruby.has_text_justify) ruby.text_justify = (GLAYINLINE_Justify)c.justify;
     GLAYINLINE_ParagraphOptions o{};
     o.annotations = &ruby;
     o.annotation_count = 1;

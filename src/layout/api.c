@@ -573,6 +573,8 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].align = in[i].align;
     items[i].base_align = in[i].base_align;
     items[i].base_align_set = in[i].base_align_set;
+    items[i].has_text_justify = in[i].has_text_justify;
+    items[i].text_justify = in[i].text_justify;
     items[i].has_white_space = in[i].has_white_space;
     items[i].white_space_collapse = in[i].white_space_collapse;
     items[i].no_wrap = in[i].no_wrap;

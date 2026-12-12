@@ -882,6 +882,51 @@ typedef enum GLAYINLINE_AnnotationAlign {
 } GLAYINLINE_AnnotationAlign;
 
 /**
+ * @brief Where the slack of a justified line goes, after CSS `text-justify`.
+ *
+ * Every opportunity gets the same share. The last character of a line has none after it, and a
+ * line that ends a paragraph or a newline, a truncated line and any line of an unbounded layout
+ * are not justified.
+ */
+typedef enum GLAYINLINE_Justify {
+  /**
+   * Spaces, and the gap after every CJK ideograph, kana, bopomofo, CJK symbol or punctuation, or
+   * full- or half-width form (not Hangul, which is justified by its spaces, and not the em dash
+   * or ellipsis), and before one that follows something other than a space. A space is one
+   * opportunity, whatever stands beside it. This is what Chromium does, and for text with no
+   * ideographs it is the same as ::GLAYINLINE_JUSTIFY_INTER_WORD.
+   */
+  GLAYINLINE_JUSTIFY_AUTO = 0,
+  GLAYINLINE_JUSTIFY_INTER_WORD,       ///< Spaces only: a gap in a script written without them stays closed.
+  GLAYINLINE_JUSTIFY_INTER_CHARACTER,  ///< After every character (every cluster), spaces included.
+  /**
+   * Arabic-script words are lengthened inside, by whole tatweels (U+0640) drawn where the word is
+   * stretched, and the rest of the slack goes to the spaces. One place per word is chosen by the
+   * connection-priority scheme of Internet Explorer 6 (an author's own tatweel, after a seen or
+   * sad, before a final letter by class, ...), from Unicode's joining data; ligatures a font
+   * must draw whole (lam-alef) are never pulled apart. The word is reshaped with the tatweels in
+   * it, so the glyphs are the ones the font makes of the longer word (Amiri's own long tatweel
+   * glyphs, and the letters' forms beside them), and the paragraph's glyphs for those letters are
+   * replaced. A face with no tatweel, a pair the font ligates and a place whose letters cannot
+   * be reproduced fall to the next best place. A stroke is whole tatweels, so a word with room
+   * for less than one is left to the spaces and a line with no spaces may fall short by less
+   * than one. How the slack is divided is ::GLAYINLINE_ParagraphOptions::space_share. Horizontal text
+   * only; a vertical paragraph is justified as by ::GLAYINLINE_JUSTIFY_INTER_WORD. Chromium's patch for
+   * `text-justify: kashida` is the model, and `make check-oracle-kashida` holds this to its
+   * published screenshots.
+   */
+  GLAYINLINE_JUSTIFY_KASHIDA,
+  GLAYINLINE_JUSTIFY_NONE,             ///< Not at all: the line is set as if aligned to its start.
+  /**
+   * CSS `text-justify: ruby`: as ::GLAYINLINE_JUSTIFY_AUTO but for spaces and other word separators, which take
+   * none, and the gap between two Bopomofo characters, which takes none (CSS Text 4). Meant for ruby annotations,
+   * whose own text a ruby container spreads at these opportunities. CSS's `no-compress` needs no value: no
+   * justification here ever reduces spacing.
+   */
+  GLAYINLINE_JUSTIFY_RUBY
+} GLAYINLINE_Justify;
+
+/**
  * @brief CSS `ruby-overhang`. AUTO lets a ruby wider than its base hang over the characters beside it on the line, on
  * each side by at most half a character of the annotation or half the neighbor, and never over text that reaches further
  * toward the ruby than the base does.
@@ -1019,6 +1064,12 @@ typedef struct GLAYINLINE_Annotation {
    * its base, and as merged when any is wider (the specification's simplest conforming rule). Not with @p merge.
    */
   bool merge_auto;
+  /**
+   * The annotation's own `text-justify`, where it is not the sheet's `ruby`: the opportunities at which
+   * space-around and space-between spread a ruby text narrower than its column; with none it is centered.
+   */
+  bool has_text_justify;
+  GLAYINLINE_Justify text_justify; ///< Read only with @p has_text_justify.
   bool group_break;   ///< Make the ruby base indivisible; false leaves its normal break points.
   GLAYINLINE_RubyOverhang overhang; ///< Whether ruby may hang over plain neighbors; zero disables it.
   const struct GLAYINLINE_Annotation * children;
@@ -1133,51 +1184,6 @@ typedef enum GLAYINLINE_TextGroupAlign {
   GLAYINLINE_TEXT_GROUP_ALIGN_RIGHT,   ///< Pads each line's line-left side.
   GLAYINLINE_TEXT_GROUP_ALIGN_CENTER   ///< Pads each side by half.
 } GLAYINLINE_TextGroupAlign;
-
-/**
- * @brief Where the slack of a justified line goes, after CSS `text-justify`.
- *
- * Every opportunity gets the same share. The last character of a line has none after it, and a
- * line that ends a paragraph or a newline, a truncated line and any line of an unbounded layout
- * are not justified.
- */
-typedef enum GLAYINLINE_Justify {
-  /**
-   * Spaces, and the gap after every CJK ideograph, kana, bopomofo, CJK symbol or punctuation, or
-   * full- or half-width form (not Hangul, which is justified by its spaces, and not the em dash
-   * or ellipsis), and before one that follows something other than a space. A space is one
-   * opportunity, whatever stands beside it. This is what Chromium does, and for text with no
-   * ideographs it is the same as ::GLAYINLINE_JUSTIFY_INTER_WORD.
-   */
-  GLAYINLINE_JUSTIFY_AUTO = 0,
-  GLAYINLINE_JUSTIFY_INTER_WORD,       ///< Spaces only: a gap in a script written without them stays closed.
-  GLAYINLINE_JUSTIFY_INTER_CHARACTER,  ///< After every character (every cluster), spaces included.
-  /**
-   * Arabic-script words are lengthened inside, by whole tatweels (U+0640) drawn where the word is
-   * stretched, and the rest of the slack goes to the spaces. One place per word is chosen by the
-   * connection-priority scheme of Internet Explorer 6 (an author's own tatweel, after a seen or
-   * sad, before a final letter by class, ...), from Unicode's joining data; ligatures a font
-   * must draw whole (lam-alef) are never pulled apart. The word is reshaped with the tatweels in
-   * it, so the glyphs are the ones the font makes of the longer word (Amiri's own long tatweel
-   * glyphs, and the letters' forms beside them), and the paragraph's glyphs for those letters are
-   * replaced. A face with no tatweel, a pair the font ligates and a place whose letters cannot
-   * be reproduced fall to the next best place. A stroke is whole tatweels, so a word with room
-   * for less than one is left to the spaces and a line with no spaces may fall short by less
-   * than one. How the slack is divided is ::GLAYINLINE_ParagraphOptions::space_share. Horizontal text
-   * only; a vertical paragraph is justified as by ::GLAYINLINE_JUSTIFY_INTER_WORD. Chromium's patch for
-   * `text-justify: kashida` is the model, and `make check-oracle-kashida` holds this to its
-   * published screenshots.
-   */
-  GLAYINLINE_JUSTIFY_KASHIDA,
-  GLAYINLINE_JUSTIFY_NONE,             ///< Not at all: the line is set as if aligned to its start.
-  /**
-   * CSS `text-justify: ruby`: as ::GLAYINLINE_JUSTIFY_AUTO but for spaces and other word separators, which take
-   * none, and the gap between two Bopomofo characters, which takes none (CSS Text 4). Meant for ruby annotations,
-   * whose own text a ruby container spreads at these opportunities. CSS's `no-compress` needs no value: no
-   * justification here ever reduces spacing.
-   */
-  GLAYINLINE_JUSTIFY_RUBY
-} GLAYINLINE_Justify;
 
 /** @brief How eagerly a line breaks, after CSS `line-break`. */
 typedef enum GLAYINLINE_LineBreak {

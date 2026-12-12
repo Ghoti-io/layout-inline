@@ -51,8 +51,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
   const GLAYINLINE_Justify mode = p->options.justify;
   size_t n = 0;
 
-  if (p->options.ruby_spread || mode == GLAYINLINE_JUSTIFY_RUBY) {
-    /* text-justify: ruby, which a ruby annotation's own text has. */
+  if (mode == GLAYINLINE_JUSTIFY_RUBY) {
     for (size_t j = ua; j + 1 < hang_from; j++) {
       const Unit * u = &p->units[j];
       if (u->g_hi <= u->g_lo || !glayinline_lay_ruby_opportunity(p, j, GLAYINLINE_JUSTIFY_RUBY)) continue;

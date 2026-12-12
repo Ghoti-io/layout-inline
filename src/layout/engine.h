@@ -218,6 +218,8 @@ typedef struct LI_Annotation {
   GLAYINLINE_AnnotationAlign align;
   GLAYINLINE_AnnotationAlign base_align;  ///< The base's own ruby-align, when @p base_align_set.
   bool base_align_set;
+  bool has_text_justify;  ///< Its own text-justify, as the public fields.
+  GLAYINLINE_Justify text_justify;
   bool has_white_space;   ///< Its own white-space-collapse and text-wrap-mode, as the public fields.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse;
   bool no_wrap;
