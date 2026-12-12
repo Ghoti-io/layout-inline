@@ -579,6 +579,35 @@ static bool breakable_within(const PAnnotation * a) {
   return false;
 }
 
+/*
+ * Where text [@p lo, @p hi) of annotation paragraph @p text is divided when @p before of the @p base_count code points of
+ * its base are on the lines before: the unit boundary nearest in proportion; where it has none inside,
+ * for a part of a merged annotation the whole staying with the base's first piece (@p merged_part).
+ */
+static size_t annotation_divide(const LI_Paragraph * text, size_t lo, size_t hi, size_t before, size_t base_count,
+    bool merged_part) {
+  /* Distances are kept times base_count, so that they are whole numbers. */
+  const uint64_t at = (uint64_t)before * (hi - lo);
+  size_t best = lo;
+  uint64_t best_distance = at;
+  bool divisible = false;
+  for (size_t u = 0; u <= text->unit_count; u++) {
+    size_t candidate;
+    if (u == text->unit_count) candidate = hi;
+    else if (text->units[u].opportunity || text->units[u].hard) candidate = text->units[u].cp_end;
+    else continue;
+    if (candidate <= lo || candidate > hi) continue;
+    divisible = divisible || candidate < hi;
+    const uint64_t place = (uint64_t)(candidate - lo) * base_count;
+    const uint64_t distance = place > at ? place - at : at - place;
+    if (distance < best_distance || (distance == best_distance && candidate > best)) {
+      best = candidate;
+      best_distance = distance;
+    }
+  }
+  return !merged_part || divisible ? best : hi;
+}
+
 size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
   const LI_Paragraph * text = a->shaped;
   /* A block ellipsis mark inside the base is not of it: the annotation is divided as it is without the mark. */
@@ -592,41 +621,21 @@ size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
     if (base_cp < a->parts[k - 1].cp_end || base_cp > a->parts[k].cp_start) continue;
     for (size_t c = 0; c <= n; c++) if (text->cp_byte[c] == a->parts[k].text_start) return c;
   }
-  /* Divided inside one of its bases whose own text cannot be divided (a forced break in the base), that text stays
-   * whole with the base's first piece, and the later parts go with their bases. */
+  /* Divided inside one of its bases, it is that base's text alone that is divided, so that each sibling's goes to the
+   * line its base is on. */
   for (size_t k = 0; k < a->part_count; k++) {
-    /* Past the white space a base starts with, which a line may end after. */
-    if (base_cp <= a->parts[k].cp_content || base_cp >= a->parts[k].cp_end) continue;
+    const PMergePart * part = &a->parts[k];
+    if (base_cp <= part->cp_start || base_cp >= part->cp_end) continue;
     size_t lo = 0, hi = 0;
-    while (lo < n && text->cp_byte[lo] < a->parts[k].text_start) lo++;
-    for (hi = lo; hi < n && text->cp_byte[hi] < a->parts[k].text_end;) hi++;
-    bool divisible = false;
-    for (size_t u = 0; u < text->unit_count; u++) {
-      const size_t end = text->units[u].cp_end;
-      divisible = divisible || ((text->units[u].opportunity || text->units[u].hard) && end > lo && end < hi);
-    }
-    if (!divisible) return hi;
+    while (lo < n && text->cp_byte[lo] < part->text_start) lo++;
+    for (hi = lo; hi < n && text->cp_byte[hi] < part->text_end;) hi++;
+    /* A line may end after the white space a base starts with: the text is all on what follows. */
+    if (base_cp <= part->cp_content) return lo;
+    return annotation_divide(text, lo, hi, base_cp - part->cp_start, part->cp_end - part->cp_start, true);
   }
   size_t before = base_cp - a->cp_start;
   if (mark && base_cp > a->mark_cp_lo) before -= (base_cp < a->mark_cp_hi ? base_cp : a->mark_cp_hi) - a->mark_cp_lo;
-  /* Distances are kept times base_count, so that they are whole numbers. */
-  const uint64_t at = (uint64_t)before * n;
-  size_t best = 0;
-  uint64_t best_distance = at;
-  for (size_t u = 0; u <= text->unit_count; u++) {
-    size_t candidate;
-    if (u == text->unit_count) candidate = n;
-    else if (text->units[u].opportunity || text->units[u].hard) candidate = text->units[u].cp_end;
-    else continue;
-    if (!candidate || candidate > n) continue;
-    const uint64_t place = (uint64_t)candidate * base_count;
-    const uint64_t distance = place > at ? place - at : at - place;
-    if (distance < best_distance || (distance == best_distance && candidate > best)) {
-      best = candidate;
-      best_distance = distance;
-    }
-  }
-  return best;
+  return annotation_divide(text, 0, n, before, base_count, false);
 }
 
 /** The advance of annotation @p a's text from code point @p lo to @p hi, which are its units' boundaries. */

@@ -19033,3 +19033,52 @@ TEST(LayoutRubyMerge, AForcedBreakInAMergedBaseLeavesEachBaseItsPart) {
   ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
   EXPECT_EQ(para.layout.lines[0].annotations[0].parts[0].box.width, 3 * 160);
 }
+
+TEST(LayoutRubyMerge, AForcedBreakInABaseDividesOnlyThatBasesText) {
+  // Merged "p p" and a long second text that wraps: a forced break divides the first base, and the second base's text,
+  // all of it, stays with it on the second line.
+  Font font({'X', 'p', ' ', '\n'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 10);
+  std::vector<GLAYINLINE_Annotation> all = {ruby_over(one, 0, 9, "p p", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+      ruby_over(one, 9, 10, "p p p p p p", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  for (auto & a : all) {
+    a.style.size = kSize / 2;
+    a.merge = true;
+  }
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  o.annotations = all.data();
+  o.annotation_count = all.size();
+  Para para("XXXX\nXXXXX", {one}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & second = para.layout.lines[1];
+  ASSERT_EQ(second.annotation_count, 1u);
+  ASSERT_EQ(second.annotations[0].part_count, 2u);
+  EXPECT_EQ(second.annotations[0].parts[1].box.width, 6 * 160 + 5 * 80) << "the second base's, whole";
+  ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+  EXPECT_EQ(para.layout.lines[0].annotations[0].part_count, 1u);
+}
+
+TEST(LayoutRubyInterCharacter, TheAnnotationsUnderEdgeIsOnTheColumnsLeft) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 1);
+  auto lay = [&](double under) {
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 1, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+    ruby.edge_under = under;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("X", {one}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_LineAnnotation & a = para.layout.lines[0].annotations[0];
+    return std::make_pair(a.box.width, a.runs[0].glyphs[0].x - a.box.x);
+  };
+  const auto plain = lay(0), edged = lay(100);
+  EXPECT_EQ(edged.first, plain.first + 100);
+  EXPECT_EQ(edged.second, plain.second + 100);
+}

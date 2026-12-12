@@ -714,13 +714,15 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
   if (!glayinline_lay_inter_character_span(p, source, line_lo, line_hi, base_line->ascent, base_line->descent, &top,
           &bottom)) return GLAYINLINE_ERR_LIMIT;
   const int64_t left = (int64_t)hi - total + before;
+  /* Its under edges are on the column's left (it is vertical-rl, whose line-over side is the right). */
+  const int64_t inner = left + source->descriptor.edge_under;
   const int64_t width = glayinline_lay_inter_character_width(source), height = bottom - top;
   const int64_t box_top = (int64_t)base_line->baseline + top;
   const int64_t text_top = box_top
       + (source->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_START ? 0 : (height - column->extent) / 2);
   /* The column's line box goes where the box is; its glyphs are centered on its axis, its baseline, inside it. */
-  const int64_t axis = left + (int64_t)column->baseline - column->box.x;
-  const int64_t shift_along = text_top - column->offset, shift_x = left - column->box.x;
+  const int64_t axis = inner + (int64_t)column->baseline - column->box.x;
+  const int64_t shift_along = text_top - column->offset, shift_x = inner - column->box.x;
   if (left < INT32_MIN || left > INT32_MAX - width || box_top < INT32_MIN || box_top > INT32_MAX - height
       || height > INT32_MAX || shift_along < INT32_MIN || shift_along > INT32_MAX
       || shift_x < INT32_MIN || shift_x > INT32_MAX) return GLAYINLINE_ERR_LIMIT;

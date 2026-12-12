@@ -447,8 +447,8 @@ by the same predicate that places them.
 request merging and have identical style, position, alignment,
 overhang, and group-breaking descriptors. One with no such neighbor merges with nothing and is shown, hiding being disabled. A merged run is aligned by the annotation container's `ruby-align` and `text-justify` (`has_merged_align`,
 `has_merged_text_justify`) where a sibling gives its own, which css-ruby-1 3.1.1 says are ignored when merged. The nested rubies and emphasis marks of merged siblings stay over the same text, and on the same boxes, of the joined one.
-Where a forced break divides a base and its own text cannot be divided, that text stays with the base's first piece, and
-each later sibling's goes to the line its base is on.
+Where a forced break divides a base, that base's own text alone is divided with it, or stays whole with its first piece
+where it cannot be; each other sibling's goes to the line its base is on.
 `merge_auto` is `ruby-merge: auto`, by the specification's simplest
 conforming rule: a run of such siblings is laid out as separate (identical to `separate`, as the specification
 requires) when every annotation's text fits within the advance of its base, and as merged when any is wider; the
