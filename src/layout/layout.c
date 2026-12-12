@@ -733,8 +733,8 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     /* Its content area about its dominant baseline: standing on an alphabetic one, centred on a central one. In
      * sideways-lr, placed turned half a turn, the feet are on the side a line's ascent is. */
     {
-      const GFNT_F26Dot6 tops = box->metrics.ascent - box->metrics.base;
-      const GFNT_F26Dot6 feet = box->metrics.descent + box->metrics.base;
+      const GFNT_F26Dot6 tops = box->content_over - box->metrics.base;
+      const GFNT_F26Dot6 feet = box->content_under + box->metrics.base;
       const bool turned = state->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
       piece->ascent = turned ? feet : tops;
       piece->descent = turned ? tops : feet;

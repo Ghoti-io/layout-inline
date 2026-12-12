@@ -845,6 +845,13 @@ typedef struct GLAYINLINE_InlineBox {
   GLAYINLINE_WrapBreak wrap_before;  ///< CSS `wrap-before` on the box.
   GLAYINLINE_WrapBreak wrap_after;   ///< CSS `wrap-after` on the box.
   GLAYINLINE_WrapInside wrap_inside; ///< CSS `wrap-inside` on the box.
+  /**
+   * The edges its content area (::GLAYINLINE_BoxPiece::ascent and `descent`) is trimmed to, after CSS `text-box-trim` on
+   * an inline box with its `text-box-edge`: ::GLAYINLINE_TEXT_EDGE_AUTO (0) leaves a side as it is, as TEXT and LEADING
+   * do. The line's height is not changed. The over side takes CAP, EX or an ideographic edge; the under side
+   * ALPHABETIC or an ideographic one.
+   */
+  GLAYINLINE_TextEdge content_over, content_under;
 } GLAYINLINE_InlineBox;
 
 /** @brief Kind of annotation attached to a source-text range. */

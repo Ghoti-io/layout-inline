@@ -236,6 +236,7 @@ typedef struct LI_Annotation {
   bool white_space; ///< Intra-level white space; see the public descriptor.
   size_t index;     ///< Its index in the caller's list, or in its parent's children.
   size_t base_box;  ///< 1 + the index of the inline box that is its base; 0 for none.
+  GLAYINLINE_TextEdge content_over, content_under;
   GFNT_F26Dot6 edge_over, edge_under; ///< As the public struct's.
   const struct LI_TextSpan * spans;   ///< Its own content's spans, or NULL; see the public descriptor.
   size_t span_count;
@@ -251,6 +252,7 @@ typedef struct LI_InlineBox {
   LI_TextStyle style;
   GFNT_BidiDirection direction;      ///< Whose start edge_start is; AUTO is the paragraph's.
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
+  GLAYINLINE_TextEdge content_over, content_under;
   GFNT_F26Dot6 edge_over, edge_under, margin_over, margin_under;
   bool has_text_rules;               ///< Whether the next is the box's own; else its parent's.
   GLAYINLINE_TextRules text_rules;

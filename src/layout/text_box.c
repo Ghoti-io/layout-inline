@@ -53,6 +53,35 @@ bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Vari
   return false;
 }
 
+/**
+ * How far a text box edge of @p face at @p size is above (@p over) or below the alphabetic baseline, given the line
+ * metrics' @p ascent or descent in @p height, which TEXT, AUTO and LEADING keep. The ideographic edges are the table's
+ * baselines where the face has them. Where it does not, CSS Inline 3's Appendix A lets the ascent and descent stand in
+ * for them (they "typically match" in a CJK face); Firefox 158.0.1 does the same for `ideographic` and ignores BASE
+ * (measured; Chromium 156 rejects the keyword). The synthesis from the em box that the Appendix also describes is a
+ * heuristic the UA "may" use, and is not used here.
+ */
+GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Variation * variation,
+    GLAYINLINE_TextEdge edge, bool over, double size, uint16_t upem, double * height, GLAYINLINE_Error * error) {
+  if (edge == GLAYINLINE_TEXT_EDGE_CAP || edge == GLAYINLINE_TEXT_EDGE_EX) {
+    double ratio;
+    const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(face, variation, edge == GLAYINLINE_TEXT_EDGE_EX, 0,
+        &ratio, error);
+    if (r != GLAYINLINE_OK) return r;
+    *height = ratio * size;
+  }
+  else if (edge == GLAYINLINE_TEXT_EDGE_ALPHABETIC) {
+    *height = 0;
+  }
+  else if (edge == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || edge == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) {
+    double coordinate;
+    if (glayinline_lay_ideographic_baseline(face, variation, edge, over, &coordinate)) {
+      *height = (over ? coordinate : -coordinate) * size / upem;
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, const GLAYINLINE_TextStyle * root,
     GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start, double * trim_end,
     GLAYINLINE_Error * error) {
@@ -63,7 +92,7 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   GFNT_Result got;
   GLAYINLINE_Result r;
   uint16_t upem = 0;
-  double size, factor = 1.0, ascent, descent, over_height = 0, under_depth = 0, ratio;
+  double size, factor = 1.0, ascent, descent, over_height = 0, under_depth = 0;
   bool vertical;
 
   glayinline_error_clear(error);
@@ -109,35 +138,11 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   descent = (double)-metrics.descent * size / upem;
   over_height = ascent;   /* `text` */
   under_depth = descent;
-  if (over == GLAYINLINE_TEXT_EDGE_CAP || over == GLAYINLINE_TEXT_EDGE_EX) {
-    if ((r = glayinline_lay_face_height_ratio(root->faces[0], variation, over == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio,
-        error)) != GLAYINLINE_OK) {
-      return r;
-    }
-    over_height = ratio * size;
-  }
-  if (under == GLAYINLINE_TEXT_EDGE_ALPHABETIC) {
-    under_depth = 0;
-  }
-  /*
-   * The ideographic edges are the table's baselines where the face has them. Where it does not, CSS Inline 3's
-   * Appendix A lets the ascent and descent stand in for them (they "typically match" in a CJK face), which is what the
-   * heights above already are; Firefox 158.0.1 does the same for `ideographic` and ignores BASE (measured; Chromium 156 rejects the keyword). The synthesis from
-   * the em box that the Appendix also describes is a heuristic the UA "may" use, and is not used here.
-   */
-  if (over == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || over == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) {
-    double coordinate;
-
-    if (glayinline_lay_ideographic_baseline(root->faces[0], variation, over, true, &coordinate)) {
-      over_height = coordinate * size / upem;
-    }
-  }
-  if (under == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || under == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) {
-    double coordinate;
-
-    if (glayinline_lay_ideographic_baseline(root->faces[0], variation, under, false, &coordinate)) {
-      under_depth = -coordinate * size / upem;
-    }
+  if ((r = glayinline_lay_text_edge(root->faces[0], variation, over, true, size, upem, &over_height, error))
+          != GLAYINLINE_OK
+      || (r = glayinline_lay_text_edge(root->faces[0], variation, under, false, size, upem, &under_depth, error))
+          != GLAYINLINE_OK) {
+    return r;
   }
   first = &layout->lines[0];
   last = &layout->lines[layout->line_count - 1];

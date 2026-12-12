@@ -3779,6 +3779,39 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "an inline box has an invalid line-height or vertical alignment");
     }
+    {
+      const GLAYINLINE_TextEdge over = in->content_over, under = in->content_under;
+      if ((unsigned)over > GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK || (unsigned)under > GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK
+          || over == GLAYINLINE_TEXT_EDGE_ALPHABETIC || under == GLAYINLINE_TEXT_EDGE_CAP
+          || under == GLAYINLINE_TEXT_EDGE_EX) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+            "an inline box's content edge is not one that side can have");
+      }
+      uint16_t upem = 0;
+      GFNT_Error font_error;
+      GFNT_Result got;
+      gfnt_error_clear(&font_error);
+      if ((got = gfnt_face_units_per_em(box->metrics.face, &upem, &font_error)) != GFNT_OK) {
+        return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
+      }
+      if (!upem) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a face has no units per em");
+      }
+      const GFNT_Variation * variation = glayinline_lay_face_variation(style, 0);
+      double top = box->metrics.ascent, bottom = box->metrics.descent;
+      if ((r = glayinline_lay_text_edge(box->metrics.face, variation, over, true, box->metrics.size, upem, &top, error))
+              != GLAYINLINE_OK
+          || (r = glayinline_lay_text_edge(box->metrics.face, variation, under, false, box->metrics.size, upem, &bottom,
+                  error)) != GLAYINLINE_OK) {
+        return r;
+      }
+      if (!(fabs(top) <= INT32_MAX) || !(fabs(bottom) <= INT32_MAX)) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
+            "an inline box's content edge is past the range held");
+      }
+      box->content_over = (GFNT_F26Dot6)llround(top);
+      box->content_under = (GFNT_F26Dot6)llround(bottom);
+    }
     if (style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
         || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM
         || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_CENTER) {

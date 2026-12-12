@@ -203,6 +203,7 @@ typedef struct {
   int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
   GFNT_F26Dot6 edge_start, edge_end;
   GFNT_F26Dot6 edge_over, edge_under;
+  GFNT_F26Dot6 content_over, content_under; // its content area above and below the alphabetic baseline
   int64_t margins_over, margins_under; // the negative block margins of this box and of those that hold it
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
   size_t frag_lo, frag_hi; // its entries in LI_Paragraph.box_frag_at: the units at which a new fragment of it begins
@@ -655,6 +656,8 @@ GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator *
  * An ideographic baseline from the face's BASE table, in font units above the alphabetic baseline: `idtp` or `ideo` for
  * @p edge IDEOGRAPHIC, and `icft` or `icfb` first for IDEOGRAPHIC_INK. False where the face has none.
  */
+GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Variation * variation,
+    GLAYINLINE_TextEdge edge, bool over, double size, uint16_t upem, double * height, GLAYINLINE_Error * error);
 bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Variation * variation, GLAYINLINE_TextEdge edge,
     bool over, double * out);
 

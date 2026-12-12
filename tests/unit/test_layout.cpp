@@ -17571,6 +17571,37 @@ TEST(LayoutRubyBaseBox, AChildsBaseBoxFollowsItsPieceOfADividedAnnotation) {
   EXPECT_EQ(para.layout.lines[1].annotations[0].child_count, 1u);
 }
 
+// text-box-trim on an inline box: its content area is cut to the text-box-edge metrics, the line unchanged.
+TEST(LayoutInlineBox, ContentEdgesTrimTheBoxsContentArea) {
+  Font font(latin(), false, 500);   // an OS/2 table: x-height 500, cap height 700
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  struct Area { double ascent, descent, height; };
+  auto lay = [&](GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, GLAYINLINE_Result expected) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(one, 0, 0, 2)};
+    boxes[0].content_over = over;
+    boxes[0].content_under = under;
+    Para para("ab", {one}, boxed(boxes));
+    EXPECT_EQ(para.created, expected);
+    if (para.created != GLAYINLINE_OK) return Area{};
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_BoxPiece & piece = para.layout.lines[0].boxes[0];
+    return Area{piece.ascent, piece.descent, para.layout.lines[0].box.height};
+  };
+  const Area whole = lay(GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_OK);
+  const Area same = lay(GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_LEADING, GLAYINLINE_OK);
+  EXPECT_EQ(same.ascent, whole.ascent);
+  EXPECT_EQ(same.descent, whole.descent);
+  const Area cut = lay(GLAYINLINE_TEXT_EDGE_CAP, GLAYINLINE_TEXT_EDGE_ALPHABETIC, GLAYINLINE_OK);
+  EXPECT_LT(cut.ascent, whole.ascent);
+  EXPECT_GT(cut.ascent, 0);
+  EXPECT_EQ(cut.descent, 0);
+  EXPECT_EQ(cut.height, whole.height);
+  const Area ex = lay(GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_OK);
+  EXPECT_LT(ex.ascent, cut.ascent);
+  lay(GLAYINLINE_TEXT_EDGE_ALPHABETIC, GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_ERR_INVALID);
+  lay(GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_TEXT_EDGE_CAP, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutRubyBaseBox, AColumnIsAsWideAsItsBaseBoxsMarginBox) {
   // css-ruby-1 3.1.1: the base box's inline-axis edges are part of the column, so a wider annotation spreads less, and
   // a narrower one is centered on the margin box.
