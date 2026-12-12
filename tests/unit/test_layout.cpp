@@ -19003,3 +19003,33 @@ TEST(LayoutEmptyBoxes, ABoxOfCollapsedSpaceAloneStaysOnTheLineBeforeAWrap) {
   ASSERT_EQ(para.layout.lines[0].box_count, 1u);
   EXPECT_EQ(para.layout.lines[1].box_count, 0u);
 }
+
+TEST(LayoutRubyMerge, AForcedBreakInAMergedBaseLeavesEachBaseItsPart) {
+  // <rb>XXXX<br>X</rb><rb>X</rb><rt>ppp</rt><rt>p</rt> merged, with nowhere for the joined text to wrap: the first
+  // base's "ppp" stays with its first piece, and the second base's "p" is over it on the second line.
+  Font font({'X', 'p', '\n'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 7);
+  std::vector<GLAYINLINE_Annotation> all = {ruby_over(one, 0, 6, "ppp", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+      ruby_over(one, 6, 7, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  for (auto & a : all) {
+    a.style.size = kSize / 2;
+    a.merge = true;
+  }
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  o.annotations = all.data();
+  o.annotation_count = all.size();
+  Para para("XXXX\nXX", {one}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & second = para.layout.lines[1];
+  ASSERT_EQ(second.annotation_count, 1u);
+  // The first base's last X is on this line too, with none of its text.
+  ASSERT_EQ(second.annotations[0].part_count, 2u);
+  EXPECT_EQ(second.annotations[0].parts[0].box.width, 0);
+  EXPECT_EQ(second.annotations[0].parts[1].annotation_index, 1u);
+  EXPECT_EQ(second.annotations[0].parts[1].box.width, 160);
+  ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+  EXPECT_EQ(para.layout.lines[0].annotations[0].parts[0].box.width, 3 * 160);
+}

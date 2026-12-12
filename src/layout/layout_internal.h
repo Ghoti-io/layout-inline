@@ -157,6 +157,7 @@ typedef struct {
   size_t base_start, base_end;
   size_t text_start, text_end;
   size_t cp_start, cp_end;       // its base in the paragraph's code points
+  size_t cp_content;             // its first that is not white space
   size_t base_box;
   size_t box_first, box_count;   // its boxes among the merged annotation's
 } PMergePart;

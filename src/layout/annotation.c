@@ -592,6 +592,21 @@ size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
     if (base_cp < a->parts[k - 1].cp_end || base_cp > a->parts[k].cp_start) continue;
     for (size_t c = 0; c <= n; c++) if (text->cp_byte[c] == a->parts[k].text_start) return c;
   }
+  /* Divided inside one of its bases whose own text cannot be divided (a forced break in the base), that text stays
+   * whole with the base's first piece, and the later parts go with their bases. */
+  for (size_t k = 0; k < a->part_count; k++) {
+    /* Past the white space a base starts with, which a line may end after. */
+    if (base_cp <= a->parts[k].cp_content || base_cp >= a->parts[k].cp_end) continue;
+    size_t lo = 0, hi = 0;
+    while (lo < n && text->cp_byte[lo] < a->parts[k].text_start) lo++;
+    for (hi = lo; hi < n && text->cp_byte[hi] < a->parts[k].text_end;) hi++;
+    bool divisible = false;
+    for (size_t u = 0; u < text->unit_count; u++) {
+      const size_t end = text->units[u].cp_end;
+      divisible = divisible || ((text->units[u].opportunity || text->units[u].hard) && end > lo && end < hi);
+    }
+    if (!divisible) return hi;
+  }
   size_t before = base_cp - a->cp_start;
   if (mark && base_cp > a->mark_cp_lo) before -= (base_cp < a->mark_cp_hi ? base_cp : a->mark_cp_hi) - a->mark_cp_lo;
   /* Distances are kept times base_count, so that they are whole numbers. */
@@ -1081,6 +1096,9 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
           return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, part->base_start, GFNT_GLYPH_NONE,
               "an annotation range ends inside a UTF-8 character");
         }
+        part->cp_content = part->cp_start;
+        while (part->cp_content + 1 < part->cp_end && (p->cps[part->cp_content] == ' ' || p->cps[part->cp_content] == '\t'
+                   || p->cps[part->cp_content] == '\n' || p->cps[part->cp_content] == '\r')) part->cp_content++;
         part->base_box = items[j].base_box;
         part->text_start = at;
         part->box_first = box_at;
