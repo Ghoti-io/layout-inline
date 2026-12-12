@@ -158,7 +158,8 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       else {
         memset(allowed, 0, bytes + 1);
       }
-      r = hy->points(hy->ctx, text + p->cp_byte[first], bytes, p->styles[sp].language, allowed);
+      r = hy->points(hy->ctx, text + p->cp_byte[first], bytes,
+          p->styles[sp].hyphenation_key ? p->styles[sp].hyphenation_key : p->styles[sp].language, allowed);
       if (r != GLAYINLINE_OK) {
         break;
       }

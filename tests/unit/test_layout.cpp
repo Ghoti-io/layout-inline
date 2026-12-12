@@ -7391,6 +7391,22 @@ TEST(LayoutHyphen, HyphensNoneMakesASoftHyphenNoPlaceToBreak) {
   EXPECT_EQ(para.layout.lines[0].extent, 6 * kLetter);
 }
 
+TEST(LayoutHyphen, AHyphenationKeyIsWhatTheHyphenatorIsToldInPlaceOfTheLanguageSystem) {
+  Font font(latin_hyphen_ascii_only());
+  Points points;
+  points.at = {2};
+  GLAYINLINE_ParagraphOptions o = hyphenating(GLAYINLINE_HYPHENS_AUTO);
+  o.hyphenator.ctx = &points;
+  o.hyphenator.points = mark_points;
+  GLAYINLINE_TextSpan a = plain_span(font, 5), b = plain_span(font, 4);
+  a.style.language = b.style.language = GFNT_TAG('E', 'N', 'G', ' ');
+  b.style.hyphenation_key = 7;
+  Para para("ABCD EFGH", {a, b}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(points.asked, (std::vector<std::string>{"ABCD", "EFGH"}));
+  EXPECT_EQ(points.languages, (std::vector<GFNT_Tag>{GFNT_TAG('E', 'N', 'G', ' '), 7u}));
+}
+
 TEST(LayoutHyphen, AHyphenatorsPointsAreUsedOnlyWhenAsked) {
   Font font(latin_hyphen_ascii_only());
   Points points;

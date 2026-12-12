@@ -560,6 +560,12 @@ typedef struct GLAYINLINE_TextStyle {
   double size;
   GFNT_Tag language;               ///< The OpenType language system tag, or 0.
   GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
+  /**
+   * When not 0, what ::GLAYINLINE_Hyphenator::points is given as this span's language, in place of @p language: a
+   * caller with several dictionaries that one OpenType language system stands for (two languages, or
+   * `font-language-override`) tells them apart by it. Its values are the caller's.
+   */
+  uint32_t hyphenation_key;
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
@@ -1192,7 +1198,7 @@ typedef struct GLAYINLINE_Hyphenator {
    *
    * @param word The word, UTF-8, not terminated.
    * @param length Its length in bytes.
-   * @param language The span's language tag, or 0.
+   * @param language The span's ::GLAYINLINE_TextStyle::hyphenation_key if not 0, else its language system tag, or 0.
    * @param allowed @p length + 1 bytes, all zero: set `allowed[k]` to 1 where a hyphen may stand
    *   before the byte at offset @p k. Entries 0 and @p length, and any that is not on a
    *   character boundary, are ignored.

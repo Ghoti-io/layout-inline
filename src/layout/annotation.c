@@ -45,7 +45,7 @@
  * RubyThatDiffersInAnyStyleFieldIsNotMerged changes each in turn). */
 static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
   return a->faces == b->faces && a->face_count == b->face_count && a->size == b->size
-      && a->language == b->language && a->content_language == b->content_language
+      && a->language == b->language && a->content_language == b->content_language && a->hyphenation_key == b->hyphenation_key
       && a->features == b->features
       && a->feature_count == b->feature_count && a->variation == b->variation
       && a->face_variations == b->face_variations
