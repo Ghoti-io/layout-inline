@@ -17631,6 +17631,37 @@ TEST(LayoutForcedBreak, ALineSeparatorBreaksUnderEveryWhiteSpaceCollapse) {
   EXPECT_EQ(para.layout.lines[1].extent, kLetter);
 }
 
+// A line separator in an annotation's text breaks no line there, as a segment break does not (css-ruby-1 "Suppress
+// line breaks"), under either white-space.
+TEST(LayoutForcedBreak, AnAnnotationsTextTakesNoForcedBreak) {
+  Font font({'A', 'B', ' ', 0x2028});
+  const GLAYINLINE_TextSpan span = plain_span(font, 1);
+  for (GLAYINLINE_WhiteSpaceCollapse collapse :
+      {GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE}) {
+    SCOPED_TRACE(collapse);
+    auto advance = [&](const char * text) {
+      GLAYINLINE_Annotation ruby = ruby_over(span, 0, 1, text, GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+      GLAYINLINE_ParagraphOptions o{};
+      o.white_space_collapse = collapse;
+      o.annotations = &ruby;
+      o.annotation_count = 1;
+      Para para("A", {span}, o);
+      EXPECT_EQ(para.created, GLAYINLINE_OK);
+      EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_LineAnnotation & over = para.layout.lines[0].annotations[0];
+      int32_t total = 0;
+      for (size_t r = 0; r < over.run_count; r++) {
+        for (size_t g = 0; g < over.runs[r].glyph_count; g++) {
+          EXPECT_EQ(over.runs[r].glyphs[g].y, over.runs[0].glyphs[0].y);
+          total += over.runs[r].glyphs[g].advance;
+        }
+      }
+      return total;
+    };
+    EXPECT_EQ(advance("B\xE2\x80\xA8" "B"), advance("B B")) << "the break became a space";
+  }
+}
+
 TEST(LayoutRubyBaseBox, AColumnIsAsWideAsItsBaseBoxsMarginBox) {
   // css-ruby-1 3.1.1: the base box's inline-axis edges are part of the column, so a wider annotation spreads less, and
   // a narrower one is centered on the margin box.

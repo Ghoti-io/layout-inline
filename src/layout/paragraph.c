@@ -1660,6 +1660,12 @@ static GLAYINLINE_ContentLanguage break_language(const CreateState * cs, size_t 
   return cs->span_count ? cs->spans[span].style.content_language : GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED;
 }
 
+/** Whether the character at @p i of annotation text would force a break, which css-ruby-1 has it not do. */
+static bool forced_break_in_annotation(const LI_Paragraph * p, const CreateState * cs, size_t i) {
+  return glayinline_lay_is_newline(cs->cps[i]) && (!glayinline_lay_css_segment_break(cs->cps[i])
+      || !glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i])));
+}
+
 static GLAYINLINE_Result create_collapse(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * options = cs->options;
@@ -1677,13 +1683,13 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     pair = pair || (mode == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES && cs->cps[i] == 0x0D && i + 1 < cs->n
         && cs->cps[i + 1] == 0x0A);
   }
-  /* Annotation text: a segment break that its white-space keeps is made one that collapses, alone (the white space
+  /* Annotation text: a forced break, a segment break its white-space keeps or a BK or NL character, is made one that
+   * collapses, alone (the white space
    * around it is kept as its white-space says): a second straight after one is removed, and the first is removed or
    * made a space by the segment break rule (css-ruby-1 "Suppress line breaks"). */
   bool suppress = false;
   for (size_t i = 0; options->annotation_text && i < cs->n; i++) {
-    suppress = suppress || (glayinline_lay_css_segment_break(cs->cps[i])
-        && !glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i])));
+    suppress = suppress || forced_break_in_annotation(p, cs, i);
   }
   if (collapsing || pair || suppress) {
     cs->collapsed = ALLOC(cs->collapsed, cs->n);
@@ -1694,10 +1700,9 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     }
   }
   for (size_t i = 0; suppress && i < cs->n; i++) {
-    if (!glayinline_lay_css_segment_break(cs->cps[i])
-        || glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i]))) continue;
+    if (!forced_break_in_annotation(p, cs, i)) continue;
     size_t end = i;
-    while (end < cs->n && glayinline_lay_css_segment_break(cs->cps[end])) end++;
+    while (end < cs->n && glayinline_lay_is_newline(cs->cps[end])) end++;
     const bool removed = i > 0 && end < cs->n
         && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, i));
     for (size_t c = i; c < end; c++) {
