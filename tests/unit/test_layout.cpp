@@ -14485,6 +14485,40 @@ TEST(LayoutLeader, ALeaderTakesTheLinesRoomAndShowsWholeCopies) {
   EXPECT_EQ(para.layout.lines[1].runs[0].advance, 2 * kLetter);
 }
 
+TEST(LayoutFirstLine, TheStopAllowsADifferentWhiteSpaceAndWrapModeAndVerticalText) {
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  const std::string text = "AAAA  AAAA AAAA AAAA AAAA";
+  for (const GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL}) {
+    GLAYINLINE_ParagraphOptions ordinary_options{};
+    ordinary_options.writing_mode = mode;
+    ordinary_options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    ordinary_options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    Para ordinary(text, {plain_span(font, text.size())}, ordinary_options);
+    ASSERT_EQ(ordinary.created, GLAYINLINE_OK);
+    for (const bool nowrap : {false, true}) {
+      GLAYINLINE_ParagraphOptions first_options = ordinary_options;
+      first_options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+      first_options.no_wrap = nowrap;
+      Para first(text, {plain_span(font, text.size())}, first_options);
+      ASSERT_EQ(first.created, GLAYINLINE_OK);
+      Room room;
+      room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 11 * kLetter}}; };
+      GLAYINLINE_FlowOptions o = flow_of(room);
+      size_t stop = 0;
+      ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+      /* Balanced: the first line stops short of the greedy 11. A first line that does not wrap takes the text. */
+      EXPECT_EQ(stop, nowrap ? text.size() : 6u) << "mode " << mode << " nowrap " << nowrap;
+      if (nowrap) continue;
+      o.start_byte = stop;
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(ordinary.p, &o, &layout, nullptr), GLAYINLINE_OK);
+      ASSERT_GT(layout.line_count, 0u);
+      EXPECT_EQ(layout.lines[0].start, stop);
+      glayinline_layout_free(&layout);
+    }
+  }
+}
+
 // ---- text-group-align
 
 TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {
