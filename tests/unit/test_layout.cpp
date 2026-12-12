@@ -19109,3 +19109,46 @@ TEST(LayoutRubyNested, APieceOfADividedAnnotationCountsInItsWholeText) {
   EXPECT_EQ(second.children[0].base_start, 8u);
   EXPECT_EQ(second.children[0].base_end, 9u);
 }
+
+TEST(LayoutRubyNested, AMergedRubyWithBaseBoxesSurvivesADividedAnnotation) {
+  // Two merged rubies inside a wrapping annotation, each on an inline box of the annotation; a forced break divides
+  // the annotation, and each sibling keeps its own base box.
+  Font font({'X', 'a', 'b', 'p', 'q', ' ', '\n'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 5);
+  GLAYINLINE_Annotation inner[2] = {ruby_over(one, 0, 1, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+      ruby_over(one, 1, 2, "q", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  for (int i = 0; i < 2; i++) {
+    inner[i].style.size = kSize / 4;
+    inner[i].merge = true;
+    inner[i].base_box = i + 1;
+  }
+  GLAYINLINE_InlineBox boxes[2] = {};
+  boxes[0].start = 0;
+  boxes[0].end = 1;
+  boxes[1].start = 1;
+  boxes[1].end = 2;
+  boxes[0].style = boxes[1].style = one.style;
+  boxes[0].style.size = boxes[1].style.size = kSize / 2;
+  GLAYINLINE_Annotation outer = ruby_over(one, 0, 5, "ab ab", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  outer.style.size = kSize / 2;
+  outer.boxes = boxes;
+  outer.box_count = 2;
+  GLAYINLINE_TextSpan spans[3] = {one, one, one};   // cut at the boxes' edges
+  spans[0].length = spans[1].length = 1;
+  spans[2].length = 3;
+  for (auto & span : spans) span.style.size = kSize / 2;
+  outer.spans = spans;
+  outer.span_count = 3;
+  outer.children = inner;
+  outer.child_count = 2;
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  o.annotations = &outer;
+  o.annotation_count = 1;
+  Para para("XX\nXX", {one}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+  EXPECT_EQ(para.layout.lines[0].annotations[0].child_count, 1u);
+}

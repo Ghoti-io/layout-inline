@@ -351,6 +351,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
           LI_Annotation * sibling = &annotations[written + parts];
           *sibling = *copy;
           sibling->index = part->index;
+          sibling->base_box = part->base_box;   // its own, renumbered by the caller's cut with the rest
           sibling->base_start = b0 - byte_start;
           sibling->base_end = b1 - byte_start;
           sibling->text = source->text + (t0 < t1 ? t0 : text_start);
