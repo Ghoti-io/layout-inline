@@ -557,7 +557,7 @@ static GLAYINLINE_Result annotation_shifts(const LI_Paragraph * p, const PAnnota
 /** Copy the shaped annotation's runs and nested tracks into @p out, moved by the shifts. */
 static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator, const PAnnotation * source,
     size_t base_start, size_t base_end, const LI_Line * source_line, bool vertical,
-    GFNT_F26Dot6 shift_along, GFNT_F26Dot6 shift_across, GFNT_F26Dot6 dx, GFNT_F26Dot6 dy,
+    GFNT_F26Dot6 shift_along, GFNT_F26Dot6 dx, GFNT_F26Dot6 dy,
     LI_LineAnnotation * out) {
   out->base_start = base_start;
   out->base_end = base_end;
@@ -587,7 +587,8 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
     for (size_t gi = 0; gi < in->glyph_count; gi++) {
       glyphs[gi] = in->glyphs[gi];
       const int64_t pen_x = vertical ? (int64_t)glyphs[gi].pen_x + dx : (int64_t)glyphs[gi].pen_x + shift_along;
-      const int64_t pen_y = vertical ? (int64_t)glyphs[gi].pen_y + shift_along : shift_across;
+      /* Down by the same shift as the glyph, so a run its own vertical-align moved keeps its baseline. */
+      const int64_t pen_y = (int64_t)glyphs[gi].pen_y + (vertical ? shift_along : dy);
       const int64_t glyph_x = vertical
           ? (int64_t)glyphs[gi].x + dx : (int64_t)glyphs[gi].x + shift_along;
       const int64_t glyph_y = vertical
@@ -1029,7 +1030,7 @@ placed:
     }
   }
   r = annotation_emit(allocator, source, base_start, base_end, source_line, vertical,
-      shift_along, shift_across, dx, dy, out);
+      shift_along, dx, dy, out);
   if (r == GLAYINLINE_OK) {
     /* Its pieces name boxes of the annotation's own: those of the text laid out here, or of the whole it is a piece
      * of. */

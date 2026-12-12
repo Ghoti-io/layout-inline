@@ -12732,6 +12732,35 @@ struct RubyRows {
 };
 }  // namespace
 
+// An annotation's own vertical-align moves its text in its track from its container's strut: up for a positive length.
+TEST(LayoutRubyShift, AnAnnotationsBaselineShiftRaisesItsText) {
+  auto baseline = [](double shift, double * track_height) {
+    RubyRows rows;
+    rows.add(0, 2, "x", GLAYINLINE_ANNOTATION_OVER);
+    if (shift != 0) {
+      rows.items[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+      rows.items[0].style.baseline_shift_value = shift;
+    }
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = rows.items.data();
+    options.annotation_count = rows.items.size();
+    Para para("ab", {rows.faces[0]}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    *track_height = line.annotations[0].box.height;
+    // The baseline's height above the base's.
+    return line.baseline - line.annotations[0].runs[0].glyphs[0].pen_y;
+  };
+  double plain_track, raised_track, lowered_track;
+  const double plain = baseline(0, &plain_track);
+  EXPECT_EQ(baseline(64, &raised_track), plain + 64);
+  EXPECT_EQ(raised_track, plain_track + 64);
+  // Lowered, the text stays where the strut has it and the track grows toward the base, so it stands higher by as much.
+  EXPECT_EQ(baseline(-64, &lowered_track), plain);
+  EXPECT_EQ(lowered_track, plain_track + 64);
+}
+
 // CSS Ruby 1, `ruby-position: alternate`: the levels on one base alternate between over and under.
 // Firefox 158.0.1 lays these out the same way (Chromium 156 drops the declaration): three `alternate` levels are over, under,
 // over; `alternate under` is under, over, under; `alternate` after an `under` level is over.
