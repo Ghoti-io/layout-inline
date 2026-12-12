@@ -323,6 +323,7 @@
 #define glayinline_shape_grid GHOTIIO_LAYOUT_INLINE(glayinline_shape_grid)
 #define glayinline_shape_extent GHOTIIO_LAYOUT_INLINE(glayinline_shape_extent)
 #define glayinline_shape_boxes GHOTIIO_LAYOUT_INLINE(glayinline_shape_boxes)
+#define GLAYINLINE_RubyColumn GHOTIIO_LAYOUT_INLINE(GLAYINLINE_RubyColumn)
 #define glayinline_first_letter_length GHOTIIO_LAYOUT_INLINE(glayinline_first_letter_length)
 #define glayinline_text_box_trim GHOTIIO_LAYOUT_INLINE(glayinline_text_box_trim)
 #define GLAYINLINE_TextEdge GHOTIIO_LAYOUT_INLINE(GLAYINLINE_TextEdge)

@@ -1017,6 +1017,12 @@ GLAYINLINE_API bool glayinline_segment_break_removed(uint32_t before, uint32_t a
  */
 GLAYINLINE_API bool glayinline_space_discarding(uint32_t cp);
 
+/** One base that a spanning ruby annotation is over (::GLAYINLINE_Annotation::columns). */
+typedef struct GLAYINLINE_RubyColumn {
+  size_t length;                     ///< Its base text in bytes, more than 0.
+  GLAYINLINE_AnnotationAlign align;  ///< That base box's own `ruby-align`.
+} GLAYINLINE_RubyColumn;
+
 /**
  * @brief Ruby text or emphasis marks attached to a byte range in the paragraph.
  *
@@ -1065,6 +1071,14 @@ typedef struct GLAYINLINE_Annotation {
    */
   GLAYINLINE_AnnotationAlign base_align;
   bool base_align_set;
+  /**
+   * For a spanning annotation, the bases it is over, in order, their lengths adding up to the base range; NULL for one
+   * base. Where the annotation is longer than the bases, each column gets an equal share of the difference and places
+   * it by its own `align`, not by @p base_align (css-ruby-1 "Column sizing"). Ruby only, and not with @p merge or
+   * @p merge_auto, whose bases are the siblings', each placed by its own base's `ruby-align`.
+   */
+  const GLAYINLINE_RubyColumn * columns;
+  size_t column_count;
   bool merge;         ///< Merge compatible adjacent ruby siblings (same style/placement, no children): `ruby-merge: merge`. Bases with only white space between them are adjacent where both have a @p base_box and the two boxes have one parent (one ruby).
   /**
    * `ruby-merge: auto` for compatible adjacent ruby siblings (as for @p merge, with @p merge_auto set on each): they

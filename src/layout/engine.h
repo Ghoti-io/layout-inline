@@ -242,6 +242,9 @@ typedef struct LI_Annotation {
   size_t span_count;
   const struct LI_InlineBox * boxes;  ///< Inline boxes over its text, or NULL.
   size_t box_count;
+  const GLAYINLINE_RubyColumn * columns; ///< As the public struct's.
+  size_t column_count;
+  ptrdiff_t column_origin;  ///< Internal: where the first column starts from base_start; below 0 for a piece.
   const size_t * box_from;  ///< Internal: for a piece of an annotation, the index each box had in the whole; or NULL.
   const unsigned char * box_cut;  ///< Internal: with @p box_from, 1 where a box goes on before the piece, 2 after it.
 } LI_Annotation;

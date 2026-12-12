@@ -161,11 +161,20 @@ typedef struct {
   size_t box_first, box_count;   // its boxes among the merged annotation's
 } PMergePart;
 
+/** One base of a spanning or merged annotation: where it ends, and how it is spread. */
+typedef struct {
+  size_t cp_end;
+  GLAYINLINE_AnnotationAlign align;
+} PColumn;
+
 /** A measured annotation; its text is shaped in a child paragraph at creation. */
 typedef struct {
   LI_Annotation descriptor;
   PMergePart * parts;   // the siblings merged into it, in order; NULL for one that is not merged
   size_t part_count;
+  PColumn * columns;    // its bases, in order, where it has more than one; or NULL
+  size_t column_count;
+  GLAYINLINE_RubyColumn * given_columns;   // the descriptor's, kept for its pieces
   size_t * part_box;    // for each of a merged annotation's boxes, its index among its own sibling's; or NULL
   char * text;
   LI_Paragraph * shaped;

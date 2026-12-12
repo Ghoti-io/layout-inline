@@ -99,7 +99,7 @@ static bool annotation_mergeable(const Bases * bases, const LI_Annotation * a, c
   return a->kind == GLAYINLINE_ANNOTATION_RUBY
       && b->kind == GLAYINLINE_ANNOTATION_RUBY && bases_adjacent(bases, a, b)
       && a->position == b->position && a->align == b->align
-      && (a->base_align_set ? a->base_align : a->align) == (b->base_align_set ? b->base_align : b->align)
+      && !a->column_count && !b->column_count
       && a->has_text_justify == b->has_text_justify && (!a->has_text_justify || a->text_justify == b->text_justify)
       && a->has_white_space == b->has_white_space
       && (!a->has_white_space || (a->white_space_collapse == b->white_space_collapse && a->no_wrap == b->no_wrap))
@@ -147,6 +147,22 @@ static void track_levels(LI_Paragraph * p) {
   }
 }
 
+/** A spanning annotation's columns cover its base, whole where they are the caller's and more for a piece of one. */
+static bool columns_valid(const LI_Annotation * a) {
+  const size_t base = a->base_end - a->base_start, before = (size_t)-a->column_origin;
+  size_t covered = 0;
+
+  if (!a->columns || a->kind != GLAYINLINE_ANNOTATION_RUBY || a->merge || a->merge_auto || a->column_origin > 0) {
+    return false;
+  }
+  for (size_t k = 0; k < a->column_count; k++) {
+    if (!a->columns[k].length || a->columns[k].length > SIZE_MAX - covered
+        || (unsigned)a->columns[k].align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND) return false;
+    covered += a->columns[k].length;
+  }
+  return a->column_origin ? covered >= before && covered - before >= base : covered == base;
+}
+
 bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox * boxes, size_t box_count,
     const LI_Annotation * items, size_t count, size_t text_length, size_t parent_start, size_t parent_end, size_t depth) {
   if (depth > 64 || (count && !items)) return false;
@@ -163,6 +179,7 @@ bool glayinline_lay_annotation_tree_valid(const char * text, const LI_InlineBox 
         || (unsigned)a->align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND
         || (a->base_align_set && (unsigned)a->base_align > GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND)
         || (a->has_text_justify && (unsigned)a->text_justify > GLAYINLINE_JUSTIFY_RUBY)
+        || (a->column_count && !columns_valid(a))
         || (a->has_white_space && ((unsigned)a->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
                                       || a->kind != GLAYINLINE_ANNOTATION_RUBY))
         || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_STRING
@@ -979,6 +996,28 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     }
     annotation->text = allocator->calloc_fn(allocator->ctx, text_length + 1, 1);
     if (!annotation->text) return GLAYINLINE_ERR_OOM;
+    annotation->descriptor.columns = NULL;
+    if (source->column_count) {
+      annotation->columns = allocator->calloc_fn(allocator->ctx, source->column_count, sizeof *annotation->columns);
+      annotation->given_columns = allocator->calloc_fn(allocator->ctx, source->column_count,
+          sizeof *annotation->given_columns);
+      if (!annotation->columns || !annotation->given_columns) return GLAYINLINE_ERR_OOM;
+      memcpy(annotation->given_columns, source->columns, source->column_count * sizeof *source->columns);
+      annotation->descriptor.columns = annotation->given_columns;
+      annotation->column_count = source->column_count;
+      /* A column the piece does not reach ends where the base does, and holds nothing. */
+      ptrdiff_t at = (ptrdiff_t)source->base_start + source->column_origin;
+      for (size_t k = 0; k < source->column_count; k++) {
+        at += (ptrdiff_t)source->columns[k].length;
+        const size_t end = at <= (ptrdiff_t)source->base_start ? source->base_start
+            : at >= (ptrdiff_t)source->base_end ? source->base_end : (size_t)at;
+        if (!glayinline_lay_annotation_byte_cp(p, end, &annotation->columns[k].cp_end)) {
+          return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, source->base_start, GFNT_GLYPH_NONE,
+              "a ruby column ends inside a UTF-8 character");
+        }
+        annotation->columns[k].align = source->columns[k].align;
+      }
+    }
     if (group_end > i + 1) {
       size_t at = 0, box_at = 0;
       /* Each sibling is kept, with its base and its text in the joined text, for the boxes of a merged line track. */
@@ -1003,6 +1042,13 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
         memcpy(annotation->text + at, items[j].text, items[j].text_length);
         at += items[j].text_length;
         part->text_end = at;
+      }
+      annotation->columns = allocator->calloc_fn(allocator->ctx, annotation->part_count, sizeof *annotation->columns);
+      if (!annotation->columns) return GLAYINLINE_ERR_OOM;
+      annotation->column_count = annotation->part_count;
+      for (size_t j = i; j < group_end; j++) {
+        annotation->columns[j - i].cp_end = annotation->parts[j - i].cp_end;
+        annotation->columns[j - i].align = items[j].base_align_set ? items[j].base_align : items[j].align;
       }
       text = annotation->text;
     }
@@ -1205,9 +1251,30 @@ static void ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annot
   /* A block ellipsis mark inside the base is not of it, and takes none of the room. */
   while (lo < hi && glayinline_lay_in_mark(p, lo)) lo++;
   while (hi > lo && glayinline_lay_in_mark(p, hi - 1)) hi--;
-  const size_t n = hi - lo;
-  if (!n || extra <= 0 || unit < lo || unit >= hi || glayinline_lay_in_mark(p, unit)) return;
-  const GLAYINLINE_AnnotationAlign align = glayinline_lay_base_align(annotation);
+  if (hi == lo || extra <= 0 || unit < lo || unit >= hi || glayinline_lay_in_mark(p, unit)) return;
+  GLAYINLINE_AnnotationAlign align = glayinline_lay_base_align(annotation);
+  if (annotation->column_count > 1) {
+    /* css-ruby-1 "Column sizing": the columns here share the difference equally, each placing its own. */
+    size_t at = lo, count = 0, mine = 0, mine_lo = lo, mine_hi = hi;
+    for (size_t k = 0; k < annotation->column_count && at < hi; k++) {
+      const PColumn * column = &annotation->columns[k];
+      size_t end = at;
+      while (end < hi && (p->units[end].cp_start < column->cp_end || k + 1 == annotation->column_count)) end++;
+      if (end == at) continue;
+      if (unit >= at && unit < end) {
+        mine = count;
+        mine_lo = at;
+        mine_hi = end;
+        align = column->align;
+      }
+      count++;
+      at = end;
+    }
+    extra = (GFNT_F26Dot6)(extra / (GFNT_F26Dot6)count + ((GFNT_F26Dot6)mine < extra % (GFNT_F26Dot6)count ? 1 : 0));
+    lo = mine_lo;
+    hi = mine_hi;
+    if (extra <= 0) return;
+  }
   const bool first = unit == lo, last = unit + 1 == hi;
   /* css-ruby-1 ruby-align: space-between and space-around spread the room at the base's justification opportunities
    * (its text-justify), space-around with one more split between its ends; with none they center it. Keep the

@@ -283,6 +283,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
     *copy = *descriptor;
     copy->base_start = start - byte_start;
     copy->base_end = end - byte_start;
+    copy->column_origin = descriptor->column_origin - (ptrdiff_t)(start - descriptor->base_start);
     copy->merge = false;
     copy->merge_auto = false;
     /* Its own spans keep the container's style apart from its text's; otherwise what its text was shaped in. */

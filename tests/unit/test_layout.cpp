@@ -15278,6 +15278,96 @@ TEST(LayoutRubyAlign, ABaseTakesItsOwnRubyAlignWhereItIsNotTheAnnotations) {
   EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
 }
 
+// css-ruby-1 "Column sizing": a spanning annotation longer than its bases gives each column an equal share of the
+// difference, and each base places its share by its own ruby-align.
+TEST(LayoutRubyAlign, ASpanningAnnotationSharesItsRoomAmongItsColumns) {
+  Font font({'A', 'B'});
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, 3, "AB", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize * 4;   // eight letters over three
+  const GLAYINLINE_RubyColumn columns[] = {
+      {1, GLAYINLINE_ANNOTATION_ALIGN_START}, {2, GLAYINLINE_ANNOTATION_ALIGN_CENTER}};
+  ruby.columns = columns;
+  ruby.column_count = 2;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  auto at = [](const Para & para, int g) { return para.layout.lines[0].runs[0].glyphs[g].x; };
+  {
+    Para para("ABA", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].extent, 8 * kLetter);
+    EXPECT_EQ(at(para, 0), 0) << "start: its share of 2.5 letters follows it";
+    EXPECT_EQ(at(para, 1), (GFNT_F26Dot6)(4.75 * kLetter)) << "centered in its 4.5 letters";
+    EXPECT_EQ(at(para, 2), (GFNT_F26Dot6)(5.75 * kLetter));
+  }
+  ruby.column_count = 0;
+  ruby.columns = nullptr;
+  {
+    Para para("ABA", {span}, o);   // control: one base, centered as a whole
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(at(para, 0), (GFNT_F26Dot6)(2.5 * kLetter));
+  }
+  const GLAYINLINE_RubyColumn short_of[] = {{1, GLAYINLINE_ANNOTATION_ALIGN_START}};
+  ruby.columns = short_of;
+  ruby.column_count = 1;
+  Para bad("ABA", {span}, o);
+  EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
+}
+
+// A forced break divides the bases: the columns on each line share that line's difference.
+TEST(LayoutRubyAlign, ASpanningAnnotationsColumnsAreDividedWithItsBase) {
+  Font font({'A', 'B', 0x2028, ' '});
+  const std::string base = "A\xE2\x80\xA8" "AA";
+  const GLAYINLINE_TextSpan span = plain_span(font, base.size());
+  GLAYINLINE_Annotation ruby = ruby_over(span, 0, base.size(), "BBBBBBBB BBBBBBBBBBBBBBBB",
+      GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  const GLAYINLINE_RubyColumn columns[] = {{4, GLAYINLINE_ANNOTATION_ALIGN_START},
+      {1, GLAYINLINE_ANNOTATION_ALIGN_START}, {1, GLAYINLINE_ANNOTATION_ALIGN_START}};
+  ruby.columns = columns;
+  ruby.column_count = 3;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para(base, {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & second = para.layout.lines[1];
+  ASSERT_GE(second.run_count, 1u);
+  ASSERT_EQ(second.runs[0].glyph_count, 2u);
+  EXPECT_EQ(second.runs[0].glyphs[0].x, 0);
+  EXPECT_EQ(second.runs[0].glyphs[1].x, second.extent / 2) << "two columns, an equal share each";
+}
+
+// A merged annotation's columns are its siblings' bases, each placed by its own base's ruby-align.
+TEST(LayoutRubyAlign, AMergedAnnotationsBasesEachTakeTheirOwnRubyAlign) {
+  Font font({'A', 'B'});
+  const GLAYINLINE_TextSpan span = plain_span(font, 2);
+  std::vector<GLAYINLINE_Annotation> ruby = {
+      ruby_over(span, 0, 1, "AAAA", GLAYINLINE_ANNOTATION_ALIGN_START),
+      ruby_over(span, 1, 2, "BBBB", GLAYINLINE_ANNOTATION_ALIGN_START)};
+  for (auto & r : ruby) {
+    r.style.size = kSize * 2;
+    r.merge = true;
+    r.base_align_set = true;
+  }
+  ruby[0].base_align = GLAYINLINE_ANNOTATION_ALIGN_START;
+  ruby[1].base_align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = ruby.data();
+  o.annotation_count = ruby.size();
+  Para para("AB", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 1u) << "merged though their bases' ruby-align differs";
+  EXPECT_EQ(line.extent, 16 * kLetter);
+  EXPECT_EQ(line.runs[0].glyphs[0].x, 0);
+  EXPECT_EQ(line.runs[0].glyphs[1].x, (GFNT_F26Dot6)(11.5 * kLetter)) << "centered in the second half";
+}
+
 TEST(LayoutRubyAlign, AnAnnotationNarrowerThanItsBaseIsSpreadBetweenItsCJKCharactersOnly) {
   // css-ruby-1: annotations take text-justify: ruby, whose opportunities are between two CJK characters only. An
   // annotation of half-size text one letter wide over a base four wide has three letters of room: space-between puts
@@ -17242,29 +17332,6 @@ TEST(LayoutAnnotation, AnAnnotationsIndexIsTheCallersWhateverWasLeftOutOrMergedB
   ASSERT_EQ(line.annotations[1].part_count, 2u);
   EXPECT_EQ(line.annotations[1].parts[0].annotation_index, 2u);
   EXPECT_EQ(line.annotations[1].parts[1].annotation_index, 3u);
-}
-
-TEST(LayoutAnnotation, SiblingsWhoseBasesAreAlignedDifferentlyAreNotMerged) {
-  // A merged annotation is over one base container, spread one way: bases with ruby-align of their own that differ
-  // cannot be one, and ruby-merge: merge over them is refused as over any siblings that cannot be.
-  Font font(latin());
-  const GFNT_Face * faces[] = {font.face};
-  for (bool differ : {false, true}) {
-    std::vector<GLAYINLINE_Annotation> ruby = merged_ruby(faces, {{0, 2}, {2, 5}}, {"x", "yy"}, true);
-    ruby[1].base_align = GLAYINLINE_ANNOTATION_ALIGN_START;
-    ruby[1].base_align_set = differ;
-    GLAYINLINE_ParagraphOptions o{};
-    o.annotations = ruby.data();
-    o.annotation_count = ruby.size();
-    Para para("AB CD", {font.face}, o);
-    if (differ) {
-      EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
-      continue;
-    }
-    ASSERT_EQ(para.created, GLAYINLINE_OK);
-    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
-    EXPECT_EQ(para.layout.lines[0].annotation_count, 1u);
-  }
 }
 
 TEST(LayoutAnnotation, AMergedAnnotationSaysWhereEachSiblingsTextIs) {
