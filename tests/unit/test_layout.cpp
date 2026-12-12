@@ -12882,6 +12882,43 @@ TEST(LayoutRubyShift, AnAnnotationsBaselineShiftRaisesItsText) {
   }
 }
 
+// Merged annotations with content are joined as spans, which the one shift moves once.
+TEST(LayoutRubyShift, AMergedAnnotationWithContentIsShiftedOnce) {
+  auto raised = [](double shift) {
+    RubyRows rows;
+    rows.add(0, 1, "xx", GLAYINLINE_ANNOTATION_OVER);
+    rows.add(1, 2, "xx", GLAYINLINE_ANNOTATION_OVER);
+    GLAYINLINE_InlineBox box{};
+    box.end = 2;
+    for (GLAYINLINE_Annotation & a : rows.items) {
+      a.merge = true;
+      if (shift != 0) {
+        a.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+        a.style.baseline_shift_value = shift;
+      }
+    }
+    box.style = rows.items[0].style;
+    box.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
+    rows.items[0].boxes = &box;
+    rows.items[0].box_count = 1;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = rows.items.data();
+    options.annotation_count = rows.items.size();
+    Para para("ab", {rows.faces[0]}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    std::vector<double> heights;
+    for (size_t i = 0; i < line.annotations[0].run_count; i++) {
+      heights.push_back(line.baseline - line.annotations[0].runs[i].glyphs[0].pen_y);
+    }
+    return heights;
+  };
+  const std::vector<double> plain = raised(0), moved = raised(64);
+  ASSERT_EQ(plain.size(), moved.size());
+  for (size_t i = 0; i < plain.size(); i++) EXPECT_EQ(moved[i], plain[i] + 64) << i;
+}
+
 // CSS Ruby 1, `ruby-position: alternate`: the levels on one base alternate between over and under.
 // Firefox 158.0.1 lays these out the same way (Chromium 156 drops the declaration): three `alternate` levels are over, under,
 // over; `alternate under` is under, over, under; `alternate` after an `under` level is over.

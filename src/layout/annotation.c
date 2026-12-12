@@ -66,6 +66,13 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->text_orientation == b->text_orientation;
 }
 
+/* Whether the annotation's own baseline shift is a distance from its strut, which all its text moves by. */
+static bool shifts_from_strut(const LI_TextStyle * style) {
+  return style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_LENGTH
+      || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_PERCENTAGE
+      || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUB || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUPER;
+}
+
 /** Whether two adjacent ruby siblings could be one merged annotation, whichever way `ruby-merge` is set. */
 static bool annotation_mergeable(const LI_Annotation * a, const LI_Annotation * b) {
   return a->kind == GLAYINLINE_ANNOTATION_RUBY
@@ -476,10 +483,7 @@ void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOption
   options->strut = true;
   options->strut_style = storage;
   /* Spans carry their own styles, so the annotation's shift is not in them; without spans the text is in its style. */
-  if (a->span_count && (a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_LENGTH
-          || a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_PERCENTAGE
-          || a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUB
-          || a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_SUPER)) {
+  if (a->span_count && shifts_from_strut(&a->style)) {
     options->root_shift = a->style.baseline_shift;
     options->root_shift_value = a->style.baseline_shift_value;
   }
@@ -810,6 +814,11 @@ static GLAYINLINE_Result merged_content(const GLAYINLINE_Allocator * allocator, 
     if (!a->span_count) {
       s[ns].length = a->text_length;
       s[ns].style = a->style;
+      /* The merged annotation's shift raises it with the rest. */
+      if (shifts_from_strut(&a->style)) {
+        s[ns].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
+        s[ns].style.baseline_shift_value = 0;
+      }
       ns++;
     }
     for (size_t k = 0; k < a->span_count; k++) s[ns++] = a->spans[k];
