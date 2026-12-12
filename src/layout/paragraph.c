@@ -3811,12 +3811,12 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
                   error)) != GLAYINLINE_OK) {
         return r;
       }
-      if (!(fabs(top) <= INT32_MAX) || !(fabs(bottom) <= INT32_MAX)) {
+      if (!(top >= -INT32_MAX && top <= INT32_MAX) || !(bottom >= -INT32_MAX && bottom <= INT32_MAX)) {
         return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
             "an inline box's content edge is past the range held");
       }
-      box->content_over = (GFNT_F26Dot6)llround(top);
-      box->content_under = (GFNT_F26Dot6)llround(bottom);
+      box->content_over = (GFNT_F26Dot6)(top + (top < 0 ? -0.5 : 0.5));
+      box->content_under = (GFNT_F26Dot6)(bottom + (bottom < 0 ? -0.5 : 0.5));
     }
     if (style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
         || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM
