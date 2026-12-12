@@ -56,6 +56,9 @@ bool glayinline_lay_css_collapsible_space(uint32_t cp) {
 }
 
 bool glayinline_lay_hard_break(GLAYINLINE_WhiteSpaceCollapse collapse, uint32_t cp) {
+  /* The BK and NL line-breaking classes force a break whatever white space does (CSS Text, "Forced Line Breaking"):
+   * only segment breaks, LF and CR, are white space that collapses. */
+  if (glayinline_lay_is_newline(cp) && !glayinline_lay_css_segment_break(cp)) return true;
   if (collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
       || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD
       || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES) {

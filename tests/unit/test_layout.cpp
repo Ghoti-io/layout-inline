@@ -17602,6 +17602,35 @@ TEST(LayoutInlineBox, ContentEdgesTrimTheBoxsContentArea) {
   lay(GLAYINLINE_TEXT_EDGE_AUTO, GLAYINLINE_TEXT_EDGE_CAP, GLAYINLINE_ERR_INVALID);
 }
 
+// U+2028 is of line breaking class BK: a forced break under every white-space-collapse, with the spaces at it removed
+// where spaces collapse, and no East Asian segment break rule applying to it.
+TEST(LayoutForcedBreak, ALineSeparatorBreaksUnderEveryWhiteSpaceCollapse) {
+  Font font({'A', ' ', 0x4E00, 0x2028});
+  for (GLAYINLINE_WhiteSpaceCollapse collapse : {GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE,
+           GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES,
+           GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE}) {
+    SCOPED_TRACE(collapse);
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = collapse;
+    for (const std::string & text : {std::string("A\xE2\x80\xA8" "A"), std::string("\xE4\xB8\x80\xE2\x80\xA8\xE4\xB8\x80")}) {
+      Para para(text, {plain_span(font, text.size())}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 2u);
+      EXPECT_EQ(para.layout.lines[0].extent, kLetter);
+      EXPECT_EQ(para.layout.lines[1].extent, kLetter);
+    }
+  }
+  GLAYINLINE_ParagraphOptions collapsed{};
+  collapsed.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  const std::string spaced = "A \xE2\x80\xA8 A";
+  Para para(spaced, {plain_span(font, spaced.size())}, collapsed);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].extent, kLetter);
+  EXPECT_EQ(para.layout.lines[1].extent, kLetter);
+}
+
 TEST(LayoutRubyBaseBox, AColumnIsAsWideAsItsBaseBoxsMarginBox) {
   // css-ruby-1 3.1.1: the base box's inline-axis edges are part of the column, so a wider annotation spreads less, and
   // a narrower one is centered on the margin box.

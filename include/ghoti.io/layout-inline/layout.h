@@ -59,8 +59,9 @@
  * around shapes in vertical text with the built-in exclusions, apply the whole of CSS Ruby,
  * or derive decoration offsets from a face. The unbuilt text properties are listed in design.md
  * 2.7.
- * Newline characters (LF, CR, VT, FF, U+0085, U+2028, U+2029) end a line, except where
- * ::GLAYINLINE_ParagraphOptions::white_space_collapse collapses them; the text is otherwise one bidirectional paragraph, so a caller with several
+ * Newline characters (LF, CR, VT, FF, U+0085, U+2028, U+2029) end a line. LF and CR, the segment breaks, do not where
+ * ::GLAYINLINE_ParagraphOptions::white_space_collapse collapses them; the others (Unicode line breaking classes BK and
+ * NL) always do, so U+2028 is a forced break that no white-space value removes (CSS Text); the text is otherwise one bidirectional paragraph, so a caller with several
  * paragraphs lays out one object per paragraph.
  */
 

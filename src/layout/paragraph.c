@@ -1727,8 +1727,7 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
       if (kept == SIZE_MAX) kept = end;
     }
     /* Nothing collapsible starts a line: not the text's, and not one after a break that is kept, whatever kept it. */
-    discard = i == 0 || (glayinline_lay_css_segment_break(cs->cps[i - 1])
-        && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[i - 1]), cs->cps[i - 1]));
+    discard = i == 0 || glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[i - 1]), cs->cps[i - 1]);
     if (kept != SIZE_MAX && has_segment_break && i > 0 && end < cs->n
         && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, kept))) {
       discard = true;
