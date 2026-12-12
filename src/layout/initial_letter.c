@@ -109,12 +109,12 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
 
 /** Check the body's side of an alignment: the align, the pitch, the first baseline, the size, the lines and a face. */
 static GLAYINLINE_Result body_args_valid(const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch,
-    double first_baseline, size_t lines, GLAYINLINE_Error * error) {
+    double first_baseline, double lines, GLAYINLINE_Error * error) {
   if ((unsigned)align > GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's alignment is not known");
   }
   if (!isfinite(pitch) || !(pitch > 0) || !isfinite(first_baseline) || first_baseline < 0 || !isfinite(body->size)
-      || !(body->size > 0) || lines < 1 || lines > LETTER_LINES_MAX) {
+      || !(body->size > 0) || !(lines >= 1) || !(lines <= LETTER_LINES_MAX)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
@@ -260,7 +260,7 @@ static GLAYINLINE_Result body_sides(const Frame * frame, const GLAYINLINE_TextSt
 
 static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_InitialLetterFrame * in,
     const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, double * over, double * under, GLAYINLINE_Error * error) {
+    double lines, double * over, double * under, GLAYINLINE_Error * error) {
   double start, end;
   Frame frame;
   GLAYINLINE_Result r;
@@ -281,7 +281,7 @@ static GLAYINLINE_Result initial_letter_alignment_points_inner(const GLAYINLINE_
 
 GLAYINLINE_Result glayinline_initial_letter_alignment_points_framed(const GLAYINLINE_InitialLetterFrame * frame,
     const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, double * over, double * under, GLAYINLINE_Error * error) {
+    double lines, double * over, double * under, GLAYINLINE_Error * error) {
   GLAYINLINE_Error found;
 
   glayinline_error_clear(&found);
@@ -290,7 +290,7 @@ GLAYINLINE_Result glayinline_initial_letter_alignment_points_framed(const GLAYIN
 }
 
 GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_TextStyle * body,
-    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
+    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, double lines, double * over, double * under,
     GLAYINLINE_Error * error) {
   return glayinline_initial_letter_alignment_points_framed(NULL, body, align, pitch, first_baseline, lines, over, under,
       error);
@@ -298,7 +298,7 @@ GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_Te
 
 static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_InitialLetterFrame * in,
     const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
-    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
   double body_start, body_end, letter_over, letter_under, lift, letter_start, letter_end, size;
   Frame frame;
@@ -317,7 +317,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
   if (!sink) {
-    sink = lines;
+    sink = (size_t)lines;   // css-inline-3: a sink left out is the size rounded down
   }
   if (!body->faces || !body->face_count || !body->faces[0] || !letter->faces || !letter->face_count || !letter->faces[0]) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's style has no face");
@@ -341,7 +341,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
         "an initial letter's size is out of range");
   }
   out->size = size;
-  if (sink <= lines) {
+  if ((double)sink <= lines) {
     /* Its under point meets the body's on line `sink` (css-inline-3 7.4.1): its block-end side, which is the over side
      * where that faces the block end. */
     out->baseline = first_baseline + (double)(sink - 1) * pitch + body_end - letter_end * size;
@@ -356,7 +356,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
 
 GLAYINLINE_Result glayinline_initial_letter_box_framed(const GLAYINLINE_InitialLetterFrame * frame,
     const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
-    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
   GLAYINLINE_Error found;
 
@@ -367,19 +367,19 @@ GLAYINLINE_Result glayinline_initial_letter_box_framed(const GLAYINLINE_InitialL
 
 GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
     const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
+    double lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error) {
   return glayinline_initial_letter_box_framed(NULL, body, letter, align, pitch, first_baseline, lines, sink, out, error);
 }
 
 static GLAYINLINE_Result initial_letter_box_inner(const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter,
-    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
   return glayinline_initial_letter_box_aligned(body, letter, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, pitch,
       first_baseline, lines, sink, out, error);
 }
 
 GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter,
-    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
   GLAYINLINE_Error found;
 

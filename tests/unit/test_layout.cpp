@@ -8841,6 +8841,28 @@ TEST(InitialLetter, TheLetterSpansTheLinesAndSitsOnTheBaselineOfTheSinkLine) {
   EXPECT_EQ(sunk.extent, 40);
 }
 
+TEST(InitialLetter, AFractionalSizeSpansThatFractionOfAPitch) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle body{};
+  body.faces = faces;
+  body.face_count = 1;
+  body.size = kSize;
+  const GLAYINLINE_TextStyle letter = body;
+  GLAYINLINE_InitialLetterBox two{}, between{}, three{};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 2, 0, &two, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 2.5, 0, &between, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 3, 0, &three, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(between.size, (two.size + three.size) / 2, 1e-9);
+  // A sink left out is the size rounded down (css-inline-3 7.3).
+  EXPECT_EQ(between.extent, two.extent);
+  EXPECT_EQ(between.baseline, two.baseline);
+  GLAYINLINE_InitialLetterBox bad{};
+  for (double lines : {0.5, 1000.5, std::numeric_limits<double>::quiet_NaN()}) {
+    EXPECT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, lines, 0, &bad, nullptr), GLAYINLINE_ERR_INVALID);
+  }
+}
+
 TEST(InitialLetter, ALetterSunkFurtherThanItSpansIsPlacedByItsOverPointOnTheFirstLine) {
   // css-inline-3 7.4.1: a size less than the sink puts the letter by its over alignment; the lines beside it are still
   // the sink's. A two-line letter sunk four lines tops out where the first line's cap height does.

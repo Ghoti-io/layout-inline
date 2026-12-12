@@ -2544,8 +2544,9 @@ typedef struct GLAYINLINE_InitialLetterBox {
  * @param letter The style of the letter, with its first face; its size is not read.
  * @param pitch The distance between the body's baselines; more than zero.
  * @param first_baseline The distance from the top of the first line box to its baseline; not negative.
- * @param lines How many lines the letter spans, at least 1 and at most 1000.
- * @param sink The line whose baseline the letter sits on, 1 to 1000; 0 is @p lines. A letter sunk further than it spans
+ * @param lines How many lines the letter spans, at least 1 and at most 1000; it need not be whole (`initial-letter: 2.5`),
+ *   and the letter is then as tall as the cap height and the pitches that fraction reaches.
+ * @param sink The line whose baseline the letter sits on, 1 to 1000; 0 is @p lines rounded down. A letter sunk further than it spans
  *   (more than @p lines) is placed by its over point on the first line's instead (css-inline-3 7.4.1), and the text
  *   beside it is still kept clear for `sink * pitch`.
  * @param out Receives the result; written only on success.
@@ -2553,7 +2554,7 @@ typedef struct GLAYINLINE_InitialLetterBox {
  *   style with no face or size), or the font's error reading a face.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_TextStyle * body,
-    const GLAYINLINE_TextStyle * letter, double pitch, double first_baseline, size_t lines, size_t sink,
+    const GLAYINLINE_TextStyle * letter, double pitch, double first_baseline, double lines, size_t sink,
     GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
 
 /** @brief CSS Inline 3's `initial-letter-align` (the keywords without `border-box`): the alignment points of the letter and the body. */
@@ -2578,7 +2579,7 @@ typedef enum GLAYINLINE_InitialLetterAlign {
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_aligned(const GLAYINLINE_TextStyle * body,
     const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
+    double lines, size_t sink, GLAYINLINE_InitialLetterBox * out, GLAYINLINE_Error * error);
 
 /**
  * @brief The writing mode an initial letter and its body are laid out in, and their paragraphs' dominant baselines, for
@@ -2607,7 +2608,7 @@ typedef struct GLAYINLINE_InitialLetterFrame {
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_framed(const GLAYINLINE_InitialLetterFrame * frame,
     const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
-    double pitch, double first_baseline, size_t lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
+    double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error);
 
 /**
@@ -2617,7 +2618,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box_framed(const GLAY
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_alignment_points_framed(const GLAYINLINE_InitialLetterFrame * frame,
     const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline,
-    size_t lines, double * over, double * under, GLAYINLINE_Error * error);
+    double lines, double * over, double * under, GLAYINLINE_Error * error);
 
 /**
  * @brief Where the root inline box's alignment points for @p align lie, for an initial letter the caller aligns itself
@@ -2633,7 +2634,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_alignment_points_fram
  *   finite or is out of range, a style with no face), or the font's error reading a face.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_TextStyle * body,
-    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, size_t lines, double * over, double * under,
+    GLAYINLINE_InitialLetterAlign align, double pitch, double first_baseline, double lines, double * over, double * under,
     GLAYINLINE_Error * error);
 
 /** @brief CSS Inline 3's `initial-letter-wrap`. */
