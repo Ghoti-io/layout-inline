@@ -457,6 +457,7 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
     case GLAYINLINE_BASELINE_SHIFT_NONE:
     case GLAYINLINE_BASELINE_SHIFT_TOP:
     case GLAYINLINE_BASELINE_SHIFT_BOTTOM:
+    case GLAYINLINE_BASELINE_SHIFT_CENTER:
       break;
     case GLAYINLINE_BASELINE_SHIFT_SUB:
       shift = -(int64_t)style->size / 5;
@@ -845,7 +846,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
       || (unsigned)s->alignment > GLAYINLINE_ALIGNMENT_HANGING
-      || (unsigned)s->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM
+      || (unsigned)s->baseline_shift > GLAYINLINE_BASELINE_SHIFT_CENTER
       || (unsigned)s->content_language > GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
       || ((unsigned)s->text_transform & ~0x1fu) != 0
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
@@ -862,7 +863,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
     if (object->advance < 0 || object->ascent < 0 || object->descent < 0
         || (int64_t)object->ascent + object->descent > INT32_MAX
         || (unsigned)object->alignment > GLAYINLINE_ALIGNMENT_HANGING
-        || (unsigned)object->baseline_shift > GLAYINLINE_BASELINE_SHIFT_BOTTOM
+        || (unsigned)object->baseline_shift > GLAYINLINE_BASELINE_SHIFT_CENTER
         || (unsigned)object->wrap_before > GLAYINLINE_WRAP_BREAK_FLEX
         || (unsigned)object->wrap_after > GLAYINLINE_WRAP_BREAK_FLEX) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -3558,7 +3559,8 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
           "an inline box has an invalid line-height or vertical alignment");
     }
     if (style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
-        || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
+        || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM
+        || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_CENTER) {
       box->anchor = i + 1;
     }
     else {

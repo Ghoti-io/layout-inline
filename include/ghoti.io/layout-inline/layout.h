@@ -204,7 +204,12 @@ typedef enum GLAYINLINE_BaselineShift {
   GLAYINLINE_BASELINE_SHIFT_LENGTH,     ///< A signed length; positive raises in horizontal text.
   GLAYINLINE_BASELINE_SHIFT_PERCENTAGE, ///< A signed fraction of this style's computed line-height (1.0 is all of it).
   GLAYINLINE_BASELINE_SHIFT_TOP,        ///< Against the line box's top; the alignment is then not used.
-  GLAYINLINE_BASELINE_SHIFT_BOTTOM      ///< Against the line box's bottom; the alignment is then not used.
+  GLAYINLINE_BASELINE_SHIFT_BOTTOM,     ///< Against the line box's bottom; the alignment is then not used.
+  /**
+   * CSS Inline 3 `center`: the middle of what moves with it on the middle of the line box, after what is aligned to the
+   * top or bottom has grown it. One taller than the line grows it on both sides alike. The alignment is then not used.
+   */
+  GLAYINLINE_BASELINE_SHIFT_CENTER
 } GLAYINLINE_BaselineShift;
 
 /**

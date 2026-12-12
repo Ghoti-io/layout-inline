@@ -7415,6 +7415,39 @@ TEST(LayoutHyphen, HyphensNoneMakesASoftHyphenNoPlaceToBreak) {
   EXPECT_EQ(para.layout.lines[0].extent, 6 * kLetter);
 }
 
+// CSS Inline 3 `vertical-align: center`: the middle of the aligned subtree on the middle of the line box.
+TEST(LayoutBaselineShift, CenterPutsAMiddleOnTheLinesMiddle) {
+  Font font(latin());
+  int identity = 0;
+  auto lay = [&](double object_height, GLAYINLINE_BaselineShift shift, GLAYINLINE_Line * out, double * object_y) {
+    GLAYINLINE_InlineObject object{};
+    object.advance = kLetter;
+    object.ascent = object_height;
+    object.descent = 0;
+    object.user = &identity;
+    object.baseline_shift = shift;
+    GLAYINLINE_TextSpan text = plain_span(font, 1), mark = plain_span(font, 3);
+    mark.style.inline_object = &object;
+    Para para("A\xEF\xBF\xBC", {text, mark});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    *out = para.layout.lines[0];
+    *object_y = para.layout.lines[0].runs[1].glyphs[0].y;
+  };
+  GLAYINLINE_Line plain, small, tall;
+  double plain_y, small_y, tall_y;
+  lay(64, GLAYINLINE_BASELINE_SHIFT_NONE, &plain, &plain_y);
+  lay(64, GLAYINLINE_BASELINE_SHIFT_CENTER, &small, &small_y);
+  // The line's height is the text's; the object's middle (32 up from its baseline) is on the line box's.
+  EXPECT_EQ(small.box.height, plain.box.height);
+  EXPECT_EQ(small_y - 32, small.box.y + small.box.height / 2);
+  // One taller than the line grows it alike on both sides.
+  lay(2 * kSize, GLAYINLINE_BASELINE_SHIFT_CENTER, &tall, &tall_y);
+  EXPECT_EQ(tall.box.height, 2 * kSize);
+  EXPECT_EQ(tall_y - kSize, tall.box.y + tall.box.height / 2);
+  EXPECT_EQ(tall.baseline - plain.baseline, (2 * kSize - plain.box.height) / 2);
+}
+
 TEST(LayoutHyphen, AHyphenationKeyIsWhatTheHyphenatorIsToldInPlaceOfTheLanguageSystem) {
   Font font(latin_hyphen_ascii_only());
   Points points;

@@ -254,7 +254,23 @@ int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
 
 static bool line_relative(const PRun * run) {
   return run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
-      || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM;
+      || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM
+      || run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_CENTER;
+}
+
+/** Whether what a run or a box of anchor @p anchor moves with is centred on the line: it is placed after what is not. */
+static bool anchor_centered(const LI_Paragraph * p, size_t anchor) {
+  return anchor && p->boxes[anchor - 1].metrics.baseline_shift == GLAYINLINE_BASELINE_SHIFT_CENTER;
+}
+
+static bool run_centered(const LI_Paragraph * p, const PRun * run) {
+  return run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_CENTER
+      || (run->box && anchor_centered(p, p->boxes[run->box - 1].anchor));
+}
+
+/** How far up what spans @p top above and @p bottom below a baseline goes to sit in the middle of a line. */
+static int64_t centering_shift(int64_t line_top, int64_t line_bottom, int64_t top, int64_t bottom) {
+  return ((line_top - line_bottom) - (top - bottom)) / 2;
 }
 
 /**
@@ -430,8 +446,14 @@ int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo
   anchored_extent(p, box->anchor, lo, hi, &top, &bottom);
   const int64_t line_top = feet_over(p) ? line_descent : line_ascent;
   const int64_t line_bottom = feet_over(p) ? line_ascent : line_descent;
-  return box->offset + (p->boxes[box->anchor - 1].metrics.baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
-      ? line_top - top : bottom - line_bottom);
+  switch (p->boxes[box->anchor - 1].metrics.baseline_shift) {
+    case GLAYINLINE_BASELINE_SHIFT_TOP:
+      return box->offset + line_top - top;
+    case GLAYINLINE_BASELINE_SHIFT_CENTER:
+      return box->offset + centering_shift(line_top, line_bottom, top, bottom);
+    default:
+      return box->offset + bottom - line_bottom;
+  }
 }
 
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
@@ -445,6 +467,8 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_
     shift = line_top - run->inline_ascent;
   } else if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
     shift = (int64_t)run->inline_descent - line_bottom;
+  } else if (run->baseline_shift == GLAYINLINE_BASELINE_SHIFT_CENTER) {
+    shift = centering_shift(line_top, line_bottom, run->inline_ascent, run->inline_descent);
   } else {
     shift = run_offset(p, run);
     if (run->box && p->boxes[run->box - 1].anchor) {
@@ -459,10 +483,11 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_
 
 /** One box and those around it, of the kind asked for. */
 static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo, size_t hi, bool anchored,
-    LayoutLineState * state, bool * any) {
+    int centered, LayoutLineState * state, bool * any) {
   for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
     const PBox * box = &p->boxes[b - 1];
     if (!box->anchor != !anchored || box->no_strut) continue;
+    if (anchored && anchor_centered(p, box->anchor) != (centered != 0)) continue;
     const int64_t shift = glayinline_lay_box_shift(p, b, lo, hi, state->ascent, state->descent);
     int64_t a, d;
     take_extents(p, (int64_t)box->metrics.inline_ascent + shift, (int64_t)box->metrics.inline_descent - shift, &a, &d);
@@ -480,7 +505,7 @@ static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo,
  * Take into the line the struts of the boxes that hold units [lo, hi): those that move with the line's top or
  * bottom (@p anchored), against the line as measured so far, or the others.
  */
-static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool anchored,
+static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool anchored, int centered,
     LayoutLineState * state, bool * any) {
   size_t last = 0, first, end;
   const HeightSpan span = height_span(p, lo, hi);
@@ -489,11 +514,11 @@ static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool an
     const size_t innermost = p->runs[p->units[j].run].box;
     if (innermost == last || !has_height(p, &span, j)) continue;
     last = innermost;
-    add_strut_chain(p, innermost, lo, hi, anchored, state, any);
+    add_strut_chain(p, innermost, lo, hi, anchored, centered, state, any);
   }
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
   for (size_t e = first; e < end; e++) {
-    add_strut_chain(p, p->empties[e].box + 1, lo, hi, anchored, state, any);
+    add_strut_chain(p, p->empties[e].box + 1, lo, hi, anchored, centered, state, any);
   }
 }
 
@@ -891,7 +916,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       }
     }
   }
-  add_box_struts(p, start, end, false, &state, &inline_has_box);
+  add_box_struts(p, start, end, false, 0, &state, &inline_has_box);
   if (inline_mode && p->options.strut) {
     const PRun * root = &p->fallback_metrics;
     int64_t a, d;
@@ -920,12 +945,14 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.ascent = state.descent = 0;
     }
   }
-  if (inline_mode && start < end) {
+  for (int centered = 0; inline_mode && start < end && centered < 2; centered++) {
     for (size_t j = start; j < end; j++) {
       const PRun * run = &p->runs[p->units[j].run];
       int64_t a, d;
       GFNT_F26Dot6 shift;
-      if (!glayinline_lay_run_anchored(p, run) || !has_height(p, &span, j)) continue;
+      if (!glayinline_lay_run_anchored(p, run) || run_centered(p, run) != (centered != 0) || !has_height(p, &span, j)) {
+        continue;
+      }
       if (!glayinline_lay_inline_shift(p, run, start, end, state.ascent, state.descent, &shift)) {
         state.invalid = true;
         continue;
@@ -938,10 +965,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       if (a > state.ascent) state.ascent = (GFNT_F26Dot6)a;
       if (d > state.descent) state.descent = (GFNT_F26Dot6)d;
     }
-  }
-  {
     bool any = false;
-    add_box_struts(p, start, end, true, &state, &any);
+    add_box_struts(p, start, end, true, centered, &state, &any);
+  }
+  if (!inline_mode || start >= end) {
+    bool any = false;
+    add_box_struts(p, start, end, true, 0, &state, &any);
+    add_box_struts(p, start, end, true, 1, &state, &any);
   }
   state.text_ascent = state.ascent;
   state.text_descent = state.descent;
@@ -1056,8 +1086,9 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   if (start == end && start == p->unit_count && p->trail_empty_lo < p->empty_count) {
     bool any = false;
-    add_box_struts(p, start, end, false, &state, &any);
-    add_box_struts(p, start, end, true, &state, &any);
+    add_box_struts(p, start, end, false, 0, &state, &any);
+    add_box_struts(p, start, end, true, 0, &state, &any);
+    add_box_struts(p, start, end, true, 1, &state, &any);
     state.natural = p->trail_empty_width;
   }
   if (!annotation_on_line && phantom_line(p, start, end)) {
