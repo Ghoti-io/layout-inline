@@ -146,7 +146,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY ? (a->text_length && !a->text)
                : text_mark ? (!a->text || !a->text_length) : (a->text || a->text_length))
         || (a->child_count && !a->children)
-        || (a->base_box && (depth || a->kind != GLAYINLINE_ANNOTATION_RUBY))
+        || (a->base_box && a->kind != GLAYINLINE_ANNOTATION_RUBY)
         || ((a->span_count || a->box_count) && a->kind != GLAYINLINE_ANNOTATION_RUBY)
         || (a->span_count && !a->spans) || (a->box_count && !a->boxes)) return false;
     size_t covered = 0;
@@ -259,6 +259,24 @@ static bool annotation_hidden(const char * text, const LI_Annotation * a) {
 static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const LI_Annotation * items, size_t count,
     GLAYINLINE_Error * error);
 
+/** Whether box @p k of annotation @p a has a part in the slice [@p start, @p end) of its text. */
+static bool box_in_slice(const LI_Annotation * a, size_t k, size_t start, size_t end) {
+  const LI_InlineBox * b = &a->boxes[k];
+  return (start == 0 && end == a->text_length) || (b->start < end && b->end > start)
+      || (b->start == b->end && b->start >= start && b->start < end);
+}
+
+void glayinline_lay_annotation_cut_base_boxes(const LI_Annotation * a, size_t start, size_t end,
+    LI_Annotation * children, size_t child_count) {
+  for (size_t i = 0; i < child_count; i++) {
+    const size_t box = children[i].base_box;
+    if (!box || box > a->box_count) continue;
+    size_t at = 0;
+    for (size_t k = 0; k < box; k++) at += box_in_slice(a, k, start, end);
+    children[i].base_box = box_in_slice(a, box - 1, start, end) ? at : 0;
+  }
+}
+
 /** Whether emphasis marks on ruby @p i's side cover any of its base. */
 static bool under_emphasis(const LI_Annotation * items, size_t count, size_t i) {
   for (size_t j = 0; j < count; j++) {
@@ -357,7 +375,6 @@ GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator *
   if (a->box_count) {
     /* The boxes with content in the slice, or empty at a place in it, keep their order and so their parents; a box
      * cut by the slice has no edge at the cut unless it is a clone (box-decoration-break). */
-    const bool whole = start == 0 && end == a->text_length;
     size_t n = 0;
     out->boxes = allocator->calloc_fn(allocator->ctx, a->box_count, sizeof *out->boxes);
     out->from = allocator->calloc_fn(allocator->ctx, a->box_count, sizeof *out->from);
@@ -365,9 +382,7 @@ GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator *
     if (!out->boxes || !out->from || !out->cut) return GLAYINLINE_ERR_OOM;
     for (size_t k = 0; k < a->box_count; k++) {
       const LI_InlineBox * b = &a->boxes[k];
-      const bool kept = whole || (b->start < end && b->end > start)
-          || (b->start == b->end && b->start >= start && b->start < end);
-      if (!kept) continue;
+      if (!box_in_slice(a, k, start, end)) continue;
       LI_InlineBox * c = &out->boxes[n];
       *c = *b;
       c->start = (b->start > start ? b->start : start) - start;

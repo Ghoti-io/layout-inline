@@ -721,6 +721,10 @@ typedef struct {
 GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator * allocator, const LI_Annotation * a,
     const LI_TextStyle * style, size_t start, size_t end, LI_AnnotationContent * out);
 
+/** Point the @p children of annotation @p a at its boxes as cut to [@p start, @p end) of its text. */
+void glayinline_lay_annotation_cut_base_boxes(const LI_Annotation * a, size_t start, size_t end,
+    LI_Annotation * children, size_t child_count);
+
 /** Free what glayinline_lay_annotation_content() made, which may have failed partway. */
 void glayinline_lay_annotation_content_free(const GLAYINLINE_Allocator * allocator, LI_AnnotationContent * content);
 

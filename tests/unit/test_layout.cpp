@@ -17369,7 +17369,7 @@ TEST(LayoutRubyBaseBox, AnAnnotationStandsAgainstItsBaseBoxAndItsTextMovedToward
   }
 }
 
-TEST(LayoutRubyBaseBox, ABaseBoxMustBeAGivenBoxOverTheBaseOfATopLevelRuby) {
+TEST(LayoutRubyBaseBox, ABaseBoxMustBeAGivenBoxOverTheBaseOfARuby) {
   Font font({'X', 'Y', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 1), two = plain_span(font, 2);
   struct Case { size_t base_box, start, end; GLAYINLINE_AnnotationKind kind; bool child; GLAYINLINE_Result result; };
@@ -17406,6 +17406,65 @@ TEST(LayoutRubyBaseBox, ABaseBoxMustBeAGivenBoxOverTheBaseOfATopLevelRuby) {
     Para para("YXXY", {one, two, one}, o);
     EXPECT_EQ(para.created, c.result) << c.base_box << " " << c.start << ".." << c.end << " " << c.kind << c.child;
   }
+}
+
+TEST(LayoutRubyBaseBox, AChildsBaseBoxIsOneOfItsParentsBoxes) {
+  // A ruby nested in the annotation "XXX", whose base is a box holding lowered text: the child stands on the box.
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  // The child's baseline less the annotation text's, with the text in the box lowered by @p drop.
+  auto between = [&](double drop, size_t base_box) {
+    std::vector<GLAYINLINE_InlineBox> inner = {box_of(one, 0, 0, 2), box_of(one, 1, 0, 2)};
+    inner[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+    inner[1].style.baseline_shift_value = -drop;
+    GLAYINLINE_Annotation child = ruby_over(one, 0, 2, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    child.base_box = base_box;
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "XXX", GLAYINLINE_ANNOTATION_ALIGN_CENTER);   // not its base, so not hidden
+    const GLAYINLINE_TextSpan parts[] = {plain_span(font, 2), plain_span(font, 1)};
+    ruby.spans = parts;   // the box's edge is a span boundary
+    ruby.span_count = 2;
+    ruby.boxes = inner.data();
+    ruby.box_count = inner.size();
+    ruby.children = &child;
+    ruby.child_count = 1;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_LineAnnotation & outer = para.layout.lines[0].annotations[0];
+    EXPECT_EQ(outer.child_count, 1u);
+    return outer.children[0].runs[0].glyphs[0].pen_y - outer.runs[0].glyphs[0].pen_y;
+  };
+  EXPECT_EQ(between(64, 0), between(0, 0)) << "on the text, it goes down with it";
+  EXPECT_EQ(between(64, 1), between(0, 1) - 64) << "on the box, it stays";
+}
+
+TEST(LayoutRubyBaseBox, AChildsBaseBoxFollowsItsPieceOfADividedAnnotation) {
+  // The base is divided by a forced break, the annotation at its space: the second piece has only the second box.
+  Font font({'X', 'p', ' '});
+  const GLAYINLINE_TextSpan text = plain_span(font, 5);
+  const GLAYINLINE_TextSpan parts[] = {plain_span(font, 4), plain_span(font, 3)};
+  const std::vector<GLAYINLINE_InlineBox> inner = {box_of(text, 0, 0, 4), box_of(text, 0, 4, 7)};
+  GLAYINLINE_Annotation child = ruby_over(text, 4, 7, "p", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  child.base_box = 2;
+  GLAYINLINE_Annotation ruby = ruby_over(text, 0, 5, "XXX XXX", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.spans = parts;
+  ruby.span_count = 2;
+  ruby.boxes = inner.data();
+  ruby.box_count = inner.size();
+  ruby.children = &child;
+  ruby.child_count = 1;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("XX\nXX", {text}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  ASSERT_EQ(para.layout.lines[1].annotation_count, 1u);
+  EXPECT_EQ(para.layout.lines[1].annotations[0].child_count, 1u);
 }
 
 TEST(LayoutRubyBaseBox, ABaseAlignedToTheLinesTopIsAlignedWithTheAnnotationOnItsBox) {

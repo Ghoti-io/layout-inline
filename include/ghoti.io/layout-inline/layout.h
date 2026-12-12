@@ -1042,8 +1042,8 @@ typedef struct GLAYINLINE_Annotation {
    * base container holds its bases' margin boxes (css-ruby-1 "Block-axis Interlinear Layout"), so text in the base
    * moved toward the annotation takes it with it, and text moved away leaves it against the box. Annotations of one
    * level whose base boxes have one parent (one ruby) share one track, as thick as the union of theirs, each moved
-   * off its baseline by the alignment and baseline shift of its own style. Ruby only, and not in children, whose
-   * bases are in their parent's text.
+   * off its baseline by the alignment and baseline shift of its own style. Ruby only. In a child annotation,
+   * whose base is in its parent's text, the index is into the parent's @p boxes.
    */
   size_t base_box;
   /**

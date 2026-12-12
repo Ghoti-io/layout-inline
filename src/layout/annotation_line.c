@@ -395,6 +395,7 @@ static GLAYINLINE_Result copy_annotation_slice(const LI_Paragraph * paragraph,
         free_annotation_slice(allocator, children, child_count);
         return r;
       }
+      glayinline_lay_annotation_cut_base_boxes(descriptor, text_start, text_end, children, child_count);
       copy->children = children;
       copy->child_count = child_count;
     }
@@ -456,6 +457,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
     glayinline_lay_annotation_content_free(parent->allocator, &content);
     return r;
   }
+  glayinline_lay_annotation_cut_base_boxes(&annotation->descriptor, byte_start, byte_end, children, child_count);
   options.annotations = children;
   options.annotation_count = child_count;
   options.boxes = content.boxes;
@@ -854,6 +856,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       return glayinline_error_set(error, r, base_start, GFNT_GLYPH_NONE,
           "could not copy nested ruby annotations for a line fragment");
     }
+    glayinline_lay_annotation_cut_base_boxes(&source->descriptor, byte_first, byte_last, children, child_count);
     options.annotations = children;
     options.annotation_count = child_count;
     options.boxes = content.boxes;
