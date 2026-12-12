@@ -802,6 +802,9 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
       r = GLAYINLINE_ERR_INVALID;
     }
     o.caller_scale = c.scale;
+    o.units_per_caller = c.scale;
+    o.hyphenate_limit_zone_of = options->hyphenate_limit_zone_of;
+    o.hyphenate_limit_zone_ctx = options->hyphenate_limit_zone_ctx;
     if (options->css_px_per_unit != 0) {
       if (not_finite(options->css_px_per_unit) || !(options->css_px_per_unit > 0)) {
         r = GLAYINLINE_ERR_INVALID;

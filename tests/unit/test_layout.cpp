@@ -7060,6 +7060,30 @@ TEST(LayoutHyphen, HyphenateLimitZoneKeepsAWordWholeWhereTheLineIsFullEnough) {
   EXPECT_EQ(lay(0, 0.6), hyphenated) << "60% is 1170";
   EXPECT_EQ(lay(10, 0.67), whole) << "a length and a percentage together: 10 + 1306.5";
   EXPECT_EQ(lay(10, 0.66), hyphenated) << "10 + 1287";
+  {
+    // min(1310, 80%) and min(1300, 80%): the callback is told the line's width and gives the zone.
+    struct Min {
+      double cap;
+      std::vector<double> widths;
+      static double of(void * ctx, double width) {
+        Min * m = static_cast<Min *>(ctx);
+        m->widths.push_back(width);
+        return std::min(m->cap, 0.8 * width);
+      }
+    };
+    for (auto [cap, expected] : {std::pair<double, Lines>{1310, whole}, {1300, hyphenated}}) {
+      Min min{cap, {}};
+      GLAYINLINE_ParagraphOptions o{};
+      o.hyphenate_limit_zone_of = Min::of;
+      o.hyphenate_limit_zone_ctx = &min;
+      o.hyphenate_limit_zone = 100000;   // replaced by the callback
+      Para para(text, {font.face}, o);
+      ASSERT_EQ(para.lay(1950), GLAYINLINE_OK);
+      EXPECT_EQ(hyphen_lines(para.layout), expected) << cap;
+      ASSERT_FALSE(min.widths.empty());
+      EXPECT_EQ(min.widths[0], 1950);
+    }
+  }
   GLAYINLINE_ParagraphOptions bad{};
   bad.hyphenate_limit_zone = -1;
   Para refused(text, {font.face}, bad);

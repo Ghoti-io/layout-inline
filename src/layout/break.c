@@ -69,6 +69,24 @@ static size_t past_hanging_spaces(const LI_Paragraph * p, size_t at) {
   return at;
 }
 
+/** Whether there is a `hyphenate-limit-zone` at all. */
+static bool has_zone(const LI_Paragraph * p) {
+  return p->options.hyphenate_limit_zone_of || p->options.hyphenate_limit_zone > 0
+      || p->options.hyphenate_limit_zone_fraction > 0;
+}
+
+/** The zone of a line of room @p width, in 26.6. */
+static int64_t zone_of(const LI_Paragraph * p, int64_t width) {
+  if (!p->options.hyphenate_limit_zone_of) {
+    return p->options.hyphenate_limit_zone + ((width * p->options.hyphenate_limit_zone_fraction) >> 16);
+  }
+  const double units = p->options.units_per_caller > 0 ? p->options.units_per_caller : 64;
+  const double zone = p->options.hyphenate_limit_zone_of(p->options.hyphenate_limit_zone_ctx, (double)width / units)
+      * units;
+  if (!(zone > 0)) return 0;
+  return zone < (double)INT32_MAX ? (int64_t)zone : INT32_MAX;
+}
+
 /** The width of a unit measured from the line start (the legacy tab origin). */
 int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos) {
   return glayinline_lay_eff_width_at(p, u, pos, 0);
@@ -212,12 +230,10 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         result.end = emergency_at + 1;
         break;
       }
-      if (k && p->units[cand_at[k - 1]].hyphen
-          && (p->options.hyphenate_limit_zone > 0 || p->options.hyphenate_limit_zone_fraction > 0)) {
+      if (k && p->units[cand_at[k - 1]].hyphen && has_zone(p)) {
         /* css-text-4 hyphenate-limit-zone: a line whose last break before the hyphenation point leaves no more room
          * than the zone unfilled ends there, and the word is not pulled back up. */
-        const int64_t zone = p->options.hyphenate_limit_zone
-            + (((int64_t)width * p->options.hyphenate_limit_zone_fraction) >> 16);
+        const int64_t zone = zone_of(p, width);
         for (size_t c = k - 1; c-- > 0;) {
           if (p->units[cand_at[c]].hyphen) continue;
           if ((int64_t)width - cand_fit[c] <= zone) k = c + 1;
@@ -494,11 +510,10 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
 }
 
 bool glayinline_lay_zone_refuses(const LI_Paragraph * p, size_t start, size_t end, int64_t room, int64_t tab_origin) {
-  if (end <= start || !p->units[end - 1].hyphen
-      || (p->options.hyphenate_limit_zone <= 0 && p->options.hyphenate_limit_zone_fraction <= 0)) {
+  if (end <= start || !p->units[end - 1].hyphen || !has_zone(p)) {
     return false;
   }
-  const int64_t zone = p->options.hyphenate_limit_zone + ((room * p->options.hyphenate_limit_zone_fraction) >> 16);
+  const int64_t zone = zone_of(p, room);
   for (size_t k = end - 1; k > start; k--) {
     const Unit * u = &p->units[k - 1];
     if (!u->opportunity || u->hyphen) continue;

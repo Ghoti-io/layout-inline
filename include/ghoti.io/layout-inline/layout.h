@@ -1473,6 +1473,14 @@ typedef struct GLAYINLINE_ParagraphOptions {
   double hyphenate_limit_zone;
   double hyphenate_limit_zone_fraction; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_zone; less than 32767.
   /**
+   * For a zone that no length plus a fraction gives, such as `min(8px, 10%)`: when not NULL, the zone of a line of
+   * width @p width, both in the caller's unit, in place of @p hyphenate_limit_zone and its fraction. A result that is
+   * not finite or not positive is 0. Called while lines are broken, so it and @p hyphenate_limit_zone_ctx must last as
+   * long as the paragraph.
+   */
+  double (*hyphenate_limit_zone_of)(void * ctx, double width);
+  void * hyphenate_limit_zone_ctx; ///< Passed to @p hyphenate_limit_zone_of.
+  /**
    * CSS `hyphenate-limit-lines`: with @p hyphenate_limit_lines_given, the most successive lines that may end at a
    * hyphenation point (0: none may); without it, `no-limit`, the initial value. A line that ends at a soft hyphen counts
    * as one that ends at a point the hyphenator names; a line ending after a visible hyphen (U+002D, U+2010) does not.

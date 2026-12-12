@@ -374,6 +374,9 @@ typedef struct LI_ParagraphOptions {
   GLAYINLINE_UnicodeBidi unicode_bidi; ///< As the public option.
   GFNT_F26Dot6 hyphenate_limit_zone;           ///< As the public option, in 26.6.
   GFNT_F16Dot16 hyphenate_limit_zone_fraction; ///< As the public option, in 16.16.
+  double (*hyphenate_limit_zone_of)(void * ctx, double width); ///< As the public option.
+  void * hyphenate_limit_zone_ctx;
+  double units_per_caller; ///< 26.6 units in one caller unit, for @p hyphenate_limit_zone_of.
   size_t hyphenate_limit_lines;                ///< As the public option.
   bool hyphenate_limit_lines_given;            ///< As the public option.
   GLAYINLINE_HyphenateLimitLast hyphenate_limit_last; ///< As the public option.
