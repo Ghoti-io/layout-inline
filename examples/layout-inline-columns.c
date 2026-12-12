@@ -6,6 +6,10 @@
 #include <string.h>
 
 int main(int argc, char ** argv) {
+  if (argc == 1) {   // run bare: nothing to do, which is a skip and not a failure
+    fprintf(stderr, "usage: %s FONT [MODE]\n", argv[0]);
+    return 77;
+  }
   static const char balanced_text[] = "一\n二\n三\n四";
   static const char auto_text[] = "一\n二\n三\n四\n五";
   static const char varied_text[] = "一\n二\n三\n四";

@@ -459,6 +459,10 @@ static void shorthand_vertical_align(const char * v, GLAYINLINE_Alignment * alig
 }
 
 int main(int argc, char ** argv) {
+  if (argc == 1) {   // run bare: nothing to do, which is a skip and not a failure
+    fprintf(stderr, "usage: %s [options] <font>\n", argv[0]);
+    return 77;
+  }
   const char * path = NULL;
   const char * fallback_path = NULL;
   double size = 16 * 64;

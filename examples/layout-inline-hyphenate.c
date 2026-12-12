@@ -68,6 +68,10 @@ static char * slurp(const char * path, size_t * length) {
 }
 
 int main(int argc, char ** argv) {
+  if (argc == 1) {   // run bare: nothing to do, which is a skip and not a failure
+    fprintf(stderr, "usage: %s PATTERNS [EXCEPTIONS] < words\n", argv[0]);
+    return 77;
+  }
   GLAYINLINE_PatternHyphenator * h = NULL;
   GLAYINLINE_Error error;
   char * patterns, * exceptions = NULL;

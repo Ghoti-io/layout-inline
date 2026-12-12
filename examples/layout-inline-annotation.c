@@ -6,6 +6,10 @@
 #include <string.h>
 
 int main(int argc, char ** argv) {
+  if (argc == 1) {   // run bare: nothing to do, which is a skip and not a failure
+    fprintf(stderr, "usage: %s FONT TEXT [SCENARIO]\n", argv[0]);
+    return 77;
+  }
   static const char text[] = "日本語";
   static const char ruby_text[] = "日本";
   static const char nested_text[] = "にほんご";
