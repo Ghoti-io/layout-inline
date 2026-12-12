@@ -2491,27 +2491,6 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLI
     double * out);
 
 /**
- * @brief How many bytes of the text are its first letter (CSS `::first-letter`): 0 when there is none.
- *
- * The match is, from the start of the text: any spaces (U+0009 and the space separators, which a caller that collapses white
- * space has already removed) and punctuation (every general category P) before the letter; the letter, which is the first
- * code point that is neither, with the rest of its grapheme cluster, so a combining sequence or an emoji sequence is one
- * letter; and the punctuation straight after it. Text that ends first, or meets a segment break (U+000A, U+000D, U+0085,
- * U+2028, U+2029), a control, format, unassigned, private-use or surrogate code point before a letter, has none: a text of
- * punctuation only is not a first letter. Digits and symbols are letters here, as in the browsers this follows
- * (measured: Chromium 156). Nothing is tailored to a language, so a digraph such as Dutch `IJ` is two letters.
- *
- * @param text The text, UTF-8; NULL only with @p length 0.
- * @param length Its length in bytes.
- * @param out Receives the length in bytes, from the start of the text. Written only on success.
- * @param error Receives the error, or NULL.
- * @return ::GLAYINLINE_OK, or ::GLAYINLINE_ERR_INVALID (a missing argument, or text that is not valid UTF-8 where the
- *   scan reads it).
- */
-GLAYINLINE_API GLAYINLINE_Result glayinline_first_letter_length(const char * text, size_t length, size_t * out,
-    GLAYINLINE_Error * error);
-
-/**
  * @brief How much `text-box-trim` takes from the first line box's over side and the last line box's under side, in the
  *   caller's unit.
  *

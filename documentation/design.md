@@ -1505,12 +1505,8 @@ case of it. The full contract is in the header; what is decided here:
     implementation caps at ten, as Firefox does.
 - **An initial letter** (CSS `initial-letter`, `::first-letter`) is built the same way, as ordinary paragraphs the caller
   puts together; the library answers the questions that need a face and the Unicode data.
-  `glayinline_first_letter_length()` says how many bytes of the text are the first letter: spaces and punctuation (every
-  general category P) before it, the letter (the first code point that is neither) with the rest of its grapheme cluster, and
-  the punctuation straight after it; none for text of punctuation only, or when a segment break, control or format code point
-  comes first. Digits and symbols are letters. This is Chromium 156's selection, measured (a dash, a connector and every
-  other P count as punctuation; a currency sign or a math symbol is the letter); no language tailoring is done, so Dutch
-  `IJ` is two letters. `glayinline_initial_letter_box()` gives the size to set the letter at, so its cap height spans `lines`
+  Which text is the letter is the caller's to say (CSS `::first-letter` is a selector over its boxes).
+  `glayinline_initial_letter_box()` gives the size to set the letter at, so its cap height spans `lines`
   lines, where its baseline sits and how far down the text beside it is kept clear (alphabetic alignment; the cap heights
   are OS/2's at each face's location, the ascent for a face without one). The caller makes the letter paragraph at that
   size, answers the body's band or box callback with its width over `[0, extent)`, and places it. Other alignments are
