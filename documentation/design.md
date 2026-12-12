@@ -358,7 +358,7 @@ along it (which a scroller moves) and, for each edge, whether a mark goes there 
 mark out as its own isolated paragraph in the block's style), it reports whether the content overflows each edge,
 where each mark begins, and the clusters hidden to make room, as run and glyph ranges with their bytes. Whole clusters
 are hidden from the edge inward, an inline object counting as one; the line's first character or object is clipped
-rather than hidden; a mark with no room still goes beside what is left, and the caller clips it. Nothing moves, so hit
+rather than hidden; a mark with no room still goes beside what is left, and the caller clips it. A cluster seen elsewhere than the line laid it, as a transformed inline object is, is judged by the extent the caller gives it (`extents`). Nothing moves, so hit
 testing, carets and selection are the unelided line's, as the specification asks (`LayoutTextOverflow`).
 
 **Inline boxes.** `GLAYINLINE_ParagraphOptions.boxes` is the tree of inline elements, flat in document order, each over

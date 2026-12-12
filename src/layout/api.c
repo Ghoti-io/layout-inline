@@ -2247,8 +2247,23 @@ typedef struct {
   size_t capacity, count;
 } OverflowScan;
 
-static bool overflow_measure(void * ctx, const OverflowCluster * c) {
+/** @p cluster where it is seen to be, which the caller's extents say for some. */
+static OverflowCluster overflow_seen(const OverflowScan * s, const OverflowCluster * cluster) {
+  OverflowCluster c = *cluster;
+
+  for (size_t i = 0; i < s->o->extent_count; i++) {
+    if (s->o->extents[i].start == c.start) {
+      c.lo = s->o->extents[i].low;
+      c.hi = s->o->extents[i].high;
+      break;
+    }
+  }
+  return c;
+}
+
+static bool overflow_measure(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
+  const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
 
   s->low_over = s->low_over || c->lo < s->o->low;
   s->high_over = s->high_over || c->hi > s->o->high;
@@ -2256,8 +2271,9 @@ static bool overflow_measure(void * ctx, const OverflowCluster * c) {
   return true;
 }
 
-static bool overflow_hide(void * ctx, const OverflowCluster * c) {
+static bool overflow_hide(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
+  const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
   const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
   const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
 
@@ -2280,8 +2296,9 @@ static bool overflow_hide(void * ctx, const OverflowCluster * c) {
 
 /* A kept cluster: the mark at each edge goes against the nearest one past what that edge hid (every kept one when it
  * hid nothing). The line's first character, kept where it would have been hidden, is not what the mark goes beside. */
-static bool overflow_place(void * ctx, const OverflowCluster * c) {
+static bool overflow_place(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
+  const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
   const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
   const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
 
@@ -2300,8 +2317,13 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
   if (!engine_layout(paragraph, layout) || !options || !count || line >= layout->line_count || not_finite(options->low)
       || not_finite(options->high) || options->high < options->low
       || (options->low_mark && (not_finite(options->low_advance) || options->low_advance < 0))
-      || (options->high_mark && (not_finite(options->high_advance) || options->high_advance < 0))) {
+      || (options->high_mark && (not_finite(options->high_advance) || options->high_advance < 0))
+      || (options->extent_count && !options->extents)) {
     return GLAYINLINE_ERR_INVALID;
+  }
+  for (size_t i = 0; i < options->extent_count; i++) {
+    const GLAYINLINE_ClusterExtent * e = &options->extents[i];
+    if (not_finite(e->low) || not_finite(e->high) || e->high < e->low) return GLAYINLINE_ERR_INVALID;
   }
   const GLAYINLINE_Line * l = &layout->lines[line];
   const bool vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;

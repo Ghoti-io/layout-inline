@@ -2855,6 +2855,13 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_text_fit(const GLAYINLINE_Par
     const GLAYINLINE_Layout * layout, GLAYINLINE_TextFitMode mode, GLAYINLINE_TextFitScope scope, double limit,
     double * factors, size_t capacity, size_t * count);
 
+/** @brief Where one cluster of a line is seen to be, where that is not where the line put it. */
+typedef struct GLAYINLINE_ClusterExtent {
+  size_t start;  ///< The cluster's first byte (::GLAYINLINE_PlacedGlyph::cluster): an inline object's, its own.
+  double low;    ///< Its smaller coordinate along the line, as ::GLAYINLINE_TextOverflowOptions::low.
+  double high;   ///< Its larger: not less than @p low.
+} GLAYINLINE_ClusterExtent;
+
 /**
  * @brief The edges of a line's visible area for CSS Overflow 4's `text-overflow`, and the marks asked for there.
  *
@@ -2876,6 +2883,14 @@ typedef struct GLAYINLINE_TextOverflowOptions {
   double low_advance;
   bool high_mark;       ///< As @p low_mark, for the high edge.
   double high_advance;  ///< As @p low_advance.
+  /**
+   * The clusters that are seen somewhere else than the line laid them: a transformed inline object, by its
+   * transformed bounds along the line, since CSS Overflow 4 ellipses after graphical transformations. Each replaces
+   * that cluster's extent in all of this: whether the content passes an edge, what is hidden, and where a mark
+   * goes. NULL and 0 for none.
+   */
+  const GLAYINLINE_ClusterExtent * extents;
+  size_t extent_count;
 } GLAYINLINE_TextOverflowOptions;
 
 /** @brief What `text-overflow` does at one edge of a line. */

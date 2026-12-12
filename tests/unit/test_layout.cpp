@@ -18934,3 +18934,30 @@ TEST(LayoutRubyMerge, AMergedRunKeepsTheRubiesAndMarksOfItsAnnotations) {
   EXPECT_EQ(broken[0], 1);
   EXPECT_EQ(broken[2], 1);
 }
+
+TEST(LayoutTextOverflow, AClusterSeenElsewhereIsJudgedWhereItIsSeen) {
+  // The second letter is drawn (by a transform) past the visible edge: the line does not overflow by its layout, but
+  // does by what is seen, and that letter is what the mark hides.
+  Font font({'A', 'B'});
+  Para para("AB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  GLAYINLINE_TextOverflowOptions o{};
+  o.high = 2 * kLetter;
+  o.high_mark = true;
+  o.high_advance = 100;
+  Overflow r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  EXPECT_FALSE(r.high.overflows);
+  const GLAYINLINE_ClusterExtent moved = {1, kLetter + 500, 2 * kLetter + 500};
+  o.extents = &moved;
+  o.extent_count = 1;
+  r = text_overflow(para, 0, o);
+  EXPECT_TRUE(r.high.overflows);
+  ASSERT_EQ(r.hidden.size(), 1u);
+  EXPECT_EQ(r.hidden[0].start, 1u);
+  EXPECT_EQ(r.high.mark_pos, kLetter) << "beside the letter that is left";
+  const GLAYINLINE_ClusterExtent bad = {1, 10, 0};
+  o.extents = &bad;
+  EXPECT_EQ(text_overflow(para, 0, o).result, GLAYINLINE_ERR_INVALID);
+}
