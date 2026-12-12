@@ -64,8 +64,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * a = p->allocator;
   const GLAYINLINE_Hyphenator * hy = &p->options.hyphenator;
-  const bool automatic = p->options.hyphens == GLAYINLINE_HYPHENS_AUTO && hy->points
-      && p->options.word_break != GLAYINLINE_WORD_BREAK_BREAK_ALL;
+  bool automatic = false;
   size_t * unit_by_end = NULL;
   uint8_t * allowed = NULL;
   size_t allowed_cap = 0;
@@ -74,13 +73,18 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
   bool any = false;
   size_t i;
 
+  for (i = 0; hy->points && !automatic && i < p->length; i++) {
+    automatic = glayinline_lay_cp_rules(p, i)->hyphens == GLAYINLINE_HYPHENS_AUTO
+        && glayinline_lay_cp_rules(p, i)->word_break != GLAYINLINE_WORD_BREAK_BREAK_ALL;
+  }
   for (i = 0; i < p->unit_count; i++) {
     Unit * u = &p->units[i];
 
     if (p->cps[u->cp_end - 1] != 0x00AD) {
       continue;
     }
-    if (p->options.hyphens == GLAYINLINE_HYPHENS_NONE) {
+    const GLAYINLINE_Hyphens hyphens = glayinline_lay_cp_rules(p, u->cp_end - 1)->hyphens;
+    if (hyphens == GLAYINLINE_HYPHENS_NONE) {
       u->opportunity = false;
     }
     else if (!u->hard) {
@@ -89,7 +93,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       // either (Pango does).
       const bool ideograph = u->cp_end >= 2 && glayinline_lay_is_ideographic(p->cps[u->cp_end - 2]);
 
-      u->opportunity = !ideograph || p->options.hyphens == GLAYINLINE_HYPHENS_MANUAL_PANGO;
+      u->opportunity = !ideograph || hyphens == GLAYINLINE_HYPHENS_MANUAL_PANGO;
       u->hyphen = !ideograph;
       any = any || u->hyphen;
     }
@@ -140,7 +144,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
           total++;
         }
       }
-      if (total < p->options.hyphenate_limit_word) {
+      if (total < glayinline_lay_cp_rules(p, first)->hyphenate_limit_word) {
         continue;   // too short a word to hyphenate: the hyphenator is not asked
       }
       seen = 0;
@@ -166,13 +170,17 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       for (i = first + 1; i < c; i++) {
         const size_t k = p->cp_byte[i] - p->cp_byte[first];
         const size_t unit = unit_by_end[i];
+        const GLAYINLINE_TextRules * rules = glayinline_lay_cp_rules(p, i - 1);
 
         if (p->cp_byte[i] > p->cp_byte[i - 1] && guni_break_at_codepoints(&grapheme, p->cps, p->length, i)) {
           const size_t before = ++seen;   // the clusters in front of this point
 
-          if (before < p->options.hyphenate_limit_before || total - before < p->options.hyphenate_limit_after) {
+          if (before < rules->hyphenate_limit_before || total - before < rules->hyphenate_limit_after) {
             continue;
           }
+        }
+        if (rules->hyphens != GLAYINLINE_HYPHENS_AUTO || rules->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL) {
+          continue;
         }
         if (p->cp_byte[i] > p->cp_byte[i - 1] && allowed[k]
             && unit != (size_t)-1 && !p->units[unit].hard

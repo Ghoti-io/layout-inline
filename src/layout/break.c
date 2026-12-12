@@ -96,8 +96,8 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
   const Unit * first, * left;
   const LI_TextStyle * line_style, * left_style, * right_style;
 
-  if (p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE
-      || line_start >= boundary || boundary >= p->unit_count) return 0;
+  if (line_start >= boundary || boundary >= p->unit_count
+      || glayinline_lay_unit_rules(p, &p->units[boundary - 1])->word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) return 0;
   first = &p->units[line_start];
   left = &p->units[boundary - 1];
   line_style = &p->styles[p->runs[first->run].span];
@@ -248,7 +248,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         }
         k = lowest + 1;
       }
-      if (k && p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
+      if (k && p->any_phrase) {
         size_t preferred = SIZE_MAX;
 
         /* The last phrase boundary that fits; when none does, the last opportunity that fits. */
@@ -268,8 +268,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       break;
     }
     if (ok && bounded && fit > width && !cands && u->emergency && j + 1 < limit
-        && (p->options.overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
-            || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
+        && (glayinline_lay_unit_rules(p, u)->overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
+            || glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
       // Not even one cluster fits: it goes on a line of its own, as `overflow-wrap: anywhere` and `break-word`
       // break "at least by a cluster" (Chromium 154 and Firefox 153.4 agree, `repro/layout-trailing`).
       result.end = j + 1;
@@ -677,7 +677,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     auto_lines = count_group_lines(p, group_start, group_end, lines, width, starts,
         hyphened, band_starts, band_widths, cand_at, cand_fit);
     if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && auto_lines > 1 && auto_lines <= 10
-        && auto_lines != SIZE_MAX && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
+        && auto_lines != SIZE_MAX && !p->any_phrase) {
       /* The greedy lines are in place; the optimum replaces them, or they stay. */
       GroupPlace place = {p, group_first_line, width, SIZE_MAX, 0};
       size_t * group_starts = starts + group_first_line;
@@ -704,7 +704,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
     else if (auto_lines > 1 && auto_lines <= 10 && auto_lines != SIZE_MAX) {
       const uint64_t auto_variance = balance_variance(p, group_first_line, auto_lines,
           group_end, starts, hyphened, band_starts);
-      if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
+      if (p->any_phrase) {
         for (size_t i = group_start; i + 1 < group_end; i++) {
           if (p->units[i].opportunity) cand_at[point_count++] = i + 1;
         }
@@ -738,7 +738,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 
                 p->options.tabs_from_container ? band.start : 0, band.width);
             int64_t difference = candidate_width - target;
             bool has_preferred = false;
-            if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE
+            if (p->any_phrase
                 && end < group_end) {
               for (size_t candidate = next_point; candidate <= max_point; candidate++) {
                 size_t candidate_end = cand_at[candidate];
@@ -884,7 +884,7 @@ static size_t break_lines(const LI_Paragraph * p, GFNT_F26Dot6 width,
  */
 void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, size_t kept, size_t limit,
     GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened) {
-  if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE) return;
+  if (p->any_phrase) return;
   for (size_t first = 0; first < kept;) {
     size_t last = first + 1;
 

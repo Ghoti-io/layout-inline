@@ -58,8 +58,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     int64_t shown;
     /* Whether a stretch ends at this unit: the room a cloned end edge takes counts where one does. */
     const bool ends = u->hard || u->opportunity
-        || ((p->options.overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
-             || p->options.word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
+        || ((glayinline_lay_unit_rules(p, u)->overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
+             || glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
             && u->emergency);
 
     if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */

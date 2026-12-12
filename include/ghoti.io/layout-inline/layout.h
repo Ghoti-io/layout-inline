@@ -750,6 +750,8 @@ typedef enum GLAYINLINE_WhiteSpaceCollapse {
   GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
 } GLAYINLINE_WhiteSpaceCollapse;
 
+typedef struct GLAYINLINE_TextRules GLAYINLINE_TextRules;
+
 /**
  * @brief One inline box (an inline element) of a paragraph's tree. ::GLAYINLINE_ParagraphOptions::boxes holds
  * them flat, in document order, a parent before its children.
@@ -829,6 +831,8 @@ typedef struct GLAYINLINE_InlineBox {
    */
   double margin_over;
   double margin_under;
+  /** The box's own text properties, or NULL for its parent's (the paragraph's). Read at creation. */
+  const GLAYINLINE_TextRules * text_rules;
   GLAYINLINE_WrapBreak wrap_before;  ///< CSS `wrap-before` on the box.
   GLAYINLINE_WrapBreak wrap_after;   ///< CSS `wrap-after` on the box.
   GLAYINLINE_WrapInside wrap_inside; ///< CSS `wrap-inside` on the box.
@@ -1247,6 +1251,26 @@ typedef enum GLAYINLINE_Hyphens {
    */
   GLAYINLINE_HYPHENS_MANUAL_PANGO
 } GLAYINLINE_Hyphens;
+
+/**
+ * The CSS text properties that apply to text, for the text in an inline box: what
+ * ::GLAYINLINE_ParagraphOptions says for the whole paragraph, and each member means what the field of the same name
+ * means there. A zeroed one is every initial value with no hyphenation limits.
+ *
+ * A soft wrap opportunity after a space that goes at the break is the space's own box's; one between two characters,
+ * which css-text-4 leaves undefined where the two differ, is the nearest box's that holds both (as `white-space` is).
+ * Hyphenation is asked of the box that holds the character before the hyphen, and `hyphenate_limit_word` of the box
+ * that holds the word's first.
+ */
+struct GLAYINLINE_TextRules {
+  GLAYINLINE_LineBreak line_break;
+  GLAYINLINE_WordBreak word_break;
+  GLAYINLINE_OverflowWrap overflow_wrap;
+  GLAYINLINE_Hyphens hyphens;
+  size_t hyphenate_limit_word;
+  size_t hyphenate_limit_before;
+  size_t hyphenate_limit_after;
+};
 
 /**
  * @brief Where a word may be hyphenated. The library has no hyphenation data (patterns are a

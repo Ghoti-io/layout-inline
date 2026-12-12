@@ -249,6 +249,8 @@ typedef struct LI_InlineBox {
   GFNT_BidiDirection direction;      ///< Whose start edge_start is; AUTO is the paragraph's.
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
   GFNT_F26Dot6 edge_over, edge_under, margin_over, margin_under;
+  bool has_text_rules;               ///< Whether the next is the box's own; else its parent's.
+  GLAYINLINE_TextRules text_rules;
   bool clone;
   bool has_white_space;              ///< Whether the next two are the box's own; else its parent's.
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse;

@@ -231,7 +231,13 @@ struct LI_Paragraph {
   size_t length;               // code points
   size_t * cp_byte;            // length + 1 byte offsets
   uint32_t * cps;
-  uint8_t * cp_ws; ///< Each character's white-space pair, as glayinline_lay_ws_pack() makes it.              // the code points
+  uint8_t * cp_ws; ///< Each character's white-space pair, as glayinline_lay_ws_pack() makes it.
+  /* Text properties by box (::GLAYINLINE_TextRules): entry 0 is the paragraph's and entry i box i's resolved. The two
+   * index arrays are NULL when no box has its own: cp_rules by the character's innermost box, bound_rules by the
+   * innermost box holding both sides of the boundary before a character. */
+  GLAYINLINE_TextRules * rules;
+  uint32_t * cp_rules, * bound_rules;
+  bool any_phrase; ///< Whether any of the rules is `word-break: auto-phrase`.              // the code points
   LI_TextStyle * styles;     // one per span, copied
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
@@ -973,6 +979,26 @@ static inline GLAYINLINE_Result glayinline_lay_recorded(GLAYINLINE_Error * error
     }
   }
   return result;
+}
+
+/** The text properties of character @p cp: its innermost box's. */
+static inline const GLAYINLINE_TextRules * glayinline_lay_cp_rules(const LI_Paragraph * p, size_t cp) {
+  return &p->rules[p->cp_rules ? p->cp_rules[cp] : 0];
+}
+
+/**
+ * The text properties that decide the soft wrap opportunity after unit @p u (css-text-4 5.1): a space's own box's, and
+ * else those of the innermost box holding both sides.
+ */
+static inline const GLAYINLINE_TextRules * glayinline_lay_unit_rules(const LI_Paragraph * p, const Unit * u) {
+  if (!p->cp_rules) return &p->rules[0];
+  return u->space ? &p->rules[p->cp_rules[u->cp_start]] : &p->rules[p->bound_rules[u->cp_end]];
+}
+
+/** Whether the rules allow a break at a cluster boundary that nothing else gives. */
+static inline bool glayinline_lay_rules_emergency(const GLAYINLINE_TextRules * r) {
+  return r->overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL || r->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL
+      || r->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD;
 }
 
 /** Whether runs of white space collapse (CSS "collapsible"), so that none stands at a line's end. */

@@ -14345,6 +14345,70 @@ TEST(LayoutLineFitEdge, AnInlineBoxsBoundsAreItsEdgesMetricsAndItsBlockEdges) {
   }
 }
 
+// ---- a box's own text properties
+
+namespace {
+
+/** The byte at which each line of @p text starts, under paragraph rules @p o and box [start, end) under @p rules. */
+std::vector<size_t> ruled_lines(Font & font, const std::string & text, size_t width, size_t start, size_t end,
+    const GLAYINLINE_TextRules * rules, GLAYINLINE_ParagraphOptions o = {}) {
+  std::vector<GLAYINLINE_TextSpan> spans;
+  for (size_t at : {start, end - start, text.size() - end}) {
+    if (at) spans.push_back(plain_span(font, at));
+  }
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[0], 0, start, end)};
+  boxes[0].text_rules = rules;
+  o.boxes = boxes.data();
+  o.box_count = boxes.size();
+  Para para(text, spans, o);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  std::vector<size_t> starts;
+  if (para.created != GLAYINLINE_OK) return starts;
+  EXPECT_EQ(para.lay((double)width), GLAYINLINE_OK);
+  for (size_t i = 0; i < para.layout.line_count; i++) starts.push_back(para.layout.lines[i].start);
+  return starts;
+}
+
+}
+
+TEST(LayoutTextRules, ABoxBreaksItsOwnTextByItsOwnRules) {
+  Font font(latin());
+  using V = std::vector<size_t>;
+  const std::string text = "AA ABBA";
+  GLAYINLINE_TextRules all{};
+  all.word_break = GLAYINLINE_WORD_BREAK_BREAK_ALL;
+  EXPECT_EQ(ruled_lines(font, text, 4 * kLetter, 3, 7, nullptr), (V{0, 3}));
+  EXPECT_EQ(ruled_lines(font, text, 4 * kLetter, 3, 7, &all), (V{0, 4}));
+  // And only its own: the rules of the box do not reach the text outside it.
+  EXPECT_EQ(ruled_lines(font, "ABBA AA", 3 * kLetter, 5, 7, &all), (V{0, 5}));
+  GLAYINLINE_TextRules any{};
+  any.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
+  EXPECT_EQ(ruled_lines(font, "ABBAAB", 3 * kLetter, 0, 6, &any), (V{0, 3}));
+  EXPECT_EQ(ruled_lines(font, "ABBAAB", 3 * kLetter, 0, 6, nullptr), (V{0}));
+  // A box takes back what the paragraph says.
+  GLAYINLINE_ParagraphOptions o{};
+  o.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
+  const GLAYINLINE_TextRules normal{};
+  EXPECT_EQ(ruled_lines(font, "ABBAAB", 3 * kLetter, 0, 6, &normal, o), (V{0}));
+  // `line-break: anywhere` breaks between any two characters of the box.
+  GLAYINLINE_TextRules loose{};
+  loose.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  EXPECT_EQ(ruled_lines(font, "ABBAAB", 3 * kLetter, 0, 6, &loose), (V{0, 3}));
+  // `hyphens: none` takes the soft hyphen's opportunity from the box that holds it: bytes A B U+00AD A B.
+  Font shy({'A', 'B', 0x00AD, '-'});
+  GLAYINLINE_TextRules none{};
+  none.hyphens = GLAYINLINE_HYPHENS_NONE;
+  const std::string word = "AB\xC2\xAD" "AB";
+  EXPECT_EQ(ruled_lines(shy, word, 3 * kLetter, 0, word.size(), nullptr), (V{0, 4}));
+  EXPECT_EQ(ruled_lines(shy, word, 3 * kLetter, 0, word.size(), &none), (V{0}));
+  GLAYINLINE_TextRules bad{};
+  bad.hyphens = (GLAYINLINE_Hyphens)99;
+  const GLAYINLINE_TextSpan span = plain_span(font, 2);
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 2)};
+  boxes[0].text_rules = &bad;
+  EXPECT_EQ(Para("AB", {span}, boxed(boxes)).created, GLAYINLINE_ERR_INVALID);
+}
+
 // ---- text-group-align
 
 TEST(LayoutTextGroupAlign, LinesArePaddedByTheGroupsShortestRemainingSpace) {

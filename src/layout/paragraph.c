@@ -652,6 +652,9 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->cp_byte);
   allocator->free_fn(allocator->ctx, p->cps);
   allocator->free_fn(allocator->ctx, p->cp_ws);
+  allocator->free_fn(allocator->ctx, p->rules);
+  allocator->free_fn(allocator->ctx, p->cp_rules);
+  allocator->free_fn(allocator->ctx, p->bound_rules);
   if (p->owned_features) {
     for (size_t i = 0; i < p->span_count; i++) {
       allocator->free_fn(allocator->ctx, p->owned_features[i]);
@@ -976,6 +979,12 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
         || (unsigned)box->wrap_inside > GLAYINLINE_WRAP_INSIDE_AVOID) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
           "an inline box has an unknown wrap-before, wrap-after or wrap-inside value");
+    }
+    if (box->has_text_rules && ((unsigned)box->text_rules.line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
+            || (unsigned)box->text_rules.word_break > GLAYINLINE_WORD_BREAK_MANUAL
+            || (unsigned)box->text_rules.overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
+            || (unsigned)box->text_rules.hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO)) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an unknown text rule on a box");
     }
     if (box->has_white_space && (unsigned)box->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, box->start, GFNT_GLYPH_NONE,
@@ -1366,6 +1375,52 @@ static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
 static bool collapses_here(const CreateState * cs, size_t i);
 static size_t cp_at_span_edge(const CreateState * cs, size_t byte);
 
+/* The text properties of each box, and which each character and boundary takes. */
+static GLAYINLINE_Result create_text_rules(CreateState * cs) {
+  const LI_ParagraphOptions * options = cs->options;
+  LI_Paragraph * p = cs->p;
+  bool own = false;
+
+  for (size_t b = 0; b < options->box_count; b++) own = own || options->boxes[b].has_text_rules;
+  p->rules = cs->allocator->calloc_fn(cs->allocator->ctx, (own ? options->box_count : 0) + 1, sizeof *p->rules);
+  if (!p->rules) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  p->rules[0] = (GLAYINLINE_TextRules){options->line_break, options->word_break, options->overflow_wrap,
+      options->hyphens, options->hyphenate_limit_word, options->hyphenate_limit_before,
+      options->hyphenate_limit_after};
+  p->any_phrase = options->word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  if (!own) return GLAYINLINE_OK;
+  for (size_t b = 0; b < options->box_count; b++) {
+    const LI_InlineBox * box = &options->boxes[b];
+    p->rules[b + 1] = box->has_text_rules ? box->text_rules : p->rules[box->parent <= b ? box->parent : 0];
+    p->any_phrase = p->any_phrase || p->rules[b + 1].word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  }
+  p->cp_rules = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n + 1, sizeof *p->cp_rules);
+  p->bound_rules = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n + 1, sizeof *p->bound_rules);
+  if (!p->cp_rules || !p->bound_rules) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  /* Boxes are given outside in, so a later one holding a character is the inner. */
+  for (size_t b = 0; b < options->box_count; b++) {
+    const size_t start = cp_at_span_edge(cs, options->boxes[b].start), end = cp_at_span_edge(cs, options->boxes[b].end);
+    for (size_t i = start; i < end; i++) p->cp_rules[i] = (uint32_t)(b + 1);
+    for (size_t i = start + 1; i < end; i++) p->bound_rules[i] = (uint32_t)(b + 1);
+  }
+  return GLAYINLINE_OK;
+}
+
+/* The rules of the boundary before character @p at. */
+static const GLAYINLINE_TextRules * boundary_rules(const LI_Paragraph * p, size_t at) {
+  return &p->rules[p->bound_rules ? p->bound_rules[at] : 0];
+}
+
+static GUNI_LineBreakTailoring rules_tailoring(const GLAYINLINE_TextRules * r) {
+  return r->line_break == GLAYINLINE_LINE_BREAK_STRICT ? GUNI_LINE_BREAK_STRICT
+      : r->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
+      : r->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE ? GUNI_LINE_BREAK_ANYWHERE : GUNI_LINE_BREAK_NORMAL;
+}
+
 enum { WRAP_EDGE_FORCED = 1, WRAP_EDGE_AVOID = 2 };
 
 static void mark_wrap_edge(uint8_t * edge, size_t at, GLAYINLINE_WrapBreak value) {
@@ -1669,10 +1724,11 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     if (kept != SIZE_MAX && has_segment_break && i > 0 && end < cs->n
         && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, kept))) {
       discard = true;
-      cs->removed_break[i - 1] = options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
-          || options->word_break != GLAYINLINE_WORD_BREAK_KEEP_ALL
+      const GLAYINLINE_TextRules * rules = boundary_rules(p, i);
+      cs->removed_break[i - 1] = rules->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
+          || rules->word_break != GLAYINLINE_WORD_BREAK_KEEP_ALL
           || !glayinline_lay_keep_all_pair(cs->cps[i - 1], cs->cps[end],
-              options->line_break == GLAYINLINE_LINE_BREAK_STRICT
+              rules->line_break == GLAYINLINE_LINE_BREAK_STRICT
                   ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL);
     }
     for (size_t c = i; c < end; c++) {
@@ -2427,15 +2483,6 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
 
     memset(&bo, 0, sizeof bo);
     bo.kind = GUNI_BREAK_LINE;
-    bo.tailoring = options->line_break == GLAYINLINE_LINE_BREAK_STRICT
-        ? GUNI_LINE_BREAK_STRICT
-        : options->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
-        : options->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
-            ? GUNI_LINE_BREAK_ANYWHERE : GUNI_LINE_BREAK_NORMAL;
-    /* `word-break: manual` does no lexical breaking: SA is broken as AL, which no provider is asked about. */
-    if (options->sa_break_provider.sa_break_at && options->word_break != GLAYINLINE_WORD_BREAK_MANUAL) {
-      bo.provider = &options->sa_break_provider;
-    }
     /* Objects that take no part in breaking are left out of the text the breaks are found in, and each break found is
      * put back at the boundary before the objects that sat at it. */
     const uint32_t * bcps = cs->cps;
@@ -2502,8 +2549,25 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       }
       allocator->free_fn(allocator->ctx, skip);
     }
-    (void)guni_break_all_codepoints(&bo, bcps, bn, NULL, 0, &break_count);
-    if (break_count) {
+    /* One pass for each way of breaking the boundaries are under: a tailoring, and whether a word list is asked
+     * (`word-break: manual` does no lexical breaking: SA is broken as AL). */
+    for (unsigned way = 0; way < 8; way++) {
+      const GUNI_LineBreakTailoring tailoring = (GUNI_LineBreakTailoring[]){GUNI_LINE_BREAK_NORMAL,
+          GUNI_LINE_BREAK_STRICT, GUNI_LINE_BREAK_LOOSE, GUNI_LINE_BREAK_ANYWHERE}[way / 2];
+      const bool manual = way % 2;
+      bool used = false;
+
+      for (size_t at = 0; !used && at <= cs->n; at++) {
+        const GLAYINLINE_TextRules * r = boundary_rules(p, at);
+        used = rules_tailoring(r) == tailoring && (r->word_break == GLAYINLINE_WORD_BREAK_MANUAL) == manual;
+      }
+      if (!used) continue;
+      bo.tailoring = tailoring;
+      memset(&bo.provider, 0, sizeof bo.provider);
+      if (options->sa_break_provider.sa_break_at && !manual) bo.provider = &options->sa_break_provider;
+      (void)guni_break_all_codepoints(&bo, bcps, bn, NULL, 0, &break_count);
+      if (!break_count) continue;
+      cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
       cs->breaks = ALLOC(cs->breaks, break_count);
       if (!cs->breaks) {
         allocator->free_fn(allocator->ctx, reduced);
@@ -2517,8 +2581,11 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         for (size_t i = 0; i < break_count; i++) {
           const size_t at = to_full && cs->breaks[i] <= bn ? to_full[cs->breaks[i]] : cs->breaks[i];
 
-          if (at <= cs->n
-              && !(at > 0 && at < cs->n && p->cp_byte[at] == p->cp_byte[at - 1])) {
+          if (at > cs->n || (at > 0 && at < cs->n && p->cp_byte[at] == p->cp_byte[at - 1])) continue;
+          const GLAYINLINE_TextRules * r = boundary_rules(p, at);
+          /* After a space, its own box decides. */
+          if (p->cp_rules && at > 0 && cs->cps[at - 1] == 0x20) r = glayinline_lay_cp_rules(p, at - 1);
+          if (rules_tailoring(r) == tailoring && (r->word_break == GLAYINLINE_WORD_BREAK_MANUAL) == manual) {
             cs->opp[at] = true;
           }
         }
@@ -3109,7 +3176,6 @@ static GLAYINLINE_Result measure_ic(LI_Paragraph * p, GLAYINLINE_Error * error) 
 
 /** Put the break opportunities, collapsed spaces and hard breaks onto the units. */
 static GLAYINLINE_Result create_units(CreateState * cs) {
-  const LI_ParagraphOptions * options = cs->options;
   LI_Paragraph * p = cs->p;
   GLAYINLINE_Result r = measure_ic(p, cs->error);
 
@@ -3171,21 +3237,20 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       if (glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES && u->space) {
         u->opportunity = true;
       }
-      if (options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
+      const GLAYINLINE_TextRules * rules = glayinline_lay_unit_rules(p, u);
+      const GUNI_LineBreakTailoring letters = rules->line_break == GLAYINLINE_LINE_BREAK_STRICT
+          ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL;
+
+      u->emergency = u->emergency && glayinline_lay_rules_emergency(rules);
+      if (rules->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
           && u->cp_end < cs->n
-          && glayinline_lay_word_break_letter(cs->cps[u->cp_start],   // the cluster's base, not a mark after it
-              options->line_break == GLAYINLINE_LINE_BREAK_STRICT
-                  ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL)
-          && glayinline_lay_word_break_letter(cs->cps[u->cp_end],
-              options->line_break == GLAYINLINE_LINE_BREAK_STRICT
-                  ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL)) {
+          && glayinline_lay_word_break_letter(cs->cps[u->cp_start], letters) // the cluster's base, not a mark after it
+          && glayinline_lay_word_break_letter(cs->cps[u->cp_end], letters)) {
         u->opportunity = true;
       }
-      if (options->word_break == GLAYINLINE_WORD_BREAK_KEEP_ALL
-          && options->line_break != GLAYINLINE_LINE_BREAK_ANYWHERE && u->cp_end < cs->n
-          && glayinline_lay_keep_all_pair(cs->cps[u->cp_end - 1], cs->cps[u->cp_end],
-              options->line_break == GLAYINLINE_LINE_BREAK_STRICT
-                  ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL)) {
+      if (rules->word_break == GLAYINLINE_WORD_BREAK_KEEP_ALL
+          && rules->line_break != GLAYINLINE_LINE_BREAK_ANYWHERE && u->cp_end < cs->n
+          && glayinline_lay_keep_all_pair(cs->cps[u->cp_end - 1], cs->cps[u->cp_end], letters)) {
         u->opportunity = false;
       }
       u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last)
@@ -3782,6 +3847,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   state.emergency_breaks = options->overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
       || options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL
       || options->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD;
+  for (size_t b = 0; b < options->box_count; b++) {
+    state.emergency_breaks = state.emergency_breaks
+        || (options->boxes[b].has_text_rules && glayinline_lay_rules_emergency(&options->boxes[b].text_rules));
+  }
   r = create_allocate(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
@@ -3797,6 +3866,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
     goto done;
   }
   r = create_cp_white_space(cs);
+  if (r != GLAYINLINE_OK) goto done;
+  r = create_text_rules(cs);
   if (r != GLAYINLINE_OK) goto done;
   r = create_trim(cs);
   if (r != GLAYINLINE_OK) goto done;

@@ -475,6 +475,8 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->clone = in->clone;
   out->no_strut = in->no_strut;
   out->white_space_trim = in->white_space_trim;
+  out->has_text_rules = in->text_rules != NULL;
+  if (in->text_rules) out->text_rules = *in->text_rules;
   out->wrap_before = in->wrap_before;
   out->wrap_after = in->wrap_after;
   out->wrap_inside = in->wrap_inside;

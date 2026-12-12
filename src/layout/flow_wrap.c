@@ -293,7 +293,7 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
 
   const size_t last_end = left == 1 ? search->group_end : search->group_end - (left - 1);
   bool has_preferred = false;
-  if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE && left > 1) {
+  if (p->any_phrase && left > 1) {
     for (size_t i = start; i + 1 < search->group_end; i++) {
       if (p->units[i].opportunity
           && glayinline_lay_phrase_score_at(p, start, i + 1) > 0) {
@@ -516,7 +516,7 @@ static uint64_t dp_solve(FlowWrapSearch * search, DpTable * table, size_t start,
   entry = dp_find(table, start, slot, top, run);
   if (entry->used) return entry->cost;
   last_end = left == 1 ? search->group_end : search->group_end - (left - 1);
-  if (p->options.word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE && left > 1) {
+  if (p->any_phrase && left > 1) {
     for (size_t i = start; i + 1 < search->group_end; i++) {
       if (p->units[i].opportunity && glayinline_lay_phrase_score_at(p, start, i + 1) > 0) {
         has_preferred = true;
@@ -1033,7 +1033,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
       }
     }
     if (usable && balance
-        && p->options.word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) {
+        && !p->any_phrase) {
       /* The optimum is found by dynamic programming, with no node budget to spend, unless it breaks a box's height. */
       BoxesPlace place = {&search, 0};
       size_t bounds[FLOW_WRAP_LINES_MAX + 1];
