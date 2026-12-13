@@ -82,6 +82,9 @@ typedef struct {
   /* line-padding: the slices at the line's two visual ends that take it (SIZE_MAX for none), and how much. */
   size_t pad_left_at, pad_right_at;
   GFNT_F26Dot6 pad_left, pad_right;
+  size_t * box_open;
+  SideEdge * side_edges;
+  size_t side_edge_count, found_count;
 } LineBuildState;
 
 /** Reserve every paragraph and output buffer before placement begins. */
@@ -153,6 +156,9 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->boxes_on_line = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof(BoxOnLine));
   state->boxes_found = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->boxes_found);
   state->box_chain = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->box_chain);
+  state->box_open = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->box_open);
+  state->side_edges = allocator->calloc_fn(allocator->ctx, 2 * (p->box_count + p->box_frag_count) + 1,
+      sizeof *state->side_edges);
   state->box_tokens = allocator->calloc_fn(allocator->ctx, 2 * p->empty_count + 1, sizeof *state->box_tokens);
   state->frag_edges = allocator->calloc_fn(allocator->ctx, 2 * p->box_frag_count + 1, sizeof *state->frag_edges);
   state->seg_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->seg_of);
@@ -163,7 +169,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       || !state->kres || !state->cand_at || !state->cand_fit || !state->band_starts
       || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of || !state->aug_slice
       || !state->boxes_on_line || !state->boxes_found
-      || !state->box_chain || !state->box_tokens || !state->frag_edges) {
+      || !state->box_chain || !state->box_tokens || !state->frag_edges || !state->box_open || !state->side_edges) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
   }
@@ -298,6 +304,8 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->boxes_found);
   allocator->free_fn(allocator->ctx, state->box_chain);
   allocator->free_fn(allocator->ctx, state->box_tokens);
+  allocator->free_fn(allocator->ctx, state->box_open);
+  allocator->free_fn(allocator->ctx, state->side_edges);
   allocator->free_fn(allocator->ctx, state->frag_edges);
   allocator->free_fn(allocator->ctx, state->seg_of);
   allocator->free_fn(allocator->ctx, state->aug_slice);
@@ -363,6 +371,25 @@ static void add_empty_edges(Slice * slice, const Unit * unit, bool before, bool 
   }
 }
 
+static int box_index_order(const void * a, const void * b) {
+  const size_t x = *(const size_t *)a, y = *(const size_t *)b;
+  return x < y ? -1 : x > y;
+}
+
+static int side_edge_order(const void * a, const void * b) {
+  const SideEdge * x = a, * y = b;
+
+  if (x->slice != y->slice) return x->slice < y->slice ? -1 : 1;
+  if (x->left != y->left) return x->left ? -1 : 1;
+  return x->box < y->box ? -1 : x->box > y->box;
+}
+
+/** Take places along the line, each 1 + a place or 0 for none, into a box's first and last. */
+static void take_places(size_t * left, size_t * right, size_t from, size_t to) {
+  if (from && (!*left || from < *left)) *left = from;
+  if (to > *right) *right = to;
+}
+
 /**
  * Put each inline box's edges beside the slices of this line, in visual order (CSS 2 8.6): the left edge outside
  * the leftmost piece of the box, the right edge outside the rightmost. Which of them is the start edge, and so on
@@ -372,52 +399,104 @@ static void add_empty_edges(Slice * slice, const Unit * unit, bool before, bool 
 static void place_box_edges(LineBuildState * state, size_t ns) {
   const LI_Paragraph * p = state->paragraph;
   const size_t ua = state->unit_start, ub = state->unit_end, hung = state->hang_from;
+  size_t * boxes = state->boxes_found;
   size_t found = 0;
 
+  state->side_edge_count = 0;
+  /* What each slice's own box has, and then what the boxes around have, gathered from the innermost outward: a box
+   * comes before those inside it. */
   for (size_t v = 0; v < ns; v++) {
+    const Slice * slice = &state->slices[state->order[v]];
+    const size_t b = slice->ellipsis ? 0 : slice->pr->box;
+
+    if (!b) continue;
+    BoxOnLine * on = &state->boxes_on_line[b - 1];
+    if (!on->used) {
+      on->used = true;
+      boxes[found++] = b - 1;
+    }
+    if (slice->hang) take_places(&on->hang_left, &on->hang_right, v + 1, v + 1);
+    else take_places(&on->solid_left, &on->solid_right, v + 1, v + 1);
+  }
+  for (size_t i = 0; i < found; i++) {
+    const size_t parent = p->boxes[boxes[i]].parent;
+    if (parent && !state->boxes_on_line[parent - 1].used) {
+      state->boxes_on_line[parent - 1].used = true;
+      boxes[found++] = parent - 1;
+    }
+  }
+  state->found_count = found;
+  if (found) qsort(boxes, found, sizeof *boxes, box_index_order);
+  for (size_t i = found; i--;) {
+    const size_t parent = p->boxes[boxes[i]].parent;
+    const BoxOnLine * on = &state->boxes_on_line[boxes[i]];
+    if (!parent) continue;
+    BoxOnLine * around = &state->boxes_on_line[parent - 1];
+    take_places(&around->solid_left, &around->solid_right, on->solid_left, on->solid_right);
+    take_places(&around->hang_left, &around->hang_right, on->hang_left, on->hang_right);
+  }
+  /* Where a cloned box's reordering fragments meet, each has both its edges, as the line was measured. Only the
+   * boxes reordering divides are walked. */
+  for (size_t v = 0; p->box_frag_count && v < ns; v++) {
     const size_t at = state->order[v];
     const Slice * slice = &state->slices[at];
+    const size_t inner = slice->ellipsis || !slice->pr->box ? 0 : p->boxes[slice->pr->box - 1].divided;
 
-    if (slice->ellipsis) continue;
-    for (size_t b = slice->pr->box; b; b = p->boxes[b - 1].parent) {
+    if (slice->hang) continue;
+    for (size_t b = inner; b;
+        b = p->boxes[b - 1].parent ? p->boxes[p->boxes[b - 1].parent - 1].divided : 0) {
+      const PBox * box = &p->boxes[b - 1];
       BoxOnLine * on = &state->boxes_on_line[b - 1];
-
+      if (!box->clone) continue;
       const size_t frag = slice->u_lo == SIZE_MAX ? 0 : glayinline_lay_box_fragment(p, b - 1, slice->u_lo);
-      if (!on->used || (!slice->hang && on->hung)) {
-        if (!on->used) state->boxes_found[found++] = b - 1;
-        on->used = true;
-        on->hung = slice->hang;
-        on->left = on->right = at;
+
+      if (on->frag_slice && frag != on->frag && state->frag_edge_count + 2 <= 2 * p->box_frag_count) {
+        Slice * before = &state->slices[on->frag_slice - 1], * after = &state->slices[at];
+        before->edge_right = add_edge(before->edge_right, box->rtl ? box->edge_start : box->edge_end);
+        after->edge_left = add_edge(after->edge_left, box->rtl ? box->edge_end : box->edge_start);
+        state->frag_edges[state->frag_edge_count++] = (FragEdge){on->frag_slice - 1, b - 1, false};
+        state->frag_edges[state->frag_edge_count++] = (FragEdge){at, b - 1, true};
       }
-      else if (slice->hang == on->hung) {
-        /* Where a cloned box's reordering fragments meet, each has both its edges, as the line was measured. */
-        const PBox * box = &p->boxes[b - 1];
-        if (box->clone && !slice->hang && frag != on->frag
-            && state->frag_edge_count + 2 <= 2 * p->box_frag_count) {
-          Slice * before = &state->slices[on->right], * after = &state->slices[at];
-          before->edge_right = add_edge(before->edge_right, box->rtl ? box->edge_start : box->edge_end);
-          after->edge_left = add_edge(after->edge_left, box->rtl ? box->edge_end : box->edge_start);
-          state->frag_edges[state->frag_edge_count++] = (FragEdge){on->right, b - 1, false};
-          state->frag_edges[state->frag_edge_count++] = (FragEdge){at, b - 1, true};
-        }
-        on->right = at;
-      }
+      on->frag_slice = at + 1;
       on->frag = frag;
     }
   }
   for (size_t i = 0; i < found; i++) {
-    const PBox * box = &p->boxes[state->boxes_found[i]];
-    BoxOnLine * on = &state->boxes_on_line[state->boxes_found[i]];
+    const size_t index = boxes[i];
+    const PBox * box = &p->boxes[index];
+    BoxOnLine * on = &state->boxes_on_line[index];
     const size_t first = box->first - 1, last = box->last - 1;
     /* A cloned edge repeats on a line that starts, or ends, inside its box, as the line was measured. */
     const bool start = (first >= ua && first < ub) || (box->clone && hung > ua && first <= ua && last >= ua);
     const bool end = (last >= ua && last < ub) || (box->clone && hung > ua && first < hung && last >= hung - 1);
     const GFNT_F26Dot6 at_start = start ? box->edge_start : 0, at_end = end ? box->edge_end : 0;
 
+    on->hung = !on->solid_left;
+    on->left = state->order[(on->hung ? on->hang_left : on->solid_left) - 1];
+    on->right = state->order[(on->hung ? on->hang_right : on->solid_right) - 1];
+    on->solid_up = !on->hung ? index + 1 : box->parent ? state->boxes_on_line[box->parent - 1].solid_up : 0;
     on->start = start;
     on->end = end;
     state->slices[on->left].edge_left = add_edge(state->slices[on->left].edge_left, box->rtl ? at_end : at_start);
     state->slices[on->right].edge_right = add_edge(state->slices[on->right].edge_right, box->rtl ? at_start : at_end);
+    if (!box->first) continue;
+    if (box->rtl ? end : start) state->side_edges[state->side_edge_count++] = (SideEdge){on->left, index, true};
+    if (box->rtl ? start : end) state->side_edges[state->side_edge_count++] = (SideEdge){on->right, index, false};
+  }
+  for (size_t i = 0; i < state->frag_edge_count; i++) {
+    const FragEdge * e = &state->frag_edges[i];
+    state->side_edges[state->side_edge_count++] = (SideEdge){e->slice, e->box, e->left};
+  }
+  /* By slice and side, the outer box first, each once. */
+  if (state->side_edge_count) {
+    size_t kept = 1;
+    qsort(state->side_edges, state->side_edge_count, sizeof *state->side_edges, side_edge_order);
+    for (size_t i = 1; i < state->side_edge_count; i++) {
+      if (side_edge_order(&state->side_edges[i], &state->side_edges[kept - 1])) {
+        state->side_edges[kept++] = state->side_edges[i];
+      }
+    }
+    state->side_edge_count = kept;
   }
 }
 
@@ -455,92 +534,137 @@ static GFNT_F26Dot6 saturate_coordinate(int64_t v) {
   return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
 }
 
+/** Where a piece begins and ends, as its things are taken. */
+typedef struct {
+  int64_t lo, hi;
+} Extent;
+
 /** The pieces of one line, as they are made. */
 typedef struct {
   const LineBuildState * line;
   LI_BoxPiece * items;
+  Extent * extents;
   size_t count, capacity;
-  size_t item;      // how many things along the line have been met
+  /* The boxes the things just taken are in, outermost first. Those from `base` on have a piece that goes on; those
+   * outside `base` are passed over by what hangs, since they have text on the line. */
+  size_t base, depth;
   bool hanging;     // the slice at hand hangs
   bool failed;
 } Pieces;
 
-/**
- * How far box @p b's piece reaches past the text of @p slice on the left and the right: where the box begins with a
- * ruby base, or ends with one, and that base's annotation hangs over the neighbor outside the box. A base spans its
- * column, which the overhanging annotation widens (css-ruby-1 3.1.1, 5.1), and a box that begins or ends with a base
- * holds that column whatever else it holds (several bases, or text beside them). A box that begins before the base
- * already covers the neighbor the annotation hangs over, so nothing is added there.
- */
-static void piece_overhang(const LineBuildState * state, const Slice * slice, size_t b, int64_t * left,
-    int64_t * right) {
-  const LI_Paragraph * p = state->paragraph;
-  const PBox * box = &p->boxes[b - 1];
+/** Start a piece for box @p b, 1 + its index. */
+static bool new_piece(Pieces * out, size_t b) {
+  const GLAYINLINE_Allocator * allocator = out->line->paragraph->allocator;
+  BoxOnLine * on = &out->line->boxes_on_line[b - 1];
 
-  *left = *right = 0;
-  if (!slice || !p->annotation_count || !box->first || slice->u_lo == SIZE_MAX || slice->hang) return;
-  for (size_t i = 0; i < p->annotation_count; i++) {
-    const PAnnotation * a = &p->annotations[i];
-    GFNT_F26Dot6 before, after;
-
-    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || a->unit_end <= a->unit_start
-        || glayinline_lay_ruby_head(p, a) != a) continue;
-    const bool starts = box->first - 1 == a->unit_start && slice->u_lo <= a->unit_start
-        && a->unit_start <= slice->u_hi;
-    const bool ends = box->last == a->unit_end && slice->u_lo <= a->unit_end - 1 && a->unit_end - 1 <= slice->u_hi;
-    if (!starts && !ends) continue;
-    glayinline_lay_ruby_overhang(p, a, state->unit_start, state->unit_end, &before, &after);
-    const bool rtl = slice->level & 1;
-    if (starts) *(rtl ? right : left) += before;
-    if (ends) *(rtl ? left : right) += after;
+  if (out->count == out->capacity) {
+    const size_t capacity = out->capacity ? out->capacity * 2 : 8;
+    LI_BoxPiece * grown = capacity <= SIZE_MAX / sizeof *grown
+        ? allocator->realloc_fn(allocator->ctx, out->items, capacity * sizeof *grown) : NULL;
+    if (grown) out->items = grown;
+    Extent * extents = grown ? allocator->realloc_fn(allocator->ctx, out->extents, capacity * sizeof *extents) : NULL;
+    if (!extents) {
+      out->failed = true;
+      return false;
+    }
+    out->extents = extents;
+    out->capacity = capacity;
   }
+  memset(&out->items[out->count], 0, sizeof *out->items);
+  out->items[out->count].box = b - 1;
+  out->extents[out->count] = (Extent){INT64_MAX, INT64_MIN};
+  on->piece = ++out->count;
+  on->lo = INT64_MAX;
+  on->hi = INT64_MIN;
+  on->broken = false;
+  return true;
+}
+
+static void take_extent(int64_t * lo, int64_t * hi, int64_t from, int64_t to) {
+  if (from < *lo) *lo = from;
+  if (to > *hi) *hi = to;
+}
+
+/** Give the open box at level @p level what it has taken: to its piece, and to the open box around it. */
+static void give_extent(Pieces * out, size_t level) {
+  const size_t b = out->line->box_open[level];
+  BoxOnLine * on = &out->line->boxes_on_line[b - 1];
+
+  if (on->lo == INT64_MAX) return;
+  take_extent(&out->extents[on->piece - 1].lo, &out->extents[on->piece - 1].hi, on->lo, on->hi);
+  if (level > out->base) {
+    BoxOnLine * around = &out->line->boxes_on_line[out->line->box_open[level - 1] - 1];
+    take_extent(&around->lo, &around->hi, on->lo, on->hi);
+  }
+  on->lo = INT64_MAX;
+  on->hi = INT64_MIN;
+}
+
+/** Give every open box what has been taken. */
+static void give_all(Pieces * out) {
+  if (out->failed) return;   // some open box has no piece
+  for (size_t level = out->depth; level-- > out->base;) give_extent(out, level);
+}
+
+/** Close every box: what comes next begins new pieces. */
+static void close_pieces(Pieces * out) {
+  give_all(out);
+  out->base = out->depth = 0;
 }
 
 /**
  * Take the next thing along the line, at @p pos and @p size long, into the piece of box @p innermost (1 + its index)
- * and of every box around it: the same piece as the thing before where that was the box's too, else a new one.
+ * and of every box around it: the same piece as the thing before where that was the box's too, else a new one. Only
+ * the boxes that differ from the thing before's are walked.
  */
-static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos_in, int64_t size_in, const Slice * slice) {
+static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos, int64_t size) {
   const LI_Paragraph * p = out->line->paragraph;
-  const GLAYINLINE_Allocator * allocator = p->allocator;
+  size_t * open = out->line->box_open;
+  const size_t depth = innermost ? p->boxes[innermost - 1].depth + 1 : 0;
+  size_t common = 0, base = 0, broken = SIZE_MAX;
 
-  out->item++;
-  for (size_t b = innermost; b && !out->failed; b = p->boxes[b - 1].parent) {
-    BoxOnLine * on = &out->line->boxes_on_line[b - 1];
-    int64_t left, right;
-
-    piece_overhang(out->line, slice, b, &left, &right);
-    const int64_t pos = pos_in - left, size = size_in + left + right;
-
-    /* A box with text on the line does not reach out to what hangs of it. */
-    if (out->hanging && on->used && !on->hung) continue;
-    if (on->piece && on->item + 1 == out->item) {
-      LI_BoxPiece * piece = &out->items[on->piece - 1];
-      const int64_t begin = pos < piece->pos ? pos : piece->pos;
-      const int64_t finish = pos + size > (int64_t)piece->pos + piece->size ? pos + size : (int64_t)piece->pos + piece->size;
-      piece->pos = saturate_coordinate(begin);
-      piece->size = saturate_coordinate(finish - begin);
+  if (out->failed) return;
+  for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
+    const size_t level = p->boxes[b - 1].depth;
+    if (level < out->depth && open[level] == b) {
+      common = level + 1;
+      break;
     }
-    else {
-      if (out->count == out->capacity) {
-        const size_t capacity = out->capacity ? out->capacity * 2 : 8;
-        LI_BoxPiece * grown = capacity <= SIZE_MAX / sizeof *grown
-            ? allocator->realloc_fn(allocator->ctx, out->items, capacity * sizeof *grown) : NULL;
-        if (!grown) {
-          out->failed = true;
-          return;
-        }
-        out->items = grown;
-        out->capacity = capacity;
-      }
-      LI_BoxPiece * piece = &out->items[out->count++];
-      memset(piece, 0, sizeof *piece);
-      piece->box = b - 1;
-      piece->pos = saturate_coordinate(pos);
-      piece->size = saturate_coordinate(size);
-      on->piece = out->count;
-    }
-    on->item = out->item;
+  }
+  /* A box with text on the line does not reach out to what hangs of it, nor do those around it. */
+  if (out->hanging && innermost) {
+    size_t b = innermost;
+    while (b && !out->line->boxes_on_line[b - 1].used) b = p->boxes[b - 1].parent;
+    b = b ? out->line->boxes_on_line[b - 1].solid_up : 0;
+    base = b ? p->boxes[b - 1].depth + 1 : 0;
+  }
+  /* A box that reordering has divided here begins a new piece, though it goes on being met. */
+  for (size_t b = innermost ? p->boxes[innermost - 1].divided : 0; b;
+      b = p->boxes[b - 1].parent ? p->boxes[p->boxes[b - 1].parent - 1].divided : 0) {
+    const size_t level = p->boxes[b - 1].depth;
+    if (level < common && out->line->boxes_on_line[b - 1].broken) broken = level;
+  }
+  if (base != out->base || broken != SIZE_MAX) give_all(out);
+  while (out->depth > common) {
+    if (out->depth > out->base) give_extent(out, out->depth - 1);
+    out->depth--;
+  }
+  /* What is met again after being passed over, or divided, begins a new piece. */
+  for (size_t level = base; level < out->base && level < common; level++) {
+    if (!new_piece(out, open[level])) return;
+  }
+  for (size_t level = broken; level < common; level++) {
+    if (level >= base && out->line->boxes_on_line[open[level] - 1].broken && !new_piece(out, open[level])) return;
+  }
+  for (size_t b = innermost, level = depth; level > common; level--, b = p->boxes[b - 1].parent) open[level - 1] = b;
+  out->depth = depth;
+  out->base = base;
+  for (size_t level = common > base ? common : base; level < depth; level++) {
+    if (!new_piece(out, open[level])) return;
+  }
+  if (depth > base) {
+    BoxOnLine * on = &out->line->boxes_on_line[innermost - 1];
+    take_extent(&on->lo, &on->hi, pos, pos + size);
   }
 }
 
@@ -551,7 +675,7 @@ static int64_t add_edge_to_pieces(Pieces * out, size_t index, bool left, bool dr
   const int64_t size = drawn ? (start ? box->edge_start : box->edge_end) : 0;
 
   if (!drawn) return pos;
-  add_to_pieces(out, index + 1, pos, size, NULL);
+  add_to_pieces(out, index + 1, pos, size);
   const size_t at = out->line->boxes_on_line[index].piece;
   if (at && !out->failed) {
     if (start) out->items[at - 1].start_edge = true;
@@ -560,21 +684,69 @@ static int64_t add_edge_to_pieces(Pieces * out, size_t index, bool left, bool dr
   return pos + size;
 }
 
-/** How many of the boxes in @p chain, outermost first, hold box @p index. */
-static size_t chain_depth_of(const LI_Paragraph * p, const size_t * chain, size_t depth, size_t index) {
-  for (size_t b = p->boxes[index].parent; b; b = p->boxes[b - 1].parent) {
-    for (size_t d = depth; d; d--) {
-      if (chain[d - 1] == b - 1) return d;
+/**
+ * Note how far box @p b's piece reaches past the slice at hand, on the side of its start or its end; the boxes noted
+ * are listed from @p noted, each 1 + its index.
+ */
+static void take_overhang(const LineBuildState * state, size_t * noted, size_t b, bool left, int64_t by) {
+  BoxOnLine * on = &state->boxes_on_line[b - 1];
+
+  if (!by) return;
+  if (!on->over_left && !on->over_right) {
+    on->over_next = *noted;
+    *noted = b;
+  }
+  *(left ? &on->over_left : &on->over_right) += by;
+}
+
+/**
+ * How far the pieces of the boxes around @p slice reach past it: where a box begins with a ruby base, or ends with
+ * one, and that base's annotation hangs over the neighbor outside the box. A base spans its column, which the
+ * overhanging annotation widens (css-ruby-1 3.1.1, 5.1), and a box that begins or ends with a base holds that column
+ * whatever else it holds (several bases, or text beside them). A box that begins before the base already covers the
+ * neighbor the annotation hangs over, so nothing is added there. @p pos and @p size are the slice's text's.
+ */
+static void add_overhangs(Pieces * out, const Slice * slice, size_t inner, int64_t pos, int64_t size) {
+  const LineBuildState * state = out->line;
+  const LI_Paragraph * p = state->paragraph;
+
+  size_t noted = 0;
+
+  if (!p->annotation_count || slice->u_lo == SIZE_MAX || slice->hang || out->failed) return;
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    GFNT_F26Dot6 before, after;
+
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || a->unit_end <= a->unit_start
+        || glayinline_lay_ruby_head(p, a) != a) continue;
+    const bool starts = slice->u_lo <= a->unit_start && a->unit_start <= slice->u_hi;
+    const bool ends = slice->u_lo <= a->unit_end - 1 && a->unit_end - 1 <= slice->u_hi;
+    if (!starts && !ends) continue;
+    glayinline_lay_ruby_overhang(p, a, state->unit_start, state->unit_end, &before, &after);
+    const bool rtl = slice->level & 1;
+    /* The further out a box, the earlier it begins and the later it ends. */
+    for (size_t b = inner; starts && b && p->boxes[b - 1].first > a->unit_start; b = p->boxes[b - 1].parent) {
+      if (p->boxes[b - 1].first - 1 == a->unit_start) take_overhang(state, &noted, b, !rtl, before);
+    }
+    for (size_t b = inner; ends && b && p->boxes[b - 1].last <= a->unit_end; b = p->boxes[b - 1].parent) {
+      if (p->boxes[b - 1].last == a->unit_end) take_overhang(state, &noted, b, rtl, after);
     }
   }
-  return 0;
+  /* Its own piece only reaches further, not those around. */
+  while (noted) {
+    BoxOnLine * on = &state->boxes_on_line[noted - 1];
+    take_extent(&out->extents[on->piece - 1].lo, &out->extents[on->piece - 1].hi, pos - on->over_left,
+        pos + size + on->over_right);
+    on->over_left = on->over_right = 0;
+    noted = on->over_next;
+  }
 }
 
 static bool box_inside(const LI_Paragraph * p, size_t index, size_t outer) {
-  for (size_t b = p->boxes[index].parent; b; b = p->boxes[b - 1].parent) {
-    if (b - 1 == outer) return true;
-  }
-  return false;
+  size_t b = p->boxes[index].parent;
+
+  while (b && p->boxes[b - 1].depth > p->boxes[outer].depth) b = p->boxes[b - 1].parent;
+  return b == outer + 1;
 }
 
 /**
@@ -614,13 +786,18 @@ static size_t empty_tokens(const LI_Paragraph * p, size_t unit, bool after, size
   return n;
 }
 
-/** Whether a cloned box @p box has an edge on side @p left of slice @p at, where two of its fragments meet. */
-static bool frag_edge(const LineBuildState * state, size_t at, size_t box, bool left) {
-  for (size_t i = 0; i < state->frag_edge_count; i++) {
-    const FragEdge * e = &state->frag_edges[i];
-    if (e->slice == at && e->box == box && e->left == left) return true;
+/**
+ * How many of the boxes around a slice hold box @p index: @p depth of them, in state->box_chain, outermost first.
+ */
+static size_t chain_depth_of(const LineBuildState * state, size_t depth, size_t index) {
+  const LI_Paragraph * p = state->paragraph;
+
+  /* A box without content is around no slice. */
+  for (size_t b = p->boxes[index].holder; b; b = p->boxes[b - 1].holder) {
+    const size_t level = p->boxes[b - 1].depth;
+    if (level < depth && state->box_chain[level] == b - 1) return level + 1;
   }
-  return false;
+  return 0;
 }
 
 /**
@@ -632,10 +809,10 @@ static int64_t add_side(Pieces * out, const Slice * slice, size_t at, size_t dep
   const LI_Paragraph * p = state->paragraph;
   const bool rtl = slice->level & 1, after = left == rtl;
   const size_t unit = after ? slice->u_hi : slice->u_lo;
-  const size_t * chain = state->box_chain;
   size_t * tokens = state->box_tokens;
   const size_t n = unit == SIZE_MAX ? 0 : empty_tokens(p, unit, after, tokens);
-  size_t t = 0;
+  const SideEdge want = {at, 0, left};
+  size_t t = 0, lo = 0, hi = state->side_edge_count;
 
   if (rtl) {   // read the other way, so that what opens a box on the screen is on its left
     for (size_t k = 0; k < n / 2; k++) {
@@ -645,26 +822,50 @@ static int64_t add_side(Pieces * out, const Slice * slice, size_t at, size_t dep
     }
     for (size_t k = 0; k < n; k++) tokens[k] ^= 1;
   }
-  for (size_t step = 0; step <= depth; step++) {
-    const size_t level = left ? step : depth - step;   // how many of the slice's boxes are around here
-
-    if (!left && step) {
-      const size_t index = chain[level];
-      const BoxOnLine * on = &state->boxes_on_line[index];
-      const bool start = p->boxes[index].rtl;   // which edge is its right one
-      pos = add_edge_to_pieces(out, index, false, (on->used && on->right == at && (start ? on->start : on->end))
-          || frag_edge(state, at, index, false), pos);
+  while (lo < hi) {   // the first edge beside this side of the slice: box 0 is the outermost
+    const size_t mid = lo + (hi - lo) / 2;
+    if (side_edge_order(&state->side_edges[mid], &want) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  for (hi = lo; hi < state->side_edge_count && state->side_edges[hi].slice == at
+      && state->side_edges[hi].left == left; hi++) {}
+  if (left) {
+    /* Level by level inward: the empty boxes that many boxes hold, then the edge of the box at that level. */
+    for (size_t k = lo, level = 0; ; ) {
+      size_t token = t < n ? chain_depth_of(state, depth, tokens[t] / 2) : SIZE_MAX;
+      if (t < n && token < level) {   // it was to come outside what has been passed: no more are drawn
+        t = n;
+        token = SIZE_MAX;
+      }
+      const size_t edge = k < hi ? p->boxes[state->side_edges[k].box].depth : SIZE_MAX;
+      if (token != SIZE_MAX && token <= edge) {
+        pos = add_edge_to_pieces(out, tokens[t] / 2, !(tokens[t] & 1), true, pos);
+        t++;
+        level = token;
+      }
+      else if (edge != SIZE_MAX) {
+        pos = add_edge_to_pieces(out, state->side_edges[k++].box, true, edge < depth, pos);
+        level = edge + 1;
+      }
+      else break;
     }
-    while (t < n && chain_depth_of(p, chain, depth, tokens[t] / 2) == level) {
-      pos = add_edge_to_pieces(out, tokens[t] / 2, !(tokens[t] & 1), true, pos);
-      t++;
-    }
-    if (left && step < depth) {
-      const size_t index = chain[step];
-      const BoxOnLine * on = &state->boxes_on_line[index];
-      const bool end = p->boxes[index].rtl;     // which edge is its left one
-      pos = add_edge_to_pieces(out, index, true, (on->used && on->left == at && (end ? on->end : on->start))
-          || frag_edge(state, at, index, true), pos);
+  }
+  else {
+    for (size_t k = hi, level = depth; ; ) {
+      size_t token = t < n ? chain_depth_of(state, depth, tokens[t] / 2) : 0;
+      const bool more = t < n && token <= level;
+      if (!more) t = n;
+      const size_t edge = k > lo ? p->boxes[state->side_edges[k - 1].box].depth : 0;
+      if (k > lo && (!more || edge >= token)) {
+        pos = add_edge_to_pieces(out, state->side_edges[--k].box, false, edge < depth, pos);
+        level = edge;
+      }
+      else if (more) {
+        pos = add_edge_to_pieces(out, tokens[t] / 2, !(tokens[t] & 1), true, pos);
+        t++;
+        level = token;
+      }
+      else break;
     }
   }
   return pos;
@@ -685,26 +886,31 @@ static int piece_order(const void * a, const void * b) {
 static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line * line, size_t ns,
     GLAYINLINE_Error * error) {
   const LI_Paragraph * p = state->paragraph;
-  Pieces out = {state, NULL, 0, 0, 0, false, false};
+  Pieces out = {state, NULL, NULL, 0, 0, 0, 0, false, false};
+  size_t chain = 0;   // how much of state->box_chain is one chain of boxes
 
   for (size_t v = 0; v < ns && !out.failed; v++) {
     const size_t at = state->order[v];
     const Slice * slice = &state->slices[at];
     const LI_LineRun * run = &line->runs[v];
-    size_t depth = 0;
 
     if (slice->ellipsis) continue;
     /* A box of collapsed white space alone has no unit: it is placed as an empty one, not around this slice. */
     size_t inner = slice->pr->box;
-    while (inner && !p->boxes[inner - 1].first) inner = p->boxes[inner - 1].parent;
-    for (size_t b = inner; b; b = p->boxes[b - 1].parent) depth++;
-    for (size_t b = inner, d = depth; b; b = p->boxes[b - 1].parent) state->box_chain[--d] = b - 1;
+    if (inner && !p->boxes[inner - 1].first) inner = p->boxes[inner - 1].holder;
+    for (size_t b = inner; b; b = p->boxes[b - 1].parent) {
+      const size_t level = p->boxes[b - 1].depth;
+      if (level < chain && state->box_chain[level] == b - 1) break;
+      state->box_chain[level] = b - 1;
+    }
+    const size_t depth = chain = inner ? p->boxes[inner - 1].depth + 1 : 0;
     /* A box's reordering fragments are pieces of their own even where the line puts them side by side
      * (CSS Writing Modes 4, 2.4.4). */
-    for (size_t b = inner; b && slice->u_lo != SIZE_MAX; b = p->boxes[b - 1].parent) {
+    for (size_t b = inner ? p->boxes[inner - 1].divided : 0; b && slice->u_lo != SIZE_MAX;
+        b = p->boxes[b - 1].parent ? p->boxes[p->boxes[b - 1].parent - 1].divided : 0) {
       BoxOnLine * on = &state->boxes_on_line[b - 1];
       const size_t frag = glayinline_lay_box_fragment(p, b - 1, slice->u_lo);
-      if (on->piece && frag != on->piece_frag) on->piece = 0;
+      if (on->piece && frag != on->piece_frag) on->broken = true;
       on->piece_frag = frag;
     }
     out.hanging = slice->hang;
@@ -712,8 +918,11 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     const int64_t pad_left = at == state->pad_left_at ? state->pad_left : 0;
     const int64_t pad_right = at == state->pad_right_at ? state->pad_right : 0;
     add_side(&out, slice, at, depth, true, (int64_t)run->pos - run->edge_before);
-    if (inner) add_to_pieces(&out, inner, run->pos - pad_left, run->advance + pad_left + pad_right, slice);
-    else out.item++;   // text of no box still comes between the pieces of one
+    if (inner) {
+      add_to_pieces(&out, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
+      add_overhangs(&out, slice, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
+    }
+    else close_pieces(&out);   // text of no box still comes between the pieces of one
     add_side(&out, slice, at, depth, false, (int64_t)run->pos + run->advance + pad_right);
   }
   if (!ns && state->unit_start == p->unit_count && p->trail_empty_lo < p->empty_count) {
@@ -725,11 +934,17 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     out.hanging = false;
     add_side(&out, &alone, SIZE_MAX, 0, !(alone.level & 1), 0);
   }
+  give_all(&out);
+  AnchorExtent kept = {0, 0, 0};
   for (size_t k = 0; k < out.count; k++) {
     LI_BoxPiece * piece = &out.items[k];
     const PBox * box = &p->boxes[piece->box];
+    if (!out.failed) {
+      piece->pos = saturate_coordinate(out.extents[k].lo);
+      piece->size = saturate_coordinate(out.extents[k].hi - out.extents[k].lo);
+    }
     const int64_t shift = glayinline_lay_box_shift(p, piece->box + 1, state->unit_start, state->unit_end,
-        state->measured->ascent, state->measured->descent);
+        state->measured->ascent, state->measured->descent, &kept);
 
     /* A column's baseline is across from its center, which alignment adds. */
     piece->baseline = saturate_coordinate(state->vertical ? shift : (int64_t)line->baseline - shift);
@@ -742,16 +957,13 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
       piece->ascent = turned ? feet : tops;
       piece->descent = turned ? tops : feet;
     }
-    state->boxes_on_line[piece->box].used = false;
-    state->boxes_on_line[piece->box].piece = 0;
+    memset(&state->boxes_on_line[piece->box], 0, sizeof *state->boxes_on_line);
   }
   /* A box of the line that got no piece, and every one when memory ran out. */
-  for (size_t v = 0; v < ns; v++) {
-    for (size_t b = state->slices[v].pr->box; b; b = p->boxes[b - 1].parent) {
-      state->boxes_on_line[b - 1].used = false;
-      state->boxes_on_line[b - 1].piece = 0;
-    }
+  for (size_t i = 0; i < state->found_count; i++) {
+    memset(&state->boxes_on_line[state->boxes_found[i]], 0, sizeof *state->boxes_on_line);
   }
+  p->allocator->free_fn(p->allocator->ctx, out.extents);
   if (out.failed) {
     p->allocator->free_fn(p->allocator->ctx, out.items);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
@@ -1185,7 +1397,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
         &hy_run, &ell_run, &line_state, line_top, &reshape, state->boxes_on_line, state->boxes_found,
-        state->box_chain, state->box_tokens, state->aug_slice, state->frag_edges, 0, SIZE_MAX, SIZE_MAX, 0, 0
+        state->box_chain, state->box_tokens, state->aug_slice, state->frag_edges, 0, SIZE_MAX, SIZE_MAX, 0, 0,
+        state->box_open, state->side_edges, 0, 0
       };
 
       r = build_line_slices(&build, error);

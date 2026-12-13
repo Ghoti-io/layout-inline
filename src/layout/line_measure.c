@@ -324,11 +324,7 @@ static bool removable_space(const LI_Paragraph * p, size_t j) {
       || (collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE && collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS)) {
     return false;
   }
-  for (size_t b = run->box; b; b = p->boxes[b - 1].parent) {
-    const PBox * box = &p->boxes[b - 1];
-    if ((box->first == j + 1 && box->edge_start) || (box->last == j + 1 && box->edge_end)) return false;
-  }
-  return true;
+  return !unit->box_edge;
 }
 
 /** The units of a line that add nothing to its height: removed white space at its start and end, under the option. */
@@ -362,6 +358,16 @@ static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation,
 static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t anchor, size_t lo,
     size_t hi, bool over, int64_t * out);
 
+/** The first of @p list from @p from to @p to that is not below @p at; the list is in order. */
+static size_t list_from(const size_t * list, size_t from, size_t to, size_t at) {
+  while (from < to) {
+    const size_t mid = from + (to - from) / 2;
+    if (list[mid] < at) from = mid + 1;
+    else to = mid;
+  }
+  return from;
+}
+
 /**
  * Take into @p top and @p bottom the marks on text that moves with box @p anchor on the line [lo, hi), from the
  * anchor's baseline: a box aligned to the line's top or bottom is aligned by all that moves with it, its ruby and
@@ -377,10 +383,12 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
     const bool over = glayinline_lay_annotation_over(p, annotation);
     /* In a column the over side is the ascent's, but in sideways-lr, which is placed mirrored. */
     const bool at_top = over != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
-    for (size_t j = from; j < to; j++) {
+    const PBox * root = &p->boxes[anchor - 1];
+    for (size_t g = list_from(p->group_units, root->group_lo, root->group_hi, from);
+        g < root->group_hi && p->group_units[g] < to; g++) {
+      const size_t j = p->group_units[g];
       const PRun * run = &p->runs[p->units[j].run];
-      if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run)
-          || !mark_on_unit(p, annotation, j)) continue;
+      if (line_relative(run) || !mark_on_unit(p, annotation, j)) continue;
       const int64_t at = run_offset(p, run);
       const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at : (int64_t)run->descent + run->base - at)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false) + glayinline_lay_annotation_thickness(p, i, lo, hi);
@@ -398,6 +406,19 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
   }
 }
 
+/** Whether anything in box @p box counts on the line [lo, hi): a unit with height, or an empty box of it. */
+static bool subtree_on_line(const LI_Paragraph * p, const PBox * box, const HeightSpan * span, size_t lo, size_t hi) {
+  const size_t end = hi < p->unit_count ? hi : p->unit_count + 1;   // the last line has what follows the text
+
+  if ((box->empty_unit_lo > lo ? box->empty_unit_lo : lo) < (box->empty_unit_hi < end ? box->empty_unit_hi : end)) {
+    return true;
+  }
+  for (size_t j = box->unit_lo > lo ? box->unit_lo : lo; j < hi && j < box->unit_hi; j++) {
+    if (has_height(p, span, j)) return true;
+  }
+  return false;
+}
+
 /** The top and bottom of what moves with box @p anchor on the line [lo, hi), from the anchor's baseline. */
 static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi,
     int64_t * top, int64_t * bottom) {
@@ -405,31 +426,36 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
   const HeightSpan span = height_span(p, lo, hi);
 
   /* A box whose strut is not counted is aligned by what it holds, or by its baseline where it holds nothing. */
-  *top = root->no_strut ? INT64_MIN : root->metrics.inline_ascent;
-  *bottom = root->no_strut ? INT64_MIN : root->metrics.inline_descent;
-  for (size_t j = lo; j < hi; j++) {
+  *top = root->strut ? root->strut_ascent : INT64_MIN;
+  *bottom = root->strut ? root->strut_descent : INT64_MIN;
+  for (size_t g = list_from(p->group_units, root->group_lo, root->group_hi, lo);
+      g < root->group_hi && p->group_units[g] < hi; g++) {
+    const size_t j = p->group_units[g];
     const PRun * run = &p->runs[p->units[j].run];
-    if (!run->box || p->boxes[run->box - 1].anchor != anchor || line_relative(run) || !has_height(p, &span, j)) continue;
+    if (line_relative(run) || !has_height(p, &span, j)) continue;
     const int64_t at = run_offset(p, run);
     if (run->inline_ascent + at > *top) *top = run->inline_ascent + at;
     if (run->inline_descent - at > *bottom) *bottom = run->inline_descent - at;
-    for (size_t b = run->box; b != anchor; b = p->boxes[b - 1].parent) {
-      const PBox * box = &p->boxes[b - 1];
-      if (box->no_strut) continue;
-      if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
-      if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
-    }
+    const PBox * box = &p->boxes[run->box - 1];
+    if (box->strut && box->strut_ascent > *top) *top = box->strut_ascent;
+    if (box->strut && box->strut_descent > *bottom) *bottom = box->strut_descent;
   }
   size_t first, end;
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
-  for (size_t e = first; e < end; e++) {
-    for (size_t b = p->empties[e].box + 1; b && b != anchor && p->boxes[b - 1].anchor == anchor;
-        b = p->boxes[b - 1].parent) {
-      const PBox * box = &p->boxes[b - 1];
-      if (box->no_strut) continue;
-      if (box->metrics.inline_ascent + box->offset > *top) *top = box->metrics.inline_ascent + box->offset;
-      if (box->metrics.inline_descent - box->offset > *bottom) *bottom = box->metrics.inline_descent - box->offset;
-    }
+  for (size_t g = list_from(p->group_empties, root->group_empty_lo, root->group_empty_hi, first);
+      g < root->group_empty_hi && p->group_empties[g] < end; g++) {
+    const PBox * box = &p->boxes[p->empties[p->group_empties[g]].box];
+    if (box->strut && box->strut_ascent > *top) *top = box->strut_ascent;
+    if (box->strut && box->strut_descent > *bottom) *bottom = box->strut_descent;
+  }
+  /* A box aligned in its own right takes what it holds with it, but not the boxes that hold it: their struts move
+   * with this one, though none of their text may. */
+  for (size_t c = root->children_lo; c < root->children_hi; c++) {
+    const PBox * child = &p->boxes[p->group_children[c] - 1];
+    const PBox * box = &p->boxes[child->parent - 1];
+    if (!box->strut || !subtree_on_line(p, child, &span, lo, hi)) continue;
+    if (box->strut_ascent > *top) *top = box->strut_ascent;
+    if (box->strut_descent > *bottom) *bottom = box->strut_descent;
   }
   anchored_marks(p, anchor, lo, hi, top, bottom);
   if (*top == INT64_MIN) *top = 0;
@@ -438,26 +464,30 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
 
 /** Where box @p index's baseline is above the line's. */
 int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent) {
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept) {
   const PBox * box = &p->boxes[index - 1];
-  int64_t top, bottom;
+  AnchorExtent own = {0, 0, 0};
 
   if (!box->anchor) return box->offset;
-  anchored_extent(p, box->anchor, lo, hi, &top, &bottom);
+  if (!kept) kept = &own;
+  if (kept->anchor != box->anchor) {
+    kept->anchor = box->anchor;
+    anchored_extent(p, box->anchor, lo, hi, &kept->top, &kept->bottom);
+  }
   const int64_t line_top = feet_over(p) ? line_descent : line_ascent;
   const int64_t line_bottom = feet_over(p) ? line_ascent : line_descent;
   switch (p->boxes[box->anchor - 1].metrics.baseline_shift) {
     case GLAYINLINE_BASELINE_SHIFT_TOP:
-      return box->offset + line_top - top;
+      return box->offset + line_top - kept->top;
     case GLAYINLINE_BASELINE_SHIFT_CENTER:
-      return box->offset + centering_shift(line_top, line_bottom, top, bottom);
+      return box->offset + centering_shift(line_top, line_bottom, kept->top, kept->bottom);
     default:
-      return box->offset + bottom - line_bottom;
+      return box->offset + kept->bottom - line_bottom;
   }
 }
 
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out) {
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept, GFNT_F26Dot6 * out) {
   int64_t shift;
   /* The line's top and bottom are its over and under sides, toward the tops and the feet. */
   const int64_t line_top = feet_over(p) ? line_descent : line_ascent;
@@ -472,7 +502,7 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_
   } else {
     shift = run_offset(p, run);
     if (run->box && p->boxes[run->box - 1].anchor) {
-      shift += glayinline_lay_box_shift(p, run->box, line_lo, line_hi, line_ascent, line_descent)
+      shift += glayinline_lay_box_shift(p, run->box, line_lo, line_hi, line_ascent, line_descent, kept)
           - p->boxes[run->box - 1].offset;
     }
   }
@@ -481,23 +511,75 @@ bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_
   return true;
 }
 
-/** One box and those around it, of the kind asked for. */
-static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t lo, size_t hi, bool anchored,
-    int centered, LayoutLineState * state, bool * any) {
-  for (size_t b = innermost; b; b = p->boxes[b - 1].parent) {
+/** Take a strut's @p over and @p under, from the line's baseline, into the line. */
+static void take_strut(const LI_Paragraph * p, int64_t over, int64_t under, LayoutLineState * state, bool * any) {
+  int64_t a, d;
+  take_extents(p, over, under, &a, &d);
+  if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
+    state->invalid = true;
+    return;
+  }
+  *any = true;
+  if (a > state->ascent) state->ascent = (GFNT_F26Dot6)a;
+  if (d > state->descent) state->descent = (GFNT_F26Dot6)d;
+}
+
+/**
+ * Take the struts of centred box @p b and those around it that move with it. Where the line is as tall as all that
+ * moves with them none can move it; until then each is placed against the line as the ones before left it.
+ */
+static void take_centered_struts(const LI_Paragraph * p, size_t b, size_t lo, size_t hi, AnchorExtent * kept,
+    LayoutLineState * state, bool * any) {
+  const size_t anchor = p->boxes[b - 1].anchor;
+
+  for (; b && p->boxes[b - 1].anchor == anchor; b = p->boxes[b - 1].parent) {
     const PBox * box = &p->boxes[b - 1];
-    if (!box->anchor != !anchored || box->no_strut) continue;
-    if (anchored && anchor_centered(p, box->anchor) != (centered != 0)) continue;
-    const int64_t shift = glayinline_lay_box_shift(p, b, lo, hi, state->ascent, state->descent);
-    int64_t a, d;
-    take_extents(p, (int64_t)box->metrics.inline_ascent + shift, (int64_t)box->metrics.inline_descent - shift, &a, &d);
-    if (a < INT32_MIN || a > INT32_MAX || d < INT32_MIN || d > INT32_MAX) {
-      state->invalid = true;
+    if (!box->strut) return;   // nor any around it
+    const int64_t shift = glayinline_lay_box_shift(p, anchor, lo, hi, state->ascent, state->descent, kept);
+    if ((int64_t)state->ascent + state->descent >= kept->top + kept->bottom) {
+      *any = true;
       return;
     }
-    *any = true;
-    if (a > state->ascent) state->ascent = (GFNT_F26Dot6)a;
-    if (d > state->descent) state->descent = (GFNT_F26Dot6)d;
+    if (box->no_strut) continue;
+    take_strut(p, (int64_t)box->metrics.inline_ascent + box->offset + shift,
+        (int64_t)box->metrics.inline_descent - box->offset - shift, state, any);
+    if (state->invalid) return;
+  }
+}
+
+/**
+ * One box and those around it, of the kind asked for. @p before is the box the last call began at: what that one
+ * reached of those around it is not taken again.
+ */
+static void add_strut_chain(const LI_Paragraph * p, size_t innermost, size_t before, size_t lo, size_t hi,
+    bool anchored, int centered, AnchorExtent * kept, LayoutLineState * state, bool * any) {
+  if (!innermost) return;
+  if (!anchored) {
+    const size_t b = p->boxes[innermost - 1].free_up;
+    if (!b) return;
+    const PBox * box = &p->boxes[b - 1];
+    if (box->strut_range) state->invalid = true;
+    else if (box->strut) take_strut(p, box->strut_ascent, box->strut_descent, state, any);
+    return;
+  }
+  /* A group at a time: the boxes that move with one anchor, then those that hold the anchor. */
+  for (size_t b = innermost; b && p->boxes[b - 1].anchor;) {
+    const PBox * box = &p->boxes[b - 1];
+    const size_t anchor = box->anchor;
+    const PBox * root = &p->boxes[anchor - 1];
+    if (box->strut && anchor_centered(p, anchor) == (centered != 0)) {
+      if (centered) {
+        take_centered_struts(p, b, lo, hi, kept, state, any);
+      }
+      else {
+        const int64_t shift = glayinline_lay_box_shift(p, anchor, lo, hi, state->ascent, state->descent, kept);
+        take_strut(p, box->strut_ascent + shift, box->strut_descent - shift, state, any);
+      }
+      if (state->invalid) return;
+    }
+    /* A group aligned to the line's top or bottom taken again does nothing; one centred in it may, as the line grows. */
+    if (!root->centred_around && before >= anchor && before <= root->end) return;
+    b = root->parent;
   }
 }
 
@@ -509,16 +591,18 @@ static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool an
     LayoutLineState * state, bool * any) {
   size_t last = 0, first, end;
   const HeightSpan span = height_span(p, lo, hi);
+  AnchorExtent kept = {0, 0, 0};
 
   for (size_t j = lo; j < hi; j++) {
     const size_t innermost = p->runs[p->units[j].run].box;
     if (innermost == last || !has_height(p, &span, j)) continue;
+    add_strut_chain(p, innermost, last, lo, hi, anchored, centered, &kept, state, any);
     last = innermost;
-    add_strut_chain(p, innermost, lo, hi, anchored, centered, state, any);
   }
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
   for (size_t e = first; e < end; e++) {
-    add_strut_chain(p, p->empties[e].box + 1, lo, hi, anchored, centered, state, any);
+    add_strut_chain(p, p->empties[e].box + 1, last, lo, hi, anchored, centered, &kept, state, any);
+    last = p->empties[e].box + 1;
   }
 }
 
@@ -538,11 +622,7 @@ static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
         || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
 
     if (!collapses || !unit->space || unit->hard || run->object || unit->line_lead != unit->line_pad
-        || unit->line_trail != unit->line_pad) return false;
-    for (size_t b = run->box; b; b = p->boxes[b - 1].parent) {
-      const PBox * box = &p->boxes[b - 1];
-      if ((box->first == j + 1 && box->edge_start) || (box->last == j + 1 && box->edge_end)) return false;
-    }
+        || unit->line_trail != unit->line_pad || unit->box_edge) return false;
   }
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
   for (size_t e = first; e < end; e++) {
@@ -600,12 +680,13 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
     size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
   bool found = false;
+  AnchorExtent kept = {0, 0, 0};
   *out = 0;
   for (size_t j = unit_lo; j < unit_hi; j++) {
     const PRun * run = &p->runs[p->units[j].run];
     GFNT_F26Dot6 shift;
     int64_t edge;
-    if (!glayinline_lay_inline_shift(p, run, line_lo, line_hi, line_ascent, line_descent, &shift)) return false;
+    if (!glayinline_lay_inline_shift(p, run, line_lo, line_hi, line_ascent, line_descent, &kept, &shift)) return false;
     edge = content_reach(p, run, over, shift);
     if (!found || edge > *out) *out = edge;
     found = true;
@@ -639,7 +720,7 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
     if (!b) continue;
     /* Its margin box: css-ruby-1 has the base container hold its bases' margin boxes. */
     const int64_t edge = box_edge(p, b, over,
-        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent))
+        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent, NULL))
         + (over ? p->boxes[b - 1].edge_over : p->boxes[b - 1].edge_under);
     if (edge > *out) *out = edge;
   }
@@ -907,7 +988,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       int64_t a = run->inline_ascent, d = run->inline_descent;
       GFNT_F26Dot6 shift = 0;
       if (glayinline_lay_run_anchored(p, run)) continue;
-      if (!glayinline_lay_inline_shift(p, run, start, end, 0, 0, &shift)) {
+      if (!glayinline_lay_inline_shift(p, run, start, end, 0, 0, NULL, &shift)) {
         state.invalid = true;
         continue;
       }
@@ -965,6 +1046,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     }
   }
   for (int centered = 0; inline_mode && start < end && centered < 2; centered++) {
+    AnchorExtent kept = {0, 0, 0};
     for (size_t j = start; j < end; j++) {
       const PRun * run = &p->runs[p->units[j].run];
       int64_t a, d;
@@ -972,7 +1054,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       if (!glayinline_lay_run_anchored(p, run) || run_centered(p, run) != (centered != 0) || !has_height(p, &span, j)) {
         continue;
       }
-      if (!glayinline_lay_inline_shift(p, run, start, end, state.ascent, state.descent, &shift)) {
+      if (!glayinline_lay_inline_shift(p, run, start, end, state.ascent, state.descent, &kept, &shift)) {
         state.invalid = true;
         continue;
       }
@@ -1125,4 +1207,133 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     else state.thickness = (GFNT_F26Dot6)thickness;
   }
   return state;
+}
+
+bool glayinline_lay_index_boxes(LI_Paragraph * p) {
+  const GLAYINLINE_Allocator * allocator = p->allocator;
+  bool anchored = false;
+
+  for (size_t i = 0; i < p->box_count; i++) p->boxes[i].end = i + 1;
+  for (size_t i = p->box_count; i--;) {
+    const PBox * box = &p->boxes[i];
+    if (box->parent && p->boxes[box->parent - 1].end < box->end) p->boxes[box->parent - 1].end = box->end;
+  }
+  for (size_t i = 0; i < p->box_count; i++) {
+    PBox * box = &p->boxes[i];
+    const PBox * parent = box->parent ? &p->boxes[box->parent - 1] : NULL;
+    int64_t over = (int64_t)box->metrics.inline_ascent + box->offset;
+    int64_t under = (int64_t)box->metrics.inline_descent - box->offset;
+
+    box->divided = box->frag_hi > box->frag_lo ? i + 1 : parent ? parent->divided : 0;
+    box->free_up = !box->anchor ? i + 1 : parent ? parent->free_up : 0;
+    anchored = anchored || box->anchor;
+    box->centred_around = anchor_centered(p, box->anchor) || (parent && parent->centred_around);
+    box->strut = !box->no_strut;
+    box->strut_ascent = box->strut ? over : INT64_MIN;
+    box->strut_descent = box->strut ? under : INT64_MIN;
+    box->strut_range = !box->anchor && box->strut
+        && (over < INT32_MIN || over > INT32_MAX || under < INT32_MIN || under > INT32_MAX);
+    /* What holds it and moves as it does: with no anchor, or with the same one. */
+    if (parent && parent->anchor == box->anchor) {
+      box->strut = box->strut || parent->strut;
+      box->strut_range = box->strut_range || parent->strut_range;
+      if (parent->strut_ascent > box->strut_ascent) box->strut_ascent = parent->strut_ascent;
+      if (parent->strut_descent > box->strut_descent) box->strut_descent = parent->strut_descent;
+    }
+  }
+  /* The nearest ruby base box at or around each. */
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY) continue;
+    const size_t base = a->part_count ? 0 : a->descriptor.base_box;
+    if (base && base <= p->box_count) p->boxes[base - 1].base_around = base;
+    for (size_t k = 0; k < a->part_count; k++) {
+      const size_t part = a->parts[k].base_box;
+      if (part && part <= p->box_count) p->boxes[part - 1].base_around = part;
+    }
+  }
+  for (size_t i = 0; i < p->box_count; i++) {
+    PBox * box = &p->boxes[i];
+    if (!box->base_around && box->parent) box->base_around = p->boxes[box->parent - 1].base_around;
+  }
+  if (!anchored) return true;
+
+  /* Where each box's units and empty boxes are, those inside it included: a box comes before what it holds. */
+  for (size_t i = 0; i < p->box_count; i++) {
+    PBox * box = &p->boxes[i];
+    box->unit_lo = box->empty_unit_lo = SIZE_MAX;
+  }
+  for (size_t j = 0; j < p->unit_count; j++) {
+    const size_t b = p->runs[p->units[j].run].box;
+    if (!b) continue;
+    if (p->boxes[b - 1].unit_lo > j) p->boxes[b - 1].unit_lo = j;
+    p->boxes[b - 1].unit_hi = j + 1;
+  }
+  for (size_t j = 0, e = 0; j <= p->unit_count; j++) {
+    const size_t end = j < p->unit_count ? (j + 1 < p->unit_count ? p->units[j + 1].empty_lo : p->trail_empty_lo)
+        : p->empty_count;
+    for (; e < end; e++) {
+      PBox * box = &p->boxes[p->empties[e].box];
+      if (box->empty_unit_lo > j) box->empty_unit_lo = j;
+      box->empty_unit_hi = j + 1;
+    }
+  }
+  for (size_t i = p->box_count; i--;) {
+    const PBox * box = &p->boxes[i];
+    if (!box->parent) continue;
+    PBox * around = &p->boxes[box->parent - 1];
+    if (around->unit_lo > box->unit_lo) around->unit_lo = box->unit_lo;
+    if (around->unit_hi < box->unit_hi) around->unit_hi = box->unit_hi;
+    if (around->empty_unit_lo > box->empty_unit_lo) around->empty_unit_lo = box->empty_unit_lo;
+    if (around->empty_unit_hi < box->empty_unit_hi) around->empty_unit_hi = box->empty_unit_hi;
+  }
+
+  /* Each anchor's units and empty boxes, in order: counted, then placed. */
+  p->group_units = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, sizeof *p->group_units);
+  p->group_empties = allocator->calloc_fn(allocator->ctx, p->empty_count + 1, sizeof *p->group_empties);
+  p->group_children = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *p->group_children);
+  if (!p->group_units || !p->group_empties || !p->group_children) return false;
+  /* Each anchor's aligned children: those aligned in their own right inside a box that moves with it. */
+  for (size_t i = 0; i < p->box_count; i++) {
+    const PBox * box = &p->boxes[i];
+    const size_t anchor = box->anchor == i + 1 && box->parent ? p->boxes[box->parent - 1].anchor : 0;
+    if (anchor) p->boxes[anchor - 1].children_hi++;
+  }
+  for (size_t i = 0, children = 0; i < p->box_count; i++) {
+    PBox * box = &p->boxes[i];
+    box->children_lo = children;
+    children += box->children_hi;
+    box->children_hi = box->children_lo;
+  }
+  for (size_t i = 0; i < p->box_count; i++) {
+    const PBox * box = &p->boxes[i];
+    const size_t anchor = box->anchor == i + 1 && box->parent ? p->boxes[box->parent - 1].anchor : 0;
+    if (anchor) p->group_children[p->boxes[anchor - 1].children_hi++] = i + 1;
+  }
+  for (size_t j = 0; j < p->unit_count; j++) {
+    const size_t b = p->runs[p->units[j].run].box;
+    if (b && p->boxes[b - 1].anchor) p->boxes[p->boxes[b - 1].anchor - 1].group_hi++;
+  }
+  for (size_t e = 0; e < p->empty_count; e++) {
+    const size_t anchor = p->boxes[p->empties[e].box].anchor;
+    if (anchor) p->boxes[anchor - 1].group_empty_hi++;
+  }
+  for (size_t i = 0, units = 0, empties = 0; i < p->box_count; i++) {
+    PBox * box = &p->boxes[i];
+    box->group_lo = units;
+    units += box->group_hi;
+    box->group_hi = box->group_lo;
+    box->group_empty_lo = empties;
+    empties += box->group_empty_hi;
+    box->group_empty_hi = box->group_empty_lo;
+  }
+  for (size_t j = 0; j < p->unit_count; j++) {
+    const size_t b = p->runs[p->units[j].run].box;
+    if (b && p->boxes[b - 1].anchor) p->group_units[p->boxes[p->boxes[b - 1].anchor - 1].group_hi++] = j;
+  }
+  for (size_t e = 0; e < p->empty_count; e++) {
+    const size_t anchor = p->boxes[p->empties[e].box].anchor;
+    if (anchor) p->group_empties[p->boxes[anchor - 1].group_empty_hi++] = e;
+  }
+  return true;
 }

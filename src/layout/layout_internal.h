@@ -124,6 +124,7 @@ typedef struct {
   bool hyphen;                 // ... and then a hyphen is added to the line
   bool hard;                   // a line must break after it: it is a forced break character
   bool collapsed_away;         // white space that collapsing removed: it is on no line, whatever line has it
+  bool box_edge;               // an inline box with a start edge begins at it, or one with an end edge ends
   bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
   uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
   bool tab;                    // one tab character
@@ -221,6 +222,24 @@ typedef struct {
   bool clone, rtl;
   bool no_strut;     // its strut is not counted in a line's height
   uint8_t ws;        // its white-space pair, as glayinline_lay_ws_pack() makes it
+  /* What a line asks of a box and those around it, gathered once: a line must not walk them. */
+  size_t depth;      // how many boxes hold it
+  size_t holder;     // 1 + the nearest box holding it that has content, or 0
+  size_t end;        // 1 + the index of the last box inside it, or of itself: the boxes inside follow it
+  size_t divided;    // 1 + the nearest box at or around it that reordering divides, or 0
+  size_t free_up;    // 1 + the nearest box at or around it that moves with no line's top or bottom, or 0
+  int64_t strut_ascent, strut_descent; // the furthest the struts reach toward the tops and the feet, its own and those
+                                       // around it that move as it does, from the line's baseline or the anchor's
+  bool centred_around; // whether it, or a box holding it, moves with one centred in the line
+  bool strut;        // whether any of those is counted
+  bool strut_range;  // whether one of them, with no anchor, is past the coordinates held
+  size_t group_lo, group_hi, group_empty_lo, group_empty_hi; // for an anchor: what moves with it, in
+                                       // LI_Paragraph.group_units and group_empties
+  size_t children_lo, children_hi;     // for an anchor: the boxes aligned in their own right inside what moves with it,
+                                       // in LI_Paragraph.group_children
+  size_t unit_lo, unit_hi, empty_unit_lo, empty_unit_hi; // where its units, and the empty boxes in it, are (with any
+                                       // box aligned to the line's top or bottom or centred in it)
+  size_t base_around;                  // 1 + the nearest ruby base box at or around it, or 0
 } PBox;
 
 /** A box with no unit of its own (empty, or holding only empty boxes), kept beside the unit it stays with. */
@@ -237,6 +256,8 @@ struct LI_Paragraph {
    * PBox.frag_lo..frag_hi, the units at which a new fragment of it begins, in logical order. */
   size_t * box_frag_at;
   size_t box_frag_count;
+  size_t * group_units, * group_empties, * group_children; // the units, and the empty boxes, that move with each top- or
+                                         // bottom-aligned box, by box
   size_t * span_box; // per span: 1 + its innermost box, or 0
   PEmpty * empties;  // by unit, and in document order within one
   size_t empty_count;
@@ -444,9 +465,24 @@ typedef struct {
   size_t left, right;   // slices
   bool used, hung;      // hung: it has only what hangs
   bool start, end;      // which of its edges this line draws
-  size_t piece, item;   // while the pieces are made: 1 + the latest piece, and the item that was last in it
-  size_t frag, piece_frag; // the reordering fragment its latest slice is in, as edges are placed and as pieces are made
+  /* While edges are placed: 1 + the places along the line of its outermost slices that hang and that do not, 1 + its
+   * latest slice that does not hang, and that slice's reordering fragment. */
+  size_t solid_left, solid_right, hang_left, hang_right, frag_slice, frag;
+  size_t solid_up;      // 1 + the nearest box at or around it with text on the line that does not hang, or 0
+  /* While the pieces are made. */
+  size_t piece;         // 1 + its latest piece
+  size_t piece_frag;    // the reordering fragment its latest slice is in
+  int64_t lo, hi;       // what it has taken and not yet given its piece and the box around it
+  int64_t over_left, over_right; // how far its piece reaches past the slice at hand
+  size_t over_next;     // 1 + the next box with such a reach, or 0
+  bool broken;          // its next thing begins a new piece
 } BoxOnLine;
+
+/** An edge of a box drawn beside a slice. */
+typedef struct {
+  size_t slice, box;
+  bool left;
+} SideEdge;
 
 /** An edge a cloned box has where one of its reordering fragments meets another on a line. */
 typedef struct {
@@ -463,6 +499,8 @@ typedef struct {
   BoxOnLine * boxes_on_line;         // per inline box, scratch for one line at a time
   size_t * boxes_found;
   size_t * box_chain;                // scratch: a slice's boxes, outermost first
+  size_t * box_open;                 // scratch: the boxes whose pieces are being made, outermost first
+  SideEdge * side_edges;             // scratch: the edges a line draws, by the slice and side they are beside
   size_t * box_tokens;               // scratch: the empty boxes beside a slice, as openings and closings
   FragEdge * frag_edges;             // scratch: a line's edges between reordering fragments of cloned boxes
   size_t next_unit;                   // where the text goes on after the lines
@@ -970,13 +1008,22 @@ bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run);
 /** The empties of the line [lo, hi), as a range of indices. */
 void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, size_t * first, size_t * end);
 
+/** What moves with a top- or bottom-aligned box on one line, kept between calls for that line; zero for none. */
+typedef struct {
+  size_t anchor;
+  int64_t top, bottom;
+} AnchorExtent;
+
+/** Gather what lines ask of the inline boxes, when they are made. Returns false when memory runs out. */
+bool glayinline_lay_index_boxes(LI_Paragraph * p);
+
 /** Where box @p index (1 + its place) has its baseline above that of the line [lo, hi). */
 int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent);
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept);
 
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, GFNT_F26Dot6 * out);
+    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept, GFNT_F26Dot6 * out);
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim);

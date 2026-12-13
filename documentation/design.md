@@ -366,7 +366,15 @@ testing, carets and selection are the unelided line's, as the specification asks
 whole spans. The spans style their glyphs; a box gives its strut, counted on every line that holds some of its content
 (or of a descendant's), and its alignment and baseline shift, measured against its parent's strut and carried by all
 inside it. A box shifted to `top` or `bottom` moves as one with its subtree, against the line box, by what of that subtree
-the line holds. A box also has the inline edges, sliced or cloned. A box with no text counts too (below).
+the line holds, a box in it that holds only another `top` or `bottom` box included. A box also has the inline edges,
+sliced or cloned. A box with no text counts too (below).
+
+**Depth.** The library takes any depth of boxes, and its cost grows with the number of boxes plus the text, not with
+their product: what a unit or a line needs of the boxes around it is gathered when the paragraph is made, and a line's
+pieces and edges are made by walking only the boxes that differ from one thing along it to the next. Three cases still
+walk every box, per stretch of text: a box centered in the line that is taller than the rest of it, boxes that bidi
+reordering divides, and what hangs at a line's end, each at most once for each place where the walk changes. A caller
+that takes untrusted documents should still bound the number of boxes.
 
 **The line height quirks.** Three switches let a caller give the Quirks Mode Standard's line height calculation quirk
 (section 3.3), in rows and in columns alike; which boxes it applies to is the caller's to decide.
@@ -1695,13 +1703,6 @@ so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flo
   edge moves its stretch), so there is none and the layout's search goes by its step.
 
 ### 2.7 Deliberately not here
-
-- **A bound on nesting depth.** The library takes any depth of inline boxes,
-  but its box passes walk each run's ancestors, so their cost grows with text
-  times depth: 8,000 boxes nested one inside the next, a character in each,
-  take about two seconds to create and lay out on an x86-64 build host, and
-  1,000 about 30 milliseconds. A caller that takes untrusted documents bounds
-  the depth, as browsers' HTML parsers do (at 512).
 
 Hyphenation data (the seam and the pattern engine are built; the files are the caller's), the dictionary itself for word breaking in the `SA` scripts (the caller's `sa_break_provider`
 is built and reaches `unicode`'s line breaker; no dictionary is carried),

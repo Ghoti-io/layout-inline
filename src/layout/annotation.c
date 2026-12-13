@@ -459,8 +459,15 @@ GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator *
       if ((out->cut[n] & 1) && !b->clone) c->edge_start = 0;
       if ((out->cut[n] & 2) && !b->clone) c->edge_end = 0;
       c->parent = 0;
-      for (size_t q = 0; b->parent && q < n; q++) {
-        if (out->from[q] == b->parent - 1) c->parent = q + 1;
+      /* What is kept so far is in order, so its parent is found by halves. */
+      for (size_t lo = 0, hi = n; b->parent && lo < hi;) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (out->from[mid] == b->parent - 1) {
+          c->parent = mid + 1;
+          break;
+        }
+        if (out->from[mid] < b->parent - 1) lo = mid + 1;
+        else hi = mid;
       }
       out->from[n] = k;
       n++;
@@ -662,21 +669,20 @@ static bool is_base_box(const LI_Paragraph * p, size_t b) {
 }
 
 bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_start, size_t base_end) {
-  for (size_t c = b; c; c = p->boxes[c - 1].parent) {
-    const PBox * box = &p->boxes[c - 1];
-    if (!box->first || p->cp_byte[p->units[box->first - 1].cp_start] < base_start
-        || p->cp_byte[p->units[box->last - 1].cp_end] > base_end) return false;
-    if (is_base_box(p, c)) return true;
-  }
-  return false;
+  if (!b || !p->boxes[b - 1].first) return false;
+  /* The nearest base box at or around it: one further out covers more, so is outside if this one is. */
+  const size_t base = p->boxes[b - 1].base_around;
+  if (!base) return false;
+  const PBox * box = &p->boxes[base - 1];
+  return p->cp_byte[p->units[box->first - 1].cp_start] >= base_start
+      && p->cp_byte[p->units[box->last - 1].cp_end] <= base_end;
 }
 
 bool glayinline_lay_box_outside_base(const LI_Paragraph * p, size_t b, size_t base_box) {
   if (!base_box || base_box > p->box_count) return false;
-  size_t outer = p->boxes[base_box - 1].parent;
-  while (outer && !is_base_box(p, outer)) outer = p->boxes[outer - 1].parent;
-  for (; outer; outer = p->boxes[outer - 1].parent) if (outer == b) return true;
-  return false;
+  const size_t parent = p->boxes[base_box - 1].parent;
+  const size_t outer = parent ? p->boxes[parent - 1].base_around : 0;
+  return b && outer && b <= outer && outer <= p->boxes[b - 1].end;
 }
 
 /*
@@ -688,16 +694,14 @@ static GFNT_F26Dot6 base_edges(const LI_Paragraph * p, size_t lo, size_t hi) {
   if (!p->options.boxes || hi <= lo) return 0;
   const size_t start = p->cp_byte[p->units[lo].cp_start], end = p->cp_byte[p->units[hi - 1].cp_end];
   int64_t sum = 0;
+  size_t base = 0;   // the outermost base box within the units whose boxes are being passed, or 0
   for (size_t b = 1; b <= p->options.box_count; b++) {
     const LI_InlineBox * box = &p->options.boxes[b - 1];
+    /* A box comes before those inside it, which are the ones whose parents are no earlier than it. */
+    if (base && box->parent < base) base = 0;
+    if (!base && box->start >= start && box->end <= end && is_base_box(p, b)) base = b;
     if (box->start == box->end && (box->start <= start || box->start >= end)) continue;
-    for (size_t c = b; c && c <= p->options.box_count; c = p->options.boxes[c - 1].parent) {
-      const LI_InlineBox * holder = &p->options.boxes[c - 1];
-      if (holder->start < start || holder->end > end) break;
-      if (!is_base_box(p, c)) continue;
-      sum += (int64_t)box->edge_start + box->edge_end;
-      break;
-    }
+    if (base) sum += (int64_t)box->edge_start + box->edge_end;
   }
   return sum > INT32_MAX ? INT32_MAX : sum < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)sum;
 }

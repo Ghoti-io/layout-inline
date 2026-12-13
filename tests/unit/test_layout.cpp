@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iomanip>
 #include <cstdlib>
+#include <ctime>
 #include <cstring>
 #include <memory>
 #include <map>
@@ -19350,4 +19351,96 @@ TEST(LayoutBoxFragments, ReorderingCanDivideMoreBoxesThanThereAreUnits) {
     EXPECT_TRUE(line.boxes[i].start_edge && line.boxes[i].end_edge) << "a cloned box's pieces have both edges";
   }
   EXPECT_EQ(pieces, std::vector<size_t>(boxes.size(), 2));
+}
+
+namespace {
+
+/** The processor time to make and lay out a paragraph of @p depth nested boxes around as many spans. */
+double nested_boxes_seconds(const Font & font, int kind, size_t depth) {
+  const GLAYINLINE_TextSpan base = plain_span(font, 1);
+  std::string text;
+  std::vector<GLAYINLINE_TextSpan> spans;
+  std::vector<size_t> at{0};
+  GLAYINLINE_TextRules rules{};
+  for (size_t i = 0; i < depth; i++) {
+    /* Now and then a right-to-left letter, so that reordering divides the boxes around it. */
+    const bool rtl = kind == 2 && i % 1000 == 500;
+    text += rtl ? "\xD7\x90" : "X";
+    GLAYINLINE_TextSpan span = base;
+    span.length = rtl ? 2 : 1;
+    spans.push_back(span);
+    at.push_back(text.size());
+  }
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  for (size_t i = 0; i < depth; i++) {
+    GLAYINLINE_InlineBox box = box_of(base, i, at[i], at[depth], 0, 0, kind == 2);
+    if (kind == 1) box.style.baseline_shift = i % 2 ? GLAYINLINE_BASELINE_SHIFT_NONE : GLAYINLINE_BASELINE_SHIFT_TOP;
+    if (kind == 3) box.start = box.end = 0;
+    if (kind == 4) {
+      box.text_rules = &rules;
+      box.wrap_inside = GLAYINLINE_WRAP_INSIDE_AVOID;
+    }
+    boxes.push_back(box);
+  }
+  GLAYINLINE_ParagraphOptions options = boxed(boxes);
+  GLAYINLINE_Annotation ruby{};
+  if (kind == 5) {
+    ruby = ruby_over(base, 0, at[depth], "a", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.base_box = 1;
+    options.annotations = &ruby;
+    options.annotation_count = 1;
+  }
+  const std::clock_t from = std::clock();
+  Para para(text, spans, options);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  /* Not Para::lay, which records what it lays out: these are too big for the golden snapshot. */
+  for (double width : {(double)GLAYINLINE_UNBOUNDED, 2000.0}) {
+    glayinline_layout_free(&para.layout);
+    EXPECT_EQ(glayinline_paragraph_layout(para.p, width, &para.layout, nullptr), GLAYINLINE_OK);
+  }
+  return (double)(std::clock() - from) / CLOCKS_PER_SEC;
+}
+
+}  // namespace
+
+TEST(LayoutBoxDepth, TheTimeGrowsWithTheDepthAndNotWithItsSquare) {
+  Font font({'a', 0x5D0, 'X'});
+  const char * kinds[] = {"plain", "aligned to the top", "divided by reordering", "empty", "with text rules", "in a ruby base"};
+  for (int kind = 0; kind < 6; kind++) {
+    SCOPED_TRACE(kinds[kind]);
+    const double small = std::max(nested_boxes_seconds(font, kind, 2000), 0.001);
+    const double large = nested_boxes_seconds(font, kind, 32000);
+    /* Sixteen times the boxes: about sixteen times as long, where the square would be 256. */
+    EXPECT_LT(large / small, 80.0) << small << " s and " << large << " s";
+  }
+}
+
+TEST(LayoutBoxAlignment, ABoxThatHoldsOnlyAnAlignedOneCountsOnceInWhatMovesWithItsOwn) {
+  // An outer box at the line's top holds a taller box, which holds nothing but another box at the top. The taller
+  // box's strut moves with the outer one, so the line is as tall as it, however many spans are inside.
+  Font font({'X'});
+  const GLAYINLINE_TextSpan base = plain_span(font, 1);
+  for (GLAYINLINE_BaselineShift shift : {GLAYINLINE_BASELINE_SHIFT_TOP, GLAYINLINE_BASELINE_SHIFT_BOTTOM}) {
+    double height = 0;
+    for (size_t n : {1u, 2u, 6u}) {
+      const std::string text(n, 'X');
+      std::vector<GLAYINLINE_TextSpan> spans(n, base);
+      for (auto & span : spans) span.length = 1;
+      std::vector<GLAYINLINE_InlineBox> boxes = {box_of(base, 0, 0, n), box_of(base, 1, 0, n)};
+      /* A box each, so that what follows the chain is taken span by span. */
+      for (size_t i = 0; i < n; i++) boxes.push_back(box_of(base, 2, i, i + 1));
+      boxes[0].style.baseline_shift = shift;
+      boxes[1].style.size = 3 * kSize;
+      for (size_t i = 0; i < n; i++) boxes[2 + i].style.baseline_shift = shift;
+      Para para(text, spans, boxed(boxes));
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      if (n == 1) height = para.layout.height;
+      EXPECT_EQ(para.layout.height, height) << n << " spans, shift " << shift;
+    }
+    /* The taller box's strut: three times a line of the small text. */
+    Para alone("X", {base});
+    ASSERT_EQ(alone.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(height, 3 * alone.layout.height) << "shift " << shift;
+  }
 }

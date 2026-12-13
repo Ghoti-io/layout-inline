@@ -47,6 +47,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
 
   line->runs = &state->runs[*state->run_used];
   line->run_count = slice_count;
+  AnchorExtent kept = {0, 0, 0};
   for (size_t v = 0; v < slice_count; v++) {
     const Slice * slice = &state->slices[state->order[v]];
     const PRun * pr = slice->pr;
@@ -160,7 +161,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           advance = 0;
         }
         if (!glayinline_lay_inline_shift(p, pr, state->unit_start, state->unit_end,
-                state->line_ascent, state->line_descent, &shift)) {
+                state->line_ascent, state->line_descent, &kept, &shift)) {
           state->failed = true;
           return;
         }
