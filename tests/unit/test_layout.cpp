@@ -651,6 +651,117 @@ std::vector<std::pair<uint32_t, const GFNT_Face *>> presented(const std::string 
 
 }  // namespace
 
+TEST(LayoutFaceFeatures, EachFaceOfAListTakesItsOwn) {
+  // Two faces, each of whose `ss01` turns its first glyph into its second.
+  const std::vector<glayinlinetest::Table> gsub = {
+      {GFNT_TAG('G', 'S', 'U', 'B'), single_substitution(GFNT_TAG('s', 's', '0', '1'), 1, 2)}};
+  Font a({'a', 'c'}, false, 0, 0, {}, gsub), b({'b', 'd'}, false, 0, 0, {}, gsub);
+  const GFNT_Face * faces[2] = {a.face, b.face};
+  const GFNT_ShapeFeature on{GFNT_TAG('s', 's', '0', '1'), 1, 0, GFNT_SHAPE_END};
+  const GFNT_ShapeFeature * first[2] = {&on, nullptr};
+  const GFNT_ShapeFeature * second[2] = {nullptr, &on};
+  const size_t first_counts[2] = {1, 0}, second_counts[2] = {0, 1};
+
+  GLAYINLINE_TextSpan span{};
+  span.length = 2;
+  span.style.faces = faces;
+  span.style.face_count = 2;
+  span.style.size = kSize;
+  span.style.features = &on;   // given per face, the span's own list is not used
+  span.style.feature_count = 1;
+  auto glyphs = [&](const std::string & text, const std::vector<GLAYINLINE_TextSpan> & spans,
+                    GLAYINLINE_ParagraphOptions o = {}, double width = GLAYINLINE_UNBOUNDED) {
+    Para para(text, spans, o);
+    std::vector<uint32_t> out;
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (para.created != GLAYINLINE_OK) return out;
+    EXPECT_EQ(para.lay(width), GLAYINLINE_OK);
+    for (size_t i = 0; i < para.layout.line_count; i++) {
+      for (size_t r = 0; r < para.layout.lines[i].run_count; r++) {
+        const GLAYINLINE_LineRun & run = para.layout.lines[i].runs[r];
+        for (size_t g = 0; g < run.glyph_count; g++) out.push_back(run.glyphs[g].glyph);
+      }
+    }
+    return out;
+  };
+  using Ids = std::vector<uint32_t>;
+
+  span.style.face_features = first;
+  span.style.face_feature_counts = first_counts;
+  EXPECT_EQ(glyphs("ab", {span}), (Ids{2, 1}));
+  GLAYINLINE_TextSpan other = span;
+  other.style.face_features = second;
+  other.style.face_feature_counts = second_counts;
+  EXPECT_EQ(glyphs("ab", {other}), (Ids{1, 2}));
+
+  // Two spans whose lists differ are not shaped as one item.
+  GLAYINLINE_TextSpan left = span, right = other;
+  left.length = right.length = 1;
+  EXPECT_EQ(glyphs("aa", {left, right}), (Ids{2, 1}));
+
+  // The edges of a line, shaped again, take the list of the face that shaped them.
+  // The pair is kerned, so the text cannot be cut there without shaping each side on its own.
+  Font kerned({'a', 'c'}, false, 0, 0, {},
+      {gsub[0], {GFNT_TAG('G', 'P', 'O', 'S'), one_kern(2, 2, -100)}});
+  const GFNT_Face * kerned_faces[2] = {kerned.face, b.face};
+  GLAYINLINE_TextSpan cut = span;
+  cut.style.faces = kerned_faces;
+  cut.style.features = nullptr;
+  cut.style.feature_count = 0;
+  GLAYINLINE_ParagraphOptions anywhere{};
+  anywhere.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  EXPECT_EQ(glyphs("aa", {cut}, anywhere, 1), (Ids{2, 2}));
+
+  // A feature's range follows the text a transform changes the length of: the sharp s becomes "SS".
+  Font upper({'S', 'A'}, false, 0, 0, {},
+      {{GFNT_TAG('G', 'S', 'U', 'B'), single_substitution(GFNT_TAG('s', 's', '0', '1'), 2, 1)}});
+  const GFNT_Face * one[1] = {upper.face};
+  const GFNT_ShapeFeature on_a{GFNT_TAG('s', 's', '0', '1'), 1, 1, 2};
+  const GFNT_ShapeFeature * ranged[1] = {&on_a};
+  const size_t ranged_count[1] = {1};
+  GLAYINLINE_TextSpan sharp = span;
+  sharp.length = 3;
+  sharp.style.faces = one;
+  sharp.style.face_count = 1;
+  sharp.style.features = nullptr;
+  sharp.style.feature_count = 0;
+  sharp.style.face_features = ranged;
+  sharp.style.face_feature_counts = ranged_count;
+  sharp.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE;
+  EXPECT_EQ(glyphs("\xC3\x9F" "a", {sharp}), (Ids{1, 1, 1}));
+
+  // As does a range of the span's own list.
+  GLAYINLINE_TextSpan common = sharp;
+  common.style.face_features = nullptr;
+  common.style.face_feature_counts = nullptr;
+  common.style.features = &on_a;
+  common.style.feature_count = 1;
+  EXPECT_EQ(glyphs("\xC3\x9F" "a", {common}), (Ids{1, 1, 1}));
+
+  // With font-variant-emoji the text has selectors added to it, past which the ranges move.
+  Font featured({'#', 'a', 'b', 'Z'}, false, 0, 0, {},
+      {{GFNT_TAG('G', 'S', 'U', 'B'), single_substitution(GFNT_TAG('s', 's', '0', '1'), 2, 3)}},
+      variation_subtable(0xFE0F, {{'#', 4}}));
+  const GFNT_Face * emoji_faces[1] = {featured.face};
+  const GFNT_ShapeFeature on_first_a{GFNT_TAG('s', 's', '0', '1'), 1, 1, 2};
+  const GFNT_ShapeFeature * emoji_list[1] = {&on_first_a};
+  GLAYINLINE_TextSpan emoji = sharp;
+  emoji.style.faces = emoji_faces;
+  emoji.style.face_features = emoji_list;
+  emoji.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_NONE;
+  emoji.style.font_variant_emoji = GLAYINLINE_FONT_VARIANT_EMOJI_EMOJI;
+  EXPECT_EQ(glyphs("#aa", {emoji}), (Ids{4, 3, 2}));
+
+  GLAYINLINE_TextSpan bad = span;
+  bad.style.face_feature_counts = nullptr;
+  Para refused("ab", {bad});
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
+  const size_t too_many[2] = {1, 1};
+  bad.style.face_feature_counts = too_many;
+  Para missing("ab", {bad});
+  EXPECT_EQ(missing.created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutEmojiVariant, AValueShapesAParticipatingCharacterAsIfItsSelectorFollowedIt) {
   // '#' (text by default) and U+231A WATCH (emoji by default) take glyphs 4 and 5 after U+FE0F; 'a' is not one.
   Font font({'a', '#', 0x231A, 'Z', 'Y'}, false, 0, 0, {}, {}, variation_subtable(0xFE0F, {{'#', 4}, {0x231A, 5}}));
@@ -999,6 +1110,8 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
   const GFNT_ShapeFeature liga{GFNT_TAG('l', 'i', 'g', 'a'), 0, 0, SIZE_MAX};
   const GFNT_Variation somewhere{nullptr, 0, GFNT_DELTA_ROUND_HALF_UP};
   const GFNT_Variation * each_somewhere[1] = {&somewhere};
+  const GFNT_ShapeFeature * each_liga[1] = {&liga};
+  const size_t each_one[1] = {1};
   using Change = std::function<void(GLAYINLINE_TextStyle &)>;
   const std::vector<std::pair<const char *, Change>> changes = {
       {"faces", [&](GLAYINLINE_TextStyle & s) { s.faces = other_faces; }},
@@ -1006,6 +1119,7 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"language", [](GLAYINLINE_TextStyle & s) { s.language = GFNT_TAG('T', 'R', 'K', ' '); }},
       {"content_language", [](GLAYINLINE_TextStyle & s) { s.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE; }},
       {"features", [&](GLAYINLINE_TextStyle & s) { s.features = &liga; s.feature_count = 1; }},
+      {"face_features", [&](GLAYINLINE_TextStyle & s) { s.face_features = each_liga; s.face_feature_counts = each_one; }},
       {"variation", [&](GLAYINLINE_TextStyle & s) { s.variation = &somewhere; }},
       {"face_variations", [&](GLAYINLINE_TextStyle & s) { s.face_variations = each_somewhere; }},
       {"line_metrics", [](GLAYINLINE_TextStyle & s) { s.line_metrics = GFNT_LINE_METRICS_HHEA; }},

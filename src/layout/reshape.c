@@ -132,9 +132,14 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   // One face, so its own location and none of the list's.
   so.face_variations = NULL;
   so.variation = glayinline_lay_face_variation(style, pr->face_index);
-  features = glayinline_lay_cut_features(allocator, style, p->span_cp[pr->span], cp_lo, cp_hi, &feature_count);
-  if (style->feature_count && !features) {
-    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the features");
+  {
+    size_t own;
+    const GFNT_ShapeFeature * list = glayinline_lay_face_feature_list(style, pr->face_index, &own);
+
+    features = glayinline_lay_cut_features(allocator, list, own, p->span_cp[pr->span], cp_lo, cp_hi, &feature_count);
+    if (own && !features) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the features");
+    }
   }
   so.features = features;
   so.feature_count = feature_count;

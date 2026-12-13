@@ -162,6 +162,24 @@ static const GFNT_Face * drawing_face(const GFNT_Face * const * faces, size_t co
   return faces[0];
 }
 
+/** A range moved past the selectors added before it: `shift[i]` before code point i of n, in m all told. */
+typedef struct {
+  const size_t * shift;
+  size_t n, m;
+} SelectorShift;
+
+static bool shift_feature(const void * ctx, GFNT_ShapeFeature * f) {
+  const SelectorShift * s = ctx;
+
+  if (f->start != GFNT_SHAPE_END) {
+    f->start = f->start >= s->n ? s->m : f->start + s->shift[f->start];
+  }
+  if (f->end != GFNT_SHAPE_END) {
+    f->end = f->end >= s->n ? s->m : f->end + s->shift[f->end];
+  }
+  return true;
+}
+
 GFNT_Result glayinline_lay_shape_presented(const GFNT_Face * const * faces, size_t face_count, const uint32_t * cps,
     size_t n, const GFNT_ShapeOptions * options, GLAYINLINE_FontVariantEmoji value, uint32_t prefer,
     const GLAYINLINE_Allocator * allocator, GFNT_FaceRuns * out, GFNT_Error * error) {
@@ -182,10 +200,16 @@ GFNT_Result glayinline_lay_shape_presented(const GFNT_Face * const * faces, size
   size_t * before = NULL;    /* selectors added before each index of the shaped text */
   size_t * shift = NULL;     /* selectors added before each index of the source */
   GFNT_ShapeFeature * features = NULL;
+  const GFNT_ShapeFeature ** face_lists = reorder && options->face_features
+      ? allocator->malloc_fn(allocator->ctx, face_count * sizeof *face_lists) : NULL;
+  size_t * face_counts = reorder && options->face_features
+      ? allocator->malloc_fn(allocator->ctx, face_count * sizeof *face_counts) : NULL;
+  void * shifted = NULL;
   size_t added = 0;
   GFNT_Result r = GFNT_OK;
 
-  if (!add || (reorder && (!ordered || !from)) || (reorder && options->face_variations && !located)) {
+  if (!add || (reorder && (!ordered || !from)) || (reorder && options->face_variations && !located)
+      || (reorder && options->face_features && (!face_lists || !face_counts))) {
     r = gfnt_error_set(error, GFNT_ERR_OOM, 0, 0, GFNT_GLYPH_NONE, "no memory for the emoji presentation");
     goto done;
   }
@@ -200,11 +224,19 @@ GFNT_Result glayinline_lay_shape_presented(const GFNT_Face * const * faces, size
           from[k] = f;
           ordered[k] = faces[f];
           if (located) located[k] = options->face_variations[f];
+          if (face_lists) {
+            face_lists[k] = options->face_features[f];
+            face_counts[k] = options->face_feature_counts[f];
+          }
           k++;
         }
       }
     }
     if (located) so.face_variations = located;
+    if (face_lists) {
+      so.face_features = face_lists;
+      so.face_feature_counts = face_counts;
+    }
   }
   /* A selector the value implies is added where the face that draws the character has a sequence for it, which
    * takes the selector into the character's glyph; one it has none for would be drawn as the face's space. */
@@ -249,16 +281,20 @@ GFNT_Result glayinline_lay_shape_presented(const GFNT_Face * const * faces, size
     }
     shift[n] = added;
     before[m] = added;
+    const SelectorShift moved = {shift, n, m};
     for (size_t f = 0; f < options->feature_count; f++) {
       features[f] = options->features[f];
-      if (features[f].start != GFNT_SHAPE_END) {
-        features[f].start = features[f].start >= n ? m : features[f].start + shift[features[f].start];
-      }
-      if (features[f].end != GFNT_SHAPE_END) {
-        features[f].end = features[f].end >= n ? m : features[f].end + shift[features[f].end];
-      }
+      shift_feature(&moved, &features[f]);
     }
     so.features = features;
+    if (so.face_features) {
+      shifted = glayinline_lay_map_feature_lists(allocator, so.face_features, so.face_feature_counts, face_count,
+          shift_feature, &moved, &so.face_features, &so.face_feature_counts);
+      if (!shifted) {
+        r = gfnt_error_set(error, GFNT_ERR_OOM, 0, 0, GFNT_GLYPH_NONE, "no memory for the emoji presentation");
+        goto done;
+      }
+    }
     r = gfnt_faces_shape(reorder ? ordered : faces, face_count, text, m, &so, allocator, out, error);
     /* Back to the source's indices: the font took each added selector into its character's glyph and cluster. */
     for (size_t s = 0; r == GFNT_OK && s < out->count; s++) {
@@ -285,5 +321,8 @@ done:
   allocator->free_fn(allocator->ctx, ordered);
   allocator->free_fn(allocator->ctx, located);
   allocator->free_fn(allocator->ctx, from);
+  allocator->free_fn(allocator->ctx, face_lists);
+  allocator->free_fn(allocator->ctx, face_counts);
+  allocator->free_fn(allocator->ctx, shifted);
   return r;
 }

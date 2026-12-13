@@ -149,6 +149,8 @@ typedef struct LI_TextStyle {
   /** Features; a range counts code points from the start of the span. */
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
+  const GFNT_ShapeFeature * const * face_features; ///< One list per face, in place of features, or NULL.
+  const size_t * face_feature_counts;
   const GFNT_Variation * variation; ///< The location in the design space, or NULL.
   const GFNT_Variation * const * face_variations; ///< One per face, in place of variation, or NULL.
   /** Whose line metrics a line takes from this span; zero is the font's own. */

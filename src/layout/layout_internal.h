@@ -259,6 +259,7 @@ struct LI_Paragraph {
   LI_TextStyle * styles;     // one per span, copied
   GFNT_F26Dot6 * ideographic_advance; // first shaped Han advance per style span, for punctuation
   GFNT_ShapeFeature ** owned_features; // transformed copies when codepoint counts change
+  void ** owned_face_features;         // the same, of a span's per-face lists
   size_t * span_cp;            // span_count + 1: the code point each span starts at
   /* Every isolate initiator and PDI that a span's or box's unicode-bidi stands for, in text order: the code point it
    * goes before and the level it resolved to (UAX #9 X5a-X6a). Reordering a line keeps them between an isolate and
@@ -709,8 +710,25 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
     const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim, LineReshape * out,
     GLAYINLINE_Error * error);
 void glayinline_lay_reshape_free(const LI_Paragraph * p, LineReshape * reshape);
-GFNT_ShapeFeature * glayinline_lay_cut_features(const GLAYINLINE_Allocator * allocator, const LI_TextStyle * style,
-    size_t span_start, size_t from, size_t to, size_t * count);
+
+/** Change one feature of a list, or return false to leave it out. */
+typedef bool (*FeatureMap)(const void * ctx, GFNT_ShapeFeature * feature);
+
+/**
+ * Copies of @p n feature lists, each feature passed through @p map, in one block the caller frees; NULL on no
+ * memory. A list with a count of 0 comes out empty.
+ */
+void * glayinline_lay_map_feature_lists(const GLAYINLINE_Allocator * allocator,
+    const GFNT_ShapeFeature * const * lists, const size_t * counts, size_t n, FeatureMap map, const void * ctx,
+    const GFNT_ShapeFeature * const ** out_lists, const size_t ** out_counts);
+
+/** The features face @p face of @p style's list takes. */
+const GFNT_ShapeFeature * glayinline_lay_face_feature_list(const LI_TextStyle * style, size_t face, size_t * count);
+
+/** A list of a span's features, cut to [from, to) of the whole text and rebased; NULL for none, or on no memory. */
+GFNT_ShapeFeature * glayinline_lay_cut_features(const GLAYINLINE_Allocator * allocator,
+    const GFNT_ShapeFeature * features, size_t feature_count, size_t span_start, size_t from, size_t to,
+    size_t * count);
 
 GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
     const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);

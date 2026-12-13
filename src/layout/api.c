@@ -364,6 +364,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->line_fit_under = s->line_fit_under;
   o->features = s->features;
   o->feature_count = s->feature_count;
+  o->face_features = s->face_features;
+  o->face_feature_counts = s->face_feature_counts;
   o->variation = s->variation;
   o->face_variations = s->face_variations;
   o->line_metrics = s->line_metrics;

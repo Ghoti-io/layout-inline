@@ -627,6 +627,15 @@ typedef struct GLAYINLINE_TextStyle {
   const GFNT_ShapeFeature * features;
   size_t feature_count;            ///< How many entries @p features has.
   /**
+   * Each face's own features, one list per face of @p faces in place of @p features, with each list's length in
+   * @p face_feature_counts: CSS `@font-feature-values` names a `font-variant-alternates` value per family, so the
+   * faces of one list may take different ones. Ranges are as in @p features. NULL to apply @p features to every
+   * face; a face with a count of 0 gets none, and its list may be NULL. A face the font provider adds beyond the
+   * list takes @p features.
+   */
+  const GFNT_ShapeFeature * const * face_features;
+  const size_t * face_feature_counts; ///< How many entries each list of @p face_features has.
+  /**
    * The location in the design space, or NULL: normalized coordinates of a face, so it suits only faces with
    * those axes; font refuses it for a face with fewer (::GLAYINLINE_ERR_INVALID, with font's diagnostic).
    * A list mixing faces gives @p face_variations.

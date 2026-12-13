@@ -134,6 +134,7 @@ field by field with their recorded baseline).
 | Decoration geometry | `glayinline_paragraph_decoration_layout()` | Chromium (`check-oracle-css`) |
 | `font-size-adjust`, per face | `GLAYINLINE_TextStyle.size_adjust`; `GLAYINLINE_LineRun.size` | Chromium and Firefox, one face (`check-oracle-css`); per face, the specification and Firefox (unit tests, §2.8) |
 | Locations of variable faces, per face | `GLAYINLINE_TextStyle.variation`, `face_variations`; `GLAYINLINE_LineRun.variation` | `font`'s shaping and metrics at the same locations (unit tests, §2.8) |
+| Shaping features, per face | `GLAYINLINE_TextStyle.face_features`, `face_feature_counts` | the specification (`@font-feature-values` is per family); unit tests |
 | Capitals and positions, and their synthesis | `GLAYINLINE_TextStyle.caps`, `position`, `forbid_synthesis` | `font`'s shaping of the same text (unit tests; the synthesis is `font`'s, §2.8) |
 | Text properties | `white_space_collapse`, `no_wrap`, `word_break`, `overflow_wrap`, `line_break`, `text_align_last`, `text_wrap_style`, `text_autospace`, `text_spacing_trim`, `GLAYINLINE_TextStyle.word_spacing`, `letter_spacing` (negative ones too), `text_transform` | Chromium and Firefox (`check-oracle-css`) |
 | Justification, kashida | `justify`, `space_share`, `justify_last` | Chromium; the Chromium patch's screenshots (`check-oracle-kashida`) |
@@ -1258,6 +1259,12 @@ line; and `font-size-adjust: 0` is the same as `font-size: 0`). A negative size,
 non-finite one, is refused. The scale the API chooses (section 3) takes its reference
 size and its smallest and largest em from the spans that have a size, and a paragraph
 with none has no em to scale for.
+
+**Features per face.** `features` is one list for every face of the span's;
+`face_features` gives each face its own, which `font-variant-alternates` needs
+where `@font-feature-values` names a value differently per family. A face the
+font provider adds takes `features`. Ranges are the span's in both, and follow
+the text through `text-transform` and the selectors `font-variant-emoji` adds.
 
 **Emoji presentation.** `GLAYINLINE_TextStyle.font_variant_emoji` is CSS Fonts 4's
 `font-variant-emoji`. It touches only the Emoji Presentation Participating Code

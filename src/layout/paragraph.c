@@ -546,41 +546,125 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   return true;
 }
 
-/** The features of a span, cut to [from, to) of the whole text and rebased. */
+const GFNT_ShapeFeature * glayinline_lay_face_feature_list(const LI_TextStyle * style, size_t face, size_t * count) {
+  if (style->face_features && face < style->face_count) {
+    *count = style->face_feature_counts[face];
+    return style->face_features[face];
+  }
+  *count = style->feature_count;
+  return style->features;
+}
+
+void * glayinline_lay_map_feature_lists(const GLAYINLINE_Allocator * allocator,
+    const GFNT_ShapeFeature * const * lists, const size_t * counts, size_t n, FeatureMap map, const void * ctx,
+    const GFNT_ShapeFeature * const ** out_lists, const size_t ** out_counts) {
+  size_t total = 0;
+
+  for (size_t f = 0; f < n; f++) total += counts[f];
+  /* The pointers, then the counts, then the features. */
+  const size_t heads = n * (sizeof(GFNT_ShapeFeature *) + sizeof(size_t));
+  char * block = allocator->calloc_fn(allocator->ctx, 1, heads + total * sizeof(GFNT_ShapeFeature));
+  if (!block) return NULL;
+  const GFNT_ShapeFeature ** list = (const GFNT_ShapeFeature **)block;
+  size_t * size = (size_t *)(block + n * sizeof *list);
+  GFNT_ShapeFeature * next = (GFNT_ShapeFeature *)(block + heads);
+
+  for (size_t f = 0; f < n; f++) {
+    list[f] = next;
+    for (size_t i = 0; i < counts[f]; i++) {
+      GFNT_ShapeFeature feature = lists[f][i];
+
+      if (map(ctx, &feature)) {
+        *next++ = feature;
+        size[f]++;
+      }
+    }
+  }
+  *out_lists = list;
+  *out_counts = size;
+  return block;
+}
+
+/** Where a span's features are cut: a span that starts at `span_start`, the part [from, to). */
+typedef struct {
+  size_t span_start, from, to;
+} FeatureCut;
+
+static bool cut_feature(const void * ctx, GFNT_ShapeFeature * f) {
+  const FeatureCut * cut = ctx;
+  size_t s = cut->span_start + f->start;
+  size_t e = f->end == GFNT_SHAPE_END ? cut->to : cut->span_start + f->end;
+
+  if (s < cut->from) {
+    s = cut->from;
+  }
+  if (e > cut->to) {
+    e = cut->to;
+  }
+  if (s >= e) {
+    return false;
+  }
+  f->start = s - cut->from;
+  f->end = e - cut->from;
+  return true;
+}
+
 GFNT_ShapeFeature * glayinline_lay_cut_features(const GLAYINLINE_Allocator * allocator,
-    const LI_TextStyle * style, size_t span_start, size_t from, size_t to,
+    const GFNT_ShapeFeature * features, size_t feature_count, size_t span_start, size_t from, size_t to,
     size_t * count) {
+  const FeatureCut cut = {span_start, from, to};
   GFNT_ShapeFeature * out;
   size_t n = 0;
 
   *count = 0;
-  if (!style->feature_count) {
+  if (!feature_count) {
     return NULL;
   }
-  out = ALLOC(out, style->feature_count);
+  out = ALLOC(out, feature_count);
   if (!out) {
     return NULL;
   }
-  for (size_t i = 0; i < style->feature_count; i++) {
-    GFNT_ShapeFeature f = style->features[i];
-    size_t s = span_start + f.start;
-    size_t e = f.end == GFNT_SHAPE_END ? to : span_start + f.end;
+  for (size_t i = 0; i < feature_count; i++) {
+    GFNT_ShapeFeature f = features[i];
 
-    if (s < from) {
-      s = from;
-    }
-    if (e > to) {
-      e = to;
-    }
-    if (s >= e) {
-      continue;
-    }
-    f.start = s - from;
-    f.end = e - from;
-    out[n++] = f;
+    if (cut_feature(&cut, &f)) out[n++] = f;
   }
   *count = n;
   return out;
+}
+
+/** A span's ranges moved from its source text to the transformed one. */
+typedef struct {
+  const size_t * source_to_layout;
+  size_t source_start, source_length, layout_start;
+} FeatureMove;
+
+static bool move_feature(const void * ctx, GFNT_ShapeFeature * feature) {
+  const FeatureMove * m = ctx;
+  const size_t start = feature->start > m->source_length ? m->source_length : feature->start;
+  const size_t end = feature->end == GFNT_SHAPE_END || feature->end > m->source_length
+      ? m->source_length : feature->end;
+
+  feature->start = m->source_to_layout[m->source_start + start] - m->layout_start;
+  if (feature->end != GFNT_SHAPE_END) {
+    feature->end = m->source_to_layout[m->source_start + end] - m->layout_start;
+  }
+  return true;
+}
+
+/** Whether two feature lists can be applied to one item: the same features, over the whole of each span. */
+static bool features_shared(const GFNT_ShapeFeature * a, size_t a_count, const GFNT_ShapeFeature * b,
+    size_t b_count) {
+  if (a_count != b_count) {
+    return false;
+  }
+  for (size_t i = 0; i < a_count; i++) {
+    if (a[i].tag != b[i].tag || a[i].value != b[i].value || a[i].start != 0 || b[i].start != 0
+        || a[i].end != GFNT_SHAPE_END || b[i].end != GFNT_SHAPE_END) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Whether two locations in the design space are the same. */
@@ -610,7 +694,8 @@ static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b)
       || a->forbid_synthesis != b->forbid_synthesis || a->text_orientation != b->text_orientation
       || a->size_adjust.metric != b->size_adjust.metric || a->size_adjust.value != b->size_adjust.value
       || a->size_adjust.from_font != b->size_adjust.from_font
-      || a->feature_count != b->feature_count || !variation_equal(a->variation, b->variation)
+      || !variation_equal(a->variation, b->variation)
+      || (a->face_features == NULL) != (b->face_features == NULL)
       || (a->face_variations == NULL) != (b->face_variations == NULL)) {
     return false;
   }
@@ -622,16 +707,13 @@ static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b)
       return false;
     }
   }
-  for (size_t i = 0; i < a->feature_count; i++) {
-    const GFNT_ShapeFeature * x = &a->features[i];
-    const GFNT_ShapeFeature * y = &b->features[i];
-
-    if (x->tag != y->tag || x->value != y->value || x->start != 0 || y->start != 0
-        || x->end != GFNT_SHAPE_END || y->end != GFNT_SHAPE_END) {
+  for (size_t i = 0; a->face_features && i < a->face_count; i++) {
+    if (!features_shared(a->face_features[i], a->face_feature_counts[i], b->face_features[i],
+            b->face_feature_counts[i])) {
       return false;
     }
   }
-  return true;
+  return features_shared(a->features, a->feature_count, b->features, b->feature_count);
 }
 
 void glayinline_engine_paragraph_free(LI_Paragraph * p) {
@@ -664,6 +746,12 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
     }
   }
   allocator->free_fn(allocator->ctx, p->owned_features);
+  if (p->owned_face_features) {
+    for (size_t i = 0; i < p->span_count; i++) {
+      allocator->free_fn(allocator->ctx, p->owned_face_features[i]);
+    }
+  }
+  allocator->free_fn(allocator->ctx, p->owned_face_features);
   allocator->free_fn(allocator->ctx, p->styles);
   allocator->free_fn(allocator->ctx, p->span_cp);
   allocator->free_fn(allocator->ctx, p->iso_cp);
@@ -913,6 +1001,12 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a span has shaping features without a feature array");
   }
+  for (size_t f = 0; s->face_features && f < s->face_count; f++) {
+    if (!s->face_feature_counts || (s->face_feature_counts[f] && !s->face_features[f])) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "a span has per-face shaping features without a feature array");
+    }
+  }
   if ((unsigned)s->line_height.kind > GLAYINLINE_LINE_HEIGHT_LENGTH
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE && s->line_height.value < 0)
       || (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH && s->line_height.value < 0)
@@ -1159,7 +1253,10 @@ static GLAYINLINE_Result create_allocate(CreateState * cs) {
       sizeof *p->ideographic_advance);
   p->owned_features = allocator->calloc_fn(allocator->ctx, span_count,
       sizeof *p->owned_features);
-  if (!p->cp_byte || !p->styles || !p->ideographic_advance || !p->owned_features) {
+  p->owned_face_features = allocator->calloc_fn(allocator->ctx, span_count,
+      sizeof *p->owned_face_features);
+  if (!p->cp_byte || !p->styles || !p->ideographic_advance || !p->owned_features
+      || !p->owned_face_features) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the paragraph");
     return r;
@@ -1791,29 +1888,34 @@ static GLAYINLINE_Result create_styles(CreateState * cs) {
       p->styles[i].own = spacing_over(&base, &spans[i].style.spacing);
       p->styles[i].edge = spacing_over(&base, &spans[i].style.start_boundary);
     }
-    if (cs->source_to_layout && spans[i].style.feature_count) {
-      const size_t source_start = cs->source_span_cp[i];
-      const size_t source_length = cs->source_span_cp[i + 1] - source_start;
-      const size_t layout_start = cs->span_cp[i];
-      p->owned_features[i] = ALLOC(p->owned_features[i], spans[i].style.feature_count);
-      if (!p->owned_features[i]) {
-        r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
-            "no memory for transformed shaping features");
-        return r;
+    if (cs->source_to_layout) {
+      const LI_TextStyle * style = &spans[i].style;
+      const FeatureMove move = {cs->source_to_layout, cs->source_span_cp[i],
+          cs->source_span_cp[i + 1] - cs->source_span_cp[i], cs->span_cp[i]};
+
+      if (style->feature_count) {
+        p->owned_features[i] = ALLOC(p->owned_features[i], style->feature_count);
+        if (!p->owned_features[i]) {
+          r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+              "no memory for transformed shaping features");
+          return r;
+        }
+        memcpy(p->owned_features[i], style->features, style->feature_count * sizeof *p->owned_features[i]);
+        for (size_t f = 0; f < style->feature_count; f++) {
+          move_feature(&move, &p->owned_features[i][f]);
+        }
+        p->styles[i].features = p->owned_features[i];
       }
-      memcpy(p->owned_features[i], spans[i].style.features,
-          spans[i].style.feature_count * sizeof *p->owned_features[i]);
-      for (size_t f = 0; f < spans[i].style.feature_count; f++) {
-        GFNT_ShapeFeature * feature = &p->owned_features[i][f];
-        size_t start = feature->start > source_length ? source_length : feature->start;
-        size_t end = feature->end == GFNT_SHAPE_END ? source_length
-            : (feature->end > source_length ? source_length : feature->end);
-        feature->start = cs->source_to_layout[source_start + start] - layout_start;
-        if (feature->end != GFNT_SHAPE_END) {
-          feature->end = cs->source_to_layout[source_start + end] - layout_start;
+      if (style->face_features) {
+        p->owned_face_features[i] = glayinline_lay_map_feature_lists(allocator, style->face_features,
+            style->face_feature_counts, style->face_count, move_feature, &move, &p->styles[i].face_features,
+            &p->styles[i].face_feature_counts);
+        if (!p->owned_face_features[i]) {
+          r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+              "no memory for transformed shaping features");
+          return r;
         }
       }
-      p->styles[i].features = p->owned_features[i];
     }
   }
   return r;
@@ -2906,9 +3008,11 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
                              : rtl ? GFNT_DIRECTION_RTL : GFNT_DIRECTION_LTR;
       // A composition is one horizontal run that font fits into an em.
       so.combine_upright = combined;
-      features = glayinline_lay_cut_features(allocator, style, cs->span_cp[span], start, end,
-          &feature_count);
-      if (style->feature_count && !features) {
+      /* The paragraph's copy of the style has the ranges moved to the transformed text. */
+      const LI_TextStyle * moved = &p->styles[span];
+      features = glayinline_lay_cut_features(allocator, moved->features, moved->feature_count, cs->span_cp[span],
+          start, end, &feature_count);
+      if (moved->feature_count && !features) {
         r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
             "no memory for the features");
         return r;
@@ -2981,6 +3085,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         GFNT_Error font_error;
         GFNT_Result shaped;
         const GFNT_Variation ** located = NULL;
+        void * by_face = NULL;
 
         /* Faces the provider added have no entry in the style's per-face locations: they are at the
          * span's location, and font is given a list as long as the faces. */
@@ -2997,6 +3102,26 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             so.face_variations = located;
           }
         }
+        if (r == GLAYINLINE_OK && moved->face_features) {
+          /* A list per face of the list being shaped: the style's own, and the span's for a face added. */
+          const GFNT_ShapeFeature ** lists = allocator->calloc_fn(allocator->ctx, fcount, sizeof *lists);
+          size_t * counts = allocator->calloc_fn(allocator->ctx, fcount, sizeof *counts);
+          const FeatureCut cut = {cs->span_cp[span], start, end};
+
+          for (size_t k = 0; lists && counts && k < fcount; k++) {
+            lists[k] = glayinline_lay_face_feature_list(moved, k, &counts[k]);
+          }
+          if (lists && counts) {
+            by_face = glayinline_lay_map_feature_lists(allocator, lists, counts, fcount, cut_feature, &cut,
+                &so.face_features, &so.face_feature_counts);
+          }
+          if (!by_face) {
+            r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+                "no memory for the faces' features");
+          }
+          allocator->free_fn(allocator->ctx, lists);
+          allocator->free_fn(allocator->ctx, counts);
+        }
         if (r == GLAYINLINE_OK) {
           gfnt_error_clear(&font_error);
           bool in_text;
@@ -3010,6 +3135,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
                                       p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");
         }
         allocator->free_fn(allocator->ctx, located);
+        allocator->free_fn(allocator->ctx, by_face);
       }
       allocator->free_fn(allocator->ctx, features);
       if (r != GLAYINLINE_OK) {
