@@ -17427,6 +17427,50 @@ TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesThickenItsTrack) {
   EXPECT_EQ(padded.gap, plain.gap + 40) << "the under edge stands between the base and the annotation's text";
 }
 
+TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesPastTheGridAreALimit) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+
+  for (int side = 0; side < 2; side++) {
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    (side ? ruby.edge_under : ruby.edge_over) = 1e300;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_LIMIT) << side;
+  }
+}
+
+TEST(LayoutAnnotation, AnAnnotationOfSizeZeroIsValidAsASpanOfSizeZeroIs) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  auto lay = [&](double size, double letter_spacing) {
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = size;
+    ruby.style.letter_spacing = letter_spacing;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK) << size;
+    if (para.created != GLAYINLINE_OK) return 0.0;
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    return para.layout.lines[0].extent;
+  };
+  const double base = lay(0, 0);
+  EXPECT_GT(base, 0);
+  EXPECT_GT(lay(0, 2000), base) << "its letter spacing still takes room, which the base is widened to";
+
+  GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = -1;
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para refused("XX", {one}, o);
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutRubyBaseBox, AnAnnotationStandsOnItsBaseBoxsMarginBox) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);

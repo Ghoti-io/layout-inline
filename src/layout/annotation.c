@@ -198,7 +198,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_STRING
         || a->emphasis_skip > 15
         || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_AUTO
-        || !a->style.faces || !a->style.face_count || a->style.size <= 0
+        || !a->style.faces || !a->style.face_count || a->style.size < 0
         || (a->merge && a->kind != GLAYINLINE_ANNOTATION_RUBY)
         || (a->merge_auto && (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->merge))
         || (a->kind == GLAYINLINE_ANNOTATION_RUBY && a->mark_kind != GLAYINLINE_EMPHASIS_MARK_DEFAULT)
