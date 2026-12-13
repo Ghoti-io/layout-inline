@@ -1696,6 +1696,13 @@ so `glayinline_paragraph_layout_boxes` and the shape are the whole of a text flo
 
 ### 2.7 Deliberately not here
 
+- **A bound on nesting depth.** The library takes any depth of inline boxes,
+  but its box passes walk each run's ancestors, so their cost grows with text
+  times depth: 8,000 boxes nested one inside the next, a character in each,
+  take about two seconds to create and lay out on an x86-64 build host, and
+  1,000 about 30 milliseconds. A caller that takes untrusted documents bounds
+  the depth, as browsers' HTML parsers do (at 512).
+
 Hyphenation data (the seam and the pattern engine are built; the files are the caller's), the dictionary itself for word breaking in the `SA` scripts (the caller's `sa_break_provider`
 is built and reaches `unicode`'s line breaker; no dictionary is carried),
 Knuth-Plass optimal breaking, and the behaviours below are not built. Inline
