@@ -19444,3 +19444,154 @@ TEST(LayoutBoxAlignment, ABoxThatHoldsOnlyAnAlignedOneCountsOnceInWhatMovesWithI
     EXPECT_EQ(height, 3 * alone.layout.height) << "shift " << shift;
   }
 }
+
+namespace {
+
+struct AnchorCase {
+  const char * name;
+  const char * text;
+  size_t offset;
+  size_t box;      // 1 + the box that holds the anchor, or 0
+  double width;    // in characters
+  size_t line;
+  double position; // in characters
+};
+
+/** Lay each case out with a box of one character's padding (or as @p edged says) over [box_start, box_end). */
+void expect_anchors(const std::vector<AnchorCase> & cases, GLAYINLINE_ParagraphOptions options, size_t box_start = 0,
+    size_t box_end = 0, double edge_start = 0, double edge_end = 0) {
+  Font font({'a', 'b', 'c', '-', ' ', 0x5D0, 0x5D1, 0x5D2, 0x5D3}, false, 0, 0,
+      {{'a', 500}, {'b', 500}, {'c', 500}, {'-', 500}, {' ', 500}, {0x5D0, 500}, {0x5D1, 500}, {0x5D2, 500},
+          {0x5D3, 500}});
+  const GLAYINLINE_TextSpan base = plain_span(font, 1);
+  Para one("a", {base});
+  ASSERT_EQ(one.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const double ch = one.layout.lines[0].extent;
+  for (const AnchorCase & c : cases) {
+    const std::string text = c.text;
+    GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    std::vector<GLAYINLINE_InlineBox> boxes;
+    GLAYINLINE_ParagraphOptions o = options;
+    std::vector<GLAYINLINE_TextSpan> spans = {span};
+    if (box_end > box_start) {
+      /* A span ends where a box does. */
+      boxes = {box_of(span, 0, box_start, box_end, edge_start * ch, edge_end * ch)};
+      o = boxed(boxes, o);
+      spans.clear();
+      size_t at = 0;
+      for (size_t end : {box_start, box_end, text.size()}) {
+        if (end == at) continue;
+        spans.push_back(span);
+        spans.back().length = end - at;
+        at = end;
+      }
+    }
+    o.text_indent *= ch;
+    Para para(text, spans, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(para.lay(c.width * ch), GLAYINLINE_OK) << c.name;
+    GLAYINLINE_Anchor anchor{};
+    ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, c.offset, c.box, &anchor), GLAYINLINE_OK) << c.name;
+    EXPECT_TRUE(anchor.shown) << c.name;
+    EXPECT_EQ(anchor.line, c.line) << c.name;
+    EXPECT_NEAR(anchor.position / ch, c.position, 1e-6) << c.name;
+  }
+}
+
+}  // namespace
+
+/* The expected places are those of an out-of-flow box in Chromium 156, which are also where its own and Firefox 158's
+ * inline box of no width stands. */
+TEST(LayoutAnchor, ItStandsWhereAnInlineBoxOfNoWidthWould) {
+  GLAYINLINE_ParagraphOptions normal{};
+  normal.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  expect_anchors({
+      {"after the space a line is broken at", "aaaa bbbb", 5, 0, 5, 0, 4},
+      {"before that space", "aaaa bbbb", 4, 0, 5, 0, 4},
+      {"after a hyphen", "aaaa-bbbb", 5, 0, 5, 0, 5},
+      {"before a word that does not fit", "aa bbbbbbbb", 3, 0, 5, 0, 2},
+      {"in a run that collapses to one space", "a  b", 2, 0, 20, 0, 2},
+      {"after leading space", " b", 1, 0, 20, 0, 0},
+      {"at the end after a space", "a ", 2, 0, 20, 0, 1},
+      {"alone", "", 0, 0, 20, 0, 0},
+      {"in nothing but space", "  ", 1, 0, 20, 0, 0},
+  }, normal);
+  GLAYINLINE_ParagraphOptions centred = normal;
+  centred.align = GLAYINLINE_ALIGN_CENTER;
+  expect_anchors({
+      {"alone, centered", "", 0, 0, 20, 0, 10},
+      {"after removed space, centered", "aa ", 3, 0, 10, 0, 6},
+  }, centred);
+  GLAYINLINE_ParagraphOptions indented = normal;
+  indented.text_indent = 2;
+  expect_anchors({{"alone, indented", "", 0, 0, 20, 0, 2}}, indented);
+  GLAYINLINE_ParagraphOptions kept{};
+  kept.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  expect_anchors({
+      {"before a forced break", "ab\nc", 2, 0, 20, 0, 2},
+      {"after one", "ab\nc", 3, 0, 20, 1, 0},
+      {"after the break that ends the text", "ab\n", 3, 0, 20, 1, 0},
+      {"after preserved space a line is broken at", "aaa b", 4, 0, 3, 1, 0},
+  }, kept);
+}
+
+TEST(LayoutAnchor, ItTakesTheLineDirectionWhereDirectionsDiffer) {
+  GLAYINLINE_ParagraphOptions ltr{};
+  ltr.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  expect_anchors({
+      {"inside right-to-left text", "aאבגדb", 5, 0, 10, 0, 3},
+      {"before it", "abאב", 2, 0, 10, 0, 2},
+      {"after it", "אבab", 4, 0, 10, 0, 2},
+      {"at a space inside it", "ab אב גד cd", 8, 0, 20, 0, 5},
+      {"at the end of it", "abאב", 6, 0, 10, 0, 4},
+  }, ltr);
+  GLAYINLINE_ParagraphOptions rtl = ltr;
+  rtl.direction = GFNT_BIDI_RTL;
+  expect_anchors({
+      {"alone", "", 0, 0, 10, 0, 10},
+      {"in left-to-right text", "aabb", 2, 0, 10, 0, 8},
+      {"in right-to-left text", "אבגד", 4, 0, 10, 0, 8},
+      {"at the end of it", "אב", 4, 0, 10, 0, 8},
+      {"at the end after left-to-right text", "אבab", 6, 0, 10, 0, 6},
+  }, rtl);
+}
+
+TEST(LayoutAnchor, ItIsInsideTheEdgesOfTheBoxThatHoldsItAndOutsideTheOthers) {
+  GLAYINLINE_ParagraphOptions normal{};
+  normal.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  expect_anchors({{"first in a box", "ab", 1, 1, 20, 0, 2}, {"before it", "ab", 1, 0, 20, 0, 1}}, normal, 1, 2, 1, 1);
+  expect_anchors({{"last in a box", "bc", 1, 1, 20, 0, 2}, {"after it", "bc", 1, 0, 20, 0, 3}}, normal, 0, 1, 1, 1);
+  expect_anchors({{"last in a box at the end", "ab", 2, 1, 20, 0, 3}, {"after it", "ab", 2, 0, 20, 0, 4}}, normal, 1,
+      2, 1, 1);
+  expect_anchors({{"first in a box on the next line", "aaaa bbb", 5, 1, 5, 1, 1},
+      {"before a box on the next line", "aaaa bbb", 5, 0, 5, 0, 4}}, normal, 5, 8, 1, 0);
+}
+
+TEST(LayoutAnchor, ItIsNotShownWhereTheTextWasCutOffAndRefusesWhatIsNotAPlace) {
+  Font font({'a', ' ', 0x5D0});
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  o.max_lines = 1;
+  const std::string text = "a a a א";
+  Para para(text, {plain_span(font, text.size())}, o);
+  ASSERT_EQ(para.lay(8), GLAYINLINE_OK);
+  GLAYINLINE_Anchor anchor{};
+  ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, 4, 0, &anchor), GLAYINLINE_OK);
+  EXPECT_FALSE(anchor.shown);
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 7, 0, &anchor), GLAYINLINE_ERR_INVALID)
+      << "inside a character";
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 9, 0, &anchor), GLAYINLINE_ERR_INVALID) << "past the end";
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 0, 1, &anchor), GLAYINLINE_ERR_INVALID) << "no such box";
+}
+
+
+TEST(LayoutParagraph, AnEmptyRightToLeftParagraphIsARightToLeftLine) {
+  Font font({'a'});
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  Para para("", {plain_span(font, 0)}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(20), GLAYINLINE_OK);
+  EXPECT_TRUE(para.layout.lines[0].rtl);
+  EXPECT_EQ(para.layout.lines[0].offset, 20.0) << "it begins at the right";
+}

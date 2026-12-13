@@ -935,6 +935,18 @@ GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_caret(const L
     const LI_Layout * layout, size_t offset, GLAYINLINE_Affinity affinity,
     LI_Caret * out);
 
+/** @brief Where an out-of-flow box at a place in the text stands. */
+typedef struct LI_Anchor {
+  size_t line;
+  GFNT_F26Dot6 position; ///< Along the line: x in a row, y in a column.
+  bool rtl;
+  bool shown;
+} LI_Anchor;
+
+/** As ::glayinline_layout_anchor(). */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * paragraph,
+    const LI_Layout * layout, size_t offset, size_t box, LI_Anchor * out);
+
 /**
  * @brief The rectangles that cover a range of the text, for a selection.
  *

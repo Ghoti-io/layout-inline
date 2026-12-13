@@ -278,6 +278,8 @@
 #define glayinline_lay_word_break_letter                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_lay_word_break_letter)
 #define glayinline_layout_caret GHOTIIO_LAYOUT_INLINE(glayinline_layout_caret)
+#define glayinline_layout_anchor GHOTIIO_LAYOUT_INLINE(glayinline_layout_anchor)
+#define glayinline_engine_layout_anchor GHOTIIO_LAYOUT_INLINE(glayinline_engine_layout_anchor)
 #define glayinline_layout_free GHOTIIO_LAYOUT_INLINE(glayinline_layout_free)
 #define glayinline_layout_hit_test                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_layout_hit_test)

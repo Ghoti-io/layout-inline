@@ -234,6 +234,15 @@ several. A cluster of several graphemes (a ligature) is divided at the font's
 `GDEF` carets when it lists one fewer than the graphemes, and evenly otherwise.
 A newline is not a box, so nothing lands after one.
 
+**Out-of-flow boxes.** `glayinline_layout_anchor()` says where an absolutely positioned box, or a float, is met: its
+line, the point along it and the direction there. The box is named by a byte offset and the inline box holding it,
+and is not put in the text, so nothing a paragraph does to its text sees it. An inline object could not serve: two
+spaces around one stay two, and its U+FFFC takes part in bidirectional resolution and cuts shaping. The rules are
+what Chromium 156 does, and what its inline box of no width and Firefox 158's do. Firefox 158 differs in one case:
+it moves an out-of-flow box that follows a space down with a next word that does not fit, though not its own empty
+inline box. A float's line is found the same way; the room it takes is then given by the line's band and the
+paragraph laid out again, which leaves the lines before it as they were.
+
 **Inline objects (L2).** A span may carry `GLAYINLINE_TextStyle.inline_object` only
 when it covers exactly one U+FFFC. The descriptor is caller-owned for the life
 of the paragraph and supplies an along-line advance, ascent, descent, alignment,

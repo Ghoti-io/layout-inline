@@ -1456,6 +1456,25 @@ GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragraph * paragraph
   return GLAYINLINE_OK;
 }
 
+GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    size_t offset, size_t box, GLAYINLINE_Anchor * out) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  LI_Anchor a;
+  GLAYINLINE_Result r;
+
+  if (!e || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = glayinline_engine_layout_anchor(paragraph->engine, e, offset, box, &a)) != GLAYINLINE_OK) {
+    return r;
+  }
+  out->line = a.line;
+  out->position = from26(a.position, paragraph->scale);
+  out->rtl = a.rtl;
+  out->shown = a.shown;
+  return GLAYINLINE_OK;
+}
+
 GLAYINLINE_Result glayinline_layout_range_rects(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
     size_t start, size_t end, GLAYINLINE_Rect * out, size_t capacity, size_t * count) {
   const LI_Layout * e = engine_layout(paragraph, layout);

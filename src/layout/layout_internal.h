@@ -218,6 +218,7 @@ typedef struct {
   GFNT_F26Dot6 content_over, content_under; // its content area above and below the alphabetic baseline
   int64_t margins_over, margins_under; // the negative block margins of this box and of those that hold it
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
+  size_t start_byte, end_byte; // the bytes of its content, as the caller gave them
   size_t frag_lo, frag_hi; // its entries in LI_Paragraph.box_frag_at: the units at which a new fragment of it begins
   bool clone, rtl;
   bool no_strut;     // its strut is not counted in a line's height

@@ -2540,7 +2540,12 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
   if ((r = mark_combinations(cs)) != GLAYINLINE_OK) {
     return r;
   }
-  if (cs->n) {
+  if (!cs->n) {
+    /* No characters, so nothing but the direction given says which way the one line reads. */
+    p->para_level = options->direction == GFNT_BIDI_RTL
+        && !(p->vertical && options->text_orientation == GLAYINLINE_ORIENT_UPRIGHT);
+  }
+  else {
     GUNI_BidiDirection dir = options->direction == GFNT_BIDI_RTL ? GUNI_BIDI_RTL
         : options->direction == GFNT_BIDI_AUTO ? GUNI_BIDI_AUTO : GUNI_BIDI_LTR;
     size_t script_count = 0;
@@ -4093,6 +4098,8 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
 
     box->metrics.face = style->faces[0];
     box->parent = in->parent;
+    box->start_byte = in->start;
+    box->end_byte = in->end;
     box->edge_start = in->edge_start;
     box->edge_end = in->edge_end;
     box->clone = in->clone;

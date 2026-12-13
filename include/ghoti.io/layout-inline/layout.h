@@ -2745,6 +2745,19 @@ typedef struct GLAYINLINE_Caret {
   bool horizontal;      ///< True in a column layout.
 } GLAYINLINE_Caret;
 
+/** @brief Where an out-of-flow box at a place in the text stands (::glayinline_layout_anchor()). */
+typedef struct GLAYINLINE_Anchor {
+  /**
+   * The line it is on. Equal to ::GLAYINLINE_Layout::line_count where it follows a forced break that ends the last
+   * line: it then stands on a line after them all, which nothing else is on.
+   */
+  size_t line;
+  /** Where it stands along the line: an x in a row, a y in a column. The line's block position is that line's box. */
+  double position;
+  bool rtl;   ///< The direction there: true where what follows it would run right to left (or upward in a column).
+  bool shown; ///< False where the text there was cut off by a line limit or a clamp; the other fields are then zero.
+} GLAYINLINE_Anchor;
+
 /**
  * @brief The byte offset nearest a point.
  *
@@ -2775,6 +2788,34 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_hit_test(const GLAYINLINE_Par
 GLAYINLINE_API GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_Layout * layout, size_t offset, GLAYINLINE_Affinity affinity,
     GLAYINLINE_Caret * out);
+
+/**
+ * @brief Where an out-of-flow box stands: the CSS static position of an absolutely positioned box that was inline-level,
+ * and the place a float is met.
+ *
+ * The box is named by where it is in the text and is no part of the paragraph: it has no effect on white-space
+ * collapsing, line breaking, bidirectional reordering, shaping, justification or any line's height. The answer is what
+ * the pinned engines' inline box of no width would have:
+ *
+ * - it is on the line of the text before it, a line broken there included (collapsible white space removed at the
+ *   line's end too), except that it is on the next line after a forced break, after preserved white space, and where it
+ *   is inside a box that begins there;
+ * - between characters of one direction it is where they meet, and where the directions differ it takes the line's;
+ * - at an inline box's edge it is inside the edge for a box that holds it, and outside for one that does not.
+ *
+ * A float takes room on a line: lay the paragraph out, find the float's line here, give the line's band the room the
+ * float leaves, and lay out again; the lines before it do not change.
+ *
+ * @param paragraph The paragraph @p layout was made from.
+ * @param layout The layout.
+ * @param offset Where it is, a byte offset on a character boundary (the text's length for the end).
+ * @param box 1 + the index of the innermost box that holds it, in the array the paragraph was made with, or 0. The box
+ * must reach @p offset.
+ * @param out Receives the answer. Written only on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID, ::GLAYINLINE_ERR_OOM.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, size_t offset, size_t box, GLAYINLINE_Anchor * out);
 
 /**
  * @brief The rectangles that cover a range of the text, for a selection.

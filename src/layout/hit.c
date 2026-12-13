@@ -367,6 +367,174 @@ GLAYINLINE_Result glayinline_engine_layout_hit_test(const LI_Paragraph * p, cons
   return GLAYINLINE_OK;
 }
 
+/** Whether box @p b (1 + its index) is @p inner or holds it. */
+static bool holds(const LI_Paragraph * p, size_t b, size_t inner) {
+  while (inner > b) {   // a box's holder is earlier in the array
+    inner = p->boxes[inner - 1].parent;
+  }
+  return inner == b;
+}
+
+/** 1 + the innermost box of the unit whose text starts at or before byte @p byte, or 0. */
+static size_t box_at_byte(const LI_Paragraph * p, size_t byte) {
+  size_t lo = 0, hi = p->unit_count;
+  const size_t c = cp_of_byte(p, byte);
+
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+
+    if (p->units[mid].cp_start <= c) {
+      lo = mid + 1;
+    }
+    else {
+      hi = mid;
+    }
+  }
+  return lo ? p->runs[p->units[lo - 1].run].box : 0;
+}
+
+/** Whether what is just before byte @p offset ends a line for whatever follows it: a forced break, or kept space. */
+static bool sends_on(const LI_Paragraph * p, size_t offset) {
+  size_t c = cp_of_byte(p, offset);
+  uint32_t cp;
+  GLAYINLINE_WhiteSpaceCollapse ws;
+
+  if (!c) {
+    return false;
+  }
+  cp = p->cps[c - 1];
+  ws = glayinline_lay_ws_collapse(p->cp_ws[c - 1]);
+  if (cp == 0x0A || cp == 0x0D) {
+    return ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS
+        || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
+  }
+  if (is_newline(cp)) {
+    return true;
+  }
+  return (cp == 0x20 || cp == 0x09) && (ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
+      || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES);
+}
+
+GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const LI_Layout * l, size_t offset,
+    size_t box, LI_Anchor * out) {
+  LI_Anchor anchor = {0, 0, false, true};
+  const LI_Line * line;
+  Box * boxes = NULL;
+  const Box * before = NULL, * after = NULL;
+  size_t n = 0, li = 0, hi;
+  bool opens = false, rtl;
+  int64_t x, back = 0, on = 0, edges_in = 0;
+  GFNT_F26Dot6 from, to;
+  GLAYINLINE_Result r;
+
+  if (!valid(p, l) || !out || box > p->box_count || offset > p->cp_byte[p->length]
+      || p->cp_byte[cp_of_byte(p, offset)] != offset
+      || (box && (offset < p->boxes[box - 1].start_byte || offset > p->boxes[box - 1].end_byte))) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  for (size_t b = box; b; b = p->boxes[b - 1].parent) {
+    opens = opens || (p->boxes[b - 1].start_byte == offset && p->boxes[b - 1].end_byte > offset);
+  }
+  // The first line that reaches the offset (lines are in the order of the text).
+  for (hi = l->line_count; li < hi;) {
+    size_t mid = li + (hi - li) / 2;
+
+    if (l->lines[mid].end < offset) {
+      li = mid + 1;
+    }
+    else {
+      hi = mid;
+    }
+  }
+  if (li == l->line_count) {
+    if (l->truncated) {
+      anchor.shown = false;
+      *out = anchor;
+      return GLAYINLINE_OK;
+    }
+    li--;
+  }
+  if (offset && offset == l->lines[li].end && (opens || sends_on(p, offset))) {
+    if (li + 1 < l->line_count) {
+      li++;
+    }
+    else if (l->truncated) {
+      anchor.shown = false;
+      *out = anchor;
+      return GLAYINLINE_OK;
+    }
+    else if (text_end(p, &l->lines[li]) != l->lines[li].end) {
+      anchor.line = l->line_count;
+      anchor.rtl = l->lines[li].rtl;
+      *out = anchor;
+      return GLAYINLINE_OK;
+    }
+  }
+  line = &l->lines[li];
+  r = line_boxes(p, l, line, &boxes, &n);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (boxes[i].hi <= offset) {
+      if (!before || boxes[i].lo >= before->lo) {
+        before = &boxes[i];
+      }
+    }
+    else if (!after || boxes[i].lo < after->lo) {
+      after = &boxes[i];
+    }
+  }
+  // Where the line's text runs, in the frame it reads toward larger values in.
+  from = is_flipped(l) ? l->height - (line->offset + line->extent) : line->offset;
+  to = from + line->extent;
+  // Between two directions it takes the line's, as a neutral there would.
+  rtl = before && after ? (before->rtl == after->rtl ? before->rtl : line->rtl)
+      : before ? (before->rtl == line->rtl ? before->rtl : line->rtl)
+      : after ? (after->rtl == line->rtl ? after->rtl : line->rtl) : line->rtl;
+  // The inline boxes' edges between the neighbor it is measured from and itself.
+  for (size_t b = box; b; b = p->boxes[b - 1].parent) {
+    if (p->boxes[b - 1].end_byte == offset && p->boxes[b - 1].start_byte < offset) {
+      back += p->boxes[b - 1].edge_end;
+    }
+    if (p->boxes[b - 1].start_byte == offset && p->boxes[b - 1].end_byte > offset) {
+      edges_in += p->boxes[b - 1].edge_start;
+    }
+  }
+  if (after) {
+    for (size_t b = box_at_byte(p, after->lo); b; b = p->boxes[b - 1].parent) {
+      if (p->boxes[b - 1].start_byte == offset && !holds(p, b, box)) {
+        back += p->boxes[b - 1].edge_start;
+      }
+    }
+  }
+  if (before) {
+    for (size_t b = box_at_byte(p, before->lo); b; b = p->boxes[b - 1].parent) {
+      if (p->boxes[b - 1].end_byte == offset && !holds(p, b, box)) {
+        on += p->boxes[b - 1].edge_end;
+      }
+    }
+  }
+  if (after && after->rtl == rtl) {
+    x = rtl ? (int64_t)box_right(after) + back : (int64_t)box_left(after) - back;
+  }
+  else if (before && before->rtl == rtl) {
+    x = rtl ? (int64_t)box_left(before) - on - edges_in : (int64_t)box_right(before) + on + edges_in;
+  }
+  else if (!before) {
+    x = line->rtl ? to : from;
+  }
+  else {
+    x = line->rtl ? (int64_t)from + back : (int64_t)to - back;
+  }
+  p->allocator->free_fn(p->allocator->ctx, boxes);
+  anchor.line = li;
+  anchor.position = canon(l, x > INT32_MAX ? INT32_MAX : x < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)x);
+  anchor.rtl = rtl;
+  *out = anchor;
+  return GLAYINLINE_OK;
+}
+
 GLAYINLINE_Result glayinline_engine_layout_caret(const LI_Paragraph * p, const LI_Layout * l,
     size_t offset, GLAYINLINE_Affinity affinity, LI_Caret * out) {
   size_t li = (size_t)-1;
