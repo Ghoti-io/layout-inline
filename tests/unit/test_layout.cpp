@@ -19329,3 +19329,25 @@ TEST(InitialLetter, HasNoMostLinesAndRefusesOnlyWhatIsNotANumber) {
   EXPECT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 1e30, 0, &many, nullptr), GLAYINLINE_ERR_LIMIT);
   EXPECT_EQ(many.extent, 20 * 6000.0) << "written only on success";
 }
+
+TEST(LayoutBoxFragments, ReorderingCanDivideMoreBoxesThanThereAreUnits) {
+  // Three letters, of which "a" and alef are in forty nested boxes and bet is not: reordering puts bet between the
+  // two, so every one of the boxes is in two pieces.
+  Font font({'a', 0x5D0, 0x5D1});
+  const std::string text = "a\xD7\x90\xD7\x91";
+  const GLAYINLINE_TextSpan base = plain_span(font, 1);
+  GLAYINLINE_TextSpan a = base, alef = base, bet = base;
+  alef.length = bet.length = 2;
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  for (size_t i = 0; i < 40; i++) boxes.push_back(box_of(base, i, 0, 3, 64, 64, true));
+  Para para(text, {a, alef, bet}, boxed(boxes));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  std::vector<size_t> pieces(boxes.size());
+  for (size_t i = 0; i < line.box_count; i++) {
+    pieces[line.boxes[i].box]++;
+    EXPECT_TRUE(line.boxes[i].start_edge && line.boxes[i].end_edge) << "a cloned box's pieces have both edges";
+  }
+  EXPECT_EQ(pieces, std::vector<size_t>(boxes.size(), 2));
+}

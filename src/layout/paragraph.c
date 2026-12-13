@@ -3553,14 +3553,41 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
   return GLAYINLINE_OK;
 }
 
+/** The units in visual order, with the least and greatest unit of any stretch of places in it. */
 typedef struct {
-  size_t vpos, unit;
-} VisualUnit;
+  size_t n;
+  size_t * least, * most;   // a binary tree over the places: leaves at n..2n-1
+} VisualOrder;
 
-static int visual_unit_order(const void * a, const void * b) {
-  const VisualUnit * x = a, * y = b;
-  return x->vpos < y->vpos ? -1 : x->vpos > y->vpos;
+static void visual_order_build(VisualOrder * v) {
+  for (size_t i = v->n; i-- > 1;) {
+    v->least[i] = v->least[2 * i] < v->least[2 * i + 1] ? v->least[2 * i] : v->least[2 * i + 1];
+    v->most[i] = v->most[2 * i] > v->most[2 * i + 1] ? v->most[2 * i] : v->most[2 * i + 1];
+  }
 }
+
+/** The least and greatest unit at places [from, to), which is not empty. */
+static void visual_order_range(const VisualOrder * v, size_t from, size_t to, size_t * lo, size_t * hi) {
+  *lo = SIZE_MAX;
+  *hi = 0;
+  for (from += v->n, to += v->n; from < to; from >>= 1, to >>= 1) {
+    if (from & 1) {
+      if (v->least[from] < *lo) *lo = v->least[from];
+      if (v->most[from] > *hi) *hi = v->most[from];
+      from++;
+    }
+    if (to & 1) {
+      --to;
+      if (v->least[to] < *lo) *lo = v->least[to];
+      if (v->most[to] > *hi) *hi = v->most[to];
+    }
+  }
+}
+
+/** A box, 0-based, that reordering divides before a unit. */
+typedef struct {
+  size_t box, unit;
+} Division;
 
 /**
  * Where bidi reordering would divide each box on an infinitely long line (CSS Writing Modes 4, 2.4.4). The units of
@@ -3585,11 +3612,11 @@ static bool set_box_fragments(CreateState * cs) {
   uint8_t * level = allocator->calloc_fn(allocator->ctx, cap, 1);
   size_t * vpos = allocator->calloc_fn(allocator->ctx, n, sizeof *vpos);
   size_t * para = allocator->calloc_fn(allocator->ctx, n, sizeof *para);
-  VisualUnit * sorted = allocator->calloc_fn(allocator->ctx, n, sizeof *sorted);
-  size_t * group = allocator->calloc_fn(allocator->ctx, n, sizeof *group);
-  size_t * found = allocator->calloc_fn(allocator->ctx, n, sizeof *found);
-  size_t found_count = 0;
-  bool ok = item && level && vpos && para && sorted && group && found;
+  VisualOrder order = {n, allocator->calloc_fn(allocator->ctx, n, 2 * sizeof(size_t)),
+      allocator->calloc_fn(allocator->ctx, n, 2 * sizeof(size_t))};
+  Division * found = NULL;
+  size_t found_count = 0, found_capacity = 0;
+  bool ok = item && level && vpos && para && order.least && order.most;
 
   /* Each bidi paragraph's units in visual order: vpos counts units only, across the paragraphs. */
   for (size_t a = 0, iso = 0, seen = 0, para_index = 0; ok && a < n; para_index++) {
@@ -3640,38 +3667,64 @@ static bool set_box_fragments(CreateState * cs) {
     }
     a = b;
   }
-  /* Each box's fragments: its units sorted by place, grouped where the places run on without a gap. */
-  for (size_t k = 0; ok && k < p->box_count; k++) {
-    PBox * box = &p->boxes[k];
-    const size_t first = box->first - 1, count = box->last - box->first + 1;
-    if (!box->first) continue;
-    for (size_t u = 0; u < count; u++) sorted[u] = (VisualUnit){vpos[first + u], first + u};
-    qsort(sorted, count, sizeof *sorted, visual_unit_order);
-    for (size_t u = 0, g = 0; u < count; u++) {
-      if (u && sorted[u].vpos != sorted[u - 1].vpos + 1) g++;
-      group[sorted[u].unit] = g;
+  if (ok) {
+    for (size_t k = 0; k < n; k++) order.least[n + vpos[k]] = order.most[n + vpos[k]] = k;
+    visual_order_build(&order);
+  }
+  /* A box is divided between two units of it that stand apart where something between them is not in it: so a
+   * box's divisions are found from the pairs that stand apart, from the innermost box holding both outwards, until
+   * one holds everything between them (as every box around that one then does). */
+  for (size_t u = 1; ok && u < n; u++) {
+    const size_t a = vpos[u - 1], b = vpos[u];
+    size_t lo, hi;
+
+    if (para[u] != para[u - 1] || a + 1 == b || b + 1 == a) continue;
+    visual_order_range(&order, (a < b ? a : b) + 1, a < b ? b : a, &lo, &hi);
+    size_t box = p->runs[p->units[u - 1].run].box;
+    while (box && !(box_holds_unit(&p->boxes[box - 1], u - 1) && box_holds_unit(&p->boxes[box - 1], u))) {
+      box = p->boxes[box - 1].parent;
     }
-    box->frag_lo = found_count;
-    for (size_t u = first + 1; u < first + count; u++) {
-      if (group[u] != group[u - 1] && para[u] == para[u - 1]) found[found_count++] = u;
+    for (; box; box = p->boxes[box - 1].parent) {
+      const PBox * around = &p->boxes[box - 1];
+      if (box_holds_unit(around, lo) && box_holds_unit(around, hi)) break;
+      if (found_count == found_capacity) {
+        const size_t capacity = found_capacity ? found_capacity * 2 : 16;
+        Division * grown = capacity <= SIZE_MAX / sizeof *grown
+            ? allocator->realloc_fn(allocator->ctx, found, capacity * sizeof *grown) : NULL;
+        if (!grown) {
+          ok = false;
+          break;
+        }
+        found = grown;
+        found_capacity = capacity;
+      }
+      found[found_count++] = (Division){box - 1, u};
+      p->boxes[box - 1].frag_hi++;   // for now, how many it has
     }
-    box->frag_hi = found_count;
   }
   if (ok && found_count) {
     p->box_frag_at = allocator->calloc_fn(allocator->ctx, found_count, sizeof *p->box_frag_at);
     if (!p->box_frag_at) ok = false;
-    else memcpy(p->box_frag_at, found, found_count * sizeof *found);
-    p->box_frag_count = ok ? found_count : 0;
   }
-  if (!ok || !found_count) {
+  if (ok && found_count) {
+    /* Gathered by box; each box's stay in the order of their units. */
+    for (size_t k = 0, at = 0; k < p->box_count; k++) {
+      p->boxes[k].frag_lo = at;
+      at += p->boxes[k].frag_hi;
+      p->boxes[k].frag_hi = p->boxes[k].frag_lo;
+    }
+    for (size_t i = 0; i < found_count; i++) p->box_frag_at[p->boxes[found[i].box].frag_hi++] = found[i].unit;
+    p->box_frag_count = found_count;
+  }
+  else {
     for (size_t k = 0; k < p->box_count; k++) p->boxes[k].frag_lo = p->boxes[k].frag_hi = 0;
   }
   allocator->free_fn(allocator->ctx, item);
   allocator->free_fn(allocator->ctx, level);
   allocator->free_fn(allocator->ctx, vpos);
   allocator->free_fn(allocator->ctx, para);
-  allocator->free_fn(allocator->ctx, sorted);
-  allocator->free_fn(allocator->ctx, group);
+  allocator->free_fn(allocator->ctx, order.least);
+  allocator->free_fn(allocator->ctx, order.most);
   allocator->free_fn(allocator->ctx, found);
   return ok;
 }
