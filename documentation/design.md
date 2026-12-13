@@ -243,6 +243,12 @@ it moves an out-of-flow box that follows a space down with a next word that does
 inline box. A float's line is found the same way; the room it takes is then given by the line's band and the
 paragraph laid out again, which leaves the lines before it as they were.
 
+An empty inline box is no text's, so a byte offset does not say whether its edges come before the box or after it:
+the caller also says how many of the paragraph's boxes begin before the box in the document. In a ruby annotation's
+text the question is `glayinline_layout_annotation_anchor()`, asked of the text as `ruby-align` set it, so it is
+answered from the line's annotation record. There Chromium 156 is followed: Firefox 158 puts a box at either end of
+the text at that end of the column, where `ruby-align` has no content to place.
+
 **Inline objects (L2).** A span may carry `GLAYINLINE_TextStyle.inline_object` only
 when it covers exactly one U+FFFC. The descriptor is caller-owned for the life
 of the paragraph and supplies an along-line advance, ascent, descent, alignment,

@@ -170,6 +170,7 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
     }
     runs[ri].pos += vertical ? dy : dx;
   }
+  out->along += vertical ? dy : dx;
   if (source->child_count) {
     LI_LineAnnotation * children = allocator->calloc_fn(allocator->ctx,
         source->child_count, sizeof *children);
@@ -585,6 +586,9 @@ static GLAYINLINE_Result annotation_emit(const GLAYINLINE_Allocator * allocator,
   out->position = source->descriptor.position;
   out->annotation_index = source->descriptor.index;
   out->vertical = vertical;
+  out->rtl = source_line->rtl;
+  out->along = source_line->offset + shift_along;
+  out->extent = source_line->extent;
   out->run_count = source_line->run_count;
   LI_LineRun * runs = allocator->calloc_fn(allocator->ctx,
       out->run_count ? out->run_count : 1, sizeof *runs);
@@ -1071,6 +1075,7 @@ placed:
   }
   r = annotation_emit(allocator, source, base_start, base_end, source_line, vertical,
       shift_along, dx, dy, out);
+  if (r == GLAYINLINE_OK) out->text_hi = placement->shaped->cp_byte[placement->shaped->length];
   if (r == GLAYINLINE_OK) {
     /* Its pieces name boxes of the annotation's own: those of the text laid out here, or of the whole it is a piece
      * of. */
@@ -1087,7 +1092,11 @@ placed:
   if (r == GLAYINLINE_OK && source->part_count) {
     r = merged_parts(allocator, source, text_offset, base_start, base_end, vertical, out);
   }
-  if (r == GLAYINLINE_OK) rebase_annotation_text(out, source->descriptor.text_origin + text_offset);
+  if (r == GLAYINLINE_OK) {
+    rebase_annotation_text(out, source->descriptor.text_origin + text_offset);
+    out->text_lo += source->descriptor.text_origin + text_offset;
+    out->text_hi += source->descriptor.text_origin + text_offset;
+  }
 done:
   glayinline_engine_layout_free(&shaped);
   glayinline_engine_paragraph_free(fragment_paragraph);

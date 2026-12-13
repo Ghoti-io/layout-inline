@@ -415,66 +415,42 @@ static bool sends_on(const LI_Paragraph * p, size_t offset) {
       || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES);
 }
 
-GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const LI_Layout * l, size_t offset,
-    size_t box, LI_Anchor * out) {
-  LI_Anchor anchor = {0, 0, false, true};
-  const LI_Line * line;
-  Box * boxes = NULL;
+/** A place in a paragraph's text, as ::glayinline_layout_anchor() names it. */
+typedef struct {
+  size_t offset, box, boxes_before;
+} Place;
+
+/** Whether @p place is one of @p p's. */
+static bool valid_place(const LI_Paragraph * p, const Place * place) {
+  const size_t offset = place->offset, box = place->box;
+
+  return box <= place->boxes_before && place->boxes_before <= p->box_count && offset <= p->cp_byte[p->length]
+      && p->cp_byte[cp_of_byte(p, offset)] == offset
+      && (!box || (offset >= p->boxes[box - 1].start_byte && offset <= p->boxes[box - 1].end_byte));
+}
+
+/** Whether a box that begins at the place holds it and has content after it. */
+static bool opens_box(const LI_Paragraph * p, const Place * place) {
+  for (size_t b = place->box; b; b = p->boxes[b - 1].parent) {
+    if (p->boxes[b - 1].start_byte == place->offset && p->boxes[b - 1].end_byte > place->offset) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Where @p place stands along one line of text, whose boxes are @p boxes: the text runs from @p from to @p to in the
+ * frame it reads toward larger values in, the empty inline boxes on the line are among [first, end) of p->empties,
+ * and begin in the bytes [lo, hi].
+ */
+static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const Box * boxes, size_t n, int64_t from, int64_t to,
+    bool line_rtl, const Place * place, size_t first, size_t end, size_t lo, size_t hi, bool * out_rtl) {
+  const size_t offset = place->offset, box = place->box;
   const Box * before = NULL, * after = NULL;
-  size_t n = 0, li = 0, hi;
-  bool opens = false, rtl;
-  int64_t x, back = 0, on = 0, edges_in = 0;
-  GFNT_F26Dot6 from, to;
-  GLAYINLINE_Result r;
+  int64_t x, back = 0, on = 0, edges_in = 0, preceding = 0, following = 0;
+  bool rtl;
 
-  if (!valid(p, l) || !out || box > p->box_count || offset > p->cp_byte[p->length]
-      || p->cp_byte[cp_of_byte(p, offset)] != offset
-      || (box && (offset < p->boxes[box - 1].start_byte || offset > p->boxes[box - 1].end_byte))) {
-    return GLAYINLINE_ERR_INVALID;
-  }
-  for (size_t b = box; b; b = p->boxes[b - 1].parent) {
-    opens = opens || (p->boxes[b - 1].start_byte == offset && p->boxes[b - 1].end_byte > offset);
-  }
-  // The first line that reaches the offset (lines are in the order of the text).
-  for (hi = l->line_count; li < hi;) {
-    size_t mid = li + (hi - li) / 2;
-
-    if (l->lines[mid].end < offset) {
-      li = mid + 1;
-    }
-    else {
-      hi = mid;
-    }
-  }
-  if (li == l->line_count) {
-    if (l->truncated) {
-      anchor.shown = false;
-      *out = anchor;
-      return GLAYINLINE_OK;
-    }
-    li--;
-  }
-  if (offset && offset == l->lines[li].end && (opens || sends_on(p, offset))) {
-    if (li + 1 < l->line_count) {
-      li++;
-    }
-    else if (l->truncated) {
-      anchor.shown = false;
-      *out = anchor;
-      return GLAYINLINE_OK;
-    }
-    else if (text_end(p, &l->lines[li]) != l->lines[li].end) {
-      anchor.line = l->line_count;
-      anchor.rtl = l->lines[li].rtl;
-      *out = anchor;
-      return GLAYINLINE_OK;
-    }
-  }
-  line = &l->lines[li];
-  r = line_boxes(p, l, line, &boxes, &n);
-  if (r != GLAYINLINE_OK) {
-    return r;
-  }
   for (size_t i = 0; i < n; i++) {
     if (boxes[i].hi <= offset) {
       if (!before || boxes[i].lo >= before->lo) {
@@ -485,13 +461,10 @@ GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const 
       after = &boxes[i];
     }
   }
-  // Where the line's text runs, in the frame it reads toward larger values in.
-  from = is_flipped(l) ? l->height - (line->offset + line->extent) : line->offset;
-  to = from + line->extent;
   // Between two directions it takes the line's, as a neutral there would.
-  rtl = before && after ? (before->rtl == after->rtl ? before->rtl : line->rtl)
-      : before ? (before->rtl == line->rtl ? before->rtl : line->rtl)
-      : after ? (after->rtl == line->rtl ? after->rtl : line->rtl) : line->rtl;
+  rtl = before && after ? (before->rtl == after->rtl ? before->rtl : line_rtl)
+      : before ? (before->rtl == line_rtl ? before->rtl : line_rtl)
+      : after ? (after->rtl == line_rtl ? after->rtl : line_rtl) : line_rtl;
   // The inline boxes' edges between the neighbor it is measured from and itself.
   for (size_t b = box; b; b = p->boxes[b - 1].parent) {
     if (p->boxes[b - 1].end_byte == offset && p->boxes[b - 1].start_byte < offset) {
@@ -515,22 +488,280 @@ GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const 
       }
     }
   }
+  // Empty boxes are no text's: their edges lie before it or after it by the order of the two in the document.
+  for (size_t e = first; e < end; e++) {
+    const size_t index = p->empties[e].box;
+    const PBox * empty = &p->boxes[index];
+    const size_t at = empty->start_byte;
+
+    if (at < lo || at > hi) {
+      continue;
+    }
+    if (holds(p, index + 1, box)) {
+      preceding += empty->edge_start;
+      following += empty->edge_end;
+    }
+    else if (at < offset || (at == offset && index < place->boxes_before)) {
+      if (!before || at >= before->hi) {
+        preceding += (int64_t)empty->edge_start + empty->edge_end;
+      }
+    }
+    else if (!after || at <= after->lo) {
+      following += (int64_t)empty->edge_start + empty->edge_end;
+    }
+  }
+  back += following;
   if (after && after->rtl == rtl) {
     x = rtl ? (int64_t)box_right(after) + back : (int64_t)box_left(after) - back;
   }
   else if (before && before->rtl == rtl) {
-    x = rtl ? (int64_t)box_left(before) - on - edges_in : (int64_t)box_right(before) + on + edges_in;
+    on += edges_in + preceding;
+    x = rtl ? (int64_t)box_left(before) - on : (int64_t)box_right(before) + on;
   }
   else if (!before) {
-    x = line->rtl ? to : from;
+    edges_in += preceding;
+    x = line_rtl ? to - edges_in : from + edges_in;
   }
   else {
-    x = line->rtl ? (int64_t)from + back : (int64_t)to - back;
+    x = line_rtl ? from + back : to - back;
   }
+  *out_rtl = rtl;
+  return x > INT32_MAX ? INT32_MAX : x < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)x;
+}
+
+GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const LI_Layout * l, size_t offset,
+    size_t box, size_t boxes_before, LI_Anchor * out) {
+  const Place place = {offset, box, boxes_before};
+  LI_Anchor anchor = {0, 0, false, true, {0, 0, 0, 0}, false};
+  const LI_Line * line;
+  Box * boxes = NULL;
+  size_t n = 0, li = 0, hi, unit_lo, unit_hi, first, end;
+  bool rtl;
+  GFNT_F26Dot6 from, x;
+  GLAYINLINE_Result r;
+
+  if (!valid(p, l) || !out || !valid_place(p, &place)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  anchor.vertical = is_vertical(l);
+  // The first line that reaches the offset (lines are in the order of the text).
+  for (hi = l->line_count; li < hi;) {
+    size_t mid = li + (hi - li) / 2;
+
+    if (l->lines[mid].end < offset) {
+      li = mid + 1;
+    }
+    else {
+      hi = mid;
+    }
+  }
+  if (li == l->line_count) {
+    if (l->truncated) {
+      anchor.shown = false;
+      *out = anchor;
+      return GLAYINLINE_OK;
+    }
+    li--;
+  }
+  if (offset && offset == l->lines[li].end && (opens_box(p, &place) || sends_on(p, offset))) {
+    if (li + 1 < l->line_count) {
+      li++;
+    }
+    else if (l->truncated) {
+      anchor.shown = false;
+      *out = anchor;
+      return GLAYINLINE_OK;
+    }
+    else if (text_end(p, &l->lines[li]) != l->lines[li].end) {
+      anchor.line = l->line_count;
+      anchor.rtl = l->lines[li].rtl;
+      *out = anchor;
+      return GLAYINLINE_OK;
+    }
+  }
+  line = &l->lines[li];
+  r = line_boxes(p, l, line, &boxes, &n);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  // The empty boxes on the line: those beside its units.
+  for (unit_lo = 0, hi = p->unit_count; unit_lo < hi;) {
+    size_t mid = unit_lo + (hi - unit_lo) / 2;
+
+    if (p->cp_byte[p->units[mid].cp_end] <= line->start) {
+      unit_lo = mid + 1;
+    }
+    else {
+      hi = mid;
+    }
+  }
+  for (unit_hi = unit_lo; unit_hi < p->unit_count && p->cp_byte[p->units[unit_hi].cp_start] < line->end; unit_hi++) {}
+  glayinline_lay_line_empties(p, unit_lo, unit_hi, &first, &end);
+  // Where the line's text runs, in the frame it reads toward larger values in.
+  from = is_flipped(l) ? l->height - (line->offset + line->extent) : line->offset;
+  x = place_on_line(p, boxes, n, from, (int64_t)from + line->extent, line->rtl, &place, first, end, 0, SIZE_MAX, &rtl);
   p->allocator->free_fn(p->allocator->ctx, boxes);
   anchor.line = li;
-  anchor.position = canon(l, x > INT32_MAX ? INT32_MAX : x < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)x);
+  anchor.position = canon(l, x);
   anchor.rtl = rtl;
+  anchor.box = line->box;
+  *out = anchor;
+  return GLAYINLINE_OK;
+}
+
+/** The record of annotation @p index among @p count, merged ones by any of the siblings in it, or NULL. */
+static const LI_LineAnnotation * ruby_record(const LI_LineAnnotation * records, size_t count, size_t index) {
+  for (size_t i = 0; i < count; i++) {
+    const LI_LineAnnotation * a = &records[i];
+
+    if (a->kind != GLAYINLINE_ANNOTATION_RUBY) {
+      continue;
+    }
+    if (a->annotation_index == index) {
+      return a;
+    }
+    for (size_t k = 0; k < a->part_count; k++) {
+      if (a->parts[k].annotation_index == index) {
+        return a;
+      }
+    }
+  }
+  return NULL;
+}
+
+/**
+ * The annotation of @p p with descriptor index @p index, and in @p part the sibling of a merged one it is, or NULL.
+ */
+static const PAnnotation * ruby_of(const LI_Paragraph * p, size_t index, const PMergePart ** part) {
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY) {
+      continue;
+    }
+    for (size_t k = 0; k < a->part_count; k++) {
+      if (a->parts[k].index == index) {
+        *part = &a->parts[k];
+        return a;
+      }
+    }
+    if (!a->part_count && a->descriptor.index == index) {
+      *part = NULL;
+      return a;
+    }
+  }
+  return NULL;
+}
+
+GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph * p, const LI_Layout * l,
+    const size_t * path, size_t depth, size_t offset, size_t box, size_t boxes_before, LI_Anchor * out) {
+  Place place = {offset, box, boxes_before};
+  LI_Anchor anchor = {0, 0, false, false, {0, 0, 0, 0}, false};
+  const LI_Paragraph * text = p;
+  const PMergePart * part = NULL;
+  const PAnnotation * a = NULL;
+  const LI_LineAnnotation * found = NULL;
+  size_t found_line = 0;
+  Box * boxes = NULL;
+  size_t n = 0;
+  bool rtl, sends, done = false;
+  GFNT_F26Dot6 from, x;
+  LI_Line run_line = {0};
+  GLAYINLINE_Result r;
+
+  if (!valid(p, l) || !out || !path || !depth) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  // The paragraph the annotation's text is.
+  for (size_t d = 0; d < depth; d++) {
+    a = ruby_of(text, path[d], &part);
+    if (!a || !a->shaped) {
+      return GLAYINLINE_ERR_INVALID;
+    }
+    text = a->shaped;
+  }
+  if (part) {
+    // A sibling merged with others: its text and its boxes are a stretch of the joined ones.
+    size_t b;
+
+    if (offset > part->text_end - part->text_start || box > boxes_before || boxes_before > part->box_count) {
+      return GLAYINLINE_ERR_INVALID;
+    }
+    place.offset = part->text_start + offset;
+    place.boxes_before = part->box_first + boxes_before;
+    place.box = 0;
+    for (b = part->box_first; box && b < part->box_first + part->box_count; b++) {
+      if (a->part_box && a->part_box[b] == box - 1) {
+        place.box = b + 1;
+      }
+    }
+    if (box && !place.box) {
+      return GLAYINLINE_ERR_INVALID;
+    }
+  }
+  if (!valid_place(text, &place)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  // The first piece of it that reaches the offset, or the next where the offset is sent on to it.
+  sends = opens_box(text, &place) || sends_on(text, place.offset);
+  for (size_t li = 0; !done && li < l->line_count; li++) {
+    const LI_LineAnnotation * records = l->lines[li].annotations;
+    size_t count = l->lines[li].annotation_count;
+    const LI_LineAnnotation * record = NULL;
+
+    for (size_t d = 0; d < depth; d++) {
+      record = ruby_record(records, count, path[d]);
+      if (!record) {
+        break;
+      }
+      records = record->children;
+      count = record->child_count;
+    }
+    if (!record) {
+      continue;
+    }
+    if (found && sends && place.offset == found->text_hi && record->text_lo >= place.offset) {
+      found = record;
+      found_line = li;
+      break;
+    }
+    if (found && place.offset == found->text_hi) {
+      break;
+    }
+    found = record;
+    found_line = li;
+    done = place.offset < record->text_hi || (place.offset == record->text_hi && !sends);
+  }
+  if (!found) {
+    anchor.shown = false;
+    *out = anchor;
+    return GLAYINLINE_OK;
+  }
+  run_line.runs = found->runs;
+  run_line.run_count = found->run_count;
+  {
+    // The annotation's text is a line of its own: a column in a column, and between characters of a row.
+    LI_Layout frame = *l;
+
+    if (found->vertical && !is_vertical(l)) {
+      frame.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+    }
+    r = line_boxes(text, &frame, &run_line, &boxes, &n);
+    if (r != GLAYINLINE_OK) {
+      return r;
+    }
+    from = is_flipped(&frame) ? frame.height - (found->along + found->extent) : found->along;
+    x = place_on_line(text, boxes, n, from, (int64_t)from + found->extent, found->rtl, &place, 0, text->empty_count,
+        part && part->text_start > found->text_lo ? part->text_start : found->text_lo,
+        part && part->text_end < found->text_hi ? part->text_end : found->text_hi, &rtl);
+    anchor.position = canon(&frame, x);
+  }
+  p->allocator->free_fn(p->allocator->ctx, boxes);
+  anchor.line = found_line;
+  anchor.rtl = rtl;
+  anchor.shown = true;
+  anchor.box = found->box;
+  anchor.vertical = found->vertical;
   *out = anchor;
   return GLAYINLINE_OK;
 }

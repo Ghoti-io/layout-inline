@@ -619,6 +619,11 @@ typedef struct LI_LineAnnotation {
   size_t part_count;
   const LI_BoxPiece * boxes; ///< Pieces of the annotation's own inline boxes, as the public field.
   size_t box_count;
+  /* Internal, for ::glayinline_layout_annotation_anchor(): the bytes of the annotation's text laid out here, where
+   * that text runs along the line (an x, or a y in a column), and its direction. */
+  size_t text_lo, text_hi;
+  GFNT_F26Dot6 along, extent;
+  bool rtl;
 } LI_LineAnnotation;
 
 /**
@@ -941,11 +946,18 @@ typedef struct LI_Anchor {
   GFNT_F26Dot6 position; ///< Along the line: x in a row, y in a column.
   bool rtl;
   bool shown;
+  LI_Rect box;   ///< The line's box, or the annotation track's.
+  bool vertical; ///< @p position is a y.
 } LI_Anchor;
 
 /** As ::glayinline_layout_anchor(). */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * paragraph,
-    const LI_Layout * layout, size_t offset, size_t box, LI_Anchor * out);
+    const LI_Layout * layout, size_t offset, size_t box, size_t boxes_before, LI_Anchor * out);
+
+/** As ::glayinline_layout_annotation_anchor(). */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph * paragraph,
+    const LI_Layout * layout, const size_t * path, size_t depth, size_t offset, size_t box, size_t boxes_before,
+    LI_Anchor * out);
 
 /**
  * @brief The rectangles that cover a range of the text, for a selection.

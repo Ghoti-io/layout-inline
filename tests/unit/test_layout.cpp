@@ -26,6 +26,7 @@
 #include <cstring>
 #include <memory>
 #include <map>
+#include <set>
 #include <tuple>
 #include <string>
 #include <utility>
@@ -19491,7 +19492,7 @@ void expect_anchors(const std::vector<AnchorCase> & cases, GLAYINLINE_ParagraphO
     ASSERT_EQ(para.created, GLAYINLINE_OK) << c.name;
     ASSERT_EQ(para.lay(c.width * ch), GLAYINLINE_OK) << c.name;
     GLAYINLINE_Anchor anchor{};
-    ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, c.offset, c.box, &anchor), GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, c.offset, c.box, c.box, &anchor), GLAYINLINE_OK) << c.name;
     EXPECT_TRUE(anchor.shown) << c.name;
     EXPECT_EQ(anchor.line, c.line) << c.name;
     EXPECT_NEAR(anchor.position / ch, c.position, 1e-6) << c.name;
@@ -19576,14 +19577,349 @@ TEST(LayoutAnchor, ItIsNotShownWhereTheTextWasCutOffAndRefusesWhatIsNotAPlace) {
   Para para(text, {plain_span(font, text.size())}, o);
   ASSERT_EQ(para.lay(8), GLAYINLINE_OK);
   GLAYINLINE_Anchor anchor{};
-  ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, 4, 0, &anchor), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, 4, 0, 0, &anchor), GLAYINLINE_OK);
   EXPECT_FALSE(anchor.shown);
-  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 7, 0, &anchor), GLAYINLINE_ERR_INVALID)
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 7, 0, 0, &anchor), GLAYINLINE_ERR_INVALID)
       << "inside a character";
-  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 9, 0, &anchor), GLAYINLINE_ERR_INVALID) << "past the end";
-  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 0, 1, &anchor), GLAYINLINE_ERR_INVALID) << "no such box";
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 9, 0, 0, &anchor), GLAYINLINE_ERR_INVALID) << "past the end";
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 0, 1, 1, &anchor), GLAYINLINE_ERR_INVALID) << "no such box";
 }
 
+
+namespace {
+
+/** An inline box of an anchor case: its bytes, its holder, and one character of padding on each side. */
+struct CaseBox {
+  size_t start, end, parent;
+};
+
+struct EmptyCase {
+  const char * name;
+  const char * text;
+  std::vector<CaseBox> boxes;
+  size_t offset, box, before;
+  double width;    // in characters
+  size_t line;
+  double position; // in characters
+};
+
+/** A font whose letters are all half an em, and the advance of one at the span's size. */
+struct Half {
+  Font font{{'a', 'b', ' ', 0x5D0, 0x5D1, 0x5D2}, false, 0, 0,
+      {{'a', 500}, {'b', 500}, {' ', 500}, {0x5D0, 500}, {0x5D1, 500}, {0x5D2, 500}}};
+  double ch = 0;
+
+  Half() {
+    Para one("a", {plain_span(font, 1)});
+    EXPECT_EQ(one.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ch = one.layout.lines[0].extent;
+  }
+};
+
+void expect_among_empties(const std::vector<EmptyCase> & cases, GLAYINLINE_ParagraphOptions options) {
+  Half half;
+  const double ch = half.ch;
+
+  for (const EmptyCase & c : cases) {
+    const std::string text = c.text;
+    const GLAYINLINE_TextSpan span = plain_span(half.font, text.size());
+    std::vector<GLAYINLINE_InlineBox> boxes;
+    std::set<size_t> cuts = {text.size()};
+
+    for (const CaseBox & b : c.boxes) {
+      boxes.push_back(box_of(span, b.parent, b.start, b.end, ch, ch));
+      cuts.insert(b.start);
+      cuts.insert(b.end);
+    }
+    std::vector<GLAYINLINE_TextSpan> spans;
+    size_t at = 0;
+    for (size_t end : cuts) {
+      if (end == at) continue;
+      spans.push_back(span);
+      spans.back().length = end - at;
+      at = end;
+    }
+    if (spans.empty()) spans.push_back(span);
+    Para para(text, spans, boxed(boxes, options));
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(para.lay(c.width * ch), GLAYINLINE_OK) << c.name;
+    GLAYINLINE_Anchor anchor{};
+    ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, c.offset, c.box, c.before, &anchor), GLAYINLINE_OK)
+        << c.name;
+    EXPECT_EQ(anchor.line, c.line) << c.name;
+    EXPECT_NEAR(anchor.position / ch, c.position, 1e-6) << c.name;
+    ASSERT_LT(anchor.line, para.layout.line_count) << c.name;
+    EXPECT_EQ(anchor.box.y, para.layout.lines[anchor.line].box.y) << c.name;
+    EXPECT_FALSE(anchor.vertical) << c.name;
+  }
+}
+
+}  // namespace
+
+/* The expected places are those of an out-of-flow box in Chromium 156 and Firefox 158, which agree on every one. */
+TEST(LayoutAnchor, AnEmptyBoxsEdgesLieBeforeItOrAfterItAsTheBoxDoes) {
+  GLAYINLINE_ParagraphOptions normal{};
+  normal.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  GLAYINLINE_ParagraphOptions centred = normal;
+  centred.align = GLAYINLINE_ALIGN_CENTER;
+  expect_among_empties({
+      {"alone, after one", "", {{0, 0, 0}}, 0, 0, 1, 10, 0, 6},
+      {"alone, before one", "", {{0, 0, 0}}, 0, 0, 0, 10, 0, 4},
+      {"alone, between two", "", {{0, 0, 0}, {0, 0, 0}}, 0, 0, 1, 10, 0, 5},
+  }, centred);
+  expect_among_empties({
+      {"at the end, after one", "aa", {{2, 2, 0}}, 2, 0, 1, 10, 0, 4},
+      {"at the end, before one", "aa", {{2, 2, 0}}, 2, 0, 0, 10, 0, 2},
+      {"inside text, after one", "aabb", {{2, 2, 0}}, 2, 0, 1, 20, 0, 4},
+      {"inside text, before one", "aabb", {{2, 2, 0}}, 2, 0, 0, 20, 0, 2},
+      {"at the start, after one", "bb", {{0, 0, 0}}, 0, 0, 1, 20, 0, 2},
+      {"at the start, before one", "bb", {{0, 0, 0}}, 0, 0, 0, 20, 0, 0},
+      {"held by one", "aabb", {{2, 2, 0}}, 2, 1, 1, 20, 0, 3},
+      {"held by one, after its child", "aabb", {{2, 2, 0}, {2, 2, 1}}, 2, 1, 2, 20, 0, 5},
+      {"held by one, before its child", "aabb", {{2, 2, 0}, {2, 2, 1}}, 2, 1, 1, 20, 0, 3},
+      {"after a space and one", "aa  bb", {{3, 3, 0}}, 3, 0, 1, 20, 0, 5},
+      {"after a space, before one", "aa  bb", {{3, 3, 0}}, 3, 0, 0, 20, 0, 3},
+      {"after one and a space", "aa bb", {{2, 2, 0}}, 3, 0, 1, 20, 0, 5},
+      {"where a line is broken, after one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 1, 5, 0, 6},
+      {"where a line is broken, before one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 0, 5, 0, 4},
+  }, normal);
+  GLAYINLINE_ParagraphOptions kept{};
+  expect_among_empties({
+      {"after a forced break and one", "aa\nbb", {{3, 3, 0}}, 3, 0, 1, 20, 1, 2},
+      {"after a forced break, before one", "aa\nbb", {{3, 3, 0}}, 3, 0, 0, 20, 1, 0},
+      {"after the last break and one", "aa\n", {{3, 3, 0}}, 3, 0, 1, 20, 1, 2},
+      {"after the last break, before one", "aa\n", {{3, 3, 0}}, 3, 0, 0, 20, 1, 0},
+  }, kept);
+  GLAYINLINE_ParagraphOptions rtl = normal;
+  rtl.direction = GFNT_BIDI_RTL;
+  expect_among_empties({
+      {"right to left, after one", "", {{0, 0, 0}}, 0, 0, 1, 10, 0, 8},
+      {"right to left, before one", "", {{0, 0, 0}}, 0, 0, 0, 10, 0, 10},
+      {"right to left in text, after one", "אבג", {{4, 4, 0}}, 4, 0, 1, 10, 0, 6},
+      {"right to left in text, before one", "אבג", {{4, 4, 0}}, 4, 0, 0, 10, 0, 8},
+  }, rtl);
+  Half half;
+  Para para("", {plain_span(half.font, 0)}, normal);
+  ASSERT_EQ(para.lay(20 * half.ch), GLAYINLINE_OK);
+  GLAYINLINE_Anchor anchor{};
+  EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 0, 0, 1, &anchor), GLAYINLINE_ERR_INVALID)
+      << "more boxes before it than there are";
+}
+
+namespace {
+
+/** A centered ruby annotation over [start, end) of the paragraph, in letters half the size of its own. */
+GLAYINLINE_Annotation ruby_over(const GLAYINLINE_TextSpan & span, size_t start, size_t end, const std::string & text) {
+  GLAYINLINE_Annotation ruby{};
+
+  ruby.base_start = start;
+  ruby.base_end = end;
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style = span.style;
+  ruby.style.size = span.style.size / 2;
+  ruby.text = text.c_str();
+  ruby.text_length = text.size();
+  ruby.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+  return ruby;
+}
+
+/** Where the annotation anchor at @p offset is on the one line of @p para, in characters of the paragraph's text. */
+double in_ruby(Para & para, double ch, const std::vector<size_t> & path, size_t offset, size_t box = 0,
+    size_t before = 0, size_t line = 0) {
+  GLAYINLINE_Anchor anchor{};
+  EXPECT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path.data(), path.size(), offset, box, before,
+      &anchor), GLAYINLINE_OK);
+  EXPECT_TRUE(anchor.shown);
+  EXPECT_EQ(anchor.line, line);
+  return anchor.position / ch;
+}
+
+}  // namespace
+
+/* Where Chromium 156 puts an absolutely positioned box in an `rt` under `ruby-align: center`; Firefox 158 agrees in the
+ * middle of the text and puts one at either end of it at that end of the column. */
+TEST(LayoutAnchor, InARubyAnnotationItStandsInTheTextAsItWasSet) {
+  Half half;
+  const double ch = half.ch;
+  const std::string base = "bbbbbbbb", rt = "aaaa", with_box = "aaaa";
+  const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+  {
+    const GLAYINLINE_Annotation ruby = ruby_over(span, 0, 8, rt);
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 0), 3, 1e-6);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 2), 4, 1e-6);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 4), 5, 1e-6);
+    GLAYINLINE_Anchor anchor{};
+    const size_t path[] = {0, 0};
+    ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 2, 0, 0, &anchor), GLAYINLINE_OK);
+    EXPECT_EQ(anchor.box.y, para.layout.lines[0].annotations[0].box.y) << "the track's box";
+    EXPECT_EQ(anchor.box.height, para.layout.lines[0].annotations[0].box.height);
+    EXPECT_FALSE(anchor.vertical);
+    EXPECT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 2, 0, 0, 0, &anchor),
+        GLAYINLINE_ERR_INVALID) << "no such nested annotation";
+    EXPECT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 0, 0, 0, 0, &anchor),
+        GLAYINLINE_ERR_INVALID);
+    EXPECT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 5, 0, 0, &anchor),
+        GLAYINLINE_ERR_INVALID) << "past its text";
+    EXPECT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 0, 1, 1, &anchor),
+        GLAYINLINE_ERR_INVALID) << "it has no box";
+  }
+  {
+    /* An empty box in the annotation, of one of its characters of padding on each side. */
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 8, rt);
+    GLAYINLINE_TextSpan half_size = span;
+    half_size.style.size = span.style.size / 2;
+    half_size.length = 2;
+    const GLAYINLINE_TextSpan spans[] = {half_size, half_size};
+    const GLAYINLINE_InlineBox box = box_of(half_size, 0, 2, 2, ch / 2, ch / 2);
+    ruby.spans = spans;
+    ruby.span_count = 2;
+    ruby.boxes = &box;
+    ruby.box_count = 1;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 2, 0, 1), 4.5, 1e-6) << "after the box";
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 2, 0, 0), 3.5, 1e-6) << "before it";
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 2, 1, 1), 4, 1e-6) << "in it";
+  }
+  {
+    /* Nothing but the out-of-flow box: the middle of the column. */
+    const std::string x = "xbbbb";
+    const GLAYINLINE_TextSpan whole = plain_span(half.font, x.size());
+    const std::string nothing;
+    const GLAYINLINE_Annotation ruby = ruby_over(whole, 1, 5, nothing);
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(x, {whole}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    const GLAYINLINE_Rect column = para.layout.lines[0].annotations[0].box;
+    EXPECT_NEAR(column.x + column.width / 2, in_ruby(para, ch, {0}, 0) * ch, 1e-6);
+  }
+}
+
+TEST(LayoutAnchor, InAnAnnotationThatIsMergedNestedBrokenOrUpright) {
+  Half half;
+  const double ch = half.ch;
+  const std::string aa = "aa", bb = "bb";
+  {
+    /* Two merged: the second is named by its own index, and its offsets are in its own text. */
+    const std::string base = "bbbbbbbb";
+    const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+    GLAYINLINE_Annotation ruby[] = {ruby_over(span, 0, 4, aa), ruby_over(span, 4, 8, bb)};
+    ruby[0].merge = ruby[1].merge = true;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = ruby;
+    o.annotation_count = 2;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 1u) << "control: they are merged";
+    const double start = in_ruby(para, ch, {0}, 0);
+    EXPECT_NEAR(in_ruby(para, ch, {1}, 0), start + 1, 1e-6);
+    EXPECT_NEAR(in_ruby(para, ch, {1}, 2), start + 2, 1e-6);
+  }
+  {
+    /* A nested one: the path goes down to it. */
+    const std::string base = "bbbbbbbb", inner = "aaaaaaaa";
+    const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+    GLAYINLINE_Annotation outer = ruby_over(span, 0, 8, inner);
+    GLAYINLINE_Annotation child = ruby_over(span, 0, 8, aa);
+    child.style.size = span.style.size / 4;
+    outer.children = &child;
+    outer.child_count = 1;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &outer;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].annotations[0].child_count, 1u);
+    const GLAYINLINE_Rect track = para.layout.lines[0].annotations[0].children[0].box;
+    const double at = in_ruby(para, ch, {0, 0}, 1);
+    EXPECT_NEAR(at, track.x / ch + track.width / ch / 2, 1e-6) << "the middle of two letters centered";
+  }
+  {
+    /* Broken with its base: each place is on the piece that has it. */
+    const std::string base = "bbbb bbbb", rt = "aaaa aaaa";
+    const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+    const GLAYINLINE_Annotation ruby = ruby_over(span, 0, 9, rt);
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(5 * ch), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 2, 0, 0, 0), 2, 1e-6);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 7, 0, 0, 1), 2, 1e-6);
+  }
+  {
+    /* In a column the position is a y. */
+    const std::string base = "bbbbbbbb", rt = "aaaa";
+    const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+    const GLAYINLINE_Annotation ruby = ruby_over(span, 0, 8, rt);
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_LR;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    GLAYINLINE_Anchor anchor{};
+    const size_t path[] = {0};
+    ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 1, 0, 0, &anchor), GLAYINLINE_OK);
+    EXPECT_TRUE(anchor.vertical);
+    /* Read upward: from the foot, past the 2 characters before the column's text and 1/2 of its own letters. */
+    EXPECT_NEAR((para.layout.height - anchor.position) / ch, 2.5, 1e-6);
+  }
+  {
+    /* Between characters the annotation is a column in a row, and an emphasis mark has no text to stand in. */
+    const std::string base = "bbbb", rt = "aa", mark = "a";
+    const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+    GLAYINLINE_Annotation both[] = {ruby_over(span, 0, 4, rt), ruby_over(span, 0, 4, mark)};
+    both[0].position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+    both[1].kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+    both[1].mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = both;
+    o.annotation_count = 2;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    GLAYINLINE_Anchor start{}, end{};
+    const size_t path[] = {0}, emphasis[] = {1};
+    ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 0, 0, 0, &start), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 2, 0, 0, &end), GLAYINLINE_OK);
+    EXPECT_TRUE(start.vertical);
+    EXPECT_NEAR((end.position - start.position) / ch, 1, 1e-6) << "two half-size characters down";
+    EXPECT_NEAR((start.position + end.position) / 2, start.box.y + start.box.height / 2, 1e-6);
+    EXPECT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, emphasis, 1, 0, 0, 0, &start),
+        GLAYINLINE_ERR_INVALID);
+  }
+  {
+    /* A line that was cut off has no annotation to stand in. */
+    const std::string base = "bb bbbb", rt = "aa";
+    const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+    const GLAYINLINE_Annotation ruby = ruby_over(span, 3, 7, rt);
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    o.max_lines = 1;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(4 * ch), GLAYINLINE_OK);
+    GLAYINLINE_Anchor anchor{};
+    const size_t path[] = {0};
+    ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 1, 0, 0, &anchor), GLAYINLINE_OK);
+    EXPECT_FALSE(anchor.shown);
+  }
+}
 
 TEST(LayoutParagraph, AnEmptyRightToLeftParagraphIsARightToLeftLine) {
   Font font({'a'});

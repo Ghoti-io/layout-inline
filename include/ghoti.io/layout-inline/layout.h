@@ -2756,6 +2756,12 @@ typedef struct GLAYINLINE_Anchor {
   double position;
   bool rtl;   ///< The direction there: true where what follows it would run right to left (or upward in a column).
   bool shown; ///< False where the text there was cut off by a line limit or a clamp; the other fields are then zero.
+  /**
+   * The box of the line it is on, or in an annotation of the track (::GLAYINLINE_LineAnnotation::box). Zero where the
+   * line is after them all.
+   */
+  GLAYINLINE_Rect box;
+  bool vertical; ///< True where @p position is a y: a column, and an inter-character annotation's.
 } GLAYINLINE_Anchor;
 
 /**
@@ -2801,7 +2807,8 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragr
  *   line's end too), except that it is on the next line after a forced break, after preserved white space, and where it
  *   is inside a box that begins there;
  * - between characters of one direction it is where they meet, and where the directions differ it takes the line's;
- * - at an inline box's edge it is inside the edge for a box that holds it, and outside for one that does not.
+ * - at an inline box's edge it is inside the edge for a box that holds it, and outside for one that does not;
+ * - an empty inline box's edges lie before it or after it as the box does in the document.
  *
  * A float takes room on a line: lay the paragraph out, find the float's line here, give the line's band the room the
  * float leaves, and lay out again; the lines before it do not change.
@@ -2811,11 +2818,38 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragr
  * @param offset Where it is, a byte offset on a character boundary (the text's length for the end).
  * @param box 1 + the index of the innermost box that holds it, in the array the paragraph was made with, or 0. The box
  * must reach @p offset.
+ * @param boxes_before How many of the paragraph's boxes begin before it in the document, those that hold it among
+ * them: the boxes are in document order, so it is between @p box and their number. It places the empty boxes at
+ * @p offset.
  * @param out Receives the answer. Written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID, ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragraph,
-    const GLAYINLINE_Layout * layout, size_t offset, size_t box, GLAYINLINE_Anchor * out);
+    const GLAYINLINE_Layout * layout, size_t offset, size_t box, size_t boxes_before, GLAYINLINE_Anchor * out);
+
+/**
+ * @brief Where an out-of-flow box in a ruby annotation's text stands: as ::glayinline_layout_anchor(), in the text of
+ * an annotation.
+ *
+ * The position is along the annotation's text as `ruby-align` set it, and ::GLAYINLINE_Anchor::box is the track that
+ * text is in. An annotation broken across lines is answered on the piece that has the place.
+ *
+ * @param paragraph The paragraph @p layout was made from.
+ * @param layout The layout.
+ * @param path Which annotation: its index in the paragraph's annotations, then for a nested one its index among that
+ * one's children, and so on, as ::GLAYINLINE_LineAnnotation::annotation_index reports them. A merged sibling is named
+ * by its own index.
+ * @param depth How many indices @p path has, at least 1.
+ * @param offset Where it is in that annotation's text.
+ * @param box As ::glayinline_layout_anchor(), in that annotation's boxes.
+ * @param boxes_before As ::glayinline_layout_anchor(), of that annotation's boxes.
+ * @param out Receives the answer. ::GLAYINLINE_Anchor::shown is false where no line has the annotation. Written only
+ * on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (an emphasis mark among them), ::GLAYINLINE_ERR_OOM.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_annotation_anchor(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, const size_t * path, size_t depth, size_t offset, size_t box,
+    size_t boxes_before, GLAYINLINE_Anchor * out);
 
 /**
  * @brief The rectangles that cover a range of the text, for a selection.

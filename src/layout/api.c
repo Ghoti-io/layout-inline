@@ -1456,8 +1456,20 @@ GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragraph * paragraph
   return GLAYINLINE_OK;
 }
 
+static void anchor_out(const GLAYINLINE_Paragraph * paragraph, const LI_Anchor * a, GLAYINLINE_Anchor * out) {
+  out->line = a->line;
+  out->position = from26(a->position, paragraph->scale);
+  out->rtl = a->rtl;
+  out->shown = a->shown;
+  out->box.x = from26(a->box.x, paragraph->scale);
+  out->box.y = from26(a->box.y, paragraph->scale);
+  out->box.width = from26(a->box.width, paragraph->scale);
+  out->box.height = from26(a->box.height, paragraph->scale);
+  out->vertical = a->vertical;
+}
+
 GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
-    size_t offset, size_t box, GLAYINLINE_Anchor * out) {
+    size_t offset, size_t box, size_t boxes_before, GLAYINLINE_Anchor * out) {
   const LI_Layout * e = engine_layout(paragraph, layout);
   LI_Anchor a;
   GLAYINLINE_Result r;
@@ -1465,13 +1477,28 @@ GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragrap
   if (!e || !out) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = glayinline_engine_layout_anchor(paragraph->engine, e, offset, box, &a)) != GLAYINLINE_OK) {
+  if ((r = glayinline_engine_layout_anchor(paragraph->engine, e, offset, box, boxes_before, &a)) != GLAYINLINE_OK) {
     return r;
   }
-  out->line = a.line;
-  out->position = from26(a.position, paragraph->scale);
-  out->rtl = a.rtl;
-  out->shown = a.shown;
+  anchor_out(paragraph, &a, out);
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_layout_annotation_anchor(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, const size_t * path, size_t depth, size_t offset, size_t box,
+    size_t boxes_before, GLAYINLINE_Anchor * out) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  LI_Anchor a;
+  GLAYINLINE_Result r;
+
+  if (!e || !out) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  if ((r = glayinline_engine_layout_annotation_anchor(paragraph->engine, e, path, depth, offset, box, boxes_before,
+          &a)) != GLAYINLINE_OK) {
+    return r;
+  }
+  anchor_out(paragraph, &a, out);
   return GLAYINLINE_OK;
 }
 
