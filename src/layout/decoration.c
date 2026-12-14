@@ -193,7 +193,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
         const PGlyph * source;
         size_t cp;
         int64_t pen = vertical ? placed->pen_y : placed->pen_x;
-        int64_t after = pen + placed->advance;
+        /* A line read upward has its pen at a glyph's far end. */
+        int64_t after = layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? pen - placed->advance
+                                                                             : pen + placed->advance;
         DecorationGlyph * item;
         bool range_match = false;
 

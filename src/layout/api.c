@@ -2240,8 +2240,12 @@ typedef struct {
 } OverflowCluster;
 
 /** Call @p visit on each cluster of @p line's non-hanging runs; stops at the first false. */
-static bool each_cluster(const GLAYINLINE_Line * line, bool vertical, bool (*visit)(void *, const OverflowCluster *),
-    void * ctx) {
+static bool each_cluster(const GLAYINLINE_Line * line, GLAYINLINE_WritingMode mode,
+    bool (*visit)(void *, const OverflowCluster *), void * ctx) {
+  const bool vertical = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+  /* A line read upward has its pen at a glyph's far end. */
+  const double way = mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? -1 : 1;
+
   for (size_t r = 0; r < line->run_count; r++) {
     const GLAYINLINE_LineRun * run = &line->runs[r];
     OverflowCluster c;
@@ -2266,7 +2270,7 @@ static bool each_cluster(const GLAYINLINE_Line * line, bool vertical, bool (*vis
       for (; e < run->glyph_count && run->glyphs[e].cluster == cluster; e++) {
         const GLAYINLINE_PlacedGlyph * gl = &run->glyphs[e];
         const double pen = vertical ? gl->pen_y : gl->pen_x;
-        const double a = least(pen, pen + gl->advance), b = most(pen, pen + gl->advance);
+        const double a = least(pen, pen + way * gl->advance), b = most(pen, pen + way * gl->advance);
 
         c.lo = least(c.lo, a);
         c.hi = most(c.hi, b);
@@ -2374,7 +2378,6 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
     if (not_finite(e->low) || not_finite(e->high) || e->high < e->low) return GLAYINLINE_ERR_INVALID;
   }
   const GLAYINLINE_Line * l = &layout->lines[line];
-  const bool vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
 
   memset(&s, 0, sizeof s);
   s.o = options;
@@ -2383,9 +2386,9 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
   s.high_keep = s.low_hidden = -INFINITY;
   s.out = hidden;
   s.capacity = capacity;
-  each_cluster(l, vertical, overflow_measure, &s);
-  each_cluster(l, vertical, overflow_hide, &s);
-  each_cluster(l, vertical, overflow_place, &s);
+  each_cluster(l, layout->writing_mode, overflow_measure, &s);
+  each_cluster(l, layout->writing_mode, overflow_hide, &s);
+  each_cluster(l, layout->writing_mode, overflow_place, &s);
   if (low_edge) {
     low_edge->overflows = s.low_over;
     low_edge->marked = s.low_over && options->low_mark;

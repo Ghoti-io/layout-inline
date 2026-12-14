@@ -6341,6 +6341,24 @@ TEST(LayoutDecoration, MapsVerticalAndSidewaysInkToTheInlineAxis) {
   }
 }
 
+TEST(LayoutDecoration, ALineReadUpwardHasItsGlyphsBelowTheirPens) {
+  Font font(latin(), true);
+  GLAYINLINE_ParagraphOptions options{};
+  options.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_LR;
+  Para para("AB", {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_PlacedGlyph a = para.layout.lines[0].runs[0].glyphs[0];
+  ASSERT_EQ(a.cluster, 0u);
+  GLAYINLINE_DecorationLayout under{};
+  ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, 1, GLAYINLINE_DECORATION_UNDERLINE, -128,
+                64, GLAYINLINE_DECORATION_SKIP_INK_NONE, &under, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(under.segment_count, 1u);
+  EXPECT_EQ(under.segments[0].box.y, a.pen_y - a.advance);
+  EXPECT_EQ(under.segments[0].box.height, a.advance);
+  glayinline_decoration_layout_free(&under);
+}
+
 TEST(LayoutDecoration, KeepsBidiRangeSegmentsDisjoint) {
   Font font(latin_and_hebrew());
   GLAYINLINE_ParagraphOptions options{};
@@ -16204,6 +16222,28 @@ TEST(LayoutTextOverflow, TheFirstCharacterIsClippedAndTheLowEdgeHidesFromItsSide
   EXPECT_EQ(r.hidden[0].start, 1u);
   EXPECT_EQ(r.hidden[2].start, 3u);
   EXPECT_EQ(r.low.mark_pos, 4 * kLetter - 400);
+}
+
+TEST(LayoutTextOverflow, ALineReadUpwardHasItsGlyphsBelowTheirPens) {
+  Font font(latin(), true);
+  GLAYINLINE_ParagraphOptions options{};
+  options.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_LR;
+  Para para("AB", {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_PlacedGlyph last = para.layout.lines[0].runs[0].glyphs[1];
+  const double top = last.pen_y - last.advance, bottom = para.layout.lines[0].runs[0].glyphs[0].pen_y;
+  for (const bool cut : {false, true}) {
+    GLAYINLINE_TextOverflowOptions o{};
+    o.low = top + (cut ? 1 : 0);
+    o.high = bottom;
+    GLAYINLINE_TextOverflowEdge low{}, high{};
+    size_t count = 0;
+    ASSERT_EQ(glayinline_layout_text_overflow(para.p, &para.layout, 0, &o, &low, &high, nullptr, 0, &count),
+        GLAYINLINE_OK);
+    EXPECT_EQ(low.overflows, cut);
+    EXPECT_FALSE(high.overflows) << cut;
+  }
 }
 
 TEST(LayoutTextOverflow, ABadRequestIsRefused) {
