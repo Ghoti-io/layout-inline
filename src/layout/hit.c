@@ -688,6 +688,13 @@ GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph 
   }
   // The paragraph the annotation's text is.
   for (size_t d = 0; d < depth; d++) {
+    for (size_t k = 0; k < text->hidden_ruby_count; k++) {
+      if (text->hidden_ruby[k] == path[d]) {
+        anchor.shown = false;
+        *out = anchor;
+        return GLAYINLINE_OK;
+      }
+    }
     a = ruby_of(text, path[d], &part);
     if (!a || !a->shaped) {
       return GLAYINLINE_ERR_INVALID;

@@ -764,6 +764,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->glyphs);
   allocator->free_fn(allocator->ctx, p->units);
   allocator->free_fn(allocator->ctx, p->annotations);
+  allocator->free_fn(allocator->ctx, p->hidden_ruby);
   allocator->free_fn(allocator->ctx, p->hyphen_width);
   allocator->free_fn(allocator->ctx, p->hyphen_cp);
   allocator->free_fn(allocator->ctx, p->hyphen_face);

@@ -2843,8 +2843,8 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Parag
  * @param offset Where it is in that annotation's text.
  * @param box As ::glayinline_layout_anchor(), in that annotation's boxes.
  * @param boxes_before As ::glayinline_layout_anchor(), of that annotation's boxes.
- * @param out Receives the answer. ::GLAYINLINE_Anchor::shown is false where no line has the annotation. Written only
- * on success.
+ * @param out Receives the answer. ::GLAYINLINE_Anchor::shown is false where no line has the annotation, and for a ruby
+ * that is not shown (auto-hidden or hidden), whose text is not looked into further. Written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (an emphasis mark among them), ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_layout_annotation_anchor(const GLAYINLINE_Paragraph * paragraph,

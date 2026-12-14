@@ -1018,6 +1018,15 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     edge += source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
         ? same_side_before + glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi, line_lo, line_hi, true)
         : glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi, line_lo, line_hi, false);
+    if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
+      int64_t row;
+      if (!glayinline_lay_annotation_edge(p, index, unit_lo, unit_hi, line_lo, line_hi, base_line->ascent,
+              base_line->descent, &row)) {
+        r = GLAYINLINE_ERR_LIMIT;
+        goto done;
+      }
+      if (row > edge) edge = row;
+    }
     r = annotation_shifts(p, source, base_line, source_line, vertical, lo, edge, track_ascent, track_descent,
         &shift_along, &shift_across);
   }

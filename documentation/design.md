@@ -542,7 +542,8 @@ where it goes; a box aligned to the line's top or bottom is aligned by its exten
 ruby is at the line's edge rather than past it. An annotation's own `vertical-align` (on its style) moves it from
 the baseline of its annotation container's strut, the annotation's style unmoved. The annotations of one level of
 one ruby (the bases' `base_box`es have one parent; a level is an annotation's place outward on its side over its
-base) share one track as thick as the union of theirs, each on the track's baseline and moved by its own shift
+base) are one row, past the tallest of the ruby's bases and of what is nested in any of them, and share one track as
+thick as the union of theirs, each on the track's baseline and moved by its own shift
 (`LayoutRubyTrack`): the annotation container holds its annotations' margin boxes and stands against the base
 container (css-ruby-1 "Block-axis Interlinear Layout"). The union is each line's: a ruby broken across lines has
 annotation containers on each line, as thick as the annotations on that line, so a tall annotation on one line

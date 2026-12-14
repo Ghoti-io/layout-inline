@@ -320,6 +320,8 @@ struct LI_Paragraph {
   size_t clamp_unit;  // ParagraphOptions.clamp_end's unit, the start of the first line not kept; 0 for none
   PAnnotation * annotations;
   size_t annotation_count;
+  size_t * hidden_ruby; ///< The indices of the rubies that are not shown.
+  size_t hidden_ruby_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span
   uint32_t * hyphen_cp;        // per span: the character it is set with
   size_t * hyphen_face;        // per span: the face of its list that has it
@@ -982,6 +984,14 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
     size_t unit_hi, bool over, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
 
+/**
+ * The distance from the baseline or center to the near edge of annotation @p index over units [@p unit_lo,
+ * @p unit_hi): past its base and what stands between. The annotations of one level of one ruby are one row, so theirs
+ * is past the tallest of the ruby's bases and of what its other columns hold (css-ruby-1 "Block-axis Interlinear
+ * Layout").
+ */
+bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
+    size_t line_lo, size_t line_hi, GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
 /**
  * The thickness of the marks on the same side that stand between the content and annotation @p index:
  * for an emphasis mark every ruby over its units, and for any annotation the earlier ones of its kind.

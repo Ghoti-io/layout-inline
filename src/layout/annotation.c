@@ -155,7 +155,7 @@ static void track_levels(LI_Paragraph * p) {
       const PAnnotation * b = &p->annotations[j];
       a->track_level += b->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
           && b->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER
-          && b->cp_start == a->cp_start && b->cp_end == a->cp_end
+          && b->track_ruby == a->track_ruby && b->cp_start == a->cp_start && b->cp_end == a->cp_end
           && glayinline_lay_annotation_over(p, b) == glayinline_lay_annotation_over(p, a);
     }
   }
@@ -809,6 +809,12 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
     shown += !annotation_hidden(text, &items[i]);
   }
   if (shown == count) return create_annotations_shown(p, text, items, count, error);
+  /* Which they were, for who asks after one (glayinline_layout_annotation_anchor()). */
+  p->hidden_ruby = p->allocator->malloc_fn(p->allocator->ctx, (count - shown) * sizeof *p->hidden_ruby);
+  if (!p->hidden_ruby) return GLAYINLINE_ERR_OOM;
+  for (size_t i = 0; i < count; i++) {
+    if (annotation_hidden(text, &items[i])) p->hidden_ruby[p->hidden_ruby_count++] = items[i].index;
+  }
   /* A hidden annotation is left out: what was beside it is now apart, since merging needs bases that touch. Under
    * emphasis marks on its side it is kept as an empty one instead, which takes no room along the line and joins
    * nothing, so that the marks go outside it as they do outside a shown one (css-text-decor-4: "This includes

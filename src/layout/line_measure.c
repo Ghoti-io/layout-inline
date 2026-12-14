@@ -368,6 +368,18 @@ static size_t list_from(const size_t * list, size_t from, size_t to, size_t at) 
   return from;
 }
 
+/** Set [@p from, @p to) to the units of @p annotation's ruby box within [@p lo, @p hi), where it is known by one. */
+static void ruby_units(const LI_Paragraph * p, const PAnnotation * annotation, size_t lo, size_t hi, size_t * from,
+    size_t * to) {
+  if (!annotation->track_ruby) return;
+  const PBox * ruby = &p->boxes[annotation->track_ruby - 1];
+  size_t first = lo, end = hi < p->unit_count ? hi : p->unit_count;
+  while (first < end && p->cp_byte[p->units[first].cp_end] <= ruby->start_byte) first++;
+  while (end > first && p->cp_byte[p->units[end - 1].cp_start] >= ruby->end_byte) end--;
+  *from = first;
+  *to = end;
+}
+
 /**
  * Take into @p top and @p bottom the marks on text that moves with box @p anchor on the line [lo, hi), from the
  * anchor's baseline: a box aligned to the line's top or bottom is aligned by all that moves with it, its ruby and
@@ -377,9 +389,12 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
     int64_t * bottom) {
   for (size_t i = 0; i < p->annotation_count; i++) {
     const PAnnotation * annotation = &p->annotations[i];
-    const size_t from = annotation->unit_start > lo ? annotation->unit_start : lo;
-    const size_t to = annotation->unit_end < hi ? annotation->unit_end : hi;
+    size_t from = annotation->unit_start > lo ? annotation->unit_start : lo;
+    size_t to = annotation->unit_end < hi ? annotation->unit_end : hi;
     if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER || from >= to) continue;
+    /* The row of a ruby's level stands past every base of the ruby, the ones it has no annotation over among them. */
+    const size_t own_from = from, own_to = to;
+    ruby_units(p, annotation, lo, hi, &from, &to);
     const bool over = glayinline_lay_annotation_over(p, annotation);
     /* In a column the over side is the ascent's, but in sideways-lr, which is placed mirrored. */
     const bool at_top = over != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
@@ -388,7 +403,7 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
         g < root->group_hi && p->group_units[g] < to; g++) {
       const size_t j = p->group_units[g];
       const PRun * run = &p->runs[p->units[j].run];
-      if (line_relative(run) || !mark_on_unit(p, annotation, j)) continue;
+      if (line_relative(run) || (!annotation->track_ruby && !mark_on_unit(p, annotation, j))) continue;
       const int64_t at = run_offset(p, run);
       const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at : (int64_t)run->descent + run->base - at)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false) + glayinline_lay_annotation_thickness(p, i, lo, hi);
@@ -396,9 +411,9 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       if (edge > *side) *side = edge;
     }
     int64_t reach = INT64_MIN;
-    anchored_base_edge(p, annotation, anchor, from, to, over, &reach);
+    anchored_base_edge(p, annotation, anchor, own_from, own_to, over, &reach);
     if (reach != INT64_MIN) {
-      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false)
+      const int64_t edge = reach + glayinline_lay_annotation_inside(p, i, own_from, own_to, lo, hi, false)
           + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
@@ -795,14 +810,58 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
   return inside;
 }
 
+bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
+    size_t line_lo, size_t line_hi, GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
+  const PAnnotation * a = &p->annotations[index];
+  const bool over = glayinline_lay_annotation_over(p, a);
+  if (!glayinline_lay_base_edge(p, a, unit_lo, unit_hi, over, line_lo, line_hi, line_ascent, line_descent, out)) {
+    return false;
+  }
+  *out += glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi, line_lo, line_hi, false);
+  if (!a->track_ruby) return true;
+
+  /* The base container on this line: every base's content and margin box, annotated or not. */
+  size_t lo = line_lo, hi = line_hi;
+  ruby_units(p, a, line_lo, line_hi, &lo, &hi);
+  int64_t base = 0;
+  if (lo < hi) {
+    if (!glayinline_lay_content_edge(p, lo, hi, over, line_lo, line_hi, line_ascent, line_descent, &base)) {
+      return false;
+    }
+    const size_t from = p->cp_byte[p->units[lo].cp_start], to = p->cp_byte[p->units[hi - 1].cp_end];
+    for (size_t b = a->track_ruby + 1; b <= p->box_count; b++) {
+      const PBox * box = &p->boxes[b - 1];
+      if (box->parent != a->track_ruby || box->start_byte >= to || box->end_byte <= from) continue;
+      const int64_t edge = box_edge(p, b, over,
+          glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent, NULL))
+          + (over ? box->edge_over : box->edge_under);
+      if (edge > base) base = edge;
+    }
+  }
+  for (size_t j = 0; j < p->annotation_count; j++) {
+    const PAnnotation * other = &p->annotations[j];
+    const size_t from = other->unit_start > line_lo ? other->unit_start : line_lo;
+    const size_t to = other->unit_end < line_hi ? other->unit_end : line_hi;
+    int64_t own;
+    if (other->track_ruby != a->track_ruby || other->track_level != a->track_level || from >= to
+        || glayinline_lay_annotation_over(p, other) != over) continue;
+    if (!glayinline_lay_base_edge(p, other, from, to, over, line_lo, line_hi, line_ascent, line_descent, &own)) {
+      return false;
+    }
+    /* Past the levels under it from the base container, and past what is nested in its own columns. */
+    const int64_t all = glayinline_lay_annotation_inside(p, j, from, to, line_lo, line_hi, false);
+    const int64_t under = all - glayinline_lay_annotation_inside(p, j, from, to, line_lo, line_hi, true);
+    if (base + under > *out) *out = base + under;
+    if (own + all > *out) *out = own + all;
+  }
+  return true;
+}
+
 /** The distance from the baseline or center to the far side of one mark's piece over units [lo, hi). */
 static bool mark_edge(const LI_Paragraph * p, size_t index, size_t lo, size_t hi, size_t start, size_t end,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out) {
-  const PAnnotation * annotation = &p->annotations[index];
-  if (!glayinline_lay_base_edge(p, annotation, lo, hi, glayinline_lay_annotation_over(p, annotation), start, end,
-          line_ascent, line_descent, out)) return false;
-  *out += glayinline_lay_annotation_inside(p, index, lo, hi, start, end, false)
-      + glayinline_lay_annotation_thickness(p, index, start, end);
+  if (!glayinline_lay_annotation_edge(p, index, lo, hi, start, end, line_ascent, line_descent, out)) return false;
+  *out += glayinline_lay_annotation_thickness(p, index, start, end);
   return true;
 }
 
@@ -1028,7 +1087,6 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (a > state.ascent) state.ascent = a;
     if (d > state.descent) state.descent = d;
   }
-  if (annotation_on_line) inline_has_box = true;
   if (inline_mode && !inline_has_box && start < end) {
     /* Nothing but what moves with the line's top or bottom: the first unit that has a height sets the baseline's place;
      * with none, the line has no height (all it held was removed white space and objects that take none). */

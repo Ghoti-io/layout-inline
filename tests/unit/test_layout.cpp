@@ -18069,6 +18069,96 @@ TEST(LayoutRange, AMergedAnnotationsPartsMoveWithItBeyondTheRange) {
   EXPECT_EQ(a.parts[1].box.x + a.parts[1].box.width, a.box.x + a.box.width);
 }
 
+TEST(LayoutRubyTrack, ALevelIsOneRowPastTheTallestBaseAndWhatIsNestedInAny) {
+  // css-ruby-1 "Block-axis Interlinear Layout": one annotation container per level, stacked from the base container.
+  // Chromium 156 and Firefox 158 put a level in one row where one base's content is taller than the others', and
+  // Firefox does where a ruby is nested in one base.
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan small = plain_span(font, 1);
+  GLAYINLINE_TextSpan big = small;
+  big.style.size = 2 * kSize;
+  struct Laid {
+    double first, second, height, top;
+  };
+  // what: 0 the first base is taller, 1 and has no annotation of its own, 2 a ruby is nested in the first base
+  auto lay = [&](int what, bool make_tall, GLAYINLINE_AnnotationPosition side) {
+    const bool nested = what == 2;
+    // The ruby, its first base, a ruby in that base and its base, and the second base.
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(small, 0, 0, 2), box_of(small, 1, 0, 1),
+        box_of(small, 2, 0, 1), box_of(small, 3, 0, 1), box_of(small, 1, 1, 2)};
+    std::vector<GLAYINLINE_Annotation> ruby = {ruby_over(small, 0, 1, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+                                               ruby_over(small, 1, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    ruby[0].base_box = 2;
+    ruby[1].base_box = 5;
+    if (nested) {
+      // Listed as met: before the annotations of the ruby it is in.
+      ruby.insert(ruby.begin(), ruby_over(small, 0, 1, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER));
+      ruby[0].base_box = 4;
+    }
+    for (auto & r : ruby) {
+      r.style.size = kSize / 2;
+      r.position = side;
+    }
+    if (what == 1) ruby.erase(ruby.begin());
+    GLAYINLINE_ParagraphOptions o = boxed(boxes);
+    o.annotations = ruby.data();
+    o.annotation_count = ruby.size();
+    const GLAYINLINE_TextSpan first = make_tall && !nested ? big : small;
+    Para para("XX", std::vector<GLAYINLINE_TextSpan>{first, small}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    Laid laid{-1, -1, l.box.height, l.box.y};
+    for (size_t i = 0; i < l.annotation_count; i++) {
+      // Each from the line's baseline.
+      const double y = l.annotations[i].box.y - l.baseline;
+      const size_t first = nested ? 1 : 0;
+      if (what != 1 && l.annotations[i].annotation_index == first) laid.first = y;
+      if (l.annotations[i].annotation_index == (what == 1 ? 0u : first + 1)) laid.second = y;
+    }
+    return laid;
+  };
+  for (GLAYINLINE_AnnotationPosition side : {GLAYINLINE_ANNOTATION_OVER, GLAYINLINE_ANNOTATION_UNDER}) {
+    const bool over = side == GLAYINLINE_ANNOTATION_OVER;
+    const Laid flat = lay(0, false, side), tall = lay(0, true, side);
+    EXPECT_EQ(flat.first, flat.second) << side;
+    EXPECT_EQ(tall.first, tall.second) << side;
+    if (over) EXPECT_LT(tall.second, flat.second);
+    else EXPECT_GT(tall.second, flat.second);
+    const Laid bare = lay(1, true, side);
+    EXPECT_EQ(bare.second, tall.second) << side;
+    // The line holds the raised annotation: as tall as with the tall base's own.
+    EXPECT_EQ(bare.height, tall.height) << side;
+    const Laid nest = lay(2, false, side);
+    EXPECT_EQ(nest.first, nest.second) << side;
+    if (over) EXPECT_LT(nest.second, flat.second);
+    else EXPECT_GT(nest.second, flat.second);
+  }
+}
+
+TEST(LayoutRubyTrack, ARowRaisedByABareBaseIsHeldInABoxAlignedToTheLinesTop) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan small = plain_span(font, 1);
+  GLAYINLINE_TextSpan big = small;
+  big.style.size = 2 * kSize;
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(small, 0, 0, 2), box_of(small, 1, 0, 2), box_of(small, 2, 0, 1),
+      box_of(small, 2, 1, 2)};  // an aligned box, the ruby in it, and its two bases
+  boxes[0].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_TOP;
+  GLAYINLINE_Annotation ruby = ruby_over(small, 1, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  ruby.style.size = kSize / 2;
+  ruby.base_box = 4;
+  GLAYINLINE_ParagraphOptions o = boxed(boxes);
+  o.annotations = &ruby;
+  o.annotation_count = 1;
+  Para para("XX", std::vector<GLAYINLINE_TextSpan>{big, small}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  GLAYINLINE_Result laid = para.lay(GLAYINLINE_UNBOUNDED);
+  ASSERT_EQ(laid, GLAYINLINE_OK);
+  const GLAYINLINE_Line & l = para.layout.lines[0];
+  ASSERT_EQ(l.annotation_count, 1u);
+  EXPECT_GE(l.annotations[0].box.y, l.box.y);
+}
+
 TEST(LayoutRubyTrack, EachLineOfARubyBrokenAcrossLinesHasATrackOfItsOwn) {
   // <ruby><rb>XX </rb><rt>tall</rt><rb>XX</rb><rt>short</rt></ruby>, broken between the bases: each line holds its
   // own annotation containers (css-ruby-1 "Block-axis Interlinear Layout"), so the tall annotation on the first line
@@ -19896,6 +19986,26 @@ TEST(LayoutAnchor, UnderSpaceAroundTheEndsOfAnAnnotationsTextAreTheEndsOfItsColu
     const double left = para.layout.lines[0].offset / ch;
     EXPECT_NEAR(in_ruby(para, ch, {0}, 0), left + 8, 1e-6);
     EXPECT_NEAR(in_ruby(para, ch, {0}, rt.size()), left, 1e-6);
+  }
+}
+
+TEST(LayoutAnchor, InAHiddenRubyItIsNotShown) {
+  Half half;
+  const std::string base = "bbbb", same = "cc";
+  const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+  GLAYINLINE_Annotation ruby[] = {ruby_over(span, 0, 2, same), ruby_over(span, 2, 4, same)};
+  ruby[0].text = base.c_str();
+  ruby[0].text_length = 2; /* its base's own text: auto-hidden */
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = ruby;
+  o.annotation_count = 2;
+  Para para(base, {span}, o);
+  ASSERT_EQ(para.lay(20 * half.ch), GLAYINLINE_OK);
+  for (size_t index = 0; index < 2; index++) {
+    GLAYINLINE_Anchor anchor{};
+    anchor.shown = index == 0;
+    ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, &index, 1, 1, 0, 0, &anchor), GLAYINLINE_OK);
+    EXPECT_EQ(anchor.shown, index == 1) << index;
   }
 }
 
