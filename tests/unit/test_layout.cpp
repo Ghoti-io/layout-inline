@@ -19680,7 +19680,7 @@ TEST(LayoutAnchor, AnEmptyBoxsEdgesLieBeforeItOrAfterItAsTheBoxDoes) {
       {"after a space and one", "aa  bb", {{3, 3, 0}}, 3, 0, 1, 20, 0, 5},
       {"after a space, before one", "aa  bb", {{3, 3, 0}}, 3, 0, 0, 20, 0, 3},
       {"after one and a space", "aa bb", {{2, 2, 0}}, 3, 0, 1, 20, 0, 5},
-      {"where a line is broken, after one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 1, 5, 0, 6},
+      {"where a line is broken, after one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 1, 5, 1, 0},
       {"where a line is broken, before one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 0, 5, 0, 4},
   }, normal);
   GLAYINLINE_ParagraphOptions kept{};
@@ -19737,7 +19737,7 @@ double in_ruby(Para & para, double ch, const std::vector<size_t> & path, size_t 
 
 }  // namespace
 
-/* Where Chromium 156 puts an absolutely positioned box in an `rt` under `ruby-align: center`; Firefox 158 agrees in the
+/* Where Firefox 158 puts an absolutely positioned box in an `rt` under `ruby-align: center`. Chromium 156 agrees in the
  * middle of the text and puts one at either end of it at that end of the column. */
 TEST(LayoutAnchor, InARubyAnnotationItStandsInTheTextAsItWasSet) {
   Half half;
@@ -19804,6 +19804,58 @@ TEST(LayoutAnchor, InARubyAnnotationItStandsInTheTextAsItWasSet) {
     ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
     const GLAYINLINE_Rect column = para.layout.lines[0].annotations[0].box;
     EXPECT_NEAR(column.x + column.width / 2, in_ruby(para, ch, {0}, 0) * ch, 1e-6);
+  }
+}
+
+/* Chromium 156 and Firefox 158 both put an absolutely positioned box at either end of an `rt` under `ruby-align:
+ * space-around` at that end of its column. */
+TEST(LayoutAnchor, UnderSpaceAroundTheEndsOfAnAnnotationsTextAreTheEndsOfItsColumn) {
+  Half half;
+  const double ch = half.ch;
+  const std::string base = "bbbbbbbb";
+  const GLAYINLINE_TextSpan span = plain_span(half.font, base.size());
+  for (const std::string & rt : {std::string("aaaa"), std::string("aa aa")}) {
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 8, rt);
+    ruby.align = GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND;
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 0), 0, 1e-6) << rt;
+    EXPECT_NEAR(in_ruby(para, ch, {0}, rt.size()), 8, 1e-6) << rt;
+    const double inside = in_ruby(para, ch, {0}, 1);
+    EXPECT_GT(inside, 0.4) << rt;
+    EXPECT_LT(inside, 8) << rt;
+
+    GLAYINLINE_ParagraphOptions up = o;
+    up.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_LR;
+    Para column(base, {span}, up);
+    ASSERT_EQ(column.lay(20 * ch), GLAYINLINE_OK);
+    GLAYINLINE_Anchor anchor{};
+    const size_t path[] = {0};
+    /* Read upward: the text's start is at the foot. */
+    ASSERT_EQ(glayinline_layout_annotation_anchor(column.p, &column.layout, path, 1, 0, 0, 0, &anchor), GLAYINLINE_OK);
+    EXPECT_NEAR((column.layout.height - anchor.position) / ch, 0, 1e-6) << rt;
+    ASSERT_EQ(glayinline_layout_annotation_anchor(column.p, &column.layout, path, 1, rt.size(), 0, 0, &anchor),
+        GLAYINLINE_OK);
+    EXPECT_NEAR((column.layout.height - anchor.position) / ch, 8, 1e-6) << rt;
+  }
+  {
+    const std::string rt = "אב";
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 8, rt);
+    ruby.align = GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    o.direction = GFNT_BIDI_RTL;
+    Para para(base, {span}, o);
+    ASSERT_EQ(para.lay(20 * ch), GLAYINLINE_OK);
+    /* The line begins at the right, and so does the column on it. */
+    const double left = para.layout.lines[0].offset / ch;
+    EXPECT_NEAR(in_ruby(para, ch, {0}, 0), left + 8, 1e-6);
+    EXPECT_NEAR(in_ruby(para, ch, {0}, rt.size()), left, 1e-6);
   }
 }
 
@@ -19876,8 +19928,8 @@ TEST(LayoutAnchor, InAnAnnotationThatIsMergedNestedBrokenOrUpright) {
     const size_t path[] = {0};
     ASSERT_EQ(glayinline_layout_annotation_anchor(para.p, &para.layout, path, 1, 1, 0, 0, &anchor), GLAYINLINE_OK);
     EXPECT_TRUE(anchor.vertical);
-    /* Read upward: from the foot, past the 2 characters before the column's text and 1/2 of its own letters. */
-    EXPECT_NEAR((para.layout.height - anchor.position) / ch, 2.5, 1e-6);
+    /* Read upward: from the foot, past the 3 characters before the column's text and 1/2 of its own letters. */
+    EXPECT_NEAR((para.layout.height - anchor.position) / ch, 3.5, 1e-6);
   }
   {
     /* Between characters the annotation is a column in a row, and an emphasis mark has no text to stand in. */

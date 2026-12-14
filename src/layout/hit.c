@@ -420,6 +420,19 @@ typedef struct {
   size_t offset, box, boxes_before;
 } Place;
 
+/** Whether an empty inline box of @p p begins at the place and lies before it. */
+static bool follows_empty(const LI_Paragraph * p, const Place * place) {
+  for (size_t e = 0; e < p->empty_count; e++) {
+    const size_t index = p->empties[e].box;
+
+    if (p->boxes[index].start_byte == place->offset && index < place->boxes_before
+        && !holds(p, index + 1, place->box)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Whether @p place is one of @p p's. */
 static bool valid_place(const LI_Paragraph * p, const Place * place) {
   const size_t offset = place->offset, box = place->box;
@@ -563,7 +576,8 @@ GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const 
     }
     li--;
   }
-  if (offset && offset == l->lines[li].end && (opens_box(p, &place) || sends_on(p, offset))) {
+  if (offset && offset == l->lines[li].end
+      && (opens_box(p, &place) || sends_on(p, offset) || (li + 1 < l->line_count && follows_empty(p, &place)))) {
     if (li + 1 < l->line_count) {
       li++;
     }
@@ -754,6 +768,15 @@ GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph 
     x = place_on_line(text, boxes, n, from, (int64_t)from + found->extent, found->rtl, &place, 0, text->empty_count,
         part && part->text_start > found->text_lo ? part->text_start : found->text_lo,
         part && part->text_end < found->text_hi ? part->text_end : found->text_hi, &rtl);
+    // Under ruby-align: space-around the two ends of the text are the two ends of its column.
+    if (place.offset == 0 && text->length) {
+      x += found->rtl ? (is_flipped(&frame) ? found->lead : found->trail)
+                      : -(is_flipped(&frame) ? found->trail : found->lead);
+    }
+    else if (text->length && place.offset == text->cp_byte[text->length]) {
+      x += found->rtl ? -(is_flipped(&frame) ? found->trail : found->lead)
+                      : (is_flipped(&frame) ? found->lead : found->trail);
+    }
     anchor.position = canon(&frame, x);
   }
   p->allocator->free_fn(p->allocator->ctx, boxes);

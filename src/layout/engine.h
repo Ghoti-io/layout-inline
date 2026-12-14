@@ -623,6 +623,8 @@ typedef struct LI_LineAnnotation {
    * that text runs along the line (an x, or a y in a column), and its direction. */
   size_t text_lo, text_hi;
   GFNT_F26Dot6 along, extent;
+  /* Under ruby-align: space-around, the room its column has before and after that text along the line. */
+  GFNT_F26Dot6 lead, trail;
   bool rtl;
 } LI_LineAnnotation;
 

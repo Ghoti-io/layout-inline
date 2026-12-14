@@ -211,7 +211,9 @@ static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_
       const LI_PlacedGlyph * glyph = &run->glyphs[gi];
       if (glyph->cluster < base_start || glyph->cluster >= base_end) continue;
       if (glyph->cluster >= mark_lo && glyph->cluster < mark_hi) continue;
-      GFNT_F26Dot6 start = vertical ? glyph->pen_y : glyph->pen_x;
+      /* A line read upward has its pen at a glyph's far end. */
+      GFNT_F26Dot6 start = !vertical ? glyph->pen_x
+          : p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? glyph->pen_y - glyph->advance : glyph->pen_y;
       GFNT_F26Dot6 end = start + glyph->advance;
       if (!found || start < *lo) *lo = start;
       if (!found || end > *hi) *hi = end;
@@ -747,7 +749,7 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
  * line begins in the merged text.
  */
 static GLAYINLINE_Result merged_parts(const GLAYINLINE_Allocator * allocator, const PAnnotation * source,
-    size_t text_offset, size_t base_start, size_t base_end, bool vertical, LI_LineAnnotation * out) {
+    size_t text_offset, size_t base_start, size_t base_end, bool vertical, bool upward, LI_LineAnnotation * out) {
   size_t count = 0;
   for (size_t k = 0; k < source->part_count; k++) {
     if (source->parts[k].base_start < base_end && source->parts[k].base_end > base_start) count++;
@@ -764,14 +766,17 @@ static GLAYINLINE_Result merged_parts(const GLAYINLINE_Allocator * allocator, co
     part->base_start = in->base_start > base_start ? in->base_start : base_start;
     part->base_end = in->base_end < base_end ? in->base_end : base_end;
     /* Along the track, where its glyphs are; with none on this line, nothing, at the track's start. */
-    int64_t lo = vertical ? out->box.y : out->box.x, hi = lo;
+    /* A track read upward starts at its foot. */
+    int64_t lo = !vertical ? out->box.x : upward ? (int64_t)out->box.y + out->box.height : out->box.y, hi = lo;
     bool found = false;
     for (size_t r = 0; r < out->run_count; r++) {
       for (size_t g = 0; g < out->runs[r].glyph_count; g++) {
         const LI_PlacedGlyph * glyph = &out->runs[r].glyphs[g];
         const size_t at = (size_t)glyph->cluster + text_offset;
         if (at < in->text_start || at >= in->text_end) continue;
-        const int64_t start = vertical ? glyph->pen_y : glyph->pen_x, end = start + glyph->advance;
+        const int64_t start = !vertical ? glyph->pen_x
+            : upward ? (int64_t)glyph->pen_y - glyph->advance : glyph->pen_y;
+        const int64_t end = start + glyph->advance;
         if (!found || start < lo) lo = start;
         if (!found || end > hi) hi = end;
         found = true;
@@ -850,6 +855,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   const GLAYINLINE_Allocator * allocator = p->allocator;
   const LI_Line * source_line;
   GFNT_F26Dot6 lo = 0, hi = 0, target, shift_along, shift_across, dx, dy;
+  GFNT_F26Dot6 lead = 0, trail = 0;
   int64_t same_side_before = 0;
   bool vertical = p->vertical;
   size_t line_lo = 0, line_hi = 0;   // the units of the base's line
@@ -993,6 +999,10 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       || placement->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN) {
     lo += (target - source_line->extent) / 2;
   }
+  if (placement->descriptor.align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND && target > source_line->extent) {
+    lead = (target - source_line->extent) / 2;
+    trail = target - source_line->extent - lead;
+  }
   {
     /* From the baseline, or center, to the annotation's near edge: past its base's content area and
      * whatever stands between. */
@@ -1075,7 +1085,11 @@ placed:
   }
   r = annotation_emit(allocator, source, base_start, base_end, source_line, vertical,
       shift_along, dx, dy, out);
-  if (r == GLAYINLINE_OK) out->text_hi = placement->shaped->cp_byte[placement->shaped->length];
+  if (r == GLAYINLINE_OK) {
+    out->text_hi = placement->shaped->cp_byte[placement->shaped->length];
+    out->lead = lead;
+    out->trail = trail;
+  }
   if (r == GLAYINLINE_OK) {
     /* Its pieces name boxes of the annotation's own: those of the text laid out here, or of the whole it is a piece
      * of. */
@@ -1090,7 +1104,8 @@ placed:
     }
   }
   if (r == GLAYINLINE_OK && source->part_count) {
-    r = merged_parts(allocator, source, text_offset, base_start, base_end, vertical, out);
+    r = merged_parts(allocator, source, text_offset, base_start, base_end, vertical,
+        p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR, out);
   }
   if (r == GLAYINLINE_OK) {
     rebase_annotation_text(out, source->descriptor.text_origin + text_offset);
