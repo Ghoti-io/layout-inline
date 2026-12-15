@@ -1845,7 +1845,9 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   `GLAYINLINE_ERR_INVALID`.
 - **CSS pixels.** Two things are defined in CSS pixels whatever the unit: half-leading is rounded toward
   zero to whole pixels, as Chromium does (§2.4), counting one less than half a grid step short of a pixel as that
-  pixel, and a skip-ink decoration clears ink by at least one pixel.
+  pixel (to whole device pixels where `device_pixel_ratio` says the display's ratio: at 2 a 13 px font in a
+  30 px line keeps 8.5 px above it, as Chromium and Firefox do), and a skip-ink decoration clears ink by at least one
+  pixel.
   `GLAYINLINE_ParagraphOptions.css_px_per_unit`
   says how many CSS pixels one of the caller's units is (0 means 1). Everything else that depends on the font
   size (a sub- or superscript shift, a tab width, a ruby or emphasis track) is linear in it, so the scale

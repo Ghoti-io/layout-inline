@@ -1601,6 +1601,15 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   double css_px_per_unit;
   /**
+   * How many device pixels one CSS pixel is on the display the paragraph will be drawn on; 0 means 1. A browser rounds
+   * the half-leading that centers a font in its line to whole device pixels, not whole CSS pixels, so at a ratio of 2
+   * a 13px font in a 30px line has 8.5px of it above the text, not 8: the baseline falls on a different device row.
+   * With this set the half-leading is rounded toward zero to a whole number of device pixels (one CSS pixel at 0
+   * and 1). The line's own height, its other metrics and everything else stay in CSS pixels. Finite and more than
+   * zero when given.
+   */
+  double device_pixel_ratio;
+  /**
    * The block container's own CSS `unicode-bidi` (CSS Writing Modes 4, 2.2), with @p direction as its `direction`.
    * On a block only two values do anything, and they apply to each of its bidi paragraphs (the text between
    * paragraph separators: a preserved newline, a forced break):

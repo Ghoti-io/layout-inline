@@ -405,6 +405,11 @@ typedef struct LI_ParagraphOptions {
    */
   double caller_scale;
   /**
+   * The device pixels in one CSS pixel (GLAYINLINE_ParagraphOptions::device_pixel_ratio), 1 when not given: the grid
+   * half-leading is rounded to.
+   */
+  double device_pixel_ratio;
+  /**
    * Internal: the paragraph is a ruby annotation's text, whose forced line breaks are made collapsible segment
    * breaks whatever its white-space (css-ruby-1 "Suppress line breaks"). Never set by a caller.
    */

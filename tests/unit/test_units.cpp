@@ -338,6 +338,53 @@ TEST(Units, HalfLeadingRoundsToWholeCssPixelsWhateverTheInternalScale) {
   }
 }
 
+TEST(Units, HalfLeadingRoundsToWholeDevicePixelsAtTheDisplaysRatio) {
+  // 13 px text in a 30 px line: 17 px of leading minus the 13 px of the font is 8.5 px a side. At a ratio of 1 it is
+  // rounded toward zero to 8 CSS pixels; at 2 a device pixel is half a CSS pixel and the 8.5 stands; at 1.25 a step is
+  // 0.8 px and 8.5 is 10 steps and a bit, so 8.0; and at 1.5 a step is 2/3 px, 12 steps, 8.0.
+  struct Row { double ratio; double half; };
+  const Row rows[] = {{0, 8.0}, {1, 8.0}, {2, 8.5}, {1.25, 8.0}, {1.5, 8.0}, {4, 8.5}, {3, 8.0 + 1.0 / 3}};
+  Font font(1000);
+  for (const Row & row : rows) {
+    const GFNT_Face * faces[1] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = 13.0;
+    span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    span.style.line_height.value = 30.0;
+    GLAYINLINE_ParagraphOptions options{};
+    options.device_pixel_ratio = row.ratio;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    EXPECT_NEAR(layout.lines[0].baseline - layout.lines[0].box.y, 0.8 * 13 + row.half, 0.02) << row.ratio;
+    EXPECT_NEAR(layout.lines[0].box.height, 30.0, 0.02) << "the line keeps its height " << row.ratio;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(Units, ADevicePixelRatioThatIsNotAPositiveNumberIsRefused) {
+  Font font(1000);
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 3;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16.0;
+  GLAYINLINE_ParagraphOptions o{};
+  for (double bad : {-1.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+    o.device_pixel_ratio = bad;
+    GLAYINLINE_Paragraph * p = nullptr;
+    EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID) << bad;
+    EXPECT_EQ(p, nullptr);
+  }
+}
+
 TEST(Units, ACssPixelSizeThatIsNotAPositiveNumberIsRefused) {
   Font font(1000);
   const GFNT_Face * faces[] = {font.face};

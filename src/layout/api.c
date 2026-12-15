@@ -845,6 +845,15 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         o.caller_scale = c.scale / options->css_px_per_unit; /* 26.6 units per CSS pixel */
       }
     }
+    o.device_pixel_ratio = 1.0;
+    if (options->device_pixel_ratio != 0) {
+      if (not_finite(options->device_pixel_ratio) || !(options->device_pixel_ratio > 0)) {
+        r = GLAYINLINE_ERR_INVALID;
+      }
+      else {
+        o.device_pixel_ratio = options->device_pixel_ratio;
+      }
+    }
     if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
         && (r = to26(options->text_indent, c.scale, true, &o.text_indent)) == GLAYINLINE_OK
         && (r = to26(options->text_group_space, c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
