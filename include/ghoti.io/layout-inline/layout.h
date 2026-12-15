@@ -1616,6 +1616,17 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   double device_pixel_ratio;
   /**
+   * Set ruby annotations as css-ruby-1's sample style sheet has them, with `line-height: 1`, and measure the base they
+   * stand over the same way. The annotation's own line is then the em box with the face's ascent and descent
+   * half-leaded to it, not the face's content area, and the base reaches as far as its own em box does: an annotation
+   * of the same face and size stands one em from its base's baseline, over or under, whatever the face's ascent and
+   * descent add up to. Without it the two reach the face's whole content area, which for a face whose ascent and
+   * descent exceed the em box (Lato's are 1.2 em) puts the annotation about a sixth of an em further out. It changes
+   * only annotations of kind ruby, and only a ruby whose style `line_height` the caller left to the
+   * option: the annotation's spans are set to a multiple of 1. Off by default.
+   */
+  bool ruby_em_leading;
+  /**
    * The block container's own CSS `unicode-bidi` (CSS Writing Modes 4, 2.2), with @p direction as its `direction`.
    * On a block only two values do anything, and they apply to each of its bidi paragraphs (the text between
    * paragraph separators: a preserved newline, a forced break):

@@ -107,7 +107,8 @@ struct Font {
       int16_t x_height = 0, int16_t line_gap = 0,
       const std::map<uint32_t, uint16_t> & widths = {},
       const std::vector<glayinlinetest::Table> & more = {},
-      const std::vector<uint8_t> & variation_sequences = {}) {
+      const std::vector<uint8_t> & variation_sequences = {},
+      int16_t ascender = 800, int16_t descender = -200) {
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -170,7 +171,7 @@ struct Font {
     }
     std::vector<glayinlinetest::Table> tables = {
         {GFNT_TAG('h', 'e', 'a', 'd'), glayinlinetest::build_head(1000, loca_format)},
-        {GFNT_TAG('h', 'h', 'e', 'a'), glayinlinetest::build_hhea(800, -200, line_gap, glyphs)},
+        {GFNT_TAG('h', 'h', 'e', 'a'), glayinlinetest::build_hhea(ascender, descender, line_gap, glyphs)},
         {GFNT_TAG('h', 'm', 't', 'x'), glayinlinetest::build_hmtx(metrics)},
         {GFNT_TAG('m', 'a', 'x', 'p'), glayinlinetest::build_maxp(glyphs)},
         {GFNT_TAG('c', 'm', 'a', 'p'),
@@ -1459,6 +1460,47 @@ TEST(LayoutAnnotation, TheOpenDefaultEmphasisIsTheOpenShapeOfTheScriptsDefault) 
   ruby.mark_kind = static_cast<GLAYINLINE_EmphasisMarkKind>(GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN + 1);
   Para past("A", {font.face}, options);
   EXPECT_EQ(past.created, GLAYINLINE_ERR_INVALID);
+}
+
+// css-ruby-1's sample style sheet gives an annotation `line-height: 1`. Both browsers then stand an annotation of the same face
+// and size one em from its base's baseline, whatever the face's ascent and descent add up to; a face whose two exceed the em
+// (here 1.5 em: Lato's are 1.2) put it further out, at the content area's edge, before ruby_em_leading.
+TEST(LayoutAnnotation, RubyEmLeadingSetsTheAnnotationAndItsBaseByTheEmBox) {
+  Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  const GFNT_Face * faces[] = {font.face};
+  for (const bool under : {false, true}) {
+    double height[2] = {0, 0}, gap[2] = {0, 0};
+    for (const bool em : {false, true}) {
+      GLAYINLINE_Annotation ruby{};
+      ruby.base_start = 0;
+      ruby.base_end = 2;
+      ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+      ruby.position = under ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
+      ruby.style.faces = faces;
+      ruby.style.face_count = 1;
+      ruby.style.size = kSize;
+      ruby.text = "BA";
+      ruby.text_length = 2;
+      GLAYINLINE_ParagraphOptions options{};
+      options.annotations = &ruby;
+      options.annotation_count = 1;
+      options.ruby_em_leading = em;
+      Para para("AB", {font.face}, options);
+      ASSERT_EQ(para.created, GLAYINLINE_OK) << under << em;
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      ASSERT_EQ(line.annotation_count, 1u);
+      const GLAYINLINE_Rect box = line.annotations[0].box;
+      height[em] = box.height;
+      /* From the base's baseline to the near edge of the annotation's line. */
+      gap[em] = under ? box.y - line.baseline : line.baseline - (box.y + box.height);
+    }
+    EXPECT_NEAR(height[0], 1.5 * kSize, 1) << "the content area: 1.5 em, as the face's ascent and descent add up";
+    EXPECT_NEAR(gap[0], under ? 0.5 * kSize : kSize, 1) << "to the face's descent below, its ascent above";
+    EXPECT_NEAR(height[1], kSize, 1) << "line-height: 1, the em box";
+    EXPECT_NEAR(gap[1], under ? 0.25 * kSize : 0.75 * kSize, 1)
+        << "the base's em box: its ascent and descent half-leaded by minus a quarter em each";
+  }
 }
 
 TEST(LayoutAnnotation, RubyAutoOverhangStaysWithinTheRenderedLine) {

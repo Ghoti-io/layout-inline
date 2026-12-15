@@ -409,6 +409,8 @@ typedef struct LI_ParagraphOptions {
    * half-leading is rounded to.
    */
   double device_pixel_ratio;
+  /** GLAYINLINE_ParagraphOptions::ruby_em_leading. */
+  bool ruby_em_leading;
   /**
    * Internal: the paragraph is a ruby annotation's text, whose forced line breaks are made collapsible segment
    * breaks whatever its white-space (css-ruby-1 "Suppress line breaks"). Never set by a caller.

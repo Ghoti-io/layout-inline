@@ -240,6 +240,7 @@ typedef struct {
   LI_InlineObject * objects;
   size_t object_count;
   size_t object_cap;
+  bool ruby_em_leading;   // GLAYINLINE_ParagraphOptions::ruby_em_leading, for the annotations
 } Convert;
 
 static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * o, const LI_InlineObject ** out) {
@@ -519,6 +520,10 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     for (size_t k = 0; r == GLAYINLINE_OK && k < in->span_count; k++) {
       spans[k].length = in->spans[k].length;
       r = style_in(c, &in->spans[k].style, &spans[k].style);
+      if (r == GLAYINLINE_OK && c->ruby_em_leading && out->kind == GLAYINLINE_ANNOTATION_RUBY) {
+        spans[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_MULTIPLE;
+        spans[k].style.line_height.value = 0x10000;
+      }
     }
   }
   if (r == GLAYINLINE_OK && in->box_count) {
@@ -613,6 +618,11 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
       return r;
     }
     items[i].children = children;
+    if (c->ruby_em_leading && items[i].kind == GLAYINLINE_ANNOTATION_RUBY) {
+      /* css-ruby-1's sample style sheet: `rt { line-height: 1 }`, which the engine's own line then half-leads to. */
+      const LI_LineHeight one = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 0x10000};
+      items[i].style.line_height = one;
+    }
     if (vertical && items[i].kind == GLAYINLINE_ANNOTATION_RUBY
         && items[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {
       items[i].position = GLAYINLINE_ANNOTATION_OVER;
@@ -845,6 +855,8 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         o.caller_scale = c.scale / options->css_px_per_unit; /* 26.6 units per CSS pixel */
       }
     }
+    c.ruby_em_leading = options->ruby_em_leading;
+    o.ruby_em_leading = options->ruby_em_leading;
     o.device_pixel_ratio = 1.0;
     if (options->device_pixel_ratio != 0) {
       if (not_finite(options->device_pixel_ratio) || !(options->device_pixel_ratio > 0)) {
