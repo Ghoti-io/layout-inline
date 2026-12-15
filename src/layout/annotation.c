@@ -1043,7 +1043,9 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     }
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS
         && source->mark_kind != GLAYINLINE_EMPHASIS_MARK_STRING) {
-      static const char * const marks[] = {"•", "•", "◦", "◎", "▲", "﹅", ""};
+      /* CSS Text Decoration 4, text-emphasis-style: the filled and the open form of each shape, by ::GLAYINLINE_EmphasisMark. */
+      static const char * const filled_marks[] = {"•", "•", "●", "◉", "▲", "﹅", ""};
+      static const char * const open_marks[] = {"◦", "◦", "○", "◎", "△", "﹆", ""};
       size_t base = annotation->cp_start;
       uint32_t cp = base < p->length ? p->cps[base] : 0;
       bool cjk = glayinline_lay_is_ideographic(cp);
@@ -1051,10 +1053,9 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
       bool filled = source->filled;
       if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT) {
         mark = cjk && p->vertical ? GLAYINLINE_EMPHASIS_MARK_SESAME : GLAYINLINE_EMPHASIS_MARK_DOT;
-        filled = true;
+        filled = true; /* ::GLAYINLINE_EMPHASIS_MARK_DEFAULT is the filled dot or sesame */
       }
-      text = !filled && mark == GLAYINLINE_EMPHASIS_MARK_DOT ? "◦"
-          : !filled && mark == GLAYINLINE_EMPHASIS_MARK_TRIANGLE ? "△" : marks[mark];
+      text = filled ? filled_marks[mark] : open_marks[mark];
       text_length = strlen(text);
     }
     annotation->unit_start = 0;

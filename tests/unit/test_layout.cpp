@@ -1208,6 +1208,46 @@ TEST(LayoutAnnotation, EmphasisAddsOneMarkPerEligibleCluster) {
       << "larger emphasis glyphs must contribute to aggregate ink bounds";
 }
 
+TEST(LayoutAnnotation, EmphasisMarksAreTheCharactersTheSpecificationNamesForEachShapeAndFill) {
+  // CSS Text Decoration 4, `text-emphasis-style`: a face holding only the named character shapes the mark, so a wrong
+  // character has no glyph and the mark is the face's missing glyph.
+  struct Row {
+    GLAYINLINE_EmphasisMarkKind kind;
+    bool filled;
+    uint32_t cp;
+  };
+  const Row rows[] = {{GLAYINLINE_EMPHASIS_MARK_DOT, true, 0x2022u}, {GLAYINLINE_EMPHASIS_MARK_DOT, false, 0x25E6u},
+      {GLAYINLINE_EMPHASIS_MARK_CIRCLE, true, 0x25CFu}, {GLAYINLINE_EMPHASIS_MARK_CIRCLE, false, 0x25CBu},
+      {GLAYINLINE_EMPHASIS_MARK_DOUBLE_CIRCLE, true, 0x25C9u}, {GLAYINLINE_EMPHASIS_MARK_DOUBLE_CIRCLE, false, 0x25CEu},
+      {GLAYINLINE_EMPHASIS_MARK_TRIANGLE, true, 0x25B2u}, {GLAYINLINE_EMPHASIS_MARK_TRIANGLE, false, 0x25B3u},
+      {GLAYINLINE_EMPHASIS_MARK_SESAME, true, 0xFE45u}, {GLAYINLINE_EMPHASIS_MARK_SESAME, false, 0xFE46u}};
+  for (const Row & row : rows) {
+    Font font({'A', row.cp}, true);
+    const GFNT_Face * faces[] = {font.face};
+    GLAYINLINE_Annotation emphasis{};
+    emphasis.base_start = 0;
+    emphasis.base_end = 1;
+    emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+    emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+    emphasis.style.faces = faces;
+    emphasis.style.face_count = 1;
+    emphasis.style.size = 2 * kSize;
+    emphasis.mark_kind = row.kind;
+    emphasis.filled = row.filled;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = &emphasis;
+    options.annotation_count = 1;
+    Para para("A", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << std::hex << row.cp;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << std::hex << row.cp;
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.annotation_count, 1u) << std::hex << row.cp;
+    ASSERT_GE(line.annotations[0].run_count, 1u) << std::hex << row.cp;
+    ASSERT_GE(line.annotations[0].runs[0].glyph_count, 1u) << std::hex << row.cp;
+    EXPECT_NE(line.annotations[0].runs[0].glyphs[0].glyph, 0u) << "the mark is not U+" << std::hex << row.cp;
+  }
+}
+
 TEST(LayoutAnnotation, EmphasisSkipsSeparatorsPunctuationAndControlsButNotTheSymbolsCSSLists) {
   // CSS Text Decoration 4, `text-emphasis-style`.
   auto marks = [](std::initializer_list<uint32_t> unit) {
