@@ -1755,6 +1755,14 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 
 ## 3. The API contract
 
+- **The readouts a painter reads are fixed.** `GLAYINLINE_Line`, `GLAYINLINE_LineRun`, `GLAYINLINE_PlacedGlyph`,
+  `GLAYINLINE_LineAnnotation`, `GLAYINLINE_BoxPiece`, `GLAYINLINE_HiddenCluster` and the geometry of
+  `glayinline_paragraph_decoration_layout()` are what a painter draws from, and each field's meaning is given where
+  it is declared. A change to one is a change of contract, made with the painter's owner and never as a side
+  effect. `skip-ink: auto` is read as `all`, as the pinned browsers' conservative gaps are; a painter's pixel
+  gate that finds the two split reports it back as a request.
+- **Advances never include a synthetic bold or oblique.** They are the face's own (`font`'s design §11.5): the
+  painter draws the stroke and the skew over the glyphs the lines place.
 - **Results.** Every function that can fail returns `GLAYINLINE_Result`, the suite's fixed vocabulary
   (`GLAYINLINE_OK`, `GLAYINLINE_ERR_INVALID`, `GLAYINLINE_ERR_LIMIT`, `GLAYINLINE_ERR_OOM`, ...), and
   `glayinline_result_string()` names each. A failure that began in `font` is reported in this vocabulary, member
