@@ -1420,6 +1420,47 @@ TEST(LayoutAnnotation, DefaultEmphasisSelectsMarkPerVerticalScriptCluster) {
       << "the vertical CJK cluster must use the configured filled sesame glyph";
 }
 
+TEST(LayoutAnnotation, TheOpenDefaultEmphasisIsTheOpenShapeOfTheScriptsDefault) {
+  // `text-emphasis-style: open` alone is the open form of the default shape: a hollow circle for Latin, and in vertical text a
+  // hollow sesame for a CJK character, as the filled default is a dot or a sesame.
+  Font font({'A', 0x4E00, 0x2022, 0xFE45, 0x25E6, 0xFE46});
+  const GFNT_Face * faces[] = {font.face};
+  for (bool open : {false, true}) {
+    GLAYINLINE_Annotation emphasis{};
+    emphasis.base_start = 0;
+    emphasis.base_end = 4;
+    emphasis.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+    emphasis.position = GLAYINLINE_ANNOTATION_OVER;
+    emphasis.style.faces = faces;
+    emphasis.style.face_count = 1;
+    emphasis.style.size = kSize;
+    emphasis.mark_kind = open ? GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN : GLAYINLINE_EMPHASIS_MARK_DEFAULT;
+    GLAYINLINE_ParagraphOptions options{};
+    options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+    options.annotations = &emphasis;
+    options.annotation_count = 1;
+    Para para("A中", {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << open;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.annotation_count, 2u);
+    EXPECT_EQ(line.annotations[0].runs[0].glyphs[0].glyph, open ? 5u : 3u) << "the Latin cluster's " << (open ? "open dot" : "dot");
+    EXPECT_EQ(line.annotations[1].runs[0].glyphs[0].glyph, open ? 6u : 4u) << "the CJK cluster's " << (open ? "open sesame" : "sesame");
+  }
+  GLAYINLINE_Annotation ruby{};
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.mark_kind = GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+  Para refused("A", {font.face}, options);
+  EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID) << "an open default is an emphasis mark's";
+  ruby.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  ruby.mark_kind = static_cast<GLAYINLINE_EmphasisMarkKind>(GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN + 1);
+  Para past("A", {font.face}, options);
+  EXPECT_EQ(past.created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutAnnotation, RubyAutoOverhangStaysWithinTheRenderedLine) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

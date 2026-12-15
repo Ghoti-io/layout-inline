@@ -961,7 +961,13 @@ typedef enum GLAYINLINE_EmphasisMarkKind {
   GLAYINLINE_EMPHASIS_MARK_DOUBLE_CIRCLE,
   GLAYINLINE_EMPHASIS_MARK_TRIANGLE,
   GLAYINLINE_EMPHASIS_MARK_SESAME,
-  GLAYINLINE_EMPHASIS_MARK_STRING
+  GLAYINLINE_EMPHASIS_MARK_STRING,
+  /**
+   * The open form of the default shape, which `text-emphasis-style: open` alone asks for (css-text-decor-4,
+   * text-emphasis-style-property): a hollow circle for Latin and a hollow sesame for CJK in vertical text, chosen as
+   * ::GLAYINLINE_EMPHASIS_MARK_DEFAULT chooses. An emphasis mark only; a ruby takes ::GLAYINLINE_EMPHASIS_MARK_DEFAULT.
+   */
+  GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN
 } GLAYINLINE_EmphasisMarkKind;
 
 /**

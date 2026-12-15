@@ -196,7 +196,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
         || (a->column_count && !columns_valid(a))
         || (a->has_white_space && ((unsigned)a->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
                                       || a->kind != GLAYINLINE_ANNOTATION_RUBY))
-        || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_STRING
+        || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN
         || a->emphasis_skip > 15
         || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_AUTO
         || !a->style.faces || !a->style.face_count || a->style.size < 0
@@ -1046,14 +1046,17 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
       /* CSS Text Decoration 4, text-emphasis-style: the filled and the open form of each shape, by ::GLAYINLINE_EmphasisMark. */
       static const char * const filled_marks[] = {"•", "•", "●", "◉", "▲", "﹅", ""};
       static const char * const open_marks[] = {"◦", "◦", "○", "◎", "△", "﹆", ""};
+      const bool default_shape = source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT
+          || source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN;
       size_t base = annotation->cp_start;
       uint32_t cp = base < p->length ? p->cps[base] : 0;
       bool cjk = glayinline_lay_is_ideographic(cp);
       size_t mark = (size_t)source->mark_kind;
       bool filled = source->filled;
-      if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT) {
+      if (default_shape) {
         mark = cjk && p->vertical ? GLAYINLINE_EMPHASIS_MARK_SESAME : GLAYINLINE_EMPHASIS_MARK_DOT;
-        filled = true; /* ::GLAYINLINE_EMPHASIS_MARK_DEFAULT is the filled dot or sesame */
+        /* ::GLAYINLINE_EMPHASIS_MARK_DEFAULT is the filled dot or sesame, and ::GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN the open one */
+        filled = source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT;
       }
       text = filled ? filled_marks[mark] : open_marks[mark];
       text_length = strlen(text);
@@ -1187,9 +1190,10 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     annotation->descent = annotation_layout.lines[0].descent + source->edge_under;
     glayinline_engine_layout_free(&annotation_layout);
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS) {
-      if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT) {
+      if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT
+          || source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN) {
         PAnnotation alternate = {0};
-        const bool primary_cjk = strcmp(annotation->text, "﹅") == 0;
+        const bool primary_cjk = strcmp(annotation->text, "﹅") == 0 || strcmp(annotation->text, "﹆") == 0;
         const uint32_t alternate_cp = primary_cjk ? 'A' : 0x4E00;
         r = glayinline_lay_shape_default_emphasis(p, annotation, alternate_cp, &alternate, error);
         if (r != GLAYINLINE_OK) return r;

@@ -1145,11 +1145,12 @@ static bool emphasis_mark_on(const LI_Paragraph * p, const PAnnotation * annotat
 
 GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, const PAnnotation * source,
     uint32_t cp, PAnnotation * shaped, GLAYINLINE_Error * error) {
-  static const char dot[] = "•";
-  static const char sesame[] = "﹅";
+  const bool open = source->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN;
+  static const char dot_filled[] = "•", sesame_filled[] = "﹅", dot_open[] = "◦", sesame_open[] = "﹆";
+  const char * dot = open ? dot_open : dot_filled, * sesame = open ? sesame_open : sesame_filled;
   const bool cjk_vertical = p->vertical && glayinline_lay_is_ideographic(cp);
   const char * text = cjk_vertical ? sesame : dot;
-  const size_t length = cjk_vertical ? sizeof sesame - 1 : sizeof dot - 1;
+  const size_t length = strlen(text);
   LI_TextSpan span = {0};
   LI_ParagraphOptions options = p->options;
   LI_Layout layout = {0};
@@ -1251,7 +1252,8 @@ GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI
           const Unit * unit = &p->units[u];
           size_t start = p->cp_byte[unit->cp_start], end = p->cp_byte[unit->cp_end];
           if (!emphasis_mark_on(p, annotation, u, line)) continue;
-          const bool use_default = annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT;
+          const bool use_default = annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT
+              || annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN;
           const bool cjk_vertical = p->vertical && glayinline_lay_is_ideographic(p->cps[unit->cp_start]);
           PAnnotation alternate_mark;
           const PAnnotation * emitted = annotation;
