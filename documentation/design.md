@@ -681,7 +681,8 @@ physical: lines are columns that stack from the right (`VERTICAL_RL`, `SIDEWAYS_
 `box`, where its text begins (`offset`) and how long it is (`extent`). Each run says how its
 glyphs sit (`GLAYINLINE_Orientation`): upright runs are shaped top to bottom, on the font's vertical
 advances and vertical forms (`vert`), and a glyph is centred on the column's axis by the shaper's
-own vertical origin; turned runs are shaped as a row, take horizontal advances, and have their
+own vertical origin (for a face with neither `VORG` nor `vmtx`, the ascender, so the glyphs share a baseline whatever their
+own boxes are, as browsers set them: `GFNT_ShapeOptions::vertical_origin_ascender`); turned runs are shaped as a row, take horizontal advances, and have their
 glyphs drawn turned a quarter clockwise about the placed origin, the alphabetic baseline lying
 half of (ascent - descent) before the axis so the em box is centred on it. `MIXED` orients each
 character by UAX #50 (`Tr` upright only when the face has a vertical form for it; `MIXED_PANGO` instead

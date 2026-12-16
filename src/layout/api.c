@@ -532,7 +532,14 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     if (!boxes) return GLAYINLINE_ERR_OOM;
     out->boxes = boxes;
     out->box_count = in->box_count;
-    for (size_t k = 0; r == GLAYINLINE_OK && k < in->box_count; k++) r = box_in(c, &in->boxes[k], &boxes[k]);
+    for (size_t k = 0; r == GLAYINLINE_OK && k < in->box_count; k++) {
+      r = box_in(c, &in->boxes[k], &boxes[k]);
+      if (r == GLAYINLINE_OK && c->ruby_em_leading && out->kind == GLAYINLINE_ANNOTATION_RUBY && !in->white_space) {
+        /* A box of the annotation (the `rt` itself, where the caller gives it as one) has the same line-height. */
+        boxes[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+        boxes[k].style.line_height.value = boxes[k].style.size;
+      }
+    }
   }
   return r;
 }

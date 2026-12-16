@@ -1503,6 +1503,39 @@ TEST(LayoutAnnotation, RubyEmLeadingSetsTheAnnotationAndItsBaseByTheEmBox) {
   }
 }
 
+// An annotation whose text is in a box of its own (an `rt` given as one) sets that box by the em box too: the box's strut
+// would otherwise hold the annotation's line at the content area.
+TEST(LayoutAnnotation, RubyEmLeadingReachesTheBoxesOfTheAnnotation) {
+  Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineBox box{};
+  box.start = 0;
+  box.end = 2;
+  box.style.faces = faces;
+  box.style.face_count = 1;
+  box.style.size = kSize;
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 2;
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.style.faces = faces;
+  ruby.style.face_count = 1;
+  ruby.style.size = kSize;
+  ruby.text = "BA";
+  ruby.text_length = 2;
+  ruby.boxes = &box;
+  ruby.box_count = 1;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+  options.ruby_em_leading = true;
+  Para para("AB", {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.lines[0].annotation_count, 1u);
+  EXPECT_NEAR(para.layout.lines[0].annotations[0].box.height, kSize, 1);
+}
+
 // An atomic inline is its margin box: it has no ascent or descent of a face to half-lead to the font size, so the em measure
 // must leave the annotation over one where it stands without the option (an object shorter than the font's em, as an
 // inline-block is).

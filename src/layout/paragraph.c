@@ -259,6 +259,8 @@ void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * s
   so->position = style->position;
   so->forbid_synthesis = style->forbid_synthesis;
   so->font_size_px = px26 >= (double)INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)(px26 + 0.5);
+  /* Upright glyphs of a face with no vertical metrics stand on the baseline at the ascender, as both browsers set them. */
+  so->vertical_origin_ascender = true;
 }
 
 GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
