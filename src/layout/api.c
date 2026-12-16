@@ -520,9 +520,9 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     for (size_t k = 0; r == GLAYINLINE_OK && k < in->span_count; k++) {
       spans[k].length = in->spans[k].length;
       r = style_in(c, &in->spans[k].style, &spans[k].style);
-      if (r == GLAYINLINE_OK && c->ruby_em_leading && out->kind == GLAYINLINE_ANNOTATION_RUBY) {
-        spans[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_MULTIPLE;
-        spans[k].style.line_height.value = 0x10000;
+      if (r == GLAYINLINE_OK && c->ruby_em_leading && out->kind == GLAYINLINE_ANNOTATION_RUBY && !in->white_space) {
+        spans[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+        spans[k].style.line_height.value = spans[k].style.size;
       }
     }
   }
@@ -618,9 +618,10 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
       return r;
     }
     items[i].children = children;
-    if (c->ruby_em_leading && items[i].kind == GLAYINLINE_ANNOTATION_RUBY) {
-      /* css-ruby-1's sample style sheet: `rt { line-height: 1 }`, which the engine's own line then half-leads to. */
-      const LI_LineHeight one = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 0x10000};
+    if (c->ruby_em_leading && items[i].kind == GLAYINLINE_ANNOTATION_RUBY && !in[i].white_space) {
+      /* css-ruby-1's sample style sheet: `rt { line-height: 1 }`, which the engine's own line then half-leads to.
+         Inter-annotation white space is not an `rt`, and keeps its own. */
+      const LI_LineHeight one = {GLAYINLINE_LINE_HEIGHT_LENGTH, items[i].style.size};
       items[i].style.line_height = one;
     }
     if (vertical && items[i].kind == GLAYINLINE_ANNOTATION_RUBY
