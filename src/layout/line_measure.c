@@ -410,7 +410,7 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       const PRun * run = &p->runs[p->units[j].run];
       if (line_relative(run) || (!annotation->track_ruby && !mark_on_unit(p, annotation, j))) continue;
       const int64_t at = run_offset(p, run);
-      const int64_t lead = em_base(p, annotation) ? (int64_t)run->size - run->ascent - run->descent : 0;
+      const int64_t lead = em_base(p, annotation) && !run->object ? (int64_t)run->size - run->ascent - run->descent : 0;
       const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at + lead / 2
               : (int64_t)run->descent + run->base - at + lead - lead / 2)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false) + glayinline_lay_annotation_thickness(p, i, lo, hi);
@@ -697,8 +697,8 @@ static int64_t content_reach(const LI_Paragraph * p, const PRun * m, bool over, 
   if (em) {
     /* The em box in place of the content area (GLAYINLINE_ParagraphOptions::ruby_em_leading): what `line-height: 1`
      * leaves of the face, its ascent and descent half-leaded to the font size, which is less than the content area
-     * where they add up to more than the em. */
-    const int64_t leading = (int64_t)m->size - m->ascent - m->descent;
+     * where they add up to more than the em. An atomic inline is its margin box and has no leading to give. */
+    const int64_t leading = m->object ? 0 : (int64_t)m->size - m->ascent - m->descent;
     tops += leading / 2;
     feet += leading - leading / 2;
   }

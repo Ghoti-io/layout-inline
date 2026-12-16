@@ -1503,6 +1503,55 @@ TEST(LayoutAnnotation, RubyEmLeadingSetsTheAnnotationAndItsBaseByTheEmBox) {
   }
 }
 
+// An atomic inline is its margin box: it has no ascent or descent of a face to half-lead to the font size, so the em measure
+// must leave the annotation over one where it stands without the option (an object shorter than the font's em, as an
+// inline-block is).
+TEST(LayoutAnnotation, RubyEmLeadingLeavesTheBaseOfAnAtomicInlineAlone) {
+  Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  const GFNT_Face * faces[] = {font.face};
+  double gap[2] = {0, 0};
+  for (const bool em : {false, true}) {
+    GLAYINLINE_InlineObject object{};
+    object.advance = kSize;
+    object.ascent = kSize / 2;
+    object.descent = 0;
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.inline_object = &object;
+    GLAYINLINE_Annotation ruby{};
+    ruby.base_start = 0;
+    ruby.base_end = 3;
+    ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+    ruby.position = GLAYINLINE_ANNOTATION_OVER;
+    ruby.style.faces = faces;
+    ruby.style.face_count = 1;
+    ruby.style.size = kSize;
+    ruby.text = "B";
+    ruby.text_length = 1;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = &ruby;
+    options.annotation_count = 1;
+    options.ruby_em_leading = em;
+    const std::string text = "\xEF\xBF\xBC";
+    GLAYINLINE_Paragraph * paragraph = nullptr;
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &options, nullptr, &paragraph, nullptr),
+        GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    ASSERT_EQ(layout.lines[0].annotation_count, 1u);
+    const GLAYINLINE_Rect box = layout.lines[0].annotations[0].box;
+    gap[em] = layout.lines[0].baseline - (box.y + box.height);
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(paragraph);
+  }
+  EXPECT_NEAR(gap[1], gap[0], 1) << "the object's margin box is the base either way";
+  EXPECT_NEAR(gap[0], kSize / 2, 1) << "the annotation stands on the object's top edge";
+}
+
 TEST(LayoutAnnotation, RubyAutoOverhangStaysWithinTheRenderedLine) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};
