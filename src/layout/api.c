@@ -1617,6 +1617,10 @@ static GLAYINLINE_Result paragraph_decoration_layout_inner(const GLAYINLINE_Para
       || (r = to26(thickness, paragraph->scale, false, &t)) != GLAYINLINE_OK) {
     return refuse(error, r);
   }
+  /* A paragraph of very large text is laid out scaled down, where a thin line rounds to nothing: it keeps one unit. */
+  if (t == 0 && thickness > 0) {
+    t = 1;
+  }
   a = paragraph->allocator;
   st = a->malloc_fn(a->ctx, sizeof *st);
   if (!st) {

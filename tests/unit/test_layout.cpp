@@ -6436,6 +6436,19 @@ TEST(LayoutDecoration, SkipInkClearanceIsACssPixel) {
   }
 }
 
+TEST(LayoutDecoration, AThinLineUnderVeryLargeTextIsNotRefused) {
+  // Text this large is laid out scaled down, and a 1 px thickness is then less than half a unit of it.
+  Font font(latin(), true);
+  Para para("A", {font.face}, {}, 1e30);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  GLAYINLINE_DecorationLayout line{};
+  ASSERT_EQ(glayinline_paragraph_decoration_layout(para.p, &para.layout, 0, para.text.size(), GLAYINLINE_DECORATION_UNDERLINE,
+                0, 64, GLAYINLINE_DECORATION_SKIP_INK_NONE, &line, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(line.segment_count, 1u);
+  glayinline_decoration_layout_free(&line);
+}
+
 TEST(LayoutDecoration, ResolvesRangesAndSkipsGlyphInk) {
   Font font(latin(), true);
   Para para("A B", {font.face});
