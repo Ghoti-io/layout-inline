@@ -50,8 +50,8 @@ def rejects_mutant(needle: str, replacement: str, test_name: str) -> None:
 def main() -> int:
     try:
         rejects_mutant(
-            "placed->y = line->baseline - shift - pg->dy;",
-            "placed->y = line->baseline - pg->dy;",
+            "placed->y = line->baseline - shift + pr->base - pg->dy;",
+            "placed->y = line->baseline + pr->base - pg->dy;",
             "BaselineShiftMovesGlyphsAcrossTheLineAxisInEveryWritingMode",
         )
         rejects_mutant(

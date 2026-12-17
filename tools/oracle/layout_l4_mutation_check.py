@@ -59,8 +59,8 @@ def main() -> int:
             "if (past > *growth) *growth = past;", "(void)growth;", APP,
             "LayoutVertical.RubyAndEmphasisTracksUseTheColumnCrossAxis")
         rejects_mutant(
-            "const size_t first = (cp_start - source->cp_start) * annotation_cps / base_count;",
-            "const size_t first = (cp_start - source->cp_start + 1) * annotation_cps / base_count;",
+            "const uint64_t at = (uint64_t)before * (hi - lo);",
+            "const uint64_t at = (uint64_t)(before + 1) * (hi - lo);",
             UNIT_APP, "LayoutAnnotation.RubyGroupBreakingIsControlledByTheDescriptor")
     except (OSError, RuntimeError) as error:
         print(f"layout_l4_mutation_check: {error}", file=sys.stderr)
