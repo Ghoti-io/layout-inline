@@ -1621,9 +1621,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * half-leaded to it, not the face's content area, and the base reaches as far as its own em box does: an annotation
    * of the same face and size stands one em from its base's baseline, over or under, whatever the face's ascent and
    * descent add up to. Without it the two reach the face's whole content area, which for a face whose ascent and
-   * descent exceed the em box (Lato's are 1.2 em) puts the annotation about a sixth of an em further out.
-   * ruby annotations and emphasis marks (CSS Text Decoration 4 sets marks as if they were ruby): their spans and boxes are
-   * set to a line height of 1, and their bases are measured by the em box. Off by default.
+   * descent exceed the em box (Lato's are 1.2 em) puts the annotation about a sixth of an em further out. Emphasis
+   * marks are set the same way (CSS Text Decoration 4 sets them as if they were ruby). Off by default.
    */
   bool ruby_em_leading;
   /**
