@@ -1503,6 +1503,34 @@ TEST(LayoutAnnotation, RubyEmLeadingSetsTheAnnotationAndItsBaseByTheEmBox) {
   }
 }
 
+// CSS Text Decoration 4 sets emphasis marks "as if they were ruby", so a mark stands where one-character ruby would.
+TEST(LayoutAnnotation, RubyEmLeadingSetsAnEmphasisMarkByTheEmBoxToo) {
+  Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_Annotation mark{};
+  mark.base_start = 0;
+  mark.base_end = 2;
+  mark.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+  mark.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+  mark.style.faces = faces;
+  mark.style.face_count = 1;
+  mark.style.size = kSize;
+  mark.text = "B";
+  mark.text_length = 1;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &mark;
+  options.annotation_count = 1;
+  options.ruby_em_leading = true;
+  Para para("AB", {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 2u);
+  const GLAYINLINE_Rect box = line.annotations[0].box;
+  EXPECT_NEAR(box.height, kSize, 1);
+  EXPECT_NEAR(line.baseline - (box.y + box.height), 0.75 * kSize, 1);
+}
+
 // An annotation whose text is in a box of its own (an `rt` given as one) sets that box by the em box too: the box's strut
 // would otherwise hold the annotation's line at the content area.
 TEST(LayoutAnnotation, RubyEmLeadingReachesTheBoxesOfTheAnnotation) {

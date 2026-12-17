@@ -520,7 +520,7 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     for (size_t k = 0; r == GLAYINLINE_OK && k < in->span_count; k++) {
       spans[k].length = in->spans[k].length;
       r = style_in(c, &in->spans[k].style, &spans[k].style);
-      if (r == GLAYINLINE_OK && c->ruby_em_leading && out->kind == GLAYINLINE_ANNOTATION_RUBY && !in->white_space) {
+      if (r == GLAYINLINE_OK && c->ruby_em_leading && !in->white_space) {
         spans[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
         spans[k].style.line_height.value = spans[k].style.size;
       }
@@ -534,7 +534,7 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     out->box_count = in->box_count;
     for (size_t k = 0; r == GLAYINLINE_OK && k < in->box_count; k++) {
       r = box_in(c, &in->boxes[k], &boxes[k]);
-      if (r == GLAYINLINE_OK && c->ruby_em_leading && out->kind == GLAYINLINE_ANNOTATION_RUBY && !in->white_space) {
+      if (r == GLAYINLINE_OK && c->ruby_em_leading && !in->white_space) {
         /* A box of the annotation (the `rt` itself, where the caller gives it as one) has the same line-height. */
         boxes[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
         boxes[k].style.line_height.value = boxes[k].style.size;
@@ -625,9 +625,10 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
       return r;
     }
     items[i].children = children;
-    if (c->ruby_em_leading && items[i].kind == GLAYINLINE_ANNOTATION_RUBY && !in[i].white_space) {
+    if (c->ruby_em_leading && !in[i].white_space) {
       /* css-ruby-1's sample style sheet: `rt { line-height: 1 }`, which the engine's own line then half-leads to.
-         Inter-annotation white space is not an `rt`, and keeps its own. */
+         Inter-annotation white space is not an `rt`, and keeps its own. An emphasis mark is set as ruby text is (css-text-decor-4:
+         "as if they were ruby"). */
       const LI_LineHeight one = {GLAYINLINE_LINE_HEIGHT_LENGTH, items[i].style.size};
       items[i].style.line_height = one;
     }

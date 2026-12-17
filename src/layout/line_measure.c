@@ -285,7 +285,8 @@ static bool feet_over(const LI_Paragraph * p) {
 /** Take @p over and @p under, measured toward the tops and the feet, into the line's ascent and descent. */
 /** Whether the base of @p annotation is measured by its em box rather than its content area. */
 static bool em_base(const LI_Paragraph * p, const PAnnotation * annotation) {
-  return p->options.ruby_em_leading && annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
+  return p->options.ruby_em_leading && (annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
+      || annotation->descriptor.kind == GLAYINLINE_ANNOTATION_EMPHASIS);
 }
 
 static void take_extents(const LI_Paragraph * p, int64_t over, int64_t under, int64_t * ascent, int64_t * descent) {
