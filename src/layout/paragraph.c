@@ -489,7 +489,10 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   /* The height and the font's metrics are each rounded to the grid, so a half-leading less than half a step short of a
    * whole pixel is that pixel: 15 px must not become 14 because the grid holds it as 14.9999. */
   const double half = glayinline_lay_f64(leading) / 2.0;
-  const double whole = glayinline_lay_f64(glayinline_lay_i64((half + (half < 0 ? -0.5 : 0.5)) / step)) * step;
+  const double pixels = (half + (half < 0 ? -0.5 : 0.5)) / step;
+  /* Very large text is laid out scaled down, where a pixel can be so small a part of a unit that the count of them passes an
+   * int64: there the grid is finer than the units and there is nothing to snap. */
+  const double whole = pixels > -9.0e18 && pixels < 9.0e18 ? glayinline_lay_f64(glayinline_lay_i64(pixels)) * step : half;
   if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
   int64_t half_leading = glayinline_lay_i64(whole + (whole < 0 ? -0.5 : 0.5));
   if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
