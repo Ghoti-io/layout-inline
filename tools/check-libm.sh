@@ -20,8 +20,8 @@
 # macro, or a `__builtin_` the compiler lowered to a call (sqrt without
 # -fno-math-errno, floor without SSE4.1, fma without the instruction), is.  For a
 # shared object the dynamic table is read (`nm -D`, where a glibc symbol is
-# `sin@GLIBC_2.2.5` and the version suffix is stripped); for an object or an
-# archive, the ordinary one.  A name is refused undefined or defined: a library
+# `sin@GLIBC_2.2.5` and the version suffix is stripped); for a Windows DLL, an
+# object or an archive, the ordinary one.  A name is refused undefined or defined: a library
 # that defines its own `sin` has done the thing the gate exists to stop by
 # another route.  No library is exempt, `math` included: its functions are
 # `gmath_` names.
