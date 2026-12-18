@@ -402,7 +402,11 @@ check-layout-unit-snapshot: $(APP_DIR)/testLayout$(EXE_EXTENSION) ## Compare uni
 	@: > build/oracle/layout/unit-layout-snapshot.jsonl
 	@GHOTI_UNIT_LAYOUT_SNAPSHOT=build/oracle/layout/unit-layout-snapshot.jsonl \
 		LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(APP_DIR)/testLayout$(EXE_EXTENSION) --gtest_brief=1
-	@cmp tests/data/golden/unit-layout-snapshot.jsonl build/oracle/layout/unit-layout-snapshot.jsonl
+# Compared as sets of lines: a test that builds two paragraphs in one expression runs them in the order the target's compiler
+# evaluates the arguments (the other way round on aarch64), and each line is complete, so the order carries nothing.
+	@LC_ALL=C sort tests/data/golden/unit-layout-snapshot.jsonl > build/oracle/layout/golden.sorted
+	@LC_ALL=C sort build/oracle/layout/unit-layout-snapshot.jsonl > build/oracle/layout/unit-layout-snapshot.sorted
+	@cmp build/oracle/layout/golden.sorted build/oracle/layout/unit-layout-snapshot.sorted
 
 check-aliasing: ## Fail if -Wstrict-aliasing is not armed at level 1
 	@mkdir -p $(BUILD_DIR)
