@@ -129,7 +129,8 @@ static size_t add_group(const LI_Paragraph * p, const LI_Layout * layout,
   memset(&bo, 0, sizeof bo);
   bo.kind = GUNI_BREAK_GRAPHEME;
   for (size_t c = c0; c < c1 && graphemes < 64; c++) {
-    if (c == c0 || (p->cp_byte[c] > p->cp_byte[c - 1]
+    // A character that collapsing removed inside the cluster has no part of it.
+    if (c == c0 || (p->cp_byte[c] > p->cp_byte[c - 1] && !(p->collapsed && p->collapsed[c])
             && guni_break_at_codepoints(&bo, p->cps, p->length, c))) {
       cuts[graphemes++] = c;
     }

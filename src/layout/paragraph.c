@@ -744,6 +744,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
 
   allocator->free_fn(allocator->ctx, p->cp_byte);
   allocator->free_fn(allocator->ctx, p->cps);
+  allocator->free_fn(allocator->ctx, p->collapsed);
   allocator->free_fn(allocator->ctx, p->cp_ws);
   allocator->free_fn(allocator->ctx, p->rules);
   allocator->free_fn(allocator->ctx, p->cp_rules);
@@ -992,7 +993,7 @@ typedef struct {
   bool * edge;                 // item boundaries
   bool * opp;
   bool * emergency_opp;
-  bool * collapsed;
+  bool * collapsed;            // the paragraph's, which frees it
   bool * removed_break;
   bool emergency_breaks;
   size_t * breaks;
@@ -1883,7 +1884,7 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     suppress = suppress || forced_break_in_annotation(p, cs, i);
   }
   if (collapsing || pair || suppress) {
-    cs->collapsed = ALLOC(cs->collapsed, cs->n);
+    p->collapsed = cs->collapsed = ALLOC(cs->collapsed, cs->n);
     cs->removed_break = ALLOC(cs->removed_break, cs->n);
     if (!cs->collapsed || !cs->removed_break) {
       return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
@@ -2611,7 +2612,8 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         while (sp + 1 < span_count && cs->span_cp[sp + 1] <= i) {
           sp++;
         }
-        if (i > 0 && glayinline_lay_inherits_orientation(cs->cps[i])) {
+        if (i > 0 && (glayinline_lay_inherits_orientation(cs->cps[i]) || (cs->collapsed && cs->collapsed[i]))) {
+          /* (A character that collapsing removed does not come between the two beside it.) */
           cs->ori[i] = cs->ori[i - 1];
         }
         else if (glayinline_lay_orientation_of(p, &spans[sp].style) == GLAYINLINE_ORIENT_MIXED_PANGO
@@ -3206,7 +3208,8 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           const uint32_t prefer = glayinline_lay_emoji_selector(cs->cps, cs->n, start, style->font_variant_emoji,
               &in_text);
 
-          shaped = glayinline_lay_shape_presented(flist, fcount, cs->cps + start, end - start, &so,
+          shaped = glayinline_lay_shape_collapsed(flist, fcount, cs->cps + start,
+              cs->collapsed ? cs->collapsed + start : NULL, end - start, &so,
               style->font_variant_emoji, prefer, allocator, &fr, &font_error);
           r = shaped == GFNT_OK ? GLAYINLINE_OK
                                 : glayinline_lay_error_font(error, shaped, &font_error,
@@ -3443,6 +3446,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
           u->emergency = false;
           for (size_t g = u->g_lo; g < u->g_hi; g++) {
             p->glyphs[g].advance = 0;
+            p->glyphs[g].spacing = 0;
             p->glyphs[g].tab = false;
           }
         }
@@ -4213,7 +4217,6 @@ static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->levels);
   cs->allocator->free_fn(cs->allocator->ctx, cs->comb);
   cs->allocator->free_fn(cs->allocator->ctx, cs->ori);
-  cs->allocator->free_fn(cs->allocator->ctx, cs->collapsed);
   cs->allocator->free_fn(cs->allocator->ctx, cs->span_ws);
   cs->allocator->free_fn(cs->allocator->ctx, cs->span_byte);
   cs->allocator->free_fn(cs->allocator->ctx, cs->removed_break);

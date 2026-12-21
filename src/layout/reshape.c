@@ -45,7 +45,8 @@
  * run: nothing the line adds to a unit afterwards (a tab's stop, a space's hanging or collapse, an inline
  * object, a composition, ruby or `text-spacing-trim` room, a justification opportunity; the spaces that hang at a
  * line's end are spaces, so excluded with the rest) would survive being
- * replaced by new glyphs.
+ * replaced by new glyphs. White space that collapsing removed is no part of the text, and stands in the window's way
+ * no more than it did in the paragraph's.
  */
 static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
     const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim) {
@@ -60,9 +61,15 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
   if (may_justify && (p->kcount || (p->any_justify & (1u << GLAYINLINE_JUSTIFY_INTER_CHARACTER)))) {
     return false;
   }
+  bool any = false;
   for (size_t j = s; j <= e; j++) {
     const Unit * u = &p->units[j];
 
+    if (u->collapsed_away && u->run == p->units[s].run && !u->ruby_added && !(j > s && u->edge_before)
+        && !(j < e && u->edge_after)) {
+      continue;
+    }
+    any = true;
     if (u->run != p->units[s].run || u->space || u->tab || u->object || u->hard || u->combined
         || u->g_hi <= u->g_lo || u->autospace_after || u->ruby_added || spacing_trim[j]
         || (j > s && u->edge_before) || (j < e && u->edge_after)
@@ -75,7 +82,7 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
       }
     }
   }
-  return true;
+  return any;
 }
 
 /** Whether @p glyphs are exactly the paragraph's own for the units [s, e]: then there is nothing to replace. */
@@ -145,8 +152,8 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   so.feature_count = feature_count;
   memset(&fr, 0, sizeof fr);
   gfnt_error_clear(&font_error);
-  shaped = glayinline_lay_shape_presented(&face, 1, p->cps + cp_lo, cp_hi - cp_lo, &so, style->font_variant_emoji, 0,
-      allocator, &fr, &font_error);
+  shaped = glayinline_lay_shape_collapsed(&face, 1, p->cps + cp_lo, p->collapsed ? p->collapsed + cp_lo : NULL,
+      cp_hi - cp_lo, &so, style->font_variant_emoji, 0, allocator, &fr, &font_error);
   allocator->free_fn(allocator->ctx, features);
   if (shaped != GFNT_OK) {
     return glayinline_lay_error_font(error, shaped, &font_error, p->cp_byte[cp_lo],
@@ -187,7 +194,8 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
         const size_t cp = cp_lo + (fr.runs[0].run.glyphs[g].cluster < cp_hi - cp_lo
             ? fr.runs[0].run.glyphs[g].cluster : 0);
         PGlyph * last = &glyphs[rtl ? g : h - 1];
-        const int64_t extra = glayinline_lay_letter_spacing_for(p->cps[cp], style->letter_spacing);
+        const int64_t extra = p->collapsed && p->collapsed[cp] ? 0
+            : glayinline_lay_letter_spacing_for(p->cps[cp], style->letter_spacing);
         const int64_t advance = (int64_t)last->advance + extra;
 
         if (advance < INT32_MIN || advance > INT32_MAX) {

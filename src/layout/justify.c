@@ -70,7 +70,8 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     /* The unit's own `text-justify`, which a box may give. */
     const GLAYINLINE_Justify own = p->cp_rules ? glayinline_lay_cp_rules(p, u->cp_start)->justify : mode;
 
-    if (u->g_hi <= u->g_lo || u->tab || own == GLAYINLINE_JUSTIFY_NONE) {
+    /* White space that collapsing removed is not there to be widened: the space it left is. */
+    if (u->collapsed_away || u->g_hi <= u->g_lo || u->tab || own == GLAYINLINE_JUSTIFY_NONE) {
       continue;
     }
     if (own == GLAYINLINE_JUSTIFY_RUBY) {

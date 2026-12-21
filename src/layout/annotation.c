@@ -1314,6 +1314,7 @@ bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLIN
   const bool v_cjk = v->combined || glayinline_lay_is_ideographic(p->cps[v->cp_start]);
   const bool separator = u->space
       || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]));
+  if (u->collapsed_away) return false;   /* white space that collapsing removed is not there */
   switch (mode) {
     case GLAYINLINE_JUSTIFY_NONE: return false;
     case GLAYINLINE_JUSTIFY_INTER_CHARACTER: return true;

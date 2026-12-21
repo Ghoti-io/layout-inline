@@ -561,8 +561,9 @@ std::vector<uint8_t> variation_subtable(uint32_t selector, const std::vector<std
   return out;
 }
 
-/** A `GSUB` or `GPOS` table with one feature, under the default script, of one lookup of one subtable. */
-std::vector<uint8_t> one_lookup(GFNT_Tag feature, uint16_t type, const std::vector<uint8_t> & subtable) {
+/** A `GSUB` or `GPOS` table with one feature, under @p script, of one lookup of one subtable. */
+std::vector<uint8_t> one_lookup(GFNT_Tag feature, uint16_t type, const std::vector<uint8_t> & subtable,
+    GFNT_Tag script = GFNT_TAG('D', 'F', 'L', 'T')) {
   std::vector<uint8_t> out;
   auto u16 = [&](uint32_t v) {
     out.push_back(static_cast<uint8_t>(v >> 8));
@@ -573,7 +574,7 @@ std::vector<uint8_t> one_lookup(GFNT_Tag feature, uint16_t type, const std::vect
     u16(t & 0xFFFF);
   };
   u16(1), u16(0), u16(10), u16(30), u16(44);                         // header: scripts, features, lookups
-  u16(1), tag(GFNT_TAG('D', 'F', 'L', 'T')), u16(8);                 // the script list
+  u16(1), tag(script), u16(8);                                       // the script list
   u16(4), u16(0);                                                    // the script: its default language system
   u16(0), u16(0xFFFF), u16(1), u16(0);                               // which has feature 0
   u16(1), tag(feature), u16(8);                                      // the feature list
@@ -585,7 +586,8 @@ std::vector<uint8_t> one_lookup(GFNT_Tag feature, uint16_t type, const std::vect
 }
 
 /** A `GPOS` table that kerns one pair under `kern`. */
-std::vector<uint8_t> one_kern(uint16_t first, uint16_t second, int16_t x_advance) {
+std::vector<uint8_t> one_kern(uint16_t first, uint16_t second, int16_t x_advance,
+    GFNT_Tag script = GFNT_TAG('D', 'F', 'L', 'T')) {
   const uint16_t words[] = {1, 18, 4, 0, 1, 12,                      // pair adjustment format 1: x advance of the first
       1, second, static_cast<uint16_t>(x_advance),                    // its one pair set
       1, 1, first};                                                  // its coverage
@@ -594,7 +596,7 @@ std::vector<uint8_t> one_kern(uint16_t first, uint16_t second, int16_t x_advance
     subtable.push_back(static_cast<uint8_t>(w >> 8));
     subtable.push_back(static_cast<uint8_t>(w));
   }
-  return one_lookup(GFNT_TAG('k', 'e', 'r', 'n'), 2, subtable);
+  return one_lookup(GFNT_TAG('k', 'e', 'r', 'n'), 2, subtable, script);
 }
 
 /** A `GSUB` table with one feature, under the default script, of one single substitution. */
@@ -20378,4 +20380,274 @@ TEST(LayoutParagraph, AnEmptyRightToLeftParagraphIsARightToLeftLine) {
   ASSERT_EQ(para.lay(20), GLAYINLINE_OK);
   EXPECT_TRUE(para.layout.lines[0].rtl);
   EXPECT_EQ(para.layout.lines[0].offset, 20.0) << "it begins at the right";
+}
+
+namespace {
+
+/** What a paragraph's first line looks like from outside: where each kept character is, and what a point on it hits. */
+struct Seen {
+  double extent = 0;
+  std::vector<double> carets;   // before each kept character, and at the end
+  std::vector<size_t> hits;     // the offsets a point in each character's first quarter gives, as indices of `kept`
+  std::vector<size_t> widths;   // the selection rectangles each character gives
+};
+
+/** @p kept: the byte offsets of the characters that collapsing leaves. */
+Seen seen(const std::string & text, const std::vector<size_t> & kept, const std::vector<GLAYINLINE_TextSpan> & spans,
+    const GLAYINLINE_ParagraphOptions & o, double width = GLAYINLINE_UNBOUNDED) {
+  Seen out;
+  Para para(text, spans, o);
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  if (para.created != GLAYINLINE_OK || para.lay(width) != GLAYINLINE_OK) return out;
+  out.extent = para.layout.lines[0].extent;
+  std::vector<size_t> at = kept;
+  at.push_back(text.size());
+  for (size_t offset : at) {
+    GLAYINLINE_Caret caret{};
+    EXPECT_EQ(glayinline_layout_caret(para.p, &para.layout, offset, GLAYINLINE_AFFINITY_DOWNSTREAM, &caret), GLAYINLINE_OK);
+    out.carets.push_back(caret.x);
+  }
+  for (size_t i = 0; i < kept.size(); ++i) {
+    GLAYINLINE_Hit hit{};
+    EXPECT_EQ(glayinline_layout_hit_test(para.p, &para.layout, out.carets[i] + (out.carets[i + 1] - out.carets[i]) / 4,
+                  para.layout.lines[0].box.y + 1, &hit), GLAYINLINE_OK);
+    out.hits.push_back(static_cast<size_t>(std::find(kept.begin(), kept.end(), hit.offset) - kept.begin()));
+    GLAYINLINE_Rect rects[4]{};
+    size_t count = 0;
+    EXPECT_EQ(glayinline_layout_range_rects(para.p, &para.layout, kept[i], at[i + 1], rects, 4, &count), GLAYINLINE_OK);
+    EXPECT_EQ(count, 1u);
+    out.widths.push_back(static_cast<size_t>(rects[0].width));
+  }
+  return out;
+}
+
+/** 'A', 'V', the space, two Hebrew letters and two ideographs, with one pair kerned by a tenth of an em. */
+Font kerned_font(uint16_t first, uint16_t second, GFNT_Tag script = GFNT_TAG('D', 'F', 'L', 'T')) {
+  return Font({'A', 'V', ' ', 0x5D0, 0x5D1, 0x4E00, 0x4E8C}, false, 0, 0, {},
+      {{GFNT_TAG('G', 'P', 'O', 'S'), one_kern(first, second, -100, script)}});
+}
+
+GLAYINLINE_ParagraphOptions collapsing(GLAYINLINE_WhiteSpaceCollapse how = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE) {
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = how;
+  return o;
+}
+
+}  // namespace
+
+TEST(LayoutCollapsedShaping, ARunOfSpacesKernsAsTheOneItLeaves) {
+  // CSS Text 3, 4.1.1: white space is collapsed before the text is set, so four spaces are the one that stays.
+  Font font = kerned_font(3, 2);   // the space before 'V'
+  const double kern = kSize / 10;
+  const Seen one = seen("A V", {0, 1, 2}, {plain_span(font, 3)}, collapsing());
+  EXPECT_NEAR(one.extent, 2 * kLetter + kSpace - kern, 1);
+  EXPECT_EQ(one.hits, (std::vector<size_t>{0, 1, 2}));
+  for (const std::string & gap : {std::string("    "), std::string(" \n\t "), std::string(200, ' ')}) {
+    const std::string text = "A" + gap + "V";
+    const Seen many = seen(text, {0, 1, text.size() - 1}, {plain_span(font, text.size())}, collapsing());
+    EXPECT_EQ(many.extent, one.extent);
+    EXPECT_EQ(many.carets, one.carets);
+    EXPECT_EQ(many.hits, one.hits);
+    EXPECT_EQ(many.widths, one.widths);
+    // A place among the removed spaces is where the text after them starts.
+    Para para(text, {plain_span(font, text.size())}, collapsing());
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    GLAYINLINE_Caret caret{};
+    ASSERT_EQ(glayinline_layout_caret(para.p, &para.layout, 3, GLAYINLINE_AFFINITY_DOWNSTREAM, &caret), GLAYINLINE_OK);
+    EXPECT_EQ(caret.x, one.carets[2]);
+  }
+  // White space before and after the text, and between two boxes of one style.
+  const std::string around = "  A \n V  ";
+  const Seen trimmed = seen(around, {2, 3, 6}, {plain_span(font, 5), plain_span(font, 4)}, collapsing());
+  EXPECT_EQ(std::vector<double>(trimmed.carets.begin(), trimmed.carets.begin() + 3),
+      std::vector<double>(one.carets.begin(), one.carets.begin() + 3));
+  // Spaces that are kept are each set, and only the last is beside the 'V'.
+  const Seen kept = seen("A  V", {0, 1, 2, 3}, {plain_span(font, 4)}, collapsing(GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE));
+  EXPECT_NEAR(kept.extent, one.extent + kSpace, 1);
+}
+
+TEST(LayoutCollapsedShaping, RightToLeftTextKernsAcrossTheCollapsedRun) {
+  Font font = kerned_font(3, 4, GFNT_TAG('h', 'e', 'b', 'r'));   // the space before alef
+  GLAYINLINE_ParagraphOptions o = collapsing();
+  o.direction = GFNT_BIDI_RTL;
+  const std::string bet = "\xD7\x91", alef = "\xD7\x90";
+  const Seen one = seen(bet + " " + alef, {0, 2, 3}, {plain_span(font, 5)}, o);
+  const Seen many = seen(bet + "    " + alef, {0, 2, 6}, {plain_span(font, 8)}, o);
+  const Seen none = seen(alef + " " + bet, {0, 2, 3}, {plain_span(font, 5)}, o);
+  EXPECT_LT(one.extent, none.extent) << "the pair is kerned";
+  EXPECT_EQ(many.extent, one.extent);
+  EXPECT_EQ(many.carets, one.carets);
+  EXPECT_EQ(many.hits, one.hits);
+  EXPECT_EQ(many.widths, one.widths);
+}
+
+TEST(LayoutCollapsedShaping, ARemovedSegmentBreakIsNotBetweenTheTwoItStoodBetween) {
+  // Between two ideographs a segment break is removed (CSS Text 3, 4.1.3), so they are neighbours.
+  Font font = kerned_font(6, 7);
+  const std::string one = "\xE4\xB8\x80", two = "\xE4\xBA\x8C";
+  const Seen joined = seen(one + two, {0, 3}, {plain_span(font, 6)}, collapsing());
+  const Seen broken = seen(one + "\n  " + two, {0, 6}, {plain_span(font, 9)}, collapsing());
+  EXPECT_NEAR(joined.extent, 2 * kLetter - kSize / 10, 1);
+  EXPECT_EQ(broken.extent, joined.extent);
+  EXPECT_EQ(broken.carets, joined.carets);
+  EXPECT_EQ(broken.hits, joined.hits);
+
+  // A line broken there has each side shaped on its own, as between the two alone.
+  Para cut(one + "\n  " + two, {plain_span(font, 9)}, collapsing());
+  ASSERT_EQ(cut.lay(kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(cut.layout.line_count, 2u);
+  EXPECT_EQ(cut.layout.lines[0].extent, kLetter) << "no pair to kern at the line's end";
+  EXPECT_EQ(cut.layout.lines[1].extent, kLetter);
+
+  // What is shaped again reaches back over the removed break, to where the text may be cut.
+  Font chain = kerned_font(6, 6);
+  Para reach(one + "\n" + one + one, {plain_span(chain, 10)}, collapsing());
+  ASSERT_EQ(reach.lay(2 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(reach.layout.line_count, 2u);
+  EXPECT_EQ(reach.layout.lines[0].extent, 2 * kLetter - kSize / 10) << "one pair is left on the line";
+  EXPECT_EQ(reach.layout.lines[1].extent, kLetter);
+
+  // In a column the removed break takes the way up of the text it is in, and does not divide it.
+  GLAYINLINE_ParagraphOptions column = collapsing();
+  column.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  Para down(one + "\n" + two, {plain_span(font, 7)}, column);
+  ASSERT_EQ(down.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(down.layout.lines[0].run_count, 1u);
+}
+
+TEST(LayoutCollapsedShaping, ALigatureFormsAcrossDiscardedWhiteSpace) {
+  Fixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  const GLAYINLINE_ParagraphOptions discard = collapsing(GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD);
+  span.length = 2;
+  const Seen joined = seen("fi", {0, 1}, {span}, discard);
+  span.length = 5;
+  const Seen apart = seen("f \n i", {0, 4}, {span}, discard);
+  EXPECT_EQ(apart.extent, joined.extent);
+  EXPECT_EQ(apart.carets, joined.carets) << "the ligature is divided in two, not among what was removed";
+  EXPECT_EQ(apart.hits, joined.hits);
+  Para para("f \n i", {span}, discard);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(line_glyphs(para.layout).size(), 1u);
+}
+
+TEST(LayoutCollapsedShaping, AFeaturesRangeStaysOnItsCharacters) {
+  Font font({'a', 'c', ' '}, false, 0, 0, {},
+      {{GFNT_TAG('G', 'S', 'U', 'B'), single_substitution(GFNT_TAG('s', 's', '0', '1'), 1, 2)}});
+  const GFNT_ShapeFeature last{GFNT_TAG('s', 's', '0', '1'), 1, 4, 5}, gone{GFNT_TAG('s', 's', '0', '1'), 1, 2, 4};
+  auto glyphs = [&](const GFNT_ShapeFeature & feature, bool by_face) {
+    const GFNT_ShapeFeature * lists[1] = {&feature};
+    const size_t counts[1] = {1};
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    span.style.features = &feature;
+    span.style.feature_count = 1;
+    if (by_face) {
+      span.style.face_features = lists;
+      span.style.face_feature_counts = counts;
+    }
+    Para para("a   aa", {span}, collapsing());
+    std::vector<uint32_t> out;
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) out.push_back(run.glyphs[g].glyph);
+    }
+    return out;
+  };
+  for (bool by_face : {false, true}) {
+    EXPECT_EQ(glyphs(last, by_face), (std::vector<uint32_t>{1, 3, 3, 3, 2, 1}));
+    EXPECT_EQ(glyphs(gone, by_face), (std::vector<uint32_t>{1, 3, 3, 3, 1, 1}));
+  }
+}
+
+TEST(LayoutCollapsedShaping, AFaceWithNoSpaceShowsNothingForARemovedOne) {
+  Font ideographs({0x4E00, 0x4E8C}), space({' '});
+  const std::vector<const GFNT_Face *> faces = {ideographs.face, space.face};
+  Para para("\xE4\xB8\x80\n\xE4\xBA\x8C", faces, collapsing());
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter);
+  for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+    for (size_t g = 0; g < run.glyph_count; g++) EXPECT_NE(run.glyphs[g].glyph, 0u);
+  }
+}
+
+TEST(LayoutCollapsedShaping, ARemovedSpaceIsNoJustificationOpportunity) {
+  Font font = kerned_font(3, 2);
+  GLAYINLINE_ParagraphOptions o = collapsing();
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  const Seen one = seen("A V A", {0, 1, 2, 3, 4}, {plain_span(font, 5)}, o, 8 * kLetter);
+  const Seen many = seen("A    V A", {0, 1, 5, 6, 7}, {plain_span(font, 8)}, o, 8 * kLetter);
+  EXPECT_EQ(one.extent, 8 * kLetter);
+  EXPECT_EQ(many.extent, one.extent);
+  EXPECT_EQ(many.carets, one.carets) << "each gap takes half of the room";
+}
+
+TEST(LayoutCollapsedShaping, ARemovedSpaceTakesNoRoomInARubyBase) {
+  // A base narrower than its annotation is spread at its justification opportunities, which a removed space is not.
+  Font font({0x4E00, 0x4E8C, 'A', 'B', ' '});
+  auto places = [&](const std::string & base) {
+    const GLAYINLINE_TextSpan span = plain_span(font, base.size());
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, base.size(), "ABABAB", GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND);
+    GLAYINLINE_ParagraphOptions o = collapsing();
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para(base, {span}, o);
+    std::vector<double> out;
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+    out.push_back(run.glyphs[0].x);
+    out.push_back(run.glyphs[run.glyph_count - 1].x);
+    return out;
+  };
+  EXPECT_EQ(places("A A"), (std::vector<double>{0.875 * kLetter, 4.125 * kLetter}));
+  EXPECT_EQ(places("A    A"), places("A A"));
+  EXPECT_EQ(places("\xE4\xB8\x80\n \xE4\xBA\x8C"), places("\xE4\xB8\x80\xE4\xBA\x8C"));
+}
+
+TEST(LayoutCollapsedShaping, ARemovedSpaceTakesNoSpacing) {
+  Font font = kerned_font(3, 2);
+  GLAYINLINE_TextSpan span = plain_span(font, 6);
+  span.style.letter_spacing = 16;
+  Para para("A    V", {span}, collapsing());
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+  ASSERT_EQ(run.glyph_count, 6u) << "each removed space can still be named";
+  for (size_t g = 2; g < 5; g++) {
+    EXPECT_EQ(run.glyphs[g].cluster, g);
+    EXPECT_EQ(run.glyphs[g].advance, 0);
+    EXPECT_EQ(run.glyphs[g].natural_advance, 0);
+  }
+}
+
+TEST(LayoutCollapsedShaping, EveryAllocationMayFail) {
+  Font font = kerned_font(3, 2);
+  const std::string text = " A   V\n A";
+  const GFNT_ShapeFeature on{GFNT_TAG('k', 'e', 'r', 'n'), 1, 0, 6};
+  const GFNT_ShapeFeature * lists[1] = {&on};
+  const size_t counts[1] = {1};
+  GLAYINLINE_TextSpan span = plain_span(font, text.size());
+  span.style.features = &on;
+  span.style.feature_count = 1;
+  span.style.face_features = lists;
+  span.style.face_feature_counts = counts;
+  const GLAYINLINE_ParagraphOptions o = collapsing();
+  size_t requests = 1;
+  for (size_t fail = static_cast<size_t>(-1); fail == static_cast<size_t>(-1) || fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    GLAYINLINE_Paragraph * p = nullptr;
+    const GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, failing.get(), &p,
+        nullptr);
+    EXPECT_EQ(r, failing.failed() ? GLAYINLINE_ERR_OOM : GLAYINLINE_OK) << "request " << fail;
+    if (fail == static_cast<size_t>(-1)) requests = failing.requests();
+    glayinline_paragraph_free(p);
+    EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+  }
+  EXPECT_GT(requests, 1u);
 }

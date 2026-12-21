@@ -269,6 +269,7 @@ struct LI_Paragraph {
   size_t length;               // code points
   size_t * cp_byte;            // length + 1 byte offsets
   uint32_t * cps;
+  bool * collapsed; ///< Which characters white-space collapsing removed, or NULL where it removed none.
   uint8_t * cp_ws; ///< Each character's white-space pair, as glayinline_lay_ws_pack() makes it.
   /* Text properties by box (::GLAYINLINE_TextRules): entry 0 is the paragraph's and entry i box i's resolved. The two
    * index arrays are NULL when no box has its own: cp_rules by the character's innermost box, bound_rules by the
@@ -745,6 +746,17 @@ bool glayinline_lay_faces_mixed(const GFNT_Face * const * faces, size_t count);
 GFNT_Result glayinline_lay_shape_presented(const GFNT_Face * const * faces, size_t face_count, const uint32_t * cps,
     size_t n, const GFNT_ShapeOptions * options, GLAYINLINE_FontVariantEmoji value, uint32_t prefer,
     const GLAYINLINE_Allocator * allocator, GFNT_FaceRuns * out, GFNT_Error * error);
+
+/* collapsed_shape.c */
+/**
+ * glayinline_lay_shape_presented() of the text without the characters @p removed marks (n flags, or NULL for none).
+ * What comes back is in the whole text's indices, and each removed character has a glyph of its own, the space of the
+ * face around it with no advance, except one inside another's cluster. Text that is all removed is shaped as it is, and
+ * so is text a face with no space sets where another of @p faces has one.
+ */
+GFNT_Result glayinline_lay_shape_collapsed(const GFNT_Face * const * faces, size_t face_count, const uint32_t * cps,
+    const bool * removed, size_t n, const GFNT_ShapeOptions * options, GLAYINLINE_FontVariantEmoji value,
+    uint32_t prefer, const GLAYINLINE_Allocator * allocator, GFNT_FaceRuns * out, GFNT_Error * error);
 
 /* reshape.c */
 GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub,

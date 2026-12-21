@@ -412,6 +412,18 @@ that holds the space decides whether to wrap; between two other characters, thei
 A segment break that is kept ends its line and has no advance, in the glyph, the run and any box piece. Firefox 153 does as the section says. Chromium 154 differs where a `nowrap` paragraph holds a box that wraps: it also
 breaks at the space after the box. Annotation text takes the paragraph options' pair, not its base's.
 
+**Collapsed white space and shaping.** White space is collapsed before the text is shaped, as CSS Text 3 section 4.1.1
+orders it: the font is given the text without the removed characters, so the space that stays of several kerns with the
+letter after them, two ideographs that a removed segment break stood between are neighbours, and a ligature forms across
+discarded white space. Offsets stay the source text's. Each removed character is a cluster of its own, with the space
+glyph of the run around it and no advance, so it can be named by an offset, selected and hit as before; one inside a
+ligature is part of it and takes no share of its width. Where a line ends at a removed character, the edge of the line is
+shaped again as it is between the two characters it stood between. A removed character does not end a run of upright or
+sideways text, and is no justification opportunity. The cost is one more pass over an item that has a removed character.
+Two bounds: an item whose removed character would fall to a face with no U+0020, in a list where another face has one,
+is shaped with its white space in place; and a removed character still separates what `text-spacing-trim` and the
+bidirectional algorithm see as adjacent.
+
 **Annotation tracks (L4, implemented subset).** `GLAYINLINE_ParagraphOptions.annotations` accepts
 UTF-8 byte ranges for ruby text and emphasis marks. Ruby text is shaped once in
 its own style, can keep its base range indivisible with `group_break`, and is
