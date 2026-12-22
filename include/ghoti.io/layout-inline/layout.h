@@ -251,7 +251,7 @@ typedef enum GLAYINLINE_WrapInside {
  * layouts. A true break flag adds a UAX #14 opportunity at that edge; it does not force a break.
  */
 typedef struct GLAYINLINE_InlineObject {
-  double advance; ///< Length along the line; zero is allowed.
+  double advance; ///< Length along the line; zero is allowed. One too long is clamped (::glayinline_paragraph_clamped()); so are the two below.
   double ascent;  ///< Distance above its parent's dominant baseline, which it is aligned by (in a column of central baselines, toward the line's ascent).
   double descent; ///< Distance below it.
   GLAYINLINE_Alignment alignment; ///< As a text style's.
@@ -2163,6 +2163,18 @@ GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
  * @return The step, more than zero; 0 for NULL.
  */
 GLAYINLINE_API double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph);
+
+/**
+ * @brief Whether an inline object of the paragraph was longer than the paragraph's grid holds, and was made shorter.
+ *
+ * An object's advance, ascent or descent is held to 2^30 grid steps (::glayinline_paragraph_resolution()), and those of
+ * the objects over 2^20 steps together to three quarters of that along the lines and seven quarters across them, the
+ * earlier ones first. The runs and lines that come out have the lengths used.
+ *
+ * @param paragraph The paragraph, or NULL.
+ * @return True if one was; false for NULL.
+ */
+GLAYINLINE_API bool glayinline_paragraph_clamped(const GLAYINLINE_Paragraph * paragraph);
 
 /**
  * @brief Break the paragraph into lines no wider than a width, and place them.

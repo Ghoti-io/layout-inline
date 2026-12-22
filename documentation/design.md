@@ -1883,7 +1883,11 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   (`ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`). A line box still begins where the engine placed it, so one
   may reach less than two steps into the next: a caller that wants no such error stacks the lines by their thickness.
   Hit tests, carets and range rectangles are on the grid. Along the line an object's advance is still the nearest step.
-- **Range.** A length given must be within 2^30 grid steps (about half a million to a million of the smallest
+- **An inline object out of range** is clamped, not refused, as a replaced element can be as long as a style sheet
+  says: each of its three lengths to 2^30 steps, and those over 2^20 steps, of all the paragraph's objects together, to
+  3/4 of 2^30 along the lines and 7/4 of it across them, the earlier ones first, so that no sum of a line or of the lines
+  passes what the engine holds. `glayinline_paragraph_clamped()` says that one was.
+- **Range.** Any other length given must be within 2^30 grid steps (about half a million to a million of the smallest
   em, for ems within a factor of 16); beyond it is `GLAYINLINE_ERR_LIMIT`, and so is a result the layout cannot
   hold in 31 bits, never a wrapped value. **One exception, the width of `glayinline_paragraph_layout()`:** a finite width
   beyond the range, up to 2^52 grid steps, is accepted when the paragraph's max-content is within the range (a line then never wraps for width

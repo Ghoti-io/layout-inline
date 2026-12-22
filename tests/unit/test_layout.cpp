@@ -3713,50 +3713,100 @@ TEST(LayoutInlineObject, InvalidDescriptorOrRangeIsRejected) {
                   &paragraph, nullptr), GLAYINLINE_ERR_INVALID);
 }
 
-TEST(LayoutInlineObject, RejectsAccumulatedAdvanceOutsideCoordinateRange) {
-  // Each advance alone is inside the range the paragraph's grid holds (half of 26.6's), and three of them
-  // together are not: the engine refuses the sum where it makes it, and nothing wraps.
+TEST(LayoutInlineObject, OnesTooLongForTheGridAreClampedAndTheParagraphLaidOut) {
+  // At the limits: the last length the grid holds, the first it does not, and lengths far past it, alone and together. A
+  // paragraph with such an object is laid out all the same, the object as long as there is room for, and says so.
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};
-  GLAYINLINE_InlineObject objects[3]{};
-  GLAYINLINE_TextSpan spans[3]{};
-  const std::string text = "\xEF\xBF\xBC\xEF\xBF\xBC\xEF\xBF\xBC";
-  for (size_t i = 0; i < 3; i++) {
-    objects[i].advance = 1;
-    objects[i].ascent = 32;
-    spans[i].length = 3;
-    spans[i].style.faces = faces;
-    spans[i].style.face_count = 1;
-    spans[i].style.size = kSize;
-    spans[i].style.inline_object = &objects[i];
+  const double limit = INT32_MAX / 2;
+  const std::string text = "a\xEF\xBF\xBC" "a\xEF\xBF\xBC" "a\xEF\xBF\xBC";
+  double step = 0;
+  struct {
+    double advance[3], ascent[3], descent[3];   // in steps
+    double got_advance[3], got_ascent[3], got_descent[3];
+    bool clamped;
+  } cases[] = {
+    {{0.75 * limit, 1, 1}, {1, 1, 1}, {0, 0, 0}, {0.75 * limit, 1, 1}, {1, 1, 1}, {0, 0, 0}, false},
+    {{0.75 * limit + 2, 1, 1}, {1, 1, 1}, {0, 0, 0}, {0.75 * limit, 1, 1}, {1, 1, 1}, {0, 0, 0}, true},
+    {{1, 1, 1}, {limit, 1, 1}, {0, 0, 0}, {1, 1, 1}, {limit, 1, 1}, {0, 0, 0}, false},
+    {{1, 1, 1}, {limit + 2, 1, 1}, {0, 0, 0}, {1, 1, 1}, {limit, 1, 1}, {0, 0, 0}, true},
+    {{1, 1, 1}, {1, 1, 1}, {0, limit + 2, 0}, {1, 1, 1}, {1, 1, 1}, {0, limit, 0}, true},
+    {{1e15, 1e15, 7}, {1e15, 1e15, 7}, {1e15, 1e15, 7}, {0.75 * limit, 0, 7}, {limit, 0, 7}, {0.75 * limit, 0, 7}, true},
+    // Objects that are not large are what they are, however long the large ones.
+    {{1e15, limit / 1024, 7}, {1, 1, 1}, {0, 0, 0}, {0.75 * limit, limit / 1024, 7}, {1, 1, 1}, {0, 0, 0}, true},
+  };
+  for (const auto & c : cases) {
+    for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL}) {
+      SCOPED_TRACE(::testing::Message() << "case " << (&c - cases) << " mode " << mode);
+      GLAYINLINE_InlineObject objects[3]{};
+      GLAYINLINE_TextSpan spans[6]{};
+      GLAYINLINE_ParagraphOptions options{};
+      options.writing_mode = mode;
+      for (size_t i = 0; i < 6; i++) {
+        spans[i].length = i % 2 ? 3 : 1;
+        spans[i].style.faces = faces;
+        spans[i].style.face_count = 1;
+        spans[i].style.size = 20;
+      }
+      GLAYINLINE_Paragraph * paragraph = nullptr;
+      if (step == 0) {
+        ASSERT_EQ(glayinline_paragraph_create("a", 1, spans, 1, nullptr, nullptr, &paragraph, nullptr), GLAYINLINE_OK);
+        step = glayinline_paragraph_resolution(paragraph);
+        EXPECT_FALSE(glayinline_paragraph_clamped(paragraph));
+        glayinline_paragraph_free(paragraph);
+        paragraph = nullptr;
+      }
+      for (size_t i = 0; i < 3; i++) {
+        objects[i].advance = c.advance[i] * step;
+        objects[i].ascent = c.ascent[i] * step;
+        objects[i].descent = c.descent[i] * step;
+        spans[2 * i + 1].style.inline_object = &objects[i];
+      }
+      ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans, 6, &options, nullptr, &paragraph, nullptr),
+          GLAYINLINE_OK);
+      EXPECT_EQ(glayinline_paragraph_clamped(paragraph), c.clamped);
+      double width = 0;
+      EXPECT_EQ(glayinline_paragraph_max_content(paragraph, &width), GLAYINLINE_OK);
+      EXPECT_GE(width, (c.got_advance[0] + c.got_advance[1] + c.got_advance[2]) * step - step);
+      EXPECT_EQ(glayinline_paragraph_min_content(paragraph, &width), GLAYINLINE_OK);
+      for (double w : {(double)GLAYINLINE_UNBOUNDED, 0.0, 100.0, 1e8 * step * limit}) {
+        GLAYINLINE_Layout layout{};
+        if (w > 1e12 && !std::isinf(w)) w = 33554431.984375;   // the widest box CSS layout has
+        ASSERT_EQ(glayinline_paragraph_layout(paragraph, w, &layout, nullptr), GLAYINLINE_OK) << w;
+        size_t seen = 0;
+        for (size_t l = 0; l < layout.line_count; l++) {
+          EXPECT_GE(layout.lines[l].box.width, 0);
+          EXPECT_GE(layout.lines[l].box.height, 0);
+          for (size_t r = 0; r < layout.lines[l].run_count; r++) {
+            const GLAYINLINE_LineRun & run = layout.lines[l].runs[r];
+            if (run.face) continue;
+            const size_t i = (run.start - 1) / 4;
+            EXPECT_NEAR(run.advance, c.got_advance[i] * step, step) << w;
+            EXPECT_NEAR(run.ascent, c.got_ascent[i] * step, step) << w;
+            EXPECT_NEAR(run.descent, c.got_descent[i] * step, step) << w;
+            seen++;
+          }
+        }
+        EXPECT_EQ(seen, 3u);
+        glayinline_layout_free(&layout);
+      }
+      glayinline_paragraph_free(paragraph);
+    }
   }
-  GLAYINLINE_Paragraph * paragraph = nullptr;
-  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, nullptr, nullptr,
-                  &paragraph, nullptr), GLAYINLINE_OK);
-  const double step = glayinline_paragraph_resolution(paragraph);
-  glayinline_paragraph_free(paragraph);
-  for (size_t i = 0; i < 3; i++) {
-    objects[i].advance = 0.9 * (INT32_MAX / 2) * step;
+  // What is no length is still refused.
+  GLAYINLINE_InlineObject object{};
+  GLAYINLINE_TextSpan span{};
+  span.length = 3;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 20;
+  span.style.inline_object = &object;
+  for (double bad : {(double)INFINITY, (double)NAN, -1.0}) {
+    GLAYINLINE_Paragraph * paragraph = nullptr;
+    object.advance = bad;
+    EXPECT_EQ(glayinline_paragraph_create("\xEF\xBF\xBC", 3, &span, 1, nullptr, nullptr, &paragraph, nullptr),
+        GLAYINLINE_ERR_INVALID);
   }
-  paragraph = nullptr;
-  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, nullptr, nullptr,
-                  &paragraph, nullptr), GLAYINLINE_OK);
-  double width = 0;
-  EXPECT_EQ(glayinline_paragraph_max_content(paragraph, &width), GLAYINLINE_ERR_INVALID);
-  EXPECT_EQ(glayinline_paragraph_min_content(paragraph, &width), GLAYINLINE_ERR_INVALID);
-  GLAYINLINE_Layout layout{};
-  EXPECT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr),
-      GLAYINLINE_ERR_INVALID);
-  glayinline_layout_free(&layout);
-  // One past half of 26.6's range on its own is refused where it comes in.
-  for (size_t i = 0; i < 3; i++) {
-    objects[i].advance = (INT32_MAX / 2 + 2) * step;
-  }
-  GLAYINLINE_Paragraph * big = nullptr;
-  EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, nullptr, nullptr, &big, nullptr),
-      GLAYINLINE_ERR_LIMIT);
-  EXPECT_EQ(big, nullptr);
-  glayinline_paragraph_free(paragraph);
 }
 
 TEST(LayoutInlineObject, ReplacementCharacterWithoutDescriptorStaysText) {

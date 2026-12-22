@@ -54,6 +54,12 @@
 #define API_MAX_EM (256.0 * 64.0)
 /** The largest magnitude a converted length may have: inside int32, with room for the engine's sums. */
 #define API_LIMIT ((double)(INT32_MAX / 2))
+/* An object longer than this is a large one, and what the large ones of a paragraph may take in all: along the line,
+ * where their sum and the text's stay in the range a width has (layout_beyond_range()), and across it, where the lines'
+ * sum stays in 31 bits. */
+#define API_LARGE (API_LIMIT / 1024)
+#define API_ALONG (API_LIMIT * 0.75)
+#define API_ACROSS (API_LIMIT * 1.75)
 
 /* ------------------------------------------------------------------- exact arithmetic, without libm */
 /* Nothing here is approximate, so nothing here needs libm, whose implementations differ by platform:
@@ -99,6 +105,7 @@ struct GLAYINLINE_Paragraph {
   const GLAYINLINE_Allocator * allocator;
   LI_InlineObject * objects;      ///< The inline-object descriptors the engine keeps pointers to.
   size_t object_count;
+  bool clamped;                   ///< One of them is shorter than it was given.
 };
 
 /* ------------------------------------------------------------------------------------------ the scale */
@@ -257,8 +264,25 @@ typedef struct {
   LI_InlineObject * objects;
   size_t object_count;
   size_t object_cap;
+  double along, across;   ///< The steps the large objects have taken of API_ALONG and API_ACROSS.
+  bool clamped;
   bool ruby_em_leading;   // GLAYINLINE_ParagraphOptions::ruby_em_leading, for the annotations
 } Convert;
+
+/** A length of an object, no longer than one may be and than the large ones have left of @p all, of which it is taken. */
+static double clamped_length(Convert * c, double v, double all, double * taken) {
+  const double room = all - *taken < API_LIMIT ? all - *taken : API_LIMIT;
+
+  if (not_finite(v) || !(v * c->scale > API_LARGE)) {
+    return v;
+  }
+  if (v * c->scale > room) {
+    c->clamped = true;
+    v = glayinline_lay_f64(glayinline_lay_i64(room)) / c->scale;
+  }
+  *taken += v * c->scale;
+  return v;
+}
 
 static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * o, const LI_InlineObject ** out) {
   LI_InlineObject * n;
@@ -276,9 +300,9 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   }
   n = &c->objects[c->object_count];
   memset(n, 0, sizeof *n);
-  if ((r = to26(o->advance, c->scale, false, &n->advance)) != GLAYINLINE_OK
-      || (r = extent_in(o->ascent, c->scale, &n->ascent, &n->ascent_rest)) != GLAYINLINE_OK
-      || (r = extent_in(o->descent, c->scale, &n->descent, &n->descent_rest)) != GLAYINLINE_OK
+  if ((r = to26(clamped_length(c, o->advance, API_ALONG, &c->along), c->scale, false, &n->advance)) != GLAYINLINE_OK
+      || (r = extent_in(clamped_length(c, o->ascent, API_ACROSS, &c->across), c->scale, &n->ascent, &n->ascent_rest)) != GLAYINLINE_OK
+      || (r = extent_in(clamped_length(c, o->descent, API_ACROSS, &c->across), c->scale, &n->descent, &n->descent_rest)) != GLAYINLINE_OK
       || (r = align_in(o->baseline_shift, o->baseline_shift_value, c->scale, &n->baseline_shift_value)) != GLAYINLINE_OK) {
     return r;
   }
@@ -954,6 +978,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   p->allocator = allocator;
   p->objects = c.objects;
   p->object_count = c.object_count;
+  p->clamped = c.clamped;
   *out = p;
   return GLAYINLINE_OK;
 }
@@ -985,6 +1010,10 @@ const LI_Paragraph * glayinline_engine_of(const GLAYINLINE_Paragraph * paragraph
 
 double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph) {
   return paragraph ? 1.0 / paragraph->scale : 0.0;
+}
+
+bool glayinline_paragraph_clamped(const GLAYINLINE_Paragraph * paragraph) {
+  return paragraph && paragraph->clamped;
 }
 
 bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
