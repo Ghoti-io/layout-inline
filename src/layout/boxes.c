@@ -123,10 +123,10 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
  * Fill the box's segments with the text from @p unit, in the paragraph's direction. A segment the next piece does
  * not fit in takes nothing and the text tries the next one (only when there is another); a forced break ends the box.
  * What fits is put in @p lines; when nothing does, the widest candidate that did not is the one line, which may be
- * taken to make progress. @p fits says whether anything did.
+ * taken to make progress. @p fits says whether anything did. Lines are broken @p narrow short of their room (FlowGroup).
  */
 static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, const LI_Segment * segments,
-    size_t count, size_t unit, size_t limit, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
+    size_t count, size_t unit, size_t limit, GFNT_F26Dot6 narrow, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
     GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
   // The segment the text begins in: the last where its line reads leftward, or upward (sideways-lr turns the line).
   const bool from_far = glayinline_lay_unit_rtl(p, unit) != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
@@ -154,8 +154,8 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
           "line indentation exceeds the supported coordinate range");
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed, band.width, tab_origin,
-        glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
+    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed, band.width > narrow ? band.width - narrow : 0,
+        tab_origin, glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
         state->cand_at, state->cand_fit);
     line.segment = i;
     line.from = cursor;
@@ -421,6 +421,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   size_t unit = spec->start_unit;
   const size_t resumed = spec->line_base;   /* the lines the calls before this one placed */
   size_t box = 0, next_anchor = anchors->first;
+  FlowGroup * group = state->groups;
   bool trailing_empty = false;
   bool finished = false;
 
@@ -450,6 +451,12 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   }
   state->line_count = 0;
   state->hyphen_run = spec->hyphenated_before;
+  for (size_t i = 0; i < state->group_count; i++) {
+    group[i].lines = 0;
+    group[i].widest = 0;
+    group[i].left = 0;
+    group[i].squares = 0;
+  }
   if (spec->start_unit >= p->unit_count && spec->start_unit > 0) {
     finished = true;   // resumed at the end of the text: nothing is left to lay out
   }
@@ -504,7 +511,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           have = false;
           continue;
         }
-        r = fill_box(p, state, raw, raw_count, unit, met.limit, state->line_count + resumed, top, lines, &filled, &height,
+        r = fill_box(p, state, raw, raw_count, unit, met.limit, group ? group->narrow : 0, state->line_count + resumed, top, lines, &filled, &height,
             &fits, error);
         if (r != GLAYINLINE_OK) {
           goto out;
@@ -600,6 +607,14 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       state->line_tops[li] = top;
       state->box_of[li] = box;
       state->seg_of[li] = lines[k].segment;
+      if (group && lines[k].from < group->end) {
+        const int64_t left = ((int64_t)lines[k].band.width - lines[k].measured.natural) / 8;
+
+        group->lines++;
+        group->widest = lines[k].band.width > group->widest ? lines[k].band.width : group->widest;
+        group->left += left;
+        group->squares += (uint64_t)(left * left);
+      }
     }
     box++;
     if (height > 0 && top > INT32_MAX - height) {
@@ -625,6 +640,9 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         }
       }
       next_anchor = met.next;
+      while (group && group < state->groups + state->group_count - 1 && unit >= group->end) {
+        group++;
+      }
       if (spec->event) {
         LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_LINE_END, .top = top,
             .end = p->cp_byte[unit < p->unit_count ? p->units[unit].cp_start : p->length]};
@@ -727,6 +745,89 @@ static GLAYINLINE_Result flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * 
   return r;
 }
 
+/** How uneven the room is that a group's lines leave: its variance, times the square of their number (at most ten). */
+static uint64_t group_spread(const FlowGroup * g) {
+  return g->lines * g->squares - (uint64_t)(g->left * g->left);
+}
+
+/** Whether the lines of a flow are to be balanced as they are laid: glayinline_lay_boxes_wrap_optimize() cannot move them. */
+static bool balances_laid(const LI_Paragraph * p, const LayoutState * state) {
+  return state->keep_lines && !state->allowed && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
+      && !p->options.max_lines && !p->clamp_unit && !p->ell_box_hi;
+}
+
+static GLAYINLINE_Result groups_init(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state, GLAYINLINE_Error * error) {
+  size_t n = 1;
+
+  for (size_t u = spec->start_unit; u < spec->end_unit; u++) n += glayinline_lay_ends_line(&p->units[u]);
+  state->groups = state->allocator->calloc_fn(state->allocator->ctx, n, sizeof *state->groups);
+  if (!state->groups) return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
+  for (size_t u = spec->start_unit; u < spec->end_unit; u++) {
+    if (glayinline_lay_ends_line(&p->units[u])) state->groups[state->group_count++].end = u + 1;
+  }
+  state->groups[state->group_count++].end = spec->end_unit;
+  return GLAYINLINE_OK;
+}
+
+/**
+ * Balance a flow whose anchors move with its lines, just laid greedily: css-text-4 balances "the remaining (empty) space in
+ * each line box", which "remains after placing floats". Each forced-break group of two to ten lines is broken short of its
+ * room by as much as leaves it as many lines, found by halving; the whole flow is laid for each trial, with every
+ * group's at once, since the lines of one may move the floats beside the next. Lines that are not more even than the
+ * greedy ones, or not as many once every group is narrowed, are given up for those.
+ */
+static GLAYINLINE_Result balance_laid(const LI_Paragraph * p, const LI_FlowSpec * spec, const FlowAnchors * anchors,
+    LayoutState * state, GLAYINLINE_Error * error) {
+  FlowGroup * const groups = state->groups;
+  const size_t count = state->group_count;
+  GLAYINLINE_Result r = GLAYINLINE_OK;
+  bool open = false;
+
+  for (size_t i = 0; i < count; i++) {
+    groups[i].greedy_lines = groups[i].lines;
+    if (groups[i].lines > 1 && groups[i].lines <= 10) {
+      groups[i].greedy_spread = group_spread(&groups[i]);
+      groups[i].high = groups[i].widest;
+      open = open || groups[i].high > 0;
+    }
+  }
+  if (!open) return GLAYINLINE_OK;
+  while (open && r == GLAYINLINE_OK) {
+    for (size_t i = 0; i < count; i++) {
+      groups[i].narrow = (GFNT_F26Dot6)(groups[i].low + (groups[i].high - groups[i].low + 1) / 2);
+    }
+    r = flow_boxes(p, spec, anchors, state, error);
+    open = false;
+    for (size_t i = 0; i < count; i++) {
+      FlowGroup * g = &groups[i];
+
+      if (g->low >= g->high) continue;
+      if (g->lines == g->greedy_lines) g->low = g->narrow;
+      else g->high = (int64_t)g->narrow - 1;
+      open = open || g->low < g->high;
+    }
+  }
+  for (int again = 0;; again++) {
+    bool good = r == GLAYINLINE_OK, same = true;
+
+    if (r != GLAYINLINE_OK && r != GLAYINLINE_ERR_LIMIT) return r;
+    for (size_t i = 0; i < count; i++) groups[i].narrow = good && again < 3 ? (GFNT_F26Dot6)groups[i].low : 0;
+    // (With nothing narrowed this is the greedy flow, which has been laid once and is the answer whatever it says.)
+    const bool last = !good || again >= 3;
+    r = flow_boxes(p, spec, anchors, state, error);
+    if (last) return r;
+    if (r != GLAYINLINE_OK) continue;
+    for (size_t i = 0; i < count; i++) same = same && groups[i].lines == groups[i].greedy_lines;
+    for (size_t i = 0; i < count; i++) {
+      if (groups[i].low && (!same || group_spread(&groups[i]) >= groups[i].greedy_spread)) {
+        groups[i].low = 0;
+        good = false;
+      }
+    }
+    if (good) return r;
+  }
+}
+
 GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
     GLAYINLINE_Error * error) {
   FlowAnchors anchors;
@@ -735,7 +836,11 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
   if (r != GLAYINLINE_OK) return r;
   state->line_base = spec->line_base;
   state->keep_lines = !glayinline_lay_flow_anchors_lead(&anchors);
-  r = flow_boxes(p, spec, &anchors, state, error);
+  if (balances_laid(p, state)) r = groups_init(p, spec, state, error);
+  if (r == GLAYINLINE_OK) r = flow_boxes(p, spec, &anchors, state, error);
+  if (r == GLAYINLINE_OK && state->groups && !state->stopped_by_budget && state->next_unit >= spec->end_unit) {
+    r = balance_laid(p, spec, &anchors, state, error);
+  }
   glayinline_lay_flow_anchors_free(&anchors);
   return r;
 }

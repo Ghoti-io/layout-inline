@@ -2117,7 +2117,7 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
   greedy_stop = greedy_first.lines[0].end;
   best = greedy_stop;
   if (o.anchor_count) {
-    /* An anchor with something before it keeps the greedy lines, here as in one paragraph. */
+    /* With something before an anchor this line is the greedy one; what is after it is balanced as it is laid. */
     r = glayinline_engine_flow_anchors_lead(glayinline_engine_of(first, &scale), o.anchors, o.anchor_count, &decided, error);
     if (r != GLAYINLINE_OK || !decided) {
       glayinline_layout_free(&greedy_first);

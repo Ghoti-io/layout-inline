@@ -1535,9 +1535,13 @@ case of it. The full contract is in the header; what is decided here:
   - *Which line* is that of the text before it, a preserved space included, unless a forced break is there, a box that holds
     the anchor begins there, or an empty box before it goes to the next line. An absolutely positioned box after a preserved
     space is on the next line; a float is not, in both browsers.
-  - *`text-wrap: balance` and `pretty`* keep the greedy lines where an anchor has something before it. Lines moved by the
-    optimiser would move the floats, which move the lines. Chromium does the same; Firefox balances them. Floats before
-    all the text are around the lines, whose room is known, and those are balanced.
+  - *`text-wrap: balance`* where an anchor has something before it: lines moved by the optimiser would move the floats, which
+    move the lines. CSS Text 4 balances the space that "remains after placing floats", so each forced-break group of two to ten
+    lines is broken short of its room by the most that leaves it as many lines, found by laying the whole flow for each
+    trial, every group's at once: about twenty flows, whatever the number of groups. Lines not more even than the greedy
+    ones are not taken. Firefox balances these too; Chromium 159 keeps the greedy lines, against the text. Floats before
+    all the text are around the lines, whose room is known, and those the optimiser balances.
+  - *`text-wrap: pretty`* keeps the greedy lines there, as Chromium does; what it improves is the user agent's to choose.
 - **A first line in another style** (CSS `::first-line`) is two calls on two paragraphs of the same text: one made with the
   first-line styles and options (its strut style, line height and sizes included), laid out one line with a stopping flow;
   and the ordinary one, resumed at that line's `next_byte` with `line_base` 1. There is no merged layout: hit tests,

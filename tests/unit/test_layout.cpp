@@ -21209,8 +21209,8 @@ TEST(LayoutFloats, TheEndOfALineMayMoveTheNextOneDown) {
   EXPECT_EQ(plain.said(), "AA@0,0 A@0,2 |");
 }
 
-TEST(LayoutFloats, BalancedLinesStayGreedyWhereAnAnchorIsInTheText) {
-  // As Chromium has it: floats before all the text are around the lines, one after some of it is not balanced with.
+TEST(LayoutFloats, BalancedLinesCountTheFloatsInTheirText) {
+  // CSS Text 4: the space to balance is what "remains after placing floats", wherever in the text they are.
   Font font(latin());
   GLAYINLINE_ParagraphOptions o = collapsing();
   o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
@@ -21220,7 +21220,22 @@ TEST(LayoutFloats, BalancedLinesStayGreedyWhereAnAnchorIsInTheText) {
   ASSERT_EQ(lead.lay(), GLAYINLINE_OK);
   EXPECT_EQ(lead.said(), "AAA AAA@2,0 AA AA@0,1 | 0,0");
   ASSERT_EQ(mid.lay(), GLAYINLINE_OK);
-  EXPECT_EQ(mid.said(), "AAA AAA AA@2,0 AA@0,1 | 0,0");
+  EXPECT_EQ(mid.said(), "AAA AAA@2,0 AA AA@0,1 | 0,0");
+  const struct {
+    const char * source, * said;
+  } cases[] = {
+      {"AAA AAA AAA[2*1] AAA", "AAA AAA@0,0 AAA AAA@2,1 | 0,1"},   // the float goes with the word before it
+      {"AAA AAA AAA[8*1] AAA", "AAA AAA AAA@0,0 AAA@8,1 | 0,1"},   // no room for two words beside it: greedy
+      {"AAA AAA AAA AAA[2*1]", "AAA AAA@0,0 AAA AAA@2,1 | 0,1"},
+      {"AA AAA AAA[11*1] A", "AA AAA AAA@0,0 A@11,1 | 0,1"},       // 2 and 7 are left, and 9 and 0 would be
+      {"AAA[2*1] AAA AAA\nAAA AAA AAA AAA", "AAA AAA@2,0 AAA@0,1 AAA AAA@0,2 AAA AAA@0,3 | 0,0"},
+  };
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  for (const auto & c : cases) {
+    Flowed flowed(font, c.source, o);
+    ASSERT_EQ(flowed.lay(), GLAYINLINE_OK) << c.source;
+    EXPECT_EQ(flowed.said(), c.said) << c.source;
+  }
 }
 
 TEST(LayoutFloats, AResumedFlowHasTheAnchorsThatTheLinesBeforeItDidNot) {

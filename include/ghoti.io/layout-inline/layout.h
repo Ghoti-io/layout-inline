@@ -2442,8 +2442,9 @@ typedef struct GLAYINLINE_FlowOptions {
    * and met on a later line. Such a line does not move down to where there is more room: the piece of text the anchor is
    * in overflows. A flow that resumes the text considers the anchors after @p start_byte that the lines before it
    * did not have. An anchor is on the line of the text and the white space before it, except after a forced break, inside a box
-   * that begins there, and after an empty box that is on the next line. A paragraph with an anchor that something is before
-   * keeps its greedy lines under `text-wrap: balance` and `pretty`.
+   * that begins there, and after an empty box that is on the next line. A flow whose text has something
+   * before an anchor keeps its greedy lines under `text-wrap: pretty`, and under `balance` is laid a number of times, each
+   * beginning with the drop of its first anchor.
    */
   const GLAYINLINE_FlowAnchor * anchors;
   size_t anchor_count;

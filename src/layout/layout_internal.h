@@ -495,6 +495,19 @@ typedef struct {
   bool left;            // on the slice's left, else its right
 } FragEdge;
 
+/** One forced-break group of a flow whose lines are balanced as they are laid (glayinline_lay_flow_boxes()). */
+typedef struct FlowGroup {
+  size_t end;           ///< One past its last unit.
+  GFNT_F26Dot6 narrow;  ///< What its lines are broken short of their room.
+  size_t lines;         ///< Of the flow laid last: how many lines it has,
+  GFNT_F26Dot6 widest;  ///< the most room one of them has,
+  int64_t left;         ///< and the sums of the room they leave, in eighths of a pixel, and of its squares.
+  uint64_t squares;
+  int64_t low, high;    ///< The search's: the most narrowing found to keep the lines as many, and what may yet be.
+  size_t greedy_lines;
+  uint64_t greedy_spread;
+} FlowGroup;
+
 /** Storage and bounded scratch for one complete paragraph layout operation. */
 typedef struct {
   const GLAYINLINE_Allocator * allocator;
@@ -516,7 +529,9 @@ typedef struct {
   bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
   size_t line_base;              // a flow's: the lines that calls before this one placed
-  bool keep_lines;               // the flow has an anchor after some text: `text-wrap` does not move its breaks
+  bool keep_lines;               // the flow has an anchor after some text: `text-wrap` does not move its breaks afterwards
+  FlowGroup * groups;            // a flow's that is balanced as it is laid: its forced-break groups in order; or NULL
+  size_t group_count;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
   Slice * slices;
   uint8_t * slice_levels, * gjf;
