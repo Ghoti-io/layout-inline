@@ -172,7 +172,9 @@ that differ in an input of the shaper (the face list and its locations, the size
 and an inline object) or in `vertical-align`, and at the inline box edges CSS Text 3 names
 (#boundary-shaping: one with a margin, border or padding that is not zero, and both of a box whose
 `vertical-align` is not the initial value); each item is shaped with its span's face list by
-`gfnt_faces_shape()`. Spans that differ only in what the shaper does not read
+`gfnt_faces_shape()`, which is given the text beside the item (`glayinline_lay_shape_beside()`): letters that join keep
+their forms across a change of size, face or anything else that only divides the text, and not across an edge where
+CSS Text 3 breaks shaping (`LI_Paragraph::apart`: the box edges above, an isolate's, and a change of orientation). Spans that differ only in what the shaper does not read
 (letter-spacing, word-spacing, line-height, the line-metrics policy) are
 shaped together, so kerning, ligatures and joining carry across the edge, as CSS Text 3
 asks; the shaped runs are then cut at the span edges, each part taking its own span's
@@ -1485,7 +1487,9 @@ itemised as another script on its own) and an id for the shaped face run it came
 
 A line [a, b) is reshaped at its first unit if that is marked, and at its end if unit b is. The stretch is the chain of
 units that follow the first (or precede b) that are marked in turn, to the line's other edge, and the two meet in one
-stretch when they touch. Each is shaped again with the item's script, its direction, the one face of its run at its
+stretch when they touch. The text beside the stretch goes with it, so that a letter at the line's edge keeps its joining form (the
+characters are shaped "as if the word were still whole": CSS Text 3, #word-break-shaping); a ligature
+or a context of the font across the cut is gone. Each is shaped again with the item's script, its direction, the one face of its run at its
 own location, and the span's features cut to the stretch; the glyphs replace those units in a slice of their own
 (`ReshapeWindow`), or in one for each run where the stretch is text that several spans were shaped together for (each draws its
 own, as in the paragraph), letter-spacing is added once to each cluster, and the line's natural width changes by the
@@ -1502,7 +1506,8 @@ or `text-spacing-trim` room, a unit of an upright vertical run, text that was no
 or more than 512 code points; and in a justified paragraph, when the justification is between every character, there
 are kashida points, or the stretch holds an ideograph. That is today's behaviour for those lines, never worse.
 
-Held to by `LayoutReshape` in the unit tests, against the font shaping the line's own text directly: a context
+Held to by `LayoutReshape` in the unit tests, against the font shaping the line's own text directly (with the rest of the
+word beside it, for letters that join): a context
 that the cut breaks (`ss03` of the ligature fixture), the joining forms of an Arabic word broken between its letters
 (one letter to a line, three to a line, a stretch at the start with units after it), a stretch of Common characters,
 a truncated line, letter-spacing, a word of two spans in both directions, and a justified line whose reshaped edge changes the width. Not exercised by any

@@ -10449,21 +10449,27 @@ struct ArabicFixture {
   }
 };
 
-static std::vector<uint32_t> arabic_direct(const ArabicFixture & font, const std::vector<uint32_t> & text) {
+/** The glyphs of letters [@p lo, @p hi) of @p text as font shapes them with the rest of the text beside them. */
+static std::vector<uint32_t> arabic_direct(const ArabicFixture & font, const std::vector<uint32_t> & text, size_t lo, size_t hi) {
   GFNT_ShapeOptions o{};
   GFNT_ShapedRun run{};
   std::vector<uint32_t> out;
 
   o.direction = GFNT_DIRECTION_RTL;
   o.script = GFNT_TAG('a', 'r', 'a', 'b');
-  EXPECT_EQ(gfnt_face_shape(font.face, text.data(), text.size(), &o, nullptr, &run, nullptr), GFNT_OK);
+  o.context_before = text.data();
+  o.context_before_count = lo;
+  o.context_after = text.data() + hi;
+  o.context_after_count = text.size() - hi;
+  EXPECT_EQ(gfnt_face_shape(font.face, text.data() + lo, hi - lo, &o, nullptr, &run, nullptr), GFNT_OK);
   for (size_t i = 0; i < run.count; i++) out.push_back(run.glyphs[i].glyph);
   gfnt_shaped_run_free(&run);
   return out;
 }
 
-/** Arabic letters (two bytes each in UTF-8) laid out in RTL with emergency breaks; each line against its own text shaped alone. */
-static void expect_lines_shape_alone(const std::vector<uint32_t> & letters, double width, size_t min_lines) {
+/** Arabic letters (two bytes each in UTF-8) laid out in RTL with emergency breaks; each line against its
+ *  own text shaped with the letters beside it. */
+static void expect_lines_keep_their_forms(const std::vector<uint32_t> & letters, double width, size_t min_lines) {
   ArabicFixture font;
   const GFNT_Face * faces[1] = {font.face};
   std::string text;
@@ -10491,9 +10497,7 @@ static void expect_lines_shape_alone(const std::vector<uint32_t> & letters, doub
   ASSERT_GE(lines.size(), min_lines);
   for (size_t l = 0; l < lines.size(); l++) {
     const size_t count = (layout.lines[l].end - layout.lines[l].start) / 2;
-    const std::vector<uint32_t> own(letters.begin() + at, letters.begin() + at + count);
-
-    EXPECT_EQ(lines[l], arabic_direct(font, own)) << "line " << l << " of " << lines.size();
+    EXPECT_EQ(lines[l], arabic_direct(font, letters, at, at + count)) << "line " << l << " of " << lines.size();
     for (size_t k = 0; k < layout.lines[l].run_count; k++) {
       for (size_t g = 0; g < layout.lines[l].runs[k].glyph_count; g++) {
         const size_t cluster = layout.lines[l].runs[k].glyphs[g].cluster;
@@ -10511,7 +10515,7 @@ static void expect_lines_shape_alone(const std::vector<uint32_t> & letters, doub
 
 constexpr uint32_t kBeh = 0x628, kSeen = 0x633, kMeem = 0x645, kAlef = 0x627;
 
-TEST(LayoutReshape, AnArabicWordOfTwoSpansTakesTheFormsItsLinesHave) {
+TEST(LayoutReshape, AnArabicWordOfTwoSpansKeepsItsFormsOnEveryLine) {
   ArabicFixture font;
   const std::string word = "\xD8\xA8\xD8\xB3\xD9\x85\xD8\xB3";   // beh seen meem seen
   size_t seen = 0;
@@ -10526,7 +10530,7 @@ TEST(LayoutReshape, AnArabicWordOfTwoSpansTakesTheFormsItsLinesHave) {
         std::vector<uint32_t> glyphs;
         for (const auto & g : line) glyphs.push_back(g.first);
         ASSERT_LE(at + glyphs.size(), letters.size());
-        EXPECT_EQ(glyphs, arabic_direct(font, {letters.begin() + at, letters.begin() + at + glyphs.size()})) << cut << " in " << width;
+        EXPECT_EQ(glyphs, arabic_direct(font, letters, at, at + glyphs.size())) << cut << " in " << width;
         seen += lines.size() > 1 && line.size() > 1 && at * 2 < cut && (at + glyphs.size()) * 2 > cut;
         at += glyphs.size();
       }
@@ -10536,25 +10540,78 @@ TEST(LayoutReshape, AnArabicWordOfTwoSpansTakesTheFormsItsLinesHave) {
   EXPECT_GT(seen, 0u) << "no line of a broken word held both spans";
 }
 
-TEST(LayoutReshape, AnArabicWordBrokenBetweenItsLettersTakesTheFormsTheLinesHave) {
-  // Beh seen meem is joined, initial, medial, final; one to a line, each is isolated.
-  expect_lines_shape_alone({kBeh, kSeen, kMeem}, px(6), 3);
+TEST(LayoutReshape, AnArabicWordBrokenBetweenItsLettersKeepsItsForms) {
+  // Beh seen meem is joined, initial, medial, final, and is so one to a line: CSS Text 3, #word-break-shaping.
+  expect_lines_keep_their_forms({kBeh, kSeen, kMeem}, px(6), 3);
 }
 
-TEST(LayoutReshape, EveryLineOfALongWordIsShapedAsTheTextItHolds) {
+TEST(LayoutReshape, EveryLineOfALongWordIsShapedAsAPartOfTheWord) {
   // Three letters to a line at most: the middle lines are cut at both ends.
-  expect_lines_shape_alone({kBeh, kSeen, kMeem, kBeh, kSeen, kMeem, kBeh, kSeen}, px(11), 3);
+  expect_lines_keep_their_forms({kBeh, kSeen, kMeem, kBeh, kSeen, kMeem, kBeh, kSeen}, px(11), 3);
+}
+
+/** The glyphs of beh seen, the second letter in a span of its own that @p change alters and a box of @p edge at its start. */
+static std::vector<uint32_t> beh_seen_in_two_spans(const ArabicFixture & font, double edge,
+    const std::function<void(GLAYINLINE_TextStyle &)> & change) {
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text = "\xD8\xA8\xD8\xB3";
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  for (auto & span : spans) {
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  spans[0].length = text.size() - 2;
+  spans[1].length = 2;
+  change(spans[1].style);
+  GLAYINLINE_InlineBox box{};
+  box.start = text.size() - 2;
+  box.end = text.size();
+  box.style = spans[1].style;
+  box.edge_start = edge;
+  spans[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;   // the box's
+  spans[1].style.baseline_shift_value = 0;
+  GLAYINLINE_ParagraphOptions po{};
+  po.direction = GFNT_BIDI_RTL;
+  po.boxes = &box;
+  po.box_count = 1;
+  Para para(text, spans, po);
+  std::vector<uint32_t> out;
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  for (const auto & line : glyphs_by_line(para.layout)) out.insert(out.end(), line.begin(), line.end());
+  return out;
+}
+
+TEST(LayoutSpanShaping, LettersOfTwoSizesJoinAndOnesWithABoxEdgeBetweenThemDoNot) {
+  ArabicFixture font;
+  const std::vector<uint32_t> word{kBeh, kSeen};
+  auto joined = arabic_direct(font, word, 1, 2);
+  const auto beh = arabic_direct(font, word, 0, 1);
+  auto apart = arabic_direct(font, {kSeen}, 0, 1);
+  const auto alone = arabic_direct(font, {kBeh}, 0, 1);
+  joined.insert(joined.end(), beh.begin(), beh.end());
+  apart.insert(apart.end(), alone.begin(), alone.end());
+  ASSERT_NE(joined, apart);
+  const auto larger = [](GLAYINLINE_TextStyle & s) { s.size = kSize * 2; };
+  EXPECT_EQ(beh_seen_in_two_spans(font, 0, larger), joined);
+  EXPECT_EQ(beh_seen_in_two_spans(font, 4, larger), apart);
+  EXPECT_EQ(beh_seen_in_two_spans(font, 4, [](GLAYINLINE_TextStyle &) {}), apart);
+  EXPECT_EQ(beh_seen_in_two_spans(font, 0, [](GLAYINLINE_TextStyle & s) {
+    s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+    s.baseline_shift_value = 4;
+  }), apart);
 }
 
 TEST(LayoutReshape, AStretchAtTheStartOfALineLeavesTheUnitsAfterItAsTheyWere) {
   // Seen joins to the alef after it, so the cut between them is unsafe, and the alef does not join on, so the cut
   // after it is safe: the second line is [alef] reshaped, then [beh alef] as the paragraph had them.
-  expect_lines_shape_alone({kBeh, kAlef, kSeen, kAlef, kBeh, kAlef}, px(11), 2);
+  expect_lines_keep_their_forms({kBeh, kAlef, kSeen, kAlef, kBeh, kAlef}, px(11), 2);
 }
 
 TEST(LayoutReshape, AStretchOfCommonCharactersIsShapedAsTheScriptOfItsRun) {
   // A tatweel and a fatha are Common: alone they would be itemised as no script, and shaped by another shaper.
-  expect_lines_shape_alone({kSeen, 0x640, 0x64E}, px(4), 2);
+  expect_lines_keep_their_forms({kSeen, 0x640, 0x64E}, px(4), 2);
 }
 
 TEST(LayoutReshape, TheFeaturesOfTheSpanAreAppliedToTheStretchesShapedAgain) {
@@ -10662,7 +10719,7 @@ TEST(LayoutReshape, AnEdgeWhereJustificationWouldSpaceEveryCharacterIsLeftAsTheP
   ASSERT_EQ(glayinline_paragraph_layout(p, px(6), &layout, nullptr), GLAYINLINE_OK);
   const auto lines = glyphs_by_line(layout);
   ASSERT_EQ(lines.size(), 3u);
-  EXPECT_NE(lines[0], arabic_direct(font, {kBeh})) << "not reshaped, so not the isolated form";
+  EXPECT_NE(lines[0], arabic_direct(font, {kBeh}, 0, 1)) << "not reshaped, so not the isolated form";
   glayinline_layout_free(&layout);
   glayinline_paragraph_free(p);
 }

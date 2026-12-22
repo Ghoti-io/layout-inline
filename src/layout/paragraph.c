@@ -277,6 +277,33 @@ void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * s
   so->vertical_origin_ascender = true;
 }
 
+void glayinline_lay_shape_beside(const uint32_t * cps, const bool * collapsed, const bool * apart, size_t n, size_t lo, size_t hi,
+    GFNT_ShapeOptions * so) {
+  /* What font looks through for the letter next to the run, past the marks on it. */
+  enum { BESIDE_MAX = 32 };
+  size_t end = lo, start;
+
+  /* White space that collapsing removed is not between the two sides of it. */
+  while (end > 0 && collapsed && collapsed[end - 1] && !(apart && apart[end])) end--;
+  for (start = end; start > 0 && end - start < BESIDE_MAX && !(apart && apart[start]) && !(collapsed && collapsed[start - 1]);) start--;
+  so->context_before = cps + start;
+  so->context_before_count = end - start;
+  for (start = hi; start < n && collapsed && collapsed[start] && !(apart && apart[start]);) start++;
+  for (end = start; end < n && end - start < BESIDE_MAX && !(apart && apart[end]) && !(collapsed && collapsed[end]);) end++;
+  so->context_after = cps + start;
+  so->context_after_count = end - start;
+}
+
+/** Record that shaping is broken before character @p at. */
+static GLAYINLINE_Result set_apart(LI_Paragraph * p, size_t n, size_t at, GLAYINLINE_Error * error) {
+  if (at == 0 || at >= n) return GLAYINLINE_OK;
+  if (!p->apart && !(p->apart = p->allocator->calloc_fn(p->allocator->ctx, n, sizeof *p->apart))) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for where shaping is broken");
+  }
+  p->apart[at] = true;
+  return GLAYINLINE_OK;
+}
+
 GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
     const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator) {
   int64_t ink_scale = scale;
@@ -775,6 +802,12 @@ static bool variation_equal(const GFNT_Variation * a, const GFNT_Variation * b) 
           && memcmp(a->coords, b->coords, a->count * sizeof *a->coords) == 0));
 }
 
+/** Whether two adjacent spans stand on one baseline: CSS Text 3, 7.3, has a `vertical-align` break shaping. */
+static bool baseline_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
+  return a->alignment == b->alignment && a->baseline_shift == b->baseline_shift
+      && a->baseline_shift_value == b->baseline_shift_value;
+}
+
 /**
  * Whether the text of two adjacent spans can be shaped as one item: every input of the shaper is the
  * same, so kerning, ligatures and joining carry across the edge (CSS Text 3, 7.3: the break between
@@ -790,8 +823,7 @@ static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b)
       || a->forbid_synthesis != b->forbid_synthesis || a->text_orientation != b->text_orientation
       || a->size_adjust.metric != b->size_adjust.metric || a->size_adjust.value != b->size_adjust.value
       || a->size_adjust.from_font != b->size_adjust.from_font
-      || a->alignment != b->alignment || a->baseline_shift != b->baseline_shift
-      || a->baseline_shift_value != b->baseline_shift_value
+      || !baseline_equal(a, b)
       || !variation_equal(a->variation, b->variation)
       || (a->face_features == NULL) != (b->face_features == NULL)
       || (a->face_variations == NULL) != (b->face_variations == NULL)) {
@@ -837,6 +869,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->cp_byte);
   allocator->free_fn(allocator->ctx, p->cps);
   allocator->free_fn(allocator->ctx, p->collapsed);
+  allocator->free_fn(allocator->ctx, p->apart);
   allocator->free_fn(allocator->ctx, p->cp_ws);
   allocator->free_fn(allocator->ctx, p->rules);
   allocator->free_fn(allocator->ctx, p->cp_rules);
@@ -2797,6 +2830,10 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         continue;
       }
       cs->edge[cs->span_cp[s]] = true;
+      if (!baseline_equal(&spans[before].style, &spans[s].style)
+          && (r = set_apart(p, cs->n, cs->span_cp[s], error)) != GLAYINLINE_OK) {
+        return r;
+      }
       before = s;
     }
     /* css-text-3 #boundary-shaping: shaping is broken at an inline box's edge where a margin, a border or padding is not zero, and at
@@ -2805,29 +2842,40 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       const LI_InlineBox * box = &options->boxes[b];
       const bool moved = box->style.alignment != GLAYINLINE_ALIGNMENT_BASELINE
           || box->style.baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE;
-      if (moved || box->edge_start || box->start_part || box->edge_start_cancels) cs->edge[cp_at_span_edge(cs, box->start)] = true;
-      if (moved || box->edge_end || box->end_part || box->edge_end_cancels) cs->edge[cp_at_span_edge(cs, box->end)] = true;
+      const size_t at[2] = {cp_at_span_edge(cs, box->start), cp_at_span_edge(cs, box->end)};
+      const bool broken[2] = {moved || box->edge_start || box->start_part || box->edge_start_cancels,
+          moved || box->edge_end || box->end_part || box->edge_end_cancels};
+      for (int side = 0; side < 2; side++) {
+        if (!broken[side]) continue;
+        cs->edge[at[side]] = true;
+        if ((r = set_apart(p, cs->n, at[side], error)) != GLAYINLINE_OK) return r;
+      }
     }
     for (size_t i = 1; i < cs->n; i++) {
       if (cs->levels[i] != cs->levels[i - 1] || (p->vertical && cs->ori[i] != cs->ori[i - 1])) {
         cs->edge[i] = true;
+        /* Upright letters are apart from those that lie on their side. */
+        if (p->vertical && cs->ori[i] != cs->ori[i - 1] && (r = set_apart(p, cs->n, i, error)) != GLAYINLINE_OK) return r;
       }
     }
     /* An isolate's edge, even between text at one level: its initiator or PDI goes back between the two runs when a
      * line is reordered, which keeps the isolate's content apart from what is beside it (UAX #9 BD13). */
     for (size_t k = 0; k < p->iso_count; k++) {
       if (p->iso_cp[k] > 0 && p->iso_cp[k] < cs->n) cs->edge[p->iso_cp[k]] = true;
+      if ((r = set_apart(p, cs->n, p->iso_cp[k], error)) != GLAYINLINE_OK) return r;
     }
     for (size_t i = 0; cs->comb && i < cs->n; i++) {
       // A composition is one item, and the text on either side of it is another.
       if (cs->comb[i] == 1) {
         cs->edge[i] = true;
+        if ((r = set_apart(p, cs->n, i, error)) != GLAYINLINE_OK) return r;
       }
       else if (cs->comb[i] == 2) {
         cs->edge[i] = false;
       }
       if (cs->comb[i] && (i + 1 == cs->n || cs->comb[i + 1] != 2)) {
         cs->edge[i + 1] = true;
+        if ((r = set_apart(p, cs->n, i + 1, error)) != GLAYINLINE_OK) return r;
       }
     }
     if ((r = cut_emoji_presentation(cs)) != GLAYINLINE_OK) {
@@ -3352,6 +3400,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       }
       so.features = features;
       so.feature_count = feature_count;
+      glayinline_lay_shape_beside(cs->cps, cs->collapsed, p->apart, cs->n, start, end, &so);
       memset(&fr, 0, sizeof fr);
       item_script = gfnt_shape_script_of(cs->cps + start, end - start);
       if (p->provider.font_for || p->presentation_provider.face_for) {

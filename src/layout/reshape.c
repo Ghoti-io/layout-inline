@@ -233,6 +233,8 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   }
   so.features = features;
   so.feature_count = feature_count;
+  /* A letter at the line's end keeps the form the next line's first gives it, and the other way round. */
+  glayinline_lay_shape_beside(p->cps, p->collapsed, p->apart, p->length, cp_lo, cp_hi, &so);
   memset(&fr, 0, sizeof fr);
   gfnt_error_clear(&font_error);
   shaped = glayinline_lay_shape_collapsed(&face, 1, p->cps + cp_lo, p->collapsed ? p->collapsed + cp_lo : NULL,

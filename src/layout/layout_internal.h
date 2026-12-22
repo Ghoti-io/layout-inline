@@ -295,6 +295,9 @@ struct LI_Paragraph {
   size_t * cp_byte;            // length + 1 byte offsets
   uint32_t * cps;
   bool * collapsed; ///< Which characters white-space collapsing removed, or NULL where it removed none.
+  /** Where shaping is broken for good (CSS Text 3, "Shaping Across Element Boundaries"): `apart[i]` between characters i - 1 and i, so
+   * that a letter on one side does not take its form from the other. NULL where nothing breaks it. */
+  bool * apart;
   uint8_t * cp_ws; ///< Each character's white-space pair, as glayinline_lay_ws_pack() makes it.
   /* Text properties by box (::GLAYINLINE_TextRules): entry 0 is the paragraph's and entry i box i's resolved. The two
    * index arrays are NULL when no box has its own: cp_rules by the character's innermost box, bound_rules by the
@@ -818,6 +821,14 @@ GLAYINLINE_Result glayinline_lay_take_first_bounds(const LI_Paragraph * p, PRun 
  * paragraph's caller_scale, not at its internal one). Direction and features are the caller's.
  */
 void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * style, GFNT_ShapeOptions * so);
+
+/**
+ * Give @p so the text beside characters [@p lo, @p hi) of the @p n of @p cps, so that letters that join keep the forms they have in
+ * the whole text: across a line's end inside a word (CSS Text 3, #word-break-shaping), and across a change of
+ * size, face or anything else that divides the text (its 7.3). @p collapsed and @p apart are the paragraph's.
+ */
+void glayinline_lay_shape_beside(const uint32_t * cps, const bool * collapsed, const bool * apart, size_t n, size_t lo, size_t hi,
+    GFNT_ShapeOptions * so);
 
 /* The location face @p face of @p style's list (or a provider's face after it) is used at. */
 const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style, size_t face);
