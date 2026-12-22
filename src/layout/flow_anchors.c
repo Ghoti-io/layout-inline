@@ -182,9 +182,11 @@ bool glayinline_lay_flow_anchor_on(const FlowAnchors * a, size_t i, size_t from,
 
 /**
  * The room the edges of inline boxes take between the text before anchor @p i and it, beyond what the widths of that text's units
- * hold: less than zero where those hold an edge that comes after the anchor. @p part receives what the grid leaves out of it.
+ * hold: less than zero where those hold an edge that comes after the anchor. White space that collapsed after that text holds the
+ * empty boxes before it, too: @p held says whether its widths are counted with the text's, or its boxes are here. @p part
+ * receives what the grid leaves out of it.
  */
-static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from, int64_t * part) {
+static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from, bool held, int64_t * part) {
   const LI_Paragraph * p = a->paragraph;
   const FlowAnchorAt * at = &a->at[i];
   const bool text = at->live > from;   // the line has text before it
@@ -193,14 +195,14 @@ static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from, int64_
 
   *part = 0;
 
-  // Empty boxes: those after a unit are in its width, those before the next one are in no width yet.
+  // Empty boxes: those after a unit are in its width, those before the anchor's own are in no width yet.
   if (lo < at->empty_hi) {
     size_t mid_lo = lo, mid_hi = at->empty_hi;
 
     while (mid_lo < mid_hi) {
       const size_t mid = mid_lo + (mid_hi - mid_lo) / 2;
 
-      if (p->empties[mid].after) {
+      if (p->empties[mid].after || (held && p->empties[mid].unit < at->unit)) {
         mid_lo = mid + 1;
       }
       else {
@@ -244,7 +246,7 @@ bool glayinline_lay_flow_anchor_leads(const FlowAnchors * a, size_t i, size_t fr
   const LI_Paragraph * p = a->paragraph;
 
   int64_t part;
-  return a->at[i].live <= from && edges_before(a, i, from, &part) == 0 && !part
+  return a->at[i].live <= from && edges_before(a, i, from, false, &part) == 0 && !part
       && !(from < p->unit_count && (p->units[from].line_lead || (p->edge_parts && p->edge_parts[from].lead)));
 }
 
@@ -294,7 +296,7 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
       sum->hangs = sum->removed = 0;
     }
   }
-  used = edges_before(a, i, sum->from, &whole);
+  used = edges_before(a, i, sum->from, true, &whole);
   if (a->at[i].unit == sum->from && sum->from < p->unit_count) {
     used += p->units[sum->from].line_lead;
     if (p->edge_parts) whole += p->edge_parts[sum->from].lead;

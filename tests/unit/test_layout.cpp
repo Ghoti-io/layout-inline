@@ -23083,6 +23083,12 @@ TEST(LayoutFloats, BoxEdgesBeforeAnAnchorCountAndThoseAfterItDoNot) {
       {"AAAAAAAAA <0,0>[2]AA</>", "AAAAAAAAA@0,0 AA@2,1 | 0,1"},   // a box that begins on the next line holds it
       {"AAAAAAAAA <0,0></>[2]AA", "AAAAAAAAA@2,0 AA@2,1 | 0,0"},   // an empty one stays on this
       {"AAAA [11]<3,0></>AA", "AAAA@11,0 AA@11,1 | 0,0"},           // whose edges come after the anchor
+      {"<5,5></> [10]", "@10,0 | 0,0"},                      // once, where the white space between collapsed
+      {"<5,5></> [11]", "@0,0 | 0,1"},
+      {"<5,5></> <1,1></> [8]", "@8,0 | 0,0"},
+      {"<5,5></> <1,1></> [9]", "@0,0 | 0,1"},
+      {" <5,5></> [10] ", "@10,0 | 0,0"},
+      {"AA <3,3></> [10]", "AA@10,0 | 0,0"},                  // 4, its space, 6 and 10 are 21, and the space goes
       {"<-2,0>[20]AA</>", "AA@20,0 | 0,0"},                  // no room at all beside its own float
       {"<0,0>[6]</>", "@6,0 | 0,0"},
       {"<2,2>[6]</>", "@6,0 | 0,0"},
@@ -23092,6 +23098,35 @@ TEST(LayoutFloats, BoxEdgesBeforeAnAnchorCountAndThoseAfterItDoNot) {
     ASSERT_EQ(flowed.lay(), GLAYINLINE_OK) << c.source;
     EXPECT_EQ(flowed.said(), c.said) << c.source;
   }
+}
+
+// White space that collapses takes no room, wherever it is among empty boxes: a float is where it is without it. The edges and the
+// float are finer than the grid of widths, and often fill the line to the last bit.
+TEST(LayoutFloats, CollapsedWhiteSpaceAmongEmptyBoxesTakesNoRoom) {
+  Font font(latin());
+  std::mt19937 random(24);
+  size_t beside = 0;
+  for (int i = 0; i < 400; ++i) {
+    std::string bare, spaced;
+    double used = 0;
+    for (uint32_t n = 1 + random() % 3; n; --n) {
+      const double start = (random() % 4000) / 1024.0, end = (random() % 2000) / 1024.0;
+      std::ostringstream box;
+      box << std::setprecision(17) << "<" << start << "," << end << "></>";
+      bare += box.str();
+      spaced += (random() % 2 ? " " : "") + box.str() + (random() % 2 ? " " : "");
+      used += start + end;
+    }
+    std::ostringstream item;
+    item << std::setprecision(17) << "[" << 20 - used + (random() % 3 - 1.0) / 256 << "]";
+    Flowed without(font, bare + item.str()), with(font, spaced + " " + item.str());
+    ASSERT_EQ(without.lay(), GLAYINLINE_OK) << bare;
+    ASSERT_EQ(with.lay(), GLAYINLINE_OK) << spaced;
+    EXPECT_EQ(with.floats.items[0].y, without.floats.items[0].y) << spaced << item.str();
+    beside += without.floats.items[0].y == 0;
+  }
+  EXPECT_GT(beside, 40u);
+  EXPECT_LT(beside, 360u);
 }
 
 TEST(LayoutFloats, WhiteSpaceForcedBreaksAndIndents) {
