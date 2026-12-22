@@ -406,6 +406,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
     LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
     run->pos += shift;
+    if (run->leader_count) run->leader_pos += shift;
     for (size_t g = 0; g < run->glyph_count; g++) {
       LI_PlacedGlyph * glyph = (LI_PlacedGlyph *)&run->glyphs[g];
 
@@ -444,6 +445,9 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
       LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
       run->pos = turned_along(bh, (int64_t)run->pos + run->advance);
+      if (run->leader_count) {
+        run->leader_pos = turned_along(bh, run->leader_pos + (int64_t)run->leader_count * run->leader_width);
+      }
       {
         const GFNT_F26Dot6 before = run->edge_before;
 

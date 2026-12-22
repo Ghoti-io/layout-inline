@@ -16734,6 +16734,33 @@ TEST(LayoutLeader, ALeaderTakesTheLinesRoomAndShowsWholeCopies) {
   ASSERT_EQ(para.lay(8 * kLetter + kLetter / 2), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.lines[0].runs[1].leader_count, 5u);
   EXPECT_EQ(para.layout.lines[0].runs[1].leader_pos, 2 * kLetter + kLetter / 2);
+  /* From the end edge of each mode and direction, in the coordinates of the runs, an indent moving the line (as a float beside
+     it does): the end is the smaller coordinate where the line reads toward it, right to left or upward. (The letters are left to
+     right in either: "AB" is left of or above the leader, below it where the line reads upward.) */
+  for (const double indent : {0.0, kLetter}) {
+    for (const bool rtl : {false, true}) {
+      for (const auto mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+        SCOPED_TRACE(testing::Message() << rtl << " " << mode << " " << indent);
+        GLAYINLINE_ParagraphOptions o{};
+        o.writing_mode = mode;
+        o.direction = rtl ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+        o.text_orientation = GLAYINLINE_ORIENT_SIDEWAYS;
+        o.text_indent = indent;
+        std::vector<GLAYINLINE_TextSpan> spans = spans_of(2, 1);
+        Para other(text, spans, o);
+        ASSERT_EQ(other.created, GLAYINLINE_OK);
+        ASSERT_EQ(other.lay(8 * kLetter + kLetter / 2 + indent), GLAYINLINE_OK);
+        const GLAYINLINE_Line & l = other.layout.lines[0];
+        const GLAYINLINE_LineRun * run = nullptr;
+        for (size_t r = 0; r < l.run_count; r++) run = l.runs[r].leader_count ? &l.runs[r] : run;
+        ASSERT_NE(run, nullptr);
+        EXPECT_EQ(run->leader_count, 5u);
+        const bool up = mode == GLAYINLINE_WRITING_SIDEWAYS_LR, low = rtl != up;
+        EXPECT_EQ(run->pos, (up ? kLetter : 2 * kLetter) + (low ? 0 : indent));
+        EXPECT_EQ(run->leader_pos, run->pos + (low ? 0 : kLetter / 2));
+      }
+    }
+  }
   /* One copy does not fit after "AB": the leader and what follows go to the next line together. */
   ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 2u);

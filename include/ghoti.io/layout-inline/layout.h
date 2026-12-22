@@ -1910,7 +1910,7 @@ typedef struct GLAYINLINE_LineRun {
   /**
    * For a leader (::GLAYINLINE_InlineObject::leader): how many whole copies of its string to draw, and the position
    * along the line (as ::GLAYINLINE_LineRun::pos) where the first starts; copy k starts `advance of the object * k`
-   * past it. The copies stand on a grid from the line's end edge (the left one of a right-to-left line), so leaders on
+   * past it. The copies stand on a grid from the line's end edge (the left one of a right-to-left line, the top one of a `sideways-lr` line), so leaders on
    * several lines line up; where no grid copy lies wholly in the leader, one is placed at its end. 0 otherwise.
    */
   size_t leader_count;
