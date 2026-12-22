@@ -6899,6 +6899,130 @@ TEST(LayoutSizeAdjust, EachFaceIsSizedByItsOwnMetric) {
   }
 }
 
+TEST(LayoutFaces, ALineIsOfTheFirstFaceWhoseRangeHasTheSpace) {
+  // CSS Fonts 4, the first available font: the list's first face is for the letter A alone, and the second, half as large by its
+  // description so that its metrics tell it, has the space.
+  Font font({'A', ' '}, true, 500);
+  const GFNT_CodeRange letter[] = {{'A', 'A'}};
+  GFNT_FaceDescriptors d{};
+  GFNT_Face * ranged = nullptr, * half = nullptr;
+  d.ranges = letter;
+  d.range_count = 1;
+  ASSERT_EQ(gfnt_face_load_described(font.blob, 0, &d, nullptr, nullptr, &ranged, nullptr), GFNT_OK);
+  d = GFNT_FaceDescriptors{};
+  d.has_size_adjust = true;
+  d.size_adjust = 0x8000;
+  ASSERT_EQ(gfnt_face_load_described(font.blob, 0, &d, nullptr, nullptr, &half, nullptr), GFNT_OK);
+  {
+    const GFNT_Face * faces[2] = {ranged, half};
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 2;
+    span.style.size = kSize;
+    double size = -1;
+    ASSERT_EQ(glayinline_first_font_size(&span.style, &size, nullptr), GLAYINLINE_OK);
+    EXPECT_DOUBLE_EQ(size, 0.5 * kSize);
+    ASSERT_EQ(glayinline_face_size(&span.style, 0, &size, nullptr), GLAYINLINE_OK);
+    EXPECT_DOUBLE_EQ(size, 1.0 * kSize);
+    EXPECT_EQ(glayinline_face_size(&span.style, 2, &size, nullptr), GLAYINLINE_ERR_INVALID);
+    // An empty text's line has no other metrics.
+    span.length = 0;
+    Para para("", {span});
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_GE(para.layout.line_count, 1u);
+    EXPECT_ON_GRID(para.layout.lines[para.layout.line_count - 1].ascent, 0.4 * kSize, para.p);
+  }
+  gfnt_face_free(ranged);
+  gfnt_face_free(half);
+}
+
+TEST(LayoutSizeAdjust, AFaceDescribedWithAMultiplierIsSetAtItsMultipleOfTheSize) {
+  // CSS Fonts 5 `size-adjust`: the face's glyphs and metrics scale, whatever the size. The x-height is half an em in the file.
+  Font font({'A', 'x'}, true, 500);
+  struct Face {
+    GFNT_Face * face = nullptr;
+    Face(const GFNT_Blob * blob, double ratio) {
+      GFNT_FaceDescriptors d{};
+      d.has_size_adjust = true;
+      d.size_adjust = static_cast<GFNT_F16Dot16>(ratio * 65536);
+      EXPECT_EQ(gfnt_face_load_described(blob, 0, &d, nullptr, nullptr, &face, nullptr), GFNT_OK);
+    }
+    ~Face() { gfnt_face_free(face); }
+  };
+  for (const double ratio : {0.5, 1.0, 1.5, 0.0}) {
+    Face own(font.blob, ratio);
+    const GFNT_Face * faces[1] = {own.face};
+    struct Case {
+      GLAYINLINE_SizeAdjust adjust;
+      double want;
+    };
+    // With font-size-adjust the scaled metric is the one matched, and `from-font` wants the scaled one.
+    for (const Case & c : {Case{{GLAYINLINE_SIZE_ADJUST_NONE, 0, false}, ratio},
+             Case{{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25, false}, 0.5}, Case{{GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, true}, ratio}}) {
+      SCOPED_TRACE(std::to_string(ratio) + " " + std::to_string(c.adjust.metric) + " " + std::to_string(c.adjust.value));
+      GLAYINLINE_TextSpan span{};
+      span.length = 1;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+      span.style.size_adjust = c.adjust;
+      Para para("A", {span});
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+      EXPECT_ON_GRID(run.size, c.want * kSize, para.p);
+      EXPECT_ON_GRID(run.glyphs[0].advance, 0.5 * c.want * kSize, para.p);
+      EXPECT_ON_GRID(run.ascent, 0.8 * c.want * kSize, para.p);
+      double size = -1;
+      ASSERT_EQ(glayinline_first_font_size(&span.style, &size, nullptr), GLAYINLINE_OK);
+      EXPECT_DOUBLE_EQ(size, c.want * kSize);
+      if (c.want > 0) {
+        double over = 0, under = 0;
+        ASSERT_EQ(glayinline_text_box_trim(&para.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &over,
+                      &under, nullptr), GLAYINLINE_OK);
+        EXPECT_NEAR(over, 0, 1e-9);   // a normal line is as high as the text
+        EXPECT_NEAR(under, 0, 1e-9);
+      }
+    }
+  }
+}
+
+TEST(InitialLetter, ALetterAndABodyAreMeasuredAtTheSizesTheirFacesAreSetAt) {
+  // The cap height is that of the face as it is set, so a face set at half the size needs twice the letter's size, and a body
+  // whose text is half as high makes the one line half as high.
+  Font font(latin());
+  GFNT_FaceDescriptors d{};
+  GFNT_Face * half = nullptr;
+  d.has_size_adjust = true;
+  d.size_adjust = 0x8000;
+  ASSERT_EQ(gfnt_face_load_described(font.blob, 0, &d, nullptr, nullptr, &half, nullptr), GFNT_OK);
+  const GFNT_Face * plain[1] = {font.face}, * halved[1] = {half};
+  GLAYINLINE_TextStyle body{};
+  body.faces = plain;
+  body.face_count = 1;
+  body.size = kSize;
+  GLAYINLINE_TextStyle letter = body, small = body;
+  letter.faces = halved;
+  small.faces = halved;
+  GLAYINLINE_InitialLetterBox own{}, adjusted{}, low{}, twice{};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 1, 0, &own, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 1, 0, &adjusted, nullptr), GLAYINLINE_OK);
+  EXPECT_DOUBLE_EQ(adjusted.size, 2 * own.size);
+  EXPECT_DOUBLE_EQ(adjusted.baseline, own.baseline);
+  ASSERT_EQ(glayinline_initial_letter_box(&small, &body, 20, 15, 1, 0, &low, nullptr), GLAYINLINE_OK);
+  EXPECT_DOUBLE_EQ(low.size, own.size / 2);
+  // `font-size-adjust` is measured alike: half the aspect the face has (0.5 em for an x-height it does not state).
+  letter.faces = plain;
+  letter.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25, false};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 1, 0, &twice, nullptr), GLAYINLINE_OK);
+  EXPECT_DOUBLE_EQ(twice.size, 2 * own.size);
+  letter.size_adjust.value = 0;
+  EXPECT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 1, 0, &twice, nullptr), GLAYINLINE_ERR_INVALID);
+  letter.size_adjust.value = std::nan("");
+  EXPECT_EQ(glayinline_initial_letter_box(&body, &letter, 20, 15, 1, 0, &twice, nullptr), GLAYINLINE_ERR_INVALID);
+  gfnt_face_free(half);
+}
+
 TEST(LayoutSizeAdjust, AMissingMetricTakesCssValuesFallback) {
   // A face with no OS/2 has neither an x-height nor a cap height, and this one has no "0" and no U+6C34:
   // CSS Values 4's fallbacks are 0.5 em for ex and ch, the ascent (0.8 em) for cap, and 1 em for ic. Each

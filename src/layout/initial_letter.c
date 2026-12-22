@@ -33,14 +33,15 @@
 
 static GLAYINLINE_Result cap_ratio(const GLAYINLINE_TextStyle * style, const char * what, double * out,
     GLAYINLINE_Error * error) {
-  const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
+  const GFNT_Variation * variation;
+  const GFNT_Face * face = glayinline_lay_first_font(style, &variation);
   double ratio = 0;
   GLAYINLINE_Result r;
 
-  if (!style->faces || !style->face_count || !style->faces[0]) {
+  if (!face) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, what);
   }
-  if ((r = glayinline_lay_face_height_ratio(style->faces[0], variation, false, 0, &ratio, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_lay_face_height_ratio(face, variation, false, 0, &ratio, error)) != GLAYINLINE_OK) {
     return r;
   }
   *out = ratio;
@@ -68,7 +69,8 @@ static double halfway_ratio(double ascent, double descent, double size, double s
  */
 static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYINLINE_InitialLetterAlign align, double size, double * over,
     double * under, GLAYINLINE_Error * error) {
-  const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
+  const GFNT_Variation * variation;
+  const GFNT_Face * face = glayinline_lay_first_font(style, &variation);
   GFNT_LineMetrics metrics;
   GFNT_Error font_error;
   GFNT_Result got;
@@ -81,22 +83,22 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
     return cap_ratio(style, "a style has no face", over, error);
   }
   gfnt_error_clear(&font_error);
-  if ((got = gfnt_face_units_per_em(style->faces[0], &upem, &font_error)) != GFNT_OK) {
+  if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
   }
   if (!upem) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a face has no units per em");
   }
-  if ((got = gfnt_face_line_metrics(style->faces[0], style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
+  if ((got = gfnt_face_line_metrics(face, style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
   }
   *over = metric_ratio(metrics.ascent, upem, size, style->metrics_step);
   *under = metric_ratio(-metrics.descent, upem, size, style->metrics_step);
   if (align == GLAYINLINE_INITIAL_LETTER_ALIGN_IDEOGRAPHIC) {
-    if (glayinline_lay_ideographic_baseline(style->faces[0], variation, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, true, &coordinate)) {
+    if (glayinline_lay_ideographic_baseline(face, variation, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, true, &coordinate)) {
       *over = coordinate / upem;
     }
-    if (glayinline_lay_ideographic_baseline(style->faces[0], variation, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, false, &coordinate)) {
+    if (glayinline_lay_ideographic_baseline(face, variation, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, false, &coordinate)) {
       *under = -coordinate / upem;
     }
   }
@@ -106,12 +108,35 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
     *over = 0.6;
     *under = 0;
     for (size_t i = 0; i < sizeof scripts / sizeof scripts[0]; i++) {
-      if (gfnt_face_baseline(style->faces[0], GFNT_TAG('h', 'a', 'n', 'g'), 0,
+      if (gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0,
               GFNT_TAG(scripts[i][0], scripts[i][1], scripts[i][2], scripts[i][3]), variation, 0, &value)) {
         *over = (double)value / upem;
         break;
       }
     }
+  }
+  return GLAYINLINE_OK;
+}
+
+/** The size a style's first face is set at, over the style's: `font-size-adjust` and the face's own `size-adjust`. */
+static GLAYINLINE_Result first_face_factor(const GLAYINLINE_TextStyle * style, double * out, GLAYINLINE_Error * error) {
+  const GFNT_Variation * variation;
+  const GFNT_Face * face = glayinline_lay_first_font(style, &variation);
+  const GLAYINLINE_SizeAdjust * adjust = &style->size_adjust;
+  GLAYINLINE_Result r;
+
+  if ((unsigned)adjust->metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT || (adjust->metric != GLAYINLINE_SIZE_ADJUST_NONE
+      && !adjust->from_font && !(__builtin_isfinite(adjust->value) && adjust->value >= 0))) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "size_adjust has no such metric, or a value that is negative or not a number");
+  }
+  if ((r = glayinline_lay_size_adjust_factor(glayinline_allocator_default(), adjust->metric, adjust->from_font, adjust->value,
+          face, variation, face, variation, 0, out, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  if (!(*out > 0) || !__builtin_isfinite(*out * (style->size > 0 ? style->size : 1))) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "an initial letter's style has a face of no size, or of one out of range, after font-size-adjust and size-adjust");
   }
   return GLAYINLINE_OK;
 }
@@ -198,7 +223,8 @@ static GLAYINLINE_Result frame_in(const GLAYINLINE_InitialLetterFrame * in, Fram
  */
 static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAYINLINE_DominantBaseline kind, bool upright,
     double size, double * out, GLAYINLINE_Error * error) {
-  const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
+  const GFNT_Variation * variation;
+  const GFNT_Face * face = glayinline_lay_first_font(style, &variation);
   GFNT_LineMetrics metrics;
   GFNT_Error font_error;
   GFNT_Result got;
@@ -210,18 +236,18 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
   *out = 0;
   if (kind == GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC) return GLAYINLINE_OK;
   gfnt_error_clear(&font_error);
-  if ((got = gfnt_face_units_per_em(style->faces[0], &upem, &font_error)) != GFNT_OK) {
+  if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
   }
   if (!upem) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a face has no units per em");
   }
-  if ((got = gfnt_face_line_metrics(style->faces[0], style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
+  if ((got = gfnt_face_line_metrics(face, style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
   }
   ascent = metric_ratio(metrics.ascent, upem, size, style->metrics_step);
   descent = metric_ratio(-metrics.descent, upem, size, style->metrics_step);
-  glayinline_lay_face_baselines(style->faces[0], variation, 0, upem, &table);
+  glayinline_lay_face_baselines(face, variation, 0, upem, &table);
   switch (kind) {
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: *out = ascent; break;
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM: *out = -descent; break;
@@ -244,7 +270,7 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
           : halfway_ratio(ascent, descent, size, style->metrics_step);
         break;
       }
-      if ((r = glayinline_lay_face_height_ratio(style->faces[0], variation, true, 0, &ex, error)) != GLAYINLINE_OK) return r;
+      if ((r = glayinline_lay_face_height_ratio(face, variation, true, 0, &ex, error)) != GLAYINLINE_OK) return r;
       *out = ex / 2;
       break;
     default: break;
@@ -258,9 +284,15 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
  */
 static GLAYINLINE_Result body_sides(const Frame * frame, const GLAYINLINE_TextStyle * body, GLAYINLINE_InitialLetterAlign align,
     double pitch, double * start, double * end, GLAYINLINE_Error * error) {
-  double over, under, lift;
+  GLAYINLINE_TextStyle set = *body;   /* at the size its first face is set at */
+  double over, under, lift, factor;
   GLAYINLINE_Result r;
 
+  if ((r = first_face_factor(body, &factor, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  set.size *= factor;
+  body = &set;
   if ((r = body_points(body, align, pitch, &over, &under, error)) != GLAYINLINE_OK
       || (r = baseline_ratio(body, frame->body, frame->upright, body->size, &lift, error)) != GLAYINLINE_OK) {
     return r;
@@ -336,7 +368,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
     const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
     double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
-  double body_start, body_end, letter_start, letter_end, size;
+  double body_start, body_end, letter_start, letter_end, size, factor;
   Frame frame;
   GLAYINLINE_Result r;
 
@@ -358,6 +390,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's style has no face");
   }
   if ((r = body_sides(&frame, body, align, pitch, &body_start, &body_end, error)) != GLAYINLINE_OK
+      || (r = first_face_factor(letter, &factor, error)) != GLAYINLINE_OK
       || (r = letter_sides(&frame, letter, align, 0, &letter_start, &letter_end, error)) != GLAYINLINE_OK) {
     return r;
   }
@@ -366,8 +399,9 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
         "an initial letter's face has no height between its alignment points");
   }
   size = ((double)(lines - 1) * pitch + body_start + body_end) / (letter_start + letter_end);
-  if (!__builtin_isfinite(size) || !(size > 0)) {
-    return glayinline_error_set(error, __builtin_isinf(size) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+  /* `size` is the one the face is set at; the style's, which the caller sets, is that without the factor. */
+  if (!__builtin_isfinite(size / factor) || !(size / factor > 0)) {
+    return glayinline_error_set(error, __builtin_isinf(size / factor) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's size is out of range");
   }
   /* The size is what its exact metrics span; it is placed by those it is set with at that size. */
@@ -376,7 +410,7 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
     return r;
   }
   GLAYINLINE_InitialLetterBox box = *out;
-  box.size = size;
+  box.size = size / factor;
   if ((double)sink <= lines) {
     /* Its under point meets the body's on line `sink` (css-inline-3 7.4.1): its block-end side, which is the over side
      * where that faces the block end. */

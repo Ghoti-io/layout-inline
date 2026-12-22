@@ -818,6 +818,12 @@ void glayinline_lay_shape_options(const LI_Paragraph * p, const LI_TextStyle * s
 /* The location face @p face of @p style's list (or a provider's face after it) is used at. */
 const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style, size_t face);
 
+/** The index of the style's first available font, whose metrics are the line's and the boxes' (CSS Fonts 4, "font style matching"). */
+size_t glayinline_lay_first_face(const LI_TextStyle * style);
+
+/** The same of a caller's style, and in @p variation its location. NULL (and no location) for a style without faces. */
+const GFNT_Face * glayinline_lay_first_font(const GLAYINLINE_TextStyle * style, const GFNT_Variation ** variation);
+
 /*
  * The size face @p face_index of @p style's list (@p face; a provider's face after the list counts too) is
  * set at: the span's, or with font-size-adjust the span's times the aspect wanted over the face's own, read

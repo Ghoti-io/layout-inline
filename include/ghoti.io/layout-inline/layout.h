@@ -502,6 +502,9 @@ typedef enum GLAYINLINE_SizeAdjustMetric {
 /**
  * @brief CSS Fonts 5 `font-size-adjust`: each face's size chosen so its metric is @p value of the span's size.
  *
+ * A face described with a `size-adjust` (font's `gfnt_face_load_described()`) is set at the span's size times that, whatever this
+ * says; with a metric here the two together leave the metric where this wants it.
+ *
  * A face's used size is the span's size times @p value over the face's own aspect (its metric over its em),
  * each face on its own, at its own location (documentation/design.md section 2.8). Line heights given as a
  * multiple, and the span's other lengths, stay with the span's size, as CSS has it.
@@ -2790,16 +2793,21 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layou
     double * trim_end, GLAYINLINE_Error * error);
 
 /**
- * @brief The size the first face of a style is set at: its `size`, by the factor its `size_adjust` gives that face at its
- *   location (CSS Fonts 4, `font-size-adjust`). Not rounded, where a paragraph sets text at the nearest 1/64 of its unit.
+ * @brief The size one face of a style is set at: the style's `size`, by the factor its `size_adjust` gives that face at its
+ *   location (CSS Fonts 4, `font-size-adjust`) and the multiple the face was described with (CSS Fonts 5, `size-adjust`). Not rounded, where a paragraph sets text at the nearest 1/64 of its unit.
  *
- * For a caller that reads metrics of the first available font itself, as those of a formula, and must agree with text in it.
+ * For a caller that reads metrics of a face itself, as those of a formula, and must agree with text in it.
  *
- * @param style Its first face, size, variation and `size_adjust` are read.
+ * @param style Its faces, size, variations and `size_adjust` are read.
+ * @param face The index of the face.
  * @param size Receives the size, in the style's unit: 0 for a factor or a size of 0. Written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, no face, a size that is negative or not finite, a
  *   `size_adjust` that a paragraph refuses, or an adjusted size that is not finite), or the font's error.
  */
+GLAYINLINE_API GLAYINLINE_Result glayinline_face_size(const GLAYINLINE_TextStyle * style, size_t face, double * size,
+    GLAYINLINE_Error * error);
+
+/** @brief ::glayinline_face_size() of the style's first available font (`gfnt_first_available_face()`). */
 GLAYINLINE_API GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style, double * size,
     GLAYINLINE_Error * error);
 

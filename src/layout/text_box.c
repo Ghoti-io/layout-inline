@@ -82,14 +82,29 @@ GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Va
   return GLAYINLINE_OK;
 }
 
-GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style, double * size, GLAYINLINE_Error * error) {
+const GFNT_Face * glayinline_lay_first_font(const GLAYINLINE_TextStyle * style, const GFNT_Variation ** variation) {
+  size_t first;
+
+  *variation = NULL;
+  if (!style->faces || !style->face_count || !style->faces[0]) {
+    return NULL;
+  }
+  first = gfnt_first_available_face(style->faces, style->face_count);
+  *variation = style->face_variations ? style->face_variations[first] : style->variation;
+  return style->faces[first];
+}
+
+GLAYINLINE_Result glayinline_face_size(const GLAYINLINE_TextStyle * style, size_t face, double * size,
+    GLAYINLINE_Error * error) {
+  const GFNT_Face * reference;
   const GFNT_Variation * variation;
   const GLAYINLINE_SizeAdjust * adjust;
   double factor = 1.0;
   GLAYINLINE_Result r;
 
   glayinline_error_clear(error);
-  if (!style || !size || !style->faces || !style->face_count || !style->faces[0] || !__builtin_isfinite(style->size)
+  if (!style || !size || !(reference = glayinline_lay_first_font(style, &variation))
+      || face >= style->face_count || !style->faces[face] || !__builtin_isfinite(style->size)
       || !(style->size >= 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "the style needs a face and a size");
   }
@@ -99,9 +114,9 @@ GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style,
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "size_adjust has no such metric, or a value that is negative or not a number");
   }
-  variation = style->face_variations ? style->face_variations[0] : style->variation;
   if ((r = glayinline_lay_size_adjust_factor(glayinline_allocator_default(), adjust->metric, adjust->from_font,
-          adjust->value, style->faces[0], variation, style->faces[0], variation, 0, &factor, error)) != GLAYINLINE_OK) {
+          adjust->value, reference, variation, style->faces[face],
+          style->face_variations ? style->face_variations[face] : style->variation, 0, &factor, error)) != GLAYINLINE_OK) {
     return r;
   }
   factor *= style->size;
@@ -113,10 +128,15 @@ GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style,
   return GLAYINLINE_OK;
 }
 
+GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style, double * size, GLAYINLINE_Error * error) {
+  return glayinline_face_size(style, style && style->faces ? gfnt_first_available_face(style->faces, style->face_count) : 0, size, error);
+}
+
 static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, const GLAYINLINE_TextStyle * root,
     GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start, double * trim_end,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Line * first, * last;
+  const GFNT_Face * face;
   const GFNT_Variation * variation;
   GFNT_LineMetrics metrics;
   GFNT_Error font_error;
@@ -138,17 +158,15 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
         "ideographic)");
   }
   vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
-  if (!root->faces || !root->face_count || !root->faces[0] || !__builtin_isfinite(root->size) || !(root->size > 0)) {
+  face = glayinline_lay_first_font(root, &variation);
+  if (!face || !__builtin_isfinite(root->size) || !(root->size > 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the root style needs a face and a size");
   }
-  variation = root->face_variations ? root->face_variations[0] : root->variation;
-  if (root->size_adjust.metric != GLAYINLINE_SIZE_ADJUST_NONE) {
-    if ((r = glayinline_lay_size_adjust_factor(glayinline_allocator_default(), root->size_adjust.metric,
-            root->size_adjust.from_font, root->size_adjust.value, root->faces[0], variation, root->faces[0], variation,
-            0, &factor, error)) != GLAYINLINE_OK) {
-      return r;
-    }
+  if ((r = glayinline_lay_size_adjust_factor(glayinline_allocator_default(), root->size_adjust.metric,
+          root->size_adjust.from_font, root->size_adjust.value, face, variation, face, variation,
+          0, &factor, error)) != GLAYINLINE_OK) {
+    return r;
   }
   size = root->size * factor;
   if (!__builtin_isfinite(size) || !(size > 0)) {
@@ -156,22 +174,22 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
         "the root style's size, after font-size-adjust, is not more than zero");
   }
   gfnt_error_clear(&font_error);
-  if ((got = gfnt_face_units_per_em(root->faces[0], &upem, &font_error)) != GFNT_OK) {
+  if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
   }
   if (!upem) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a face has no units per em");
   }
-  if ((got = gfnt_face_line_metrics(root->faces[0], root->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
+  if ((got = gfnt_face_line_metrics(face, root->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
   }
   ascent = glayinline_metric_on_grid((double)metrics.ascent * size / upem, root->metrics_step);
   descent = glayinline_metric_on_grid((double)-metrics.descent * size / upem, root->metrics_step);
   over_height = ascent;   /* `text` */
   under_depth = descent;
-  if ((r = glayinline_lay_text_edge(root->faces[0], variation, over, true, size, upem, &over_height, error))
+  if ((r = glayinline_lay_text_edge(face, variation, over, true, size, upem, &over_height, error))
           != GLAYINLINE_OK
-      || (r = glayinline_lay_text_edge(root->faces[0], variation, under, false, size, upem, &under_depth, error))
+      || (r = glayinline_lay_text_edge(face, variation, under, false, size, upem, &under_depth, error))
           != GLAYINLINE_OK) {
     return r;
   }

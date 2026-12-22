@@ -1338,6 +1338,12 @@ oracle images (Chromium 154 and Firefox 153.4):
   ascent for ex and 0.5 em for cap, the reverse; Firefox would not load the test
   face, so it says nothing there.
 
+**`size-adjust`.** A face that a style sheet describes may have a multiplier of its own
+(`gfnt_face_size_adjust()`): it is applied where the face's size is decided, so everything that comes of the size
+(advances, line metrics, decorations, an initial letter's height) has it. Under `font-size-adjust` it is part of the
+metric that is matched and of the size alike and so cancels, except that `from-font` wants the first face's metric with
+its multiplier (CSS Fonts 5).
+
 **Size 0.** A span at `size` 0, or with a `font-size-adjust` aspect of 0, is valid: its
 glyphs have no advance and draw nothing, its run reports size 0 and has no ascent or
 descent. Its `letter_spacing` and `word_spacing` still add, and a line height given as

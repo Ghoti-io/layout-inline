@@ -78,6 +78,10 @@ const GFNT_Variation * glayinline_lay_face_variation(const LI_TextStyle * style,
   return style->face_variations && face < style->face_count ? style->face_variations[face] : style->variation;
 }
 
+size_t glayinline_lay_first_face(const LI_TextStyle * style) {
+  return gfnt_first_available_face(style->faces, style->face_count);
+}
+
 /** The advance of one character, along the line or (@p vertical) down it, in font units; false without a glyph. */
 static GLAYINLINE_Result character_advance(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
     const GFNT_Variation * variation, uint32_t cp, bool vertical, size_t offset, int32_t * out, bool * found,
@@ -200,13 +204,19 @@ GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator *
   double own;
   GLAYINLINE_Result r;
 
+  /* A face may have a multiplier of its own, `size-adjust`. */
   if (metric == GLAYINLINE_SIZE_ADJUST_NONE) {
-    *out = 1.0;
+    *out = gfnt_face_size_adjust(face) / 65536.0;
     return GLAYINLINE_OK;
   }
   if (from_font) {
     if ((r = face_aspect(allocator, metric, first_variation, first_face, offset, &wanted, error)) != GLAYINLINE_OK) {
       return r;
+    }
+    wanted *= gfnt_face_size_adjust(first_face) / 65536.0;
+    if (wanted == 0) {
+      *out = 0;
+      return GLAYINLINE_OK;
     }
   }
   else if (wanted == 0) {
@@ -216,6 +226,8 @@ GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator *
   if ((r = face_aspect(allocator, metric, variation, face, offset, &own, error)) != GLAYINLINE_OK) {
     return r;
   }
+  /* The metric matched is the one the face's multiplier scales, so the multiplier is in it and in the size: "applying
+     'font-size-adjust' and 'size-adjust' together means that 'size-adjust' appears to have no effect" (CSS Fonts 5). */
   *out = wanted / own;
   return GLAYINLINE_OK;
 }
@@ -223,14 +235,16 @@ GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator *
 GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
     const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error) {
   double factor, used;
+  size_t first;
   GLAYINLINE_Result r;
 
-  if (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE || style->size == 0) {
+  if (style->size == 0 || (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE && gfnt_face_size_adjust(face) == 0x10000)) {
     *out = style->size;
     return GLAYINLINE_OK;
   }
+  first = glayinline_lay_first_face(style);
   if ((r = glayinline_lay_size_adjust_factor(p->allocator, style->size_adjust.metric, style->size_adjust.from_font,
-          (double)style->size_adjust.value / 65536.0, style->faces[0], glayinline_lay_face_variation(style, 0), face,
+          (double)style->size_adjust.value / 65536.0, style->faces[first], glayinline_lay_face_variation(style, first), face,
           glayinline_lay_face_variation(style, face_index), offset, &factor, error)) != GLAYINLINE_OK) {
     return r;
   }
@@ -241,7 +255,7 @@ GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_Text
   used = (double)style->size * factor;
   if (!(used >= 1.0 && used <= (double)(INT32_MAX / 4))) {
     return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, offset, GFNT_GLYPH_NONE,
-        "font-size-adjust gives a face a size the layout cannot hold");
+        "font-size-adjust or size-adjust gives a face a size the layout cannot hold");
   }
   *out = (GFNT_F26Dot6)(used + 0.5);
   return GLAYINLINE_OK;
@@ -2962,8 +2976,11 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   object_style.baseline_shift_value = object->baseline_shift_value;
   object_style.baseline_shift_exact = object->baseline_shift_exact;
   if (object->as_text) {
-    if ((r = glayinline_lay_face_size(p, style, 0, style->faces[0], p->cp_byte[start], &run->size, error)) != GLAYINLINE_OK
-        || (r = glayinline_lay_scale_metrics(style->faces[0], style, run, NULL, p->cp_byte[start], error)) != GLAYINLINE_OK) {
+    const size_t first = glayinline_lay_first_face(style);
+
+    run->face_index = (uint32_t)first;
+    if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], p->cp_byte[start], &run->size, error)) != GLAYINLINE_OK
+        || (r = glayinline_lay_scale_metrics(style->faces[first], style, run, NULL, p->cp_byte[start], error)) != GLAYINLINE_OK) {
       return r;
     }
   }
@@ -3315,7 +3332,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             }
             if (wanted && !drawn) {
               f = p->presentation_provider.face_for(p->presentation_provider.ctx, cs->cps[c], item_script,
-                  style->language, style->face_count > 0 ? style->faces[0] : NULL,
+                  style->language, style->face_count > 0 ? style->faces[glayinline_lay_first_face(style)] : NULL,
                   wanted == 0xFE0F ? GLAYINLINE_PRESENTATION_EMOJI : GLAYINLINE_PRESENTATION_TEXT);
               for (size_t k = 0; k < fcount && f; k++) {
                 if (owned[k] == f) f = NULL;
@@ -3330,7 +3347,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             continue;
           }
           f = p->provider.font_for(p->provider.ctx, cs->cps[c], item_script,
-              style->language, style->face_count > 0 ? style->faces[0] : NULL);
+              style->language, style->face_count > 0 ? style->faces[glayinline_lay_first_face(style)] : NULL);
           if (!f) {
             continue;
           }
@@ -4269,8 +4286,9 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
     }
 
     p->metrics_step = root->metrics_step;
-    p->fallback_metrics.face = root->faces[0];
-    if ((r = glayinline_lay_face_size(p, root, 0, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
+    p->fallback_metrics.face_index = (uint32_t)glayinline_lay_first_face(root);
+    p->fallback_metrics.face = root->faces[p->fallback_metrics.face_index];
+    if ((r = glayinline_lay_face_size(p, root, p->fallback_metrics.face_index, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
              error)) != GLAYINLINE_OK) {
       return r;
     }
@@ -4384,7 +4402,8 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     PBox * box = &p->boxes[i];
     GLAYINLINE_Result r;
 
-    box->metrics.face = style->faces[0];
+    box->metrics.face_index = (uint32_t)glayinline_lay_first_face(style);
+    box->metrics.face = style->faces[box->metrics.face_index];
     box->parent = in->parent;
     box->start_byte = in->start;
     box->end_byte = in->end;
@@ -4403,7 +4422,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
                       : glayinline_lay_ws_pack(options->white_space_collapse, options->no_wrap);
     box->depth = box->parent ? p->boxes[box->parent - 1].depth + 1 : 0;
     box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
-    if ((r = glayinline_lay_face_size(p, style, 0, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
+    if ((r = glayinline_lay_face_size(p, style, box->metrics.face_index, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
         || (r = glayinline_lay_scale_metrics(box->metrics.face, style, &box->metrics, NULL, 0, error))
             != GLAYINLINE_OK) {
       return r;
