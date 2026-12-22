@@ -899,6 +899,11 @@ INK_TOLERANCE = 1.6     # pixels: antialiasing moves a thresholded edge by up to
 
 # The cases are the ones where the position of the ink is the question: a turned glyph, an
 # upright one centred on the axis, a vertical form, and each stacking direction.
+# Those of them where the reference is at fault, with why; one that comes to agree fails, so that its row is taken out.
+INK_KNOWN_DIFFERENCES = {
+    "ink-hyphen-v": "Chromium 154 stands the hyphen of a turned line upright",
+}
+
 INK_CASES = [
     ("ink-vertical-rl", "\u65e5AB\u672ca\u3001\u300c\u8a9e\u300d", "vertical-rl", "mixed", 900),
     ("ink-vertical-lr", "\u65e5AB\u672ca\u8a9e", "vertical-lr", "mixed", 330),
@@ -1257,7 +1262,12 @@ def main():
     for case in ink_cases:
         problems, count = ink_case(case)
         ink_glyphs += count
-        if problems:
+        if case[0] in INK_KNOWN_DIFFERENCES:
+            if not problems:
+                raise RuntimeError("%s now matches Chromium; remove its row of INK_KNOWN_DIFFERENCES" % case[0])
+            if verbose:
+                print("  %s differs, as recorded: %s" % (case[0], INK_KNOWN_DIFFERENCES[case[0]]))
+        elif problems:
             ink_differ += 1
             print("%s differs:" % case[0])
             for line in problems[:8]:
