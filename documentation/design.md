@@ -1960,12 +1960,14 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   with an object on it is held to its room (breaking, `balance` and `pretty`, the truncation mark, punctuation that hangs
   when it does not fit), what both leave out decides, so a row fits a room of its own length and not one 1/64 px less.
   When the lines come out, what was left out is put back into every run, glyph, box piece and annotation after it, the
-  alignment and the equal shares of justification are of the exact room, a leader takes what is left, and the min- and
+  alignment is in the exact room, a leader takes what is left, and the min- and
   max-content widths, the rooms a flow is given and what a flow event says is used are exact too. (`object_parts.c`;
   the `LayoutObjectAdvance` tests.) A length within 1/1024 of a step of the room fits it: a caller's sums are of doubles.
   An edge is its nearest step wherever a line or a fragment has it, for a cloned one is on many; what that leaves out is
   counted for each line, and is no less exact (the `LayoutBoxEdges` tests, which put objects in the place of edges).
-  A line of text alone is held to its room on the grid, as ever. Still on the grid, within a step: line padding, the inside
+  A line of text alone is held to its room on the grid, as ever, but a justified one is spread as any other is: every
+  opportunity takes the same share of the exact room, with no steps left over for the first of them, so the same words
+  stand alike with and without a box round them (`ALineOfTextAloneIsSpreadByEqualShares`), as in Chromium and Firefox. Still on the grid, within a step: line padding, the inside
   of an annotation, the shapes of `glayinline_exclusions_band()`, hit tests, carets and range rectangles.
 - **An inline object out of range** is clamped, not refused, as a replaced element can be as long as a style sheet
   says: each of its three lengths to 2^30 steps, and those over 2^20 steps, of all the paragraph's objects together, to

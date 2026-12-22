@@ -4011,6 +4011,50 @@ TEST(LayoutObjectAdvance, JustifiedObjectsStandApartByEqualShares) {
   }
 }
 
+TEST(LayoutObjectAdvance, ALineOfTextAloneIsSpreadByEqualShares) {
+  Font font(latin());
+  size_t uneven = 0;
+  for (double size : {13.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+        for (size_t n : {3u, 14u}) {
+          SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " direction " << direction << " " << n);
+          std::string text = "A";
+          for (size_t i = 1; i < n; i++) text += " A";
+          GLAYINLINE_ParagraphOptions options{};
+          options.writing_mode = mode;
+          options.direction = direction;
+          options.align = GLAYINLINE_ALIGN_JUSTIFY;
+          options.justify_last = true;
+          Para para(text, {font.face}, options, size);
+          ASSERT_EQ(para.created, GLAYINLINE_OK);
+          double most = 0;
+          ASSERT_EQ(glayinline_paragraph_max_content(para.p, &most), GLAYINLINE_OK);
+          const double room = most + 10 + 5.0 / 64;
+          const double steps = (room - most) / glayinline_paragraph_resolution(para.p);
+          uneven += std::fabs(steps / (n - 1) - std::round(steps / (n - 1))) > 0.01;
+          ASSERT_EQ(para.lay(room), GLAYINLINE_OK);
+          ASSERT_EQ(para.layout.line_count, 1u);
+          const GLAYINLINE_Line & line = para.layout.lines[0];
+          ASSERT_TRUE(line.justified);
+          EXPECT_NEAR(line.extent, room, 1e-6);
+          std::vector<double> at;
+          for (size_t i = 0; i < line.run_count; i++) {
+            for (size_t g = 0; g < line.runs[i].glyph_count; g++) {
+              const GLAYINLINE_PlacedGlyph & glyph = line.runs[i].glyphs[g];
+              if (text[glyph.cluster] != ' ') at.push_back(mode == GLAYINLINE_WRITING_HORIZONTAL_TB ? glyph.pen_x : glyph.pen_y);
+            }
+          }
+          ASSERT_EQ(at.size(), n);
+          std::sort(at.begin(), at.end());
+          for (size_t i = 1; i < n; i++) EXPECT_NEAR(at[i] - at[i - 1], (at[n - 1] - at[0]) / (n - 1), 1e-6) << i;
+        }
+      }
+    }
+  }
+  EXPECT_GT(uneven, 0u) << "every room divided evenly";
+}
+
 TEST(LayoutObjectAdvance, ATabGoesToItsStopFromWhereTheObjectsEnd) {
   Font font(latin());
   for (GLAYINLINE_WritingMode mode : kModes) {
@@ -6476,7 +6520,7 @@ TEST(LayoutJustify, WhiteSpacePreAndAlignLastJustifyIncludeTrailingSpaces) {
   EXPECT_EQ(para.layout.lines[2].extent, 2 * kLetter);
 }
 
-TEST(LayoutJustify, TheRemainderIsSharedOutOneUnitAtATime) {
+TEST(LayoutJustify, ARoomThatDoesNotDivideIsStillSharedEqually) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions o{};
   o.align = GLAYINLINE_ALIGN_JUSTIFY;
@@ -6485,12 +6529,11 @@ TEST(LayoutJustify, TheRemainderIsSharedOutOneUnitAtATime) {
   ASSERT_EQ(para.lay(1441), GLAYINLINE_OK);
   const GLAYINLINE_Line & l = para.layout.lines[0];
   EXPECT_TRUE(l.justified);
-  // 161 over two spaces, on the paragraph's grid: the first takes the one step the halves cannot share.
-  const double step = glayinline_paragraph_resolution(para.p);
+  // 161 over two spaces: a half each, though the paragraph's grid does not hold it.
   const double first = l.runs[0].glyphs[1].advance - kSpace, second = l.runs[0].glyphs[3].advance - kSpace;
-  EXPECT_ON_GRID(l.extent, 1441, para.p);
-  EXPECT_NEAR(first - second, step, step * 1e-9);
-  EXPECT_NEAR(first + second, l.extent - 1280, step * 1e-9);
+  EXPECT_NEAR(l.extent, 1441, 1e-9);
+  EXPECT_NEAR(first, 80.5, 1e-9);
+  EXPECT_NEAR(second, 80.5, 1e-9);
 }
 
 std::vector<uint32_t> latin_ellipsis() {

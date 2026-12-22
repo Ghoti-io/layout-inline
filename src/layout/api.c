@@ -1435,7 +1435,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     };
     for (size_t i = 0; i < engine->line_count; i++) block_exact(&engine->lines[i], &out->lines[i], axis, p->scale, c.grain);
   }
-  if (p->engine->objects) glayinline_lay_along_exact(p->engine, engine, out, p->scale);
+  glayinline_lay_along_exact(p->engine, engine, out, p->scale);
   out->allocator = a;
   out->storage_ = st;
   out->paragraph_ = p;

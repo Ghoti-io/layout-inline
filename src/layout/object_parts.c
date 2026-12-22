@@ -379,12 +379,22 @@ static double line_held(const LI_Line * line, bool * object) {
   return steps_of(part);
 }
 
+/**
+ * Whether the engine's shares of a justified line are not equal shares of its exact room: what does not divide goes to the first
+ * of them, a step each. Every such line is spread anew, with an object or an edge on it or not, so that the same words stand alike.
+ */
+static bool spread_unevenly(const LI_Line * line) {
+  return line->justified && line->share_count && (line->share_rest || line->width_part != 0);
+}
+
 void glayinline_lay_along_exact(const LI_Paragraph * p, const LI_Layout * engine, GLAYINLINE_Layout * out, double scale) {
   const bool vertical = engine->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
   const bool unbounded = engine->line_count && engine->lines[0].unbounded;
   double room = steps_of(engine->width_part);
-  bool ink = false;
+  bool ink = false, any = p->objects != NULL;
 
+  for (size_t i = 0; !any && i < engine->line_count; i++) any = spread_unevenly(&engine->lines[i]);
+  if (!any) return;   /* text alone, on the grid already */
   if (unbounded) {
     /* The room is the widest line's length. */
     double widest = 0;
@@ -405,7 +415,7 @@ void glayinline_lay_along_exact(const LI_Paragraph * p, const LI_Layout * engine
     bool object = false;
 
     line_held(line, &object);
-    if (object || (unbounded && room != 0)) line_exact(p, line, l, width_part, vertical, scale);
+    if (object || spread_unevenly(line) || (unbounded && room != 0)) line_exact(p, line, l, width_part, vertical, scale);
     if (l->ink.width <= 0 || l->ink.height <= 0) continue;
     if (!ink) {
       out->ink = l->ink;
