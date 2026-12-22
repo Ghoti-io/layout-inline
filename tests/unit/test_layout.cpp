@@ -18192,6 +18192,59 @@ TEST(LayoutRubyEmphasis, EmptyAndHiddenRubyPutTheMarksOutsideThemToo) {
   EXPECT_EQ(mark_y("BC", false), shown);   // auto-hidden
 }
 
+TEST(LayoutRubyEmphasis, AHiddenRubyIsFoundUnderAnyOfTheMarksOnItsSide) {
+  // Marks on the other side, or that only touch the base, cover none of it.
+  Font font({'A', 'B', 'C', 'D', 0x2022}, true);
+  const GLAYINLINE_TextSpan span = plain_span(font, 4);
+  struct Stretch {
+    size_t start, end;
+    GLAYINLINE_AnnotationPosition position;
+  };
+  const auto kOver = GLAYINLINE_ANNOTATION_OVER, kUnder = GLAYINLINE_ANNOTATION_UNDER;
+  const auto kept = [&](const std::vector<Stretch> & stretches, GLAYINLINE_AnnotationPosition side = GLAYINLINE_ANNOTATION_OVER) {
+    std::vector<GLAYINLINE_Annotation> items{ruby_over(span, 2, 3, "D", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    items[0].hidden = true;
+    items[0].position = side;
+    for (const Stretch & x : stretches) {
+      GLAYINLINE_Annotation e{};
+      e.base_start = x.start;
+      e.base_end = x.end;
+      e.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+      e.position = x.position;
+      e.style = span.style;
+      e.style.size = kSize / 2;
+      e.mark_kind = GLAYINLINE_EMPHASIS_MARK_DOT;
+      e.filled = true;
+      items.push_back(e);
+    }
+    std::stable_sort(items.begin(), items.end(), [](const auto & x, const auto & y) { return x.base_start < y.base_start; });
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = items.data();
+    o.annotation_count = items.size();
+    Para para("ABCD", {span}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    size_t ruby = 0;
+    if (!para.layout.line_count) {
+      ADD_FAILURE() << "no line";
+      return SIZE_MAX;
+    }
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    for (size_t i = 0; i < line.annotation_count; i++) {
+      ruby += line.annotations[i].kind == GLAYINLINE_ANNOTATION_RUBY;
+    }
+    return ruby;
+  };
+  EXPECT_EQ(kept({{0, 4, kOver}}), 1u);
+  EXPECT_EQ(kept({{0, 1, kOver}, {1, 3, kOver}, {3, 4, kOver}}), 1u);
+  EXPECT_EQ(kept({{0, 1, kOver}, {2, 3, kOver}, {2, 3, kOver}}), 1u);
+  EXPECT_EQ(kept({{0, 2, kOver}, {3, 4, kOver}}), 0u);
+  EXPECT_EQ(kept({{0, 1, kUnder}, {1, 4, kUnder}}), 0u);
+  EXPECT_EQ(kept({}), 0u);
+  EXPECT_EQ(kept({{0, 4, kOver}}, kUnder), 0u);
+  EXPECT_EQ(kept({{0, 4, kOver}, {0, 4, kUnder}}, kUnder), 1u);
+}
+
 namespace {
 /** The block ellipsis in two steps: cut @p text's line @p line at @p width, insert "MM" there as an isolated box in
  *  @p mark_size, and lay out again. Returns the cut byte; @p out is laid. */

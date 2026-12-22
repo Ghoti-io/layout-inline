@@ -353,13 +353,42 @@ void glayinline_lay_annotation_cut_base_boxes(const LI_Annotation * a, size_t st
   }
 }
 
-/** Whether emphasis marks on ruby @p i's side cover any of its base. */
-static bool under_emphasis(const LI_Annotation * items, size_t count, size_t i) {
-  for (size_t j = 0; j < count; j++) {
-    if (items[j].kind == GLAYINLINE_ANNOTATION_EMPHASIS && items[j].position == items[i].position
-        && items[j].base_start < items[i].base_end && items[i].base_start < items[j].base_end) return true;
+/** A stretch of a paragraph under emphasis marks, on one side. */
+typedef struct {
+  int position;
+  size_t start, end;
+} MarkedStretch;
+
+static int stretch_order(const void * x, const void * y) {
+  const MarkedStretch * a = x, * b = y;
+  if (a->position != b->position) return a->position < b->position ? -1 : 1;
+  return a->start < b->start ? -1 : a->start > b->start;
+}
+
+/**
+ * The stretches under emphasis marks, by side and start; no two on a side overlap but where they are the same
+ * (glayinline_lay_annotation_tree_valid()). @p out has room for every annotation.
+ */
+static size_t marked_stretches(const LI_Annotation * items, size_t count, MarkedStretch * out) {
+  size_t n = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (items[i].kind != GLAYINLINE_ANNOTATION_EMPHASIS) continue;
+    out[n++] = (MarkedStretch){(int)items[i].position, items[i].base_start, items[i].base_end};
   }
-  return false;
+  if (n > 1) qsort(out, n, sizeof *out, stretch_order);
+  return n;
+}
+
+/** Whether emphasis marks on ruby @p a's side cover any of its base. */
+static bool under_emphasis(const MarkedStretch * marked, size_t count, const LI_Annotation * a) {
+  size_t from = 0;   // those on its side, or one before, that begin before its base ends: the last of them ends last
+  for (size_t to = count; from < to;) {
+    const size_t mid = from + (to - from) / 2;
+    if (marked[mid].position < (int)a->position
+        || (marked[mid].position == (int)a->position && marked[mid].start < a->base_end)) from = mid + 1;
+    else to = mid;
+  }
+  return from && marked[from - 1].position == (int)a->position && marked[from - 1].end > a->base_start;
 }
 
 GFNT_BidiDirection glayinline_lay_annotation_direction(const LI_Paragraph * p, const LI_Annotation * a) {
@@ -669,14 +698,15 @@ static GFNT_F26Dot6 annotation_piece_advance(const PAnnotation * a, size_t lo, s
   return sum > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)sum;
 }
 
-bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_start, size_t base_end) {
+bool glayinline_lay_box_base(const LI_Paragraph * p, size_t b, size_t * start, size_t * end) {
   if (!b || !p->boxes[b - 1].first) return false;
-  /* The nearest base box at or around it: one further out covers more, so is outside if this one is. */
+  /* The nearest base box at or around it: one further out covers more, so is outside a base if this one is. */
   const size_t base = p->boxes[b - 1].base_around;
   if (!base) return false;
   const PBox * box = &p->boxes[base - 1];
-  return p->cp_byte[p->units[box->first - 1].cp_start] >= base_start
-      && p->cp_byte[p->units[box->last - 1].cp_end] <= base_end;
+  *start = p->cp_byte[p->units[box->first - 1].cp_start];
+  *end = p->cp_byte[p->units[box->last - 1].cp_end];
+  return true;
 }
 
 bool glayinline_lay_box_outside_base(const LI_Paragraph * p, size_t b, size_t base_box) {
@@ -826,16 +856,20 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
    * emphasis marks on its side it is kept as an empty one instead, which takes no room along the line and joins
    * nothing, so that the marks go outside it as they do outside a shown one (css-text-decor-4: "This includes
    * auto-hidden and empty ruby annotations"). */
-  bool marks = false;   /* any emphasis at all, without which none is under any */
-  for (size_t i = 0; i < count; i++) marks = marks || items[i].kind == GLAYINLINE_ANNOTATION_EMPHASIS;
+  MarkedStretch * marked = p->allocator->malloc_fn(p->allocator->ctx, count * sizeof *marked);
+  if (!marked) return GLAYINLINE_ERR_OOM;
+  const size_t marks = marked_stretches(items, count, marked);
   for (size_t i = 0; marks && i < count; i++) {
-    shown += annotation_hidden(text, &items[i]) && under_emphasis(items, count, i);
+    shown += annotation_hidden(text, &items[i]) && under_emphasis(marked, marks, &items[i]);
   }
   kept = shown ? p->allocator->malloc_fn(p->allocator->ctx, shown * sizeof *kept) : NULL;
-  if (shown && !kept) return GLAYINLINE_ERR_OOM;
+  if (shown && !kept) {
+    p->allocator->free_fn(p->allocator->ctx, marked);
+    return GLAYINLINE_ERR_OOM;
+  }
   for (size_t i = 0, k = 0; i < count; i++) {
     if (!annotation_hidden(text, &items[i])) kept[k++] = items[i];
-    else if (marks && under_emphasis(items, count, i)) {
+    else if (marks && under_emphasis(marked, marks, &items[i])) {
       kept[k] = items[i];
       kept[k].text = NULL;
       kept[k].text_length = 0;
@@ -846,6 +880,7 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
       k++;
     }
   }
+  p->allocator->free_fn(p->allocator->ctx, marked);
   r = create_annotations_shown(p, text, kept, shown, error);
   if (kept) p->allocator->free_fn(p->allocator->ctx, kept);
   return r;

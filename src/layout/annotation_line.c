@@ -193,32 +193,96 @@ static GLAYINLINE_Result clone_annotation_tree(const GLAYINLINE_Allocator * allo
   return GLAYINLINE_OK;
 }
 
+/** A glyph of a line: its cluster, and where it runs along the line. */
+typedef struct {
+  size_t cluster;
+  GFNT_F26Dot6 lo, hi;
+} BaseGlyph;
+
+/** A box piece of a line in an annotation's base: the bytes of the nearest base box at or around it. */
+typedef struct {
+  size_t start, end;
+  const LI_BoxPiece * piece;
+} BasePiece;
+
+/** What the bases on one line are made of, in the order of the text: a base is a stretch of it. */
+typedef struct {
+  BaseGlyph * glyphs;
+  BasePiece * pieces;
+  size_t glyph_count, piece_count;
+} LineBases;
+
+static int glyph_order(const void * x, const void * y) {
+  const BaseGlyph * a = x, * b = y;
+  return a->cluster < b->cluster ? -1 : a->cluster > b->cluster;
+}
+
+static int piece_order(const void * x, const void * y) {
+  const BasePiece * a = x, * b = y;
+  return a->start < b->start ? -1 : a->start > b->start;
+}
+
+static void line_bases_free(const GLAYINLINE_Allocator * allocator, LineBases * bases) {
+  allocator->free_fn(allocator->ctx, bases->glyphs);
+  allocator->free_fn(allocator->ctx, bases->pieces);
+}
+
 /**
- * Where the base's glyphs on @p line run. A block ellipsis mark the caller put inside the base is not the base, and
+ * The bases' glyphs and box pieces on @p line. A block ellipsis mark the caller put inside a base is not the base, and
  * on the mark's line nothing of the base after it is kept (what hangs or ends the line there is not text it shows).
  */
-static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_t base_start, size_t base_end,
-    bool vertical, size_t base_box, GFNT_F26Dot6 hang_lo, GFNT_F26Dot6 hang_hi, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
-  bool found = false;
-  size_t mark_lo = 0, mark_hi = 0;
+static GLAYINLINE_Result line_bases_init(const LI_Paragraph * p, const LI_Line * line, bool vertical, LineBases * out) {
+  const GLAYINLINE_Allocator * allocator = p->allocator;
+  size_t mark_lo = 0, mark_hi = 0, count = 0;
+  memset(out, 0, sizeof *out);
   if (p->ell_box_hi) {
     mark_lo = p->cp_byte[p->units[p->ell_box_lo].cp_start];
     mark_hi = line->start <= mark_lo && mark_lo < line->end ? SIZE_MAX : p->cp_byte[p->units[p->ell_box_hi - 1].cp_end];
+  }
+  for (size_t ri = 0; ri < line->run_count; ri++) count += line->runs[ri].glyph_count;
+  out->glyphs = allocator->calloc_fn(allocator->ctx, count ? count : 1, sizeof *out->glyphs);
+  out->pieces = allocator->calloc_fn(allocator->ctx, line->box_count ? line->box_count : 1, sizeof *out->pieces);
+  if (!out->glyphs || !out->pieces) {
+    line_bases_free(allocator, out);
+    return GLAYINLINE_ERR_OOM;
   }
   for (size_t ri = 0; ri < line->run_count; ri++) {
     const LI_LineRun * run = &line->runs[ri];
     for (size_t gi = 0; gi < run->glyph_count; gi++) {
       const LI_PlacedGlyph * glyph = &run->glyphs[gi];
-      if (glyph->cluster < base_start || glyph->cluster >= base_end) continue;
       if (glyph->cluster >= mark_lo && glyph->cluster < mark_hi) continue;
       /* A line read upward has its pen at a glyph's far end. */
-      GFNT_F26Dot6 start = !vertical ? glyph->pen_x
+      const GFNT_F26Dot6 start = !vertical ? glyph->pen_x
           : p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? glyph->pen_y - glyph->advance : glyph->pen_y;
-      GFNT_F26Dot6 end = start + glyph->advance;
-      if (!found || start < *lo) *lo = start;
-      if (!found || end > *hi) *hi = end;
-      found = true;
+      out->glyphs[out->glyph_count++] = (BaseGlyph){glyph->cluster, start, start + glyph->advance};
     }
+  }
+  for (size_t k = 0; k < line->box_count; k++) {
+    const LI_BoxPiece * piece = &line->boxes[k];
+    size_t start, end;
+    if (!glayinline_lay_box_base(p, piece->box + 1, &start, &end)) continue;
+    out->pieces[out->piece_count++] = (BasePiece){start, end, piece};
+  }
+  if (out->glyph_count > 1) qsort(out->glyphs, out->glyph_count, sizeof *out->glyphs, glyph_order);
+  if (out->piece_count > 1) qsort(out->pieces, out->piece_count, sizeof *out->pieces, piece_order);
+  return GLAYINLINE_OK;
+}
+
+/** Where the base's glyphs and boxes on a line run. */
+static bool line_base_extent(const LI_Paragraph * p, const LineBases * bases, size_t base_start, size_t base_end,
+    size_t base_box, GFNT_F26Dot6 hang_lo, GFNT_F26Dot6 hang_hi, GFNT_F26Dot6 * lo, GFNT_F26Dot6 * hi) {
+  bool found = false;
+  size_t at = 0;
+  for (size_t to = bases->glyph_count; at < to;) {
+    const size_t mid = at + (to - at) / 2;
+    if (bases->glyphs[mid].cluster < base_start) at = mid + 1;
+    else to = mid;
+  }
+  for (; at < bases->glyph_count && bases->glyphs[at].cluster < base_end; at++) {
+    const BaseGlyph * glyph = &bases->glyphs[at];
+    if (!found || glyph->lo < *lo) *lo = glyph->lo;
+    if (!found || glyph->hi > *hi) *hi = glyph->hi;
+    found = true;
   }
   /* What the ruby hangs over its neighbors, which the base's content gave back, is part of the column. */
   if (found) {
@@ -226,10 +290,15 @@ static bool line_base_extent(const LI_Paragraph * p, const LI_Line * line, size_
     *hi += hang_hi;
   }
   /* So are the margins, borders and paddings of the base boxes, whose pieces already reach out over what hangs. */
-  for (size_t k = 0; k < line->box_count; k++) {
-    const LI_BoxPiece * piece = &line->boxes[k];
-    if (!glayinline_lay_box_in_base(p, piece->box + 1, base_start, base_end)
-        || glayinline_lay_box_outside_base(p, piece->box + 1, base_box)) continue;
+  at = 0;
+  for (size_t to = bases->piece_count; at < to;) {
+    const size_t mid = at + (to - at) / 2;
+    if (bases->pieces[mid].start < base_start) at = mid + 1;
+    else to = mid;
+  }
+  for (; at < bases->piece_count && bases->pieces[at].start <= base_end; at++) {
+    const LI_BoxPiece * piece = bases->pieces[at].piece;
+    if (bases->pieces[at].end > base_end || glayinline_lay_box_outside_base(p, piece->box + 1, base_box)) continue;
     if (!found || piece->pos < *lo) *lo = piece->pos;
     if (!found || piece->pos + piece->size > *hi) *hi = piece->pos + piece->size;
     found = true;
@@ -702,13 +771,13 @@ size_t glayinline_lay_inter_character_unit(const LI_Paragraph * p, const PAnnota
  * centered in it. The shifts are those of a column's text.
  */
 static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAnnotation * source, size_t index,
-    const LI_Line * base_line, size_t base_start, size_t base_end, const LI_Line * column, GFNT_F26Dot6 * along,
+    const LI_Line * base_line, const LineBases * bases, size_t base_start, size_t base_end, const LI_Line * column, GFNT_F26Dot6 * along,
     GFNT_F26Dot6 * across, GFNT_F26Dot6 * dx, GFNT_F26Dot6 * dy, LI_Rect * box) {
   GFNT_F26Dot6 lo = 0, hi = 0;
   int64_t before = 0, total = 0, top, bottom;
   size_t line_lo = 0, line_hi;
 
-  if (!line_base_extent(p, base_line, base_start, base_end, false, source->descriptor.base_box, 0, 0, &lo, &hi)) hi = base_line->offset;
+  if (!line_base_extent(p, bases, base_start, base_end, source->descriptor.base_box, 0, 0, &lo, &hi)) hi = base_line->offset;
   for (size_t i = source->base_head; i != SIZE_MAX; i = p->annotations[i].base_next) {
     const PAnnotation * other = &p->annotations[i];
     if (other->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER) continue;
@@ -840,7 +909,7 @@ static void rebase_annotation_text(LI_LineAnnotation * out, size_t origin) {
 }
 
 static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PAnnotation * source,
-    size_t index, LI_Line * base_line, size_t base_start, size_t base_end,
+    size_t index, LI_Line * base_line, const LineBases * bases, size_t base_start, size_t base_end,
     size_t base_cp_start, size_t base_cp_end,
     LI_LineAnnotation * out, GLAYINLINE_Error * error) {
   LI_Layout shaped = {0};
@@ -944,7 +1013,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     if (d > track_descent) track_descent = d;
   }
   if (inter) {
-    r = place_inter_character(p, source, index, base_line, base_start, base_end, source_line, &shift_along,
+    r = place_inter_character(p, source, index, base_line, bases, base_start, base_end, source_line, &shift_along,
         &shift_across, &dx, &dy, &out->box);
     if (r != GLAYINLINE_OK) goto done;
     vertical = true;   // its text is a column, moved as one
@@ -959,7 +1028,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
     glayinline_lay_ruby_overhang(p, glayinline_lay_ruby_head(p, source), line_lo, line_hi, &before, &after);
   }
-  if (!line_base_extent(p, base_line, base_start, base_end, vertical, source->descriptor.base_box, rtl ? after : before, rtl ? before : after,
+  if (!line_base_extent(p, bases, base_start, base_end, source->descriptor.base_box, rtl ? after : before, rtl ? before : after,
           &lo, &hi)) {
     lo = base_line->offset - (rtl ? after : before);
     hi = base_line->offset + (rtl ? before : after);
@@ -1195,6 +1264,70 @@ static size_t annotations_on(const LI_Paragraph * p, size_t lo, size_t hi, size_
   return count;
 }
 
+/** Place the annotations @p on a line, whose records are allocated. */
+static GLAYINLINE_Result place_annotations_on(const LI_Paragraph * p, LI_Line * line, const LineBases * bases,
+    const size_t * on, size_t on_count, size_t line_lo, size_t line_hi, GLAYINLINE_Error * error) {
+  for (size_t o = 0; o < on_count; o++) {
+    const size_t ai = on[o];
+    const PAnnotation * annotation = &p->annotations[ai];
+    const size_t first = p->cp_byte[annotation->cp_start];
+    const size_t last = p->cp_byte[annotation->cp_end];
+    if (annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
+      if (line->end > first && line->start < last) {
+        size_t cp_start = annotation->cp_start, cp_end = annotation->cp_end;
+        while (cp_start < cp_end && p->cp_byte[cp_start + 1] <= line->start) cp_start++;
+        while (cp_end > cp_start && p->cp_byte[cp_end - 1] >= line->end) cp_end--;
+        size_t fragment_start, fragment_end;
+        const bool inter = annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+        if (inter) {
+          /* Whole, on the line that holds the base's rightmost unit, which it is spliced in after. */
+          const size_t at = p->cp_byte[p->units[glayinline_lay_inter_character_unit(p, annotation)].cp_start];
+          if (at < line->start || at >= line->end) continue;
+        }
+        const bool full_group = annotation->descriptor.group_break
+            || (cp_start == annotation->cp_start && cp_end == annotation->cp_end);
+        if (!full_group && !inter && !ruby_fragment_text_range(annotation, cp_start, cp_end,
+                &fragment_start, &fragment_end)) continue;
+        size_t base_start = full_group ? first : p->cp_byte[cp_start];
+        size_t base_end = full_group ? last : p->cp_byte[cp_end];
+        GLAYINLINE_Result r = append_line_annotation(p, annotation, ai, line, bases, base_start, base_end,
+            full_group ? annotation->cp_start : cp_start,
+            full_group ? annotation->cp_end : cp_end,
+            &((LI_LineAnnotation *)line->annotations)[line->annotation_count], error);
+        if (r != GLAYINLINE_OK) return r;
+        line->annotation_count++;
+      }
+    }
+    else {
+      const size_t to = annotation->unit_end < line_hi ? annotation->unit_end : line_hi;
+      for (size_t u = annotation->unit_start > line_lo ? annotation->unit_start : line_lo; u < to; u++) {
+        const Unit * unit = &p->units[u];
+        size_t start = p->cp_byte[unit->cp_start], end = p->cp_byte[unit->cp_end];
+        if (!emphasis_mark_on(p, annotation, u, line)) continue;
+        const bool use_default = annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT
+            || annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN;
+        const bool cjk_vertical = p->vertical && glayinline_lay_is_ideographic(p->cps[unit->cp_start]);
+        PAnnotation alternate_mark;
+        const PAnnotation * emitted = annotation;
+        GLAYINLINE_Result r;
+        if (use_default && cjk_vertical != (strcmp(annotation->text, "﹅") == 0)) {
+          alternate_mark = *annotation;
+          alternate_mark.shaped = annotation->alternate_shaped;
+          alternate_mark.advance = annotation->alternate_advance;
+          alternate_mark.ascent = annotation->alternate_ascent;
+          alternate_mark.descent = annotation->alternate_descent;
+          emitted = &alternate_mark;
+        }
+        r = append_line_annotation(p, emitted, ai, line, bases, start, end,
+            unit->cp_start, unit->cp_end, &((LI_LineAnnotation *)line->annotations)[line->annotation_count], error);
+        if (r != GLAYINLINE_OK) return r;
+        line->annotation_count++;
+      }
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result add_annotations_on(const LI_Paragraph * p, LI_Line * lines, size_t line_count, size_t * on,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
@@ -1230,64 +1363,12 @@ static GLAYINLINE_Result add_annotations_on(const LI_Paragraph * p, LI_Line * li
     LI_LineAnnotation * records = allocator->calloc_fn(allocator->ctx, count, sizeof *records);
     if (!records) return GLAYINLINE_ERR_OOM;
     line->annotations = records;
-    for (size_t o = 0; o < on_count; o++) {
-      const size_t ai = on[o];
-      const PAnnotation * annotation = &p->annotations[ai];
-      const size_t first = p->cp_byte[annotation->cp_start];
-      const size_t last = p->cp_byte[annotation->cp_end];
-      if (annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
-        if (line->end > first && line->start < last) {
-          size_t cp_start = annotation->cp_start, cp_end = annotation->cp_end;
-          while (cp_start < cp_end && p->cp_byte[cp_start + 1] <= line->start) cp_start++;
-          while (cp_end > cp_start && p->cp_byte[cp_end - 1] >= line->end) cp_end--;
-          size_t fragment_start, fragment_end;
-          const bool inter = annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER;
-          if (inter) {
-            /* Whole, on the line that holds the base's rightmost unit, which it is spliced in after. */
-            const size_t at = p->cp_byte[p->units[glayinline_lay_inter_character_unit(p, annotation)].cp_start];
-            if (at < line->start || at >= line->end) continue;
-          }
-          const bool full_group = annotation->descriptor.group_break
-              || (cp_start == annotation->cp_start && cp_end == annotation->cp_end);
-          if (!full_group && !inter && !ruby_fragment_text_range(annotation, cp_start, cp_end,
-                  &fragment_start, &fragment_end)) continue;
-          size_t base_start = full_group ? first : p->cp_byte[cp_start];
-          size_t base_end = full_group ? last : p->cp_byte[cp_end];
-          GLAYINLINE_Result r = append_line_annotation(p, annotation, ai, line, base_start, base_end,
-              full_group ? annotation->cp_start : cp_start,
-              full_group ? annotation->cp_end : cp_end,
-              &records[line->annotation_count], error);
-          if (r != GLAYINLINE_OK) return r;
-          line->annotation_count++;
-        }
-      }
-      else {
-        const size_t to = annotation->unit_end < line_hi ? annotation->unit_end : line_hi;
-        for (size_t u = annotation->unit_start > line_lo ? annotation->unit_start : line_lo; u < to; u++) {
-          const Unit * unit = &p->units[u];
-          size_t start = p->cp_byte[unit->cp_start], end = p->cp_byte[unit->cp_end];
-          if (!emphasis_mark_on(p, annotation, u, line)) continue;
-          const bool use_default = annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT
-              || annotation->descriptor.mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN;
-          const bool cjk_vertical = p->vertical && glayinline_lay_is_ideographic(p->cps[unit->cp_start]);
-          PAnnotation alternate_mark;
-          const PAnnotation * emitted = annotation;
-          GLAYINLINE_Result r;
-          if (use_default && cjk_vertical != (strcmp(annotation->text, "﹅") == 0)) {
-            alternate_mark = *annotation;
-            alternate_mark.shaped = annotation->alternate_shaped;
-            alternate_mark.advance = annotation->alternate_advance;
-            alternate_mark.ascent = annotation->alternate_ascent;
-            alternate_mark.descent = annotation->alternate_descent;
-            emitted = &alternate_mark;
-          }
-          r = append_line_annotation(p, emitted, ai, line, start, end,
-              unit->cp_start, unit->cp_end, &records[line->annotation_count], error);
-          if (r != GLAYINLINE_OK) return r;
-          line->annotation_count++;
-        }
-      }
-    }
+    LineBases bases;
+    GLAYINLINE_Result r = line_bases_init(p, line, p->vertical, &bases);
+    if (r != GLAYINLINE_OK) return r;
+    r = place_annotations_on(p, line, &bases, on, on_count, line_lo, line_hi, error);
+    line_bases_free(allocator, &bases);
+    if (r != GLAYINLINE_OK) return r;
   }
   return GLAYINLINE_OK;
 }

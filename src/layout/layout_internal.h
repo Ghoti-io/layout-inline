@@ -885,8 +885,8 @@ typedef struct {
 GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator * allocator, const LI_Annotation * a,
     const LI_TextStyle * style, size_t start, size_t end, LI_AnnotationContent * out);
 
-/** Whether box @p b (1-based) is a ruby's base box, or inside one, within [@p base_start, @p base_end) bytes. */
-bool glayinline_lay_box_in_base(const LI_Paragraph * p, size_t b, size_t base_start, size_t base_end);
+/** The bytes of the nearest ruby base box at or around box @p b (1-based); false where it is in none, or has no units. */
+bool glayinline_lay_box_base(const LI_Paragraph * p, size_t b, size_t * start, size_t * end);
 /** Whether box @p b holds, or is, an outer ruby's base box that holds @p base_box: its edges are not that column's. */
 bool glayinline_lay_box_outside_base(const LI_Paragraph * p, size_t b, size_t base_box);
 
