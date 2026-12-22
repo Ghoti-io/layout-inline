@@ -8713,8 +8713,6 @@ TEST(LayoutSpanShaping, SpansThatDifferOnlyInWhatTheShaperDoesNotReadAreShapedTo
       {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 16; }},
       {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 16; }},
       {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH; s.line_height.value = 3 * kSize; }},
-      {"alignment", [](GLAYINLINE_TextStyle & s) { s.alignment = GLAYINLINE_ALIGNMENT_MIDDLE; }},
-      {"baseline_shift", [](GLAYINLINE_TextStyle & s) { s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER; }},
   };
 
   for (const auto & [name, edit] : edits) {
@@ -8725,6 +8723,50 @@ TEST(LayoutSpanShaping, SpansThatDifferOnlyInWhatTheShaperDoesNotReadAreShapedTo
       EXPECT_EQ(glyphs[0].first, 0u) << name << ": and it stays with the span it starts in";
     }
   }
+}
+
+TEST(LayoutSpanShaping, VerticalAlignBreaksShaping) {
+  // CSS Text 3, #boundary-shaping: `vertical-align` that is not the initial value.
+  Fixture font;
+  EXPECT_EQ(fi_in_two_spans(font, [](GLAYINLINE_TextStyle & s) { s.alignment = GLAYINLINE_ALIGNMENT_MIDDLE; }).size(), 2u);
+  EXPECT_EQ(fi_in_two_spans(font, [](GLAYINLINE_TextStyle & s) { s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER; }).size(), 2u);
+}
+
+TEST(LayoutSpanShaping, ABoxEdgeWithRoomBreaksShapingAndOneWithoutDoesNot) {
+  // CSS Text 3, #boundary-shaping: a margin, border or padding that is not zero, on the side the two characters meet at. A box
+  // round the "i", and one round the "f".
+  Fixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  for (auto & span : spans) {
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  const auto glyphs = [&](size_t at, double start, double end, bool raised) {
+    GLAYINLINE_InlineBox box{};
+    box.start = at;
+    box.end = at + 1;
+    box.style = spans[0].style;
+    box.edge_start = start;
+    box.edge_end = end;
+    if (raised) box.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER;
+    GLAYINLINE_ParagraphOptions po{};
+    po.boxes = &box;
+    po.box_count = 1;
+    Para para("fi", spans, po);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    return line_glyphs(para.layout).size();
+  };
+  EXPECT_EQ(glyphs(1, 0, 0, false), 1u);
+  EXPECT_EQ(glyphs(1, 4, 0, false), 2u);
+  EXPECT_EQ(glyphs(1, 0, 4, false), 1u) << "the far edge";
+  EXPECT_EQ(glyphs(0, 0, 4, false), 2u);
+  EXPECT_EQ(glyphs(0, 4, 0, false), 1u) << "the far edge";
+  EXPECT_EQ(glyphs(1, 0, 0, true), 2u);
+  EXPECT_EQ(glyphs(0, 0, 0, true), 2u);
 }
 
 TEST(LayoutSpanShaping, AGlyphThatCoversTwoSpansTakesTheSpacingOfTheSpanItStartsIn) {

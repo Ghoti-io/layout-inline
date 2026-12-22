@@ -778,8 +778,9 @@ static bool variation_equal(const GFNT_Variation * a, const GFNT_Variation * b) 
 /**
  * Whether the text of two adjacent spans can be shaped as one item: every input of the shaper is the
  * same, so kerning, ligatures and joining carry across the edge (CSS Text 3, 7.3: the break between
- * boxes does not by itself stop them). What differs may be anything the shaper does not read, such as
- * letter-spacing, word-spacing, line-height, vertical-align and the metrics policy: the shaped runs are
+ * boxes does not by itself stop them), and the two stand on one baseline: that section has `vertical-align` break
+ * shaping. What else differs may be anything the shaper does not read, such as
+ * letter-spacing, word-spacing, line-height and the metrics policy: the shaped runs are
  * split at the span edge afterwards. A feature that covers a span only partly cannot be shared.
  */
 static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b) {
@@ -789,6 +790,8 @@ static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b)
       || a->forbid_synthesis != b->forbid_synthesis || a->text_orientation != b->text_orientation
       || a->size_adjust.metric != b->size_adjust.metric || a->size_adjust.value != b->size_adjust.value
       || a->size_adjust.from_font != b->size_adjust.from_font
+      || a->alignment != b->alignment || a->baseline_shift != b->baseline_shift
+      || a->baseline_shift_value != b->baseline_shift_value
       || !variation_equal(a->variation, b->variation)
       || (a->face_features == NULL) != (b->face_features == NULL)
       || (a->face_variations == NULL) != (b->face_variations == NULL)) {
@@ -2795,6 +2798,15 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       }
       cs->edge[cs->span_cp[s]] = true;
       before = s;
+    }
+    /* css-text-3 #boundary-shaping: shaping is broken at an inline box's edge where a margin, a border or padding is not zero, and at
+     * both where its `vertical-align` is not the initial value. (An isolate's edges are below.) */
+    for (size_t b = 0; b < options->box_count; b++) {
+      const LI_InlineBox * box = &options->boxes[b];
+      const bool moved = box->style.alignment != GLAYINLINE_ALIGNMENT_BASELINE
+          || box->style.baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE;
+      if (moved || box->edge_start || box->start_part || box->edge_start_cancels) cs->edge[cp_at_span_edge(cs, box->start)] = true;
+      if (moved || box->edge_end || box->end_part || box->edge_end_cancels) cs->edge[cp_at_span_edge(cs, box->end)] = true;
     }
     for (size_t i = 1; i < cs->n; i++) {
       if (cs->levels[i] != cs->levels[i - 1] || (p->vertical && cs->ori[i] != cs->ori[i - 1])) {

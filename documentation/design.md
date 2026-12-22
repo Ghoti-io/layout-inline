@@ -169,9 +169,11 @@ division when it does not.
 into items at script edges (`guni_script_items`), level changes and the edges of spans
 that differ in an input of the shaper (the face list and its locations, the size,
 `font-size-adjust`, language, capitals, position, features that cover a span only in part,
-and an inline object); each item is shaped with its span's face list by
+and an inline object) or in `vertical-align`, and at the inline box edges CSS Text 3 names
+(#boundary-shaping: one with a margin, border or padding that is not zero, and both of a box whose
+`vertical-align` is not the initial value); each item is shaped with its span's face list by
 `gfnt_faces_shape()`. Spans that differ only in what the shaper does not read
-(letter-spacing, word-spacing, line-height, vertical-align, the line-metrics policy) are
+(letter-spacing, word-spacing, line-height, the line-metrics policy) are
 shaped together, so kerning, ligatures and joining carry across the edge, as CSS Text 3
 asks; the shaped runs are then cut at the span edges, each part taking its own span's
 metrics and spacing. A glyph that covers characters of two spans (a ligature) stays with
