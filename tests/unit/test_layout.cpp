@@ -16026,6 +16026,17 @@ TEST(LayoutTextFit, ConsistentTakesTheSmallestFactorAndPerLineEachLinesOwn) {
   EXPECT_EQ(fit_factors("ab\nab", 1280, kGrow, kPerLineAll, 0, pre_line), (V{2.0, 2.0}));
 }
 
+TEST(LayoutTextFit, WhatFollowsALastForcedBreakIsNoLineBoxAndHoldsNothing) {
+  GLAYINLINE_ParagraphOptions pre_line{};
+  pre_line.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  EXPECT_EQ(fit_factors("ab\n", 1280, kGrow, kConsistent, 0, pre_line), (V{2.0, 2.0}));
+  EXPECT_EQ(fit_factors("ab\nab\n", 1280, kGrow, kConsistent, 0, pre_line), (V{2.0, 2.0, 2.0}));
+  // A blank line is a line box with nothing to scale: "the line scaling factor for a line box with no scalable parts is 1".
+  EXPECT_EQ(fit_factors("ab\n\nab", 1280, kGrow, kConsistent, 0, pre_line), (V{1.0, 1.0, 1.0}));
+  // A paragraph of nothing else has 1.
+  EXPECT_EQ(fit_factors("\n", 1280, kGrow, kConsistent, 0, pre_line)[0], 1.0);
+}
+
 TEST(LayoutTextFit, AHangingSpaceCountsAsRoomAndFixedSpacingIsNotScaled) {
   // "ab ab" in 1000 breaks after the space; the space hangs, so the first line's 640 of text has 360 of room.
   EXPECT_NEAR(fit_factors("ab ab", 1000, kGrow, kPerLineAll)[0], (640.0 + 360) / 640, 1e-2);

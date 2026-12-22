@@ -75,12 +75,16 @@ GLAYINLINE_Result glayinline_engine_text_fit(const LI_Paragraph * p, const LI_La
   }
   *count = l->line_count;
   if (scope == 0 && mode != 0) {
-    /* One factor for all lines: the smallest. */
-    smallest = INFINITY;
+    /* One factor for all lines: the smallest. What follows a last forced break holds no text and is no line box (CSS 2,
+     * 9.4.2: one with no text, no preserved white space and nothing else in it is "treated as not existing"). */
+    bool any = false;
     for (size_t i = 0; i < l->line_count; i++) {
-      const double raw = raw_factor(p, l, &l->lines[i]);
+      double raw;
 
-      if (raw < smallest) smallest = raw;
+      if (l->lines[i].start == l->lines[i].end) continue;
+      raw = raw_factor(p, l, &l->lines[i]);
+      if (!any || raw < smallest) smallest = raw;
+      any = true;
     }
   }
   for (size_t i = 0; i < l->line_count && i < capacity; i++) {

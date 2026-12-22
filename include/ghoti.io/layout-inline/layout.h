@@ -3175,7 +3175,8 @@ typedef enum GLAYINLINE_TextFitScope {
  * `text-indent`, and an inline box's padding, border and margin are lengths, and are not) and B the room left in the line,
  * the hanging spaces counted as room, negative where the text overflows. A line with nothing to scale has 1; a line whose
  * fixed parts overflow by more than the scalable ones is scaled to 0. With `consistent` every line has the smallest of those
- * (an empty line or one of only objects is 1, so it keeps the others from growing). @p mode then keeps `grow` from
+ * (a blank line or one of only objects is 1, so it keeps the others from growing; the line with no text after a last forced
+ * break is no line box, and does not). @p mode then keeps `grow` from
  * shrinking and `shrink` from growing, and @p limit clamps: `grow` to at most it when it is 1 or more, `shrink` to at least it
  * when it is between 0 and 1 (any other value is no limit; 0 is an omitted percentage).
  *

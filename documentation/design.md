@@ -1776,7 +1776,8 @@ case of it. The full contract is in the header; what is decided here:
   scaling factor, (A + B) / A, where A is the inline size of the scalable parts (the text, but not a hanging space or an
   inline object, and the `text-autospace` gaps) and B the room left in the line box with the hanging spaces counted as room.
   `consistent` takes the smallest factor of every line (a line with nothing to scale is 1, so it holds the rest down:
-  the text says the smallest and gives such a line 1); `per-line` leaves out the last line and any that ends at a forced
+  the text says the smallest and gives such a line 1; what follows a last forced break has no text and is no line box, so
+  it holds nothing down); `per-line` leaves out the last line and any that ends at a forced
   break, which is the `last` flag; `grow` and `shrink` clamp at 1 on the side they do not move, and the percentage clamps on
   the side they do (a limit on the other side of 100% is no limit, as the text says). A line whose fixed parts overflow by
   more than the scalable ones is 0. It measures and does not scale: text fitting comes after wrapping, so the lines keep
