@@ -2669,7 +2669,8 @@ static bool overflow_hide(void * ctx, const OverflowCluster * cluster) {
 }
 
 /* A kept cluster: the mark at each edge goes against the nearest one past what that edge hid (every kept one when it
- * hid nothing). The line's first character, kept where it would have been hidden, is not what the mark goes beside. */
+ * hid nothing). Which side of the hidden part a cluster is on is where it begins from there: its far end is a sum of
+ * advances, and can be the least bit over the next one's pen. */
 static bool overflow_place(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
   const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
@@ -2677,8 +2678,8 @@ static bool overflow_place(void * ctx, const OverflowCluster * cluster) {
   const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
 
   if ((by_low || by_high) && c->start != s->first_byte) return true;
-  if (s->low_hidden == -INFINITY || c->lo >= s->low_hidden) s->low_keep = least(s->low_keep, c->lo);
-  if (s->high_hidden == INFINITY || c->hi <= s->high_hidden) s->high_keep = most(s->high_keep, c->hi);
+  if (s->low_hidden == -INFINITY || c->hi > s->low_hidden) s->low_keep = least(s->low_keep, c->lo);
+  if (s->high_hidden == INFINITY || c->lo < s->high_hidden) s->high_keep = most(s->high_keep, c->hi);
   return true;
 }
 

@@ -18271,6 +18271,42 @@ TEST(LayoutTextOverflow, AnEllipsisHidesWholeClustersAtTheEdgeAndLeavesTheLayout
   EXPECT_TRUE(r.hidden.empty());
 }
 
+TEST(LayoutTextOverflow, AMarkGoesBesideALetterThatEndsTheLeastBitOverTheNext) {
+  // A letter's end is its pen and its advance added up, which in fractions of a pixel can come out just over the next
+  // letter's pen. It is still the letter before the hidden ones, and the mark goes after it, not over it.
+  Font font({'A', 'B'});
+  Para para("ABABAB", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const double bit = 1e-9;
+  GLAYINLINE_ClusterExtent over[] = {{1, kLetter, 2 * kLetter + bit}, {4, 4 * kLetter - bit, 5 * kLetter}};
+  GLAYINLINE_TextOverflowOptions o{};
+  o.extents = over;
+  o.extent_count = 2;
+  o.low = 0;
+  o.high = 1100;
+  o.high_mark = true;
+  o.high_advance = 400;
+  Overflow r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  ASSERT_EQ(r.hidden.size(), 4u);
+  EXPECT_EQ(r.high.mark_pos, 2 * kLetter + bit);
+
+  // The same at the low edge: the fifth letter begins just before the fourth, the last hidden, ends.
+  o = {};
+  o.extents = over;
+  o.extent_count = 2;
+  o.low = 3 * kLetter;
+  o.high = 6 * kLetter;
+  o.low_mark = true;
+  o.low_advance = kLetter - 10;
+  o.low += 1;
+  r = text_overflow(para, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  ASSERT_EQ(r.hidden.size(), 3u);
+  EXPECT_EQ(r.low.mark_pos, 4 * kLetter - bit - o.low_advance);
+}
+
 TEST(LayoutTextOverflow, TheFirstCharacterIsClippedAndTheLowEdgeHidesFromItsSide) {
   Font font({'A', 'B'});
   Para para("ABABAB", {font.face});
