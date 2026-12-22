@@ -22196,6 +22196,26 @@ TEST(LayoutBoxes, AColumnReadUpwardIsInTheSegmentItWasGiven) {
   }
 }
 
+// A line that needs no width fits where floats leave none (CSS 2 9.5: a line moves down until some of its content fits).
+TEST(LayoutFloats, AForcedBreakAloneFitsWhereNoRoomIsLeft) {
+  Font font(latin());
+  const struct {
+    const char * source, * said;
+  } cases[] = {
+      {"[20*3]\nAA", "@20,0 AA@0,3 | 0,0"},
+      {"[20*3]\n\nAA", "@20,0 @20,1 AA@0,3 | 0,0"},
+      {"[20*2][20*2]\nAA", "@20,0 AA@0,4 | 0,0 0,2"},
+      {"[8*3][>12*3]\nAA", "@8,0 AA@0,3 | 0,0 8,0"},
+      {"[20*3]AA\nAA", "AA@0,3 AA@0,4 | 0,0"},
+      {"[19*3]A\nAA", "A@0,3 AA@0,4 | 0,0"},
+  };
+  for (const auto & c : cases) {
+    Flowed flowed(font, c.source, GLAYINLINE_ParagraphOptions{});
+    ASSERT_EQ(flowed.lay(), GLAYINLINE_OK) << c.source;
+    EXPECT_EQ(flowed.said(), c.said) << c.source;
+  }
+}
+
 TEST(LayoutFloats, BoxEdgesBeforeAnAnchorCountAndThoseAfterItDoNot) {
   Font font(latin());
   const struct {

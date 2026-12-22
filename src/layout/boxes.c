@@ -232,6 +232,19 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
   return GLAYINLINE_OK;
 }
 
+/** Whether the next piece takes no width: a forced break alone, objects of no width. It fits where a band has no width left. */
+static bool takes_no_width(const LI_Paragraph * p, LayoutState * state, size_t unit, size_t limit, GFNT_F26Dot6 top) {
+  const BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, (LI_Room){0, 0}, 0,
+      glayinline_lay_hyphenate_ok(p, state->hyphen_run)
+          && !(state->no_hyphen && state->no_hyphen[state->line_count]),
+      state->cand_at, state->cand_fit);
+  const LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, (LI_Room){0, 0}, top, 0, state->ew,
+      state->tabadv, state->ruby_reclaim, state->spacing_trim);
+  const LI_Band none = {0, 0, top, 0, 0};
+
+  return !piece.invalid && br.end > unit && line_fits(p, &piece, &none);
+}
+
 /**
  * The block position below @p top where the next piece first takes a segment, when the boxes there have no hint to
  * go by: a step at a time, then bisections between the last position that failed and the first that succeeded, down
@@ -498,6 +511,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     LI_Room need = {0, 0};
     size_t retries = 0;
     bool stable = false, have = false, fits = false, again = false, fell = false, kept = false;
+    bool asked_width = false, no_width = false;
     BoxAnchors met;
 
     if (spec->stop && top > spec->block_limit) {
@@ -539,7 +553,11 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
                 "line indentation exceeds the supported coordinate range");
             goto out;
           }
-          room = band.width > 0;
+          if (band.width == 0 && !asked_width) {
+            asked_width = true;   // once a line, however many bands are full
+            no_width = takes_no_width(p, state, unit, spec->end_unit, top);
+          }
+          room = band.width > 0 || (band.width == 0 && no_width);
         }
         if (!room && raw_hint > top && !met.own) {
           top = raw_hint;
