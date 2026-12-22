@@ -2682,6 +2682,20 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layou
     const GLAYINLINE_TextStyle * root, GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start,
     double * trim_end, GLAYINLINE_Error * error);
 
+/**
+ * @brief The size the first face of a style is set at: its `size`, by the factor its `size_adjust` gives that face at its
+ *   location (CSS Fonts 4, `font-size-adjust`). Not rounded, where a paragraph sets text at the nearest 1/64 of its unit.
+ *
+ * For a caller that reads metrics of the first available font itself, as those of a formula, and must agree with text in it.
+ *
+ * @param style Its first face, size, variation and `size_adjust` are read.
+ * @param size Receives the size, in the style's unit: 0 for a factor or a size of 0. Written only on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, no face, a size that is negative or not finite, a
+ *   `size_adjust` that a paragraph refuses, or an adjusted size that is not finite), or the font's error.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style, double * size,
+    GLAYINLINE_Error * error);
+
 /** @brief Where an initial letter (CSS `initial-letter`) goes; see ::glayinline_initial_letter_box(). */
 typedef struct GLAYINLINE_InitialLetterBox {
   double size;     ///< The font size to set the letter at.

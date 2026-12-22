@@ -9747,6 +9747,14 @@ TEST(TextBoxTrim, AnEdgeThatSideCannotHaveOrASceneItCannotDoIsRefused) {
   adjusted.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false};
   EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &adjusted, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID)
       << "font-size-adjust: 0 sets the text at size 0";
+  double size = -1;
+  EXPECT_EQ(glayinline_first_font_size(&adjusted, &size, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(size, 0);
+  EXPECT_EQ(glayinline_first_font_size(nullptr, &size, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_first_font_size(&adjusted, nullptr, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_first_font_size(&no_face, &size, nullptr), GLAYINLINE_ERR_INVALID);
+  adjusted.size_adjust.value = -1;
+  EXPECT_EQ(glayinline_first_font_size(&adjusted, &size, nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_Layout empty{};
   EXPECT_EQ(glayinline_text_box_trim(&empty, &p.span.style, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_Layout no_lines = p.para->layout;

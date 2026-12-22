@@ -82,6 +82,37 @@ GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Va
   return GLAYINLINE_OK;
 }
 
+GLAYINLINE_Result glayinline_first_font_size(const GLAYINLINE_TextStyle * style, double * size, GLAYINLINE_Error * error) {
+  const GFNT_Variation * variation;
+  const GLAYINLINE_SizeAdjust * adjust;
+  double factor = 1.0;
+  GLAYINLINE_Result r;
+
+  glayinline_error_clear(error);
+  if (!style || !size || !style->faces || !style->face_count || !style->faces[0] || !__builtin_isfinite(style->size)
+      || !(style->size >= 0)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "the style needs a face and a size");
+  }
+  adjust = &style->size_adjust;
+  if ((unsigned)adjust->metric > GLAYINLINE_SIZE_ADJUST_IC_HEIGHT || (adjust->metric != GLAYINLINE_SIZE_ADJUST_NONE
+      && !adjust->from_font && !(__builtin_isfinite(adjust->value) && adjust->value >= 0))) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "size_adjust has no such metric, or a value that is negative or not a number");
+  }
+  variation = style->face_variations ? style->face_variations[0] : style->variation;
+  if ((r = glayinline_lay_size_adjust_factor(glayinline_allocator_default(), adjust->metric, adjust->from_font,
+          adjust->value, style->faces[0], variation, style->faces[0], variation, 0, &factor, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  factor *= style->size;
+  if (!__builtin_isfinite(factor)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "the size, after font-size-adjust, is not finite");
+  }
+  *size = factor;
+  return GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, const GLAYINLINE_TextStyle * root,
     GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start, double * trim_end,
     GLAYINLINE_Error * error) {
