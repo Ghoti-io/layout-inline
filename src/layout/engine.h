@@ -156,6 +156,7 @@ typedef struct LI_TextStyle {
   const GFNT_Variation * const * face_variations; ///< One per face, in place of variation, or NULL.
   /** Whose line metrics a line takes from this span; zero is the font's own. */
   GFNT_LineMetricsPolicy line_metrics;
+  double metrics_step; ///< GLAYINLINE_TextStyle::metrics_step, in 26.6 units (not a whole number of them); 0 for none.
   /**
    * Extra space after every character, in 26.6 pixels (negative tightens it).
    * It is added to the advance of the last glyph of each cluster, in reading

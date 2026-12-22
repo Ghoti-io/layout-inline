@@ -1128,6 +1128,7 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"variation", [&](GLAYINLINE_TextStyle & s) { s.variation = &somewhere; }},
       {"face_variations", [&](GLAYINLINE_TextStyle & s) { s.face_variations = each_somewhere; }},
       {"line_metrics", [](GLAYINLINE_TextStyle & s) { s.line_metrics = GFNT_LINE_METRICS_HHEA; }},
+      {"metrics_step", [](GLAYINLINE_TextStyle & s) { s.metrics_step = 64; }},
       {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 64; }},
       {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 64; }},
       {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 2}; }},

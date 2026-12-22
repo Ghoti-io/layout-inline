@@ -282,7 +282,6 @@ static bool feet_over(const LI_Paragraph * p) {
   return p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
 }
 
-/** Take @p over and @p under, measured toward the tops and the feet, into the line's ascent and descent. */
 /** Whether the base of @p annotation is measured by its content area held to its em box (em_excess()). */
 static bool em_base(const LI_Paragraph * p, const PAnnotation * annotation) {
   return p->options.ruby_em_leading && (annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
@@ -299,6 +298,14 @@ static int64_t em_excess(const PRun * m) {
   return leading < 0 ? leading : 0;
 }
 
+/** The part of @p leading (em_excess()) on the side of the tops: on the caller's grid as a line's half-leading is, or half. */
+static int64_t em_excess_over(const LI_Paragraph * p, int64_t leading) {
+  int64_t half = leading / 2;
+  if (p->metrics_step > 0 && !glayinline_lay_half_leading(p, leading, &half)) half = leading / 2;
+  return half;
+}
+
+/** Take @p over and @p under, measured toward the tops and the feet, into the line's ascent and descent. */
 static void take_extents(const LI_Paragraph * p, int64_t over, int64_t under, int64_t * ascent, int64_t * descent) {
   *ascent = feet_over(p) ? under : over;
   *descent = feet_over(p) ? over : under;
@@ -422,8 +429,9 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       if (line_relative(run) || (!annotation->track_ruby && !mark_on_unit(p, annotation, j))) continue;
       const int64_t at = run_offset(p, run);
       const int64_t lead = em_base(p, annotation) ? em_excess(run) : 0;
-      const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at + lead / 2
-              : (int64_t)run->descent + run->base - at + lead - lead / 2)
+      const int64_t lead_over = em_excess_over(p, lead);
+      const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at + lead_over
+              : (int64_t)run->descent + run->base - at + lead - lead_over)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false) + glayinline_lay_annotation_thickness(p, i, lo, hi);
       int64_t * side = at_top ? top : bottom;
       if (edge > *side) *side = edge;
@@ -707,8 +715,9 @@ static int64_t content_reach(const LI_Paragraph * p, const PRun * m, bool over, 
   int64_t feet = (int64_t)m->descent + m->base - shift;
   if (em) {
     const int64_t leading = em_excess(m);
-    tops += leading / 2;
-    feet += leading - leading / 2;
+    const int64_t half = em_excess_over(p, leading);
+    tops += half;
+    feet += leading - half;
   }
   take_extents(p, tops, feet, &ascent, &descent);
   return over ? ascent : descent;

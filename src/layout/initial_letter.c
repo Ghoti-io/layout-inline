@@ -47,14 +47,26 @@ static GLAYINLINE_Result cap_ratio(const GLAYINLINE_TextStyle * style, const cha
   return GLAYINLINE_OK;
 }
 
+/** A metric of @p units font units per em, on @p step's grid at @p size (glayinline_metric_on_grid()); exact at size 0. */
+static double metric_ratio(int32_t units, uint16_t upem, double size, double step) {
+  return size > 0 && step > 0 ? glayinline_metric_on_grid((double)units * size / upem, step) / size : (double)units / upem;
+}
+
+/** The central baseline per em that an @p ascent and @p descent per em stand in for: halfway, on the step at or below. */
+static double halfway_ratio(double ascent, double descent, double size, double step) {
+  const double half = (ascent - descent) / 2;
+  return size > 0 && step > 0 ? glayinline_lay_metric_below(half * size, step) / size : half;
+}
+
 /**
  * Where a style's alignment points for @p align lie, per em: the over point's height above the alphabetic baseline and the
  * under point's depth below it. `alphabetic` is the cap height and the baseline; `ideographic` the ideographic character
  * face's edges (BASE `icft` and `icfb`; the ascent and descent where the face has none, as CSS Inline 3's Appendix A allows);
  * `hanging` the BASE `hang` baseline (the .6em that the Appendix suggests without one) and the baseline; `leading` the
- * ascent and descent, which the caller adds a body's half-leading to.
+ * ascent and descent, which the caller adds a body's half-leading to. The ascent and descent are on the style's
+ * `metrics_step` at size @p size, or exact where that is 0 (a letter's, whose size is what they are wanted for).
  */
-static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYINLINE_InitialLetterAlign align, double * over,
+static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYINLINE_InitialLetterAlign align, double size, double * over,
     double * under, GLAYINLINE_Error * error) {
   const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
   GFNT_LineMetrics metrics;
@@ -78,8 +90,8 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   if ((got = gfnt_face_line_metrics(style->faces[0], style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
   }
-  *over = (double)metrics.ascent / upem;
-  *under = (double)-metrics.descent / upem;
+  *over = metric_ratio(metrics.ascent, upem, size, style->metrics_step);
+  *under = metric_ratio(-metrics.descent, upem, size, style->metrics_step);
   if (align == GLAYINLINE_INITIAL_LETTER_ALIGN_IDEOGRAPHIC) {
     if (glayinline_lay_ideographic_baseline(style->faces[0], variation, GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK, true, &coordinate)) {
       *over = coordinate / upem;
@@ -130,7 +142,7 @@ static GLAYINLINE_Result body_points(const GLAYINLINE_TextStyle * body, GLAYINLI
   double body_over, body_under;
   GLAYINLINE_Result r;
 
-  if ((r = align_ratios(body, align, &body_over, &body_under, error)) != GLAYINLINE_OK) {
+  if ((r = align_ratios(body, align, body->size, &body_over, &body_under, error)) != GLAYINLINE_OK) {
     return r;
   }
   body_over *= body->size;
@@ -180,9 +192,12 @@ static GLAYINLINE_Result frame_in(const GLAYINLINE_InitialLetterFrame * in, Fram
   return GLAYINLINE_OK;
 }
 
-/** How far a style's first face's baseline @p kind is above its alphabetic baseline, per em (css-inline-3 Appendix A.2). */
+/**
+ * How far a style's first face's baseline @p kind is above its alphabetic baseline, per em (css-inline-3 Appendix A.2), its
+ * ascent and descent at @p size as align_ratios() has them.
+ */
 static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAYINLINE_DominantBaseline kind, bool upright,
-    double * out, GLAYINLINE_Error * error) {
+    double size, double * out, GLAYINLINE_Error * error) {
   const GFNT_Variation * variation = style->face_variations ? style->face_variations[0] : style->variation;
   GFNT_LineMetrics metrics;
   GFNT_Error font_error;
@@ -204,14 +219,15 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
   if ((got = gfnt_face_line_metrics(style->faces[0], style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
   }
-  ascent = (double)metrics.ascent / upem;
-  descent = (double)-metrics.descent / upem;
+  ascent = metric_ratio(metrics.ascent, upem, size, style->metrics_step);
+  descent = metric_ratio(-metrics.descent, upem, size, style->metrics_step);
   glayinline_lay_face_baselines(style->faces[0], variation, 0, upem, &table);
   switch (kind) {
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: *out = ascent; break;
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_BOTTOM: *out = -descent; break;
     case GLAYINLINE_DOMINANT_BASELINE_CENTRAL:
-      *out = table.have_central ? (double)table.central / upem : (ascent - descent) / 2;
+      *out = table.have_central ? (double)table.central / upem
+          : halfway_ratio(ascent, descent, size, style->metrics_step);
       break;
     case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC:
       *out = table.have_ideographic ? (double)table.ideographic / upem : -descent;
@@ -224,7 +240,8 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
         break;
       }
       if (kind == GLAYINLINE_DOMINANT_BASELINE_MIDDLE && upright) {
-        *out = table.have_central ? (double)table.central / upem : (ascent - descent) / 2;
+        *out = table.have_central ? (double)table.central / upem
+          : halfway_ratio(ascent, descent, size, style->metrics_step);
         break;
       }
       if ((r = glayinline_lay_face_height_ratio(style->faces[0], variation, true, 0, &ex, error)) != GLAYINLINE_OK) return r;
@@ -245,7 +262,7 @@ static GLAYINLINE_Result body_sides(const Frame * frame, const GLAYINLINE_TextSt
   GLAYINLINE_Result r;
 
   if ((r = body_points(body, align, pitch, &over, &under, error)) != GLAYINLINE_OK
-      || (r = baseline_ratio(body, frame->body, frame->upright, &lift, error)) != GLAYINLINE_OK) {
+      || (r = baseline_ratio(body, frame->body, frame->upright, body->size, &lift, error)) != GLAYINLINE_OK) {
     return r;
   }
   over -= lift * body->size;
@@ -297,11 +314,29 @@ GLAYINLINE_Result glayinline_initial_letter_alignment_points(const GLAYINLINE_Te
       error);
 }
 
+/**
+ * A letter's points from its dominant baseline toward the block-start edge (@p start) and the block-end edge (@p end), per em:
+ * as body_sides() has a body's, with the ascent and descent those of text at @p size (exact where it is 0).
+ */
+static GLAYINLINE_Result letter_sides(const Frame * frame, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
+    double size, double * start, double * end, GLAYINLINE_Error * error) {
+  double over, under, lift;
+  GLAYINLINE_Result r;
+
+  if ((r = align_ratios(letter, align, size, &over, &under, error)) != GLAYINLINE_OK
+      || (r = baseline_ratio(letter, frame->letter, frame->upright, size, &lift, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *start = frame->over_first ? over - lift : under + lift;
+  *end = frame->over_first ? under + lift : over - lift;
+  return GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_InitialLetterFrame * in,
     const GLAYINLINE_TextStyle * body, const GLAYINLINE_TextStyle * letter, GLAYINLINE_InitialLetterAlign align,
     double pitch, double first_baseline, double lines, size_t sink, GLAYINLINE_InitialLetterBox * out,
     GLAYINLINE_Error * error) {
-  double body_start, body_end, letter_over, letter_under, lift, letter_start, letter_end, size;
+  double body_start, body_end, letter_start, letter_end, size;
   Frame frame;
   GLAYINLINE_Result r;
 
@@ -323,14 +358,9 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's style has no face");
   }
   if ((r = body_sides(&frame, body, align, pitch, &body_start, &body_end, error)) != GLAYINLINE_OK
-      || (r = align_ratios(letter, align, &letter_over, &letter_under, error)) != GLAYINLINE_OK
-      || (r = baseline_ratio(letter, frame.letter, frame.upright, &lift, error)) != GLAYINLINE_OK) {
+      || (r = letter_sides(&frame, letter, align, 0, &letter_start, &letter_end, error)) != GLAYINLINE_OK) {
     return r;
   }
-  letter_over -= lift;
-  letter_under += lift;
-  letter_start = frame.over_first ? letter_over : letter_under;
-  letter_end = frame.over_first ? letter_under : letter_over;
   if (!(letter_start + letter_end > 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's face has no height between its alignment points");
@@ -339,6 +369,11 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
   if (!__builtin_isfinite(size) || !(size > 0)) {
     return glayinline_error_set(error, __builtin_isinf(size) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's size is out of range");
+  }
+  /* The size is what its exact metrics span; it is placed by those it is set with at that size. */
+  if (letter->metrics_step > 0
+      && (r = letter_sides(&frame, letter, align, size, &letter_start, &letter_end, error)) != GLAYINLINE_OK) {
+    return r;
   }
   GLAYINLINE_InitialLetterBox box = *out;
   box.size = size;

@@ -310,7 +310,7 @@ TEST(Units, NothingThatIsNotALengthGetsIn) {
 }
 
 TEST(Units, HalfLeadingRoundsToWholeCssPixelsWhateverTheInternalScale) {
-  // 16 px text in a 19 px line: 3 px of leading, half of it 1.5, rounded toward zero to 1 CSS pixel as
+  // 16 px text in a 19 px line: 3 px of leading, half of it 1.5, rounded down to 1 CSS pixel as
   // Chromium does, so the baseline is 0.8 em + 1 px below the line's top. The internal em here is 2000
   // 26.6 units (upem 1000 doubled to reach 16 px), so "whole pixels" of the engine's own would be 1.024 CSS
   // pixels; and with the caller's unit a quarter pixel the answer must be the same 1 px, in quarters.
@@ -340,7 +340,7 @@ TEST(Units, HalfLeadingRoundsToWholeCssPixelsWhateverTheInternalScale) {
 
 TEST(Units, HalfLeadingRoundsToWholeDevicePixelsAtTheDisplaysRatio) {
   // 13 px text in a 30 px line: 17 px of leading minus the 13 px of the font is 8.5 px a side. At a ratio of 1 it is
-  // rounded toward zero to 8 CSS pixels; at 2 a device pixel is half a CSS pixel and the 8.5 stands; at 1.25 a step is
+  // rounded down to 8 CSS pixels; at 2 a device pixel is half a CSS pixel and the 8.5 stands; at 1.25 a step is
   // 0.8 px and 8.5 is 10 steps and a bit, so 8.0; and at 1.5 a step is 2/3 px, 12 steps, 8.0.
   struct Row { double ratio; double half; };
   const Row rows[] = {{0, 8.0}, {1, 8.0}, {2, 8.5}, {1.25, 8.0}, {1.5, 8.0}, {4, 8.5}, {3, 8.0 + 1.0 / 3}};
@@ -365,6 +365,175 @@ TEST(Units, HalfLeadingRoundsToWholeDevicePixelsAtTheDisplaysRatio) {
     EXPECT_NEAR(layout.lines[0].box.height, 30.0, 0.02) << "the line keeps its height " << row.ratio;
     glayinline_layout_free(&layout);
     glayinline_paragraph_free(p);
+  }
+}
+
+/** One line of "ABC" in a face of ascent 0.8 em and descent 0.2, laid out with @p style's size, step and line height. */
+struct OneLine {
+  Font font{1000};
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextStyle style{};
+  GLAYINLINE_ParagraphOptions options{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+
+  OneLine(double size, double step, double line_height = -1, double ratio = 1,
+      GLAYINLINE_WritingMode mode = GLAYINLINE_WRITING_HORIZONTAL_TB) {
+    style.faces = faces;
+    style.face_count = 1;
+    style.size = size;
+    style.metrics_step = step;
+    if (line_height >= 0) {
+      style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, line_height};
+    }
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style = style;
+    options.device_pixel_ratio = ratio;
+    options.writing_mode = mode;
+    options.strut = true;
+    EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    EXPECT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    EXPECT_EQ(layout.line_count, 1u);
+  }
+  ~OneLine() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  const GLAYINLINE_Line & line() const { return layout.lines[0]; }
+  double over() const { return line().baseline - line().box.y; }
+};
+
+TEST(Units, AMetricGoesToTheNearestStepAndUpFromHalfway) {
+  EXPECT_EQ(glayinline_metric_on_grid(9.6, 1), 10);
+  EXPECT_EQ(glayinline_metric_on_grid(2.4, 1), 2);
+  EXPECT_EQ(glayinline_metric_on_grid(2.5, 1), 3);
+  EXPECT_EQ(glayinline_metric_on_grid(-2.5, 1), -2);
+  EXPECT_EQ(glayinline_metric_on_grid(-2.6, 1), -3);
+  EXPECT_EQ(glayinline_metric_on_grid(2.4, 0.5), 2.5);
+  EXPECT_EQ(glayinline_metric_on_grid(2.4, 0), 2.4);
+  EXPECT_EQ(glayinline_metric_on_grid(2.4, -1), 2.4);
+  EXPECT_EQ(glayinline_metric_on_grid(2.4, std::numeric_limits<double>::infinity()), 2.4);
+  EXPECT_TRUE(std::isnan(glayinline_metric_on_grid(std::nan(""), 1)));
+}
+
+TEST(Units, AscentAndDescentAreExactOrOnTheStepGiven) {
+  // As Chromium 156 and 159 set Ahem with these metrics by @font-face overrides, at ratios of 1 and 2.
+  struct Row { double size, step, ascent, descent; };
+  const Row rows[] = {{12, 0, 9.6, 2.4}, {12, 1, 10, 2}, {12.5, 1, 10, 3}, {12, 0.5, 9.5, 2.5}, {12.5, 0.5, 10, 2.5}, {1, 1, 1, 0}};
+  for (const Row & row : rows) {
+    OneLine l(row.size, row.step);
+    const double close = glayinline_paragraph_resolution(l.p) * 1.01;
+    ASSERT_EQ(l.line().run_count, 1u);
+    EXPECT_NEAR(l.line().runs[0].ascent, row.ascent, close) << row.size << " " << row.step;
+    EXPECT_NEAR(l.line().runs[0].descent, row.descent, close) << row.size << " " << row.step;
+    EXPECT_NEAR(l.line().box.height, row.ascent + row.descent, 2 * close) << row.size << " " << row.step;
+    EXPECT_NEAR(l.over(), row.ascent, close) << row.size << " " << row.step;
+  }
+}
+
+TEST(Units, HalfLeadingIsTheWholePixelsAtOrBelowHalfTheRestOfTheLine) {
+  // Ascent and descent on whole pixels, then the over half of what the line height leaves rounded down, a negative one
+  // away from zero (Chromium 156 and 159).
+  struct Row { double size, line_height, ratio, over; };
+  const Row rows[] = {{12.5, 20, 1, 10 + 3}, {12, 11.5, 1, 10 - 1}, {12, 12, 1, 10}, {12, 9, 1, 10 - 2}, {12, 11.5, 2, 9.5 - 0.5},
+      {12, 11, 2, 9.5 - 0.5}};
+  for (const Row & row : rows) {
+    OneLine l(row.size, 1 / row.ratio, row.line_height, row.ratio);
+    EXPECT_NEAR(l.over(), row.over, 0.01) << row.size << "/" << row.line_height << " at " << row.ratio;
+    EXPECT_NEAR(l.line().box.height, row.line_height, 0.01) << "the line keeps its height";
+  }
+}
+
+TEST(Units, ACentralBaselineBetweenRoundedMetricsIsOnAWholePixel) {
+  // Ascent 10 and descent 3 at 12.5 px: halfway is 3.5 px above the alphabetic baseline, and 3 is used, so 7 px of the
+  // content area are over the column's central baseline and 6 under it (Chromium 156 and 159).
+  OneLine l(12.5, 1, -1, 1, GLAYINLINE_WRITING_VERTICAL_RL);
+  EXPECT_NEAR(l.layout.dominant_baseline_height, 3, 0.01);
+  EXPECT_NEAR(l.line().box.width, 13, 0.01);
+  EXPECT_NEAR(l.line().ascent, 7, 0.01);
+  EXPECT_NEAR(l.line().descent, 6, 0.01);
+}
+
+TEST(Units, TextBoxTrimAndInitialLettersMeasureTheMetricsOfTheParagraph) {
+  OneLine l(12.5, 1, 20);
+  double start = 0, end = 0;
+  ASSERT_EQ(glayinline_text_box_trim(&l.layout, &l.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT, &start, &end, nullptr),
+      GLAYINLINE_OK);
+  EXPECT_NEAR(start, 3, 0.01);
+  EXPECT_NEAR(end, 4, 0.01);
+  double over = 0, under = 0;
+  ASSERT_EQ(glayinline_initial_letter_alignment_points(&l.style, GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING, 20, 13, 1, &over, &under,
+                nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(over, 13 - (10 + 3.5), 1e-9);
+  EXPECT_NEAR(under, 13 + 3 + 3.5, 1e-9);
+  GLAYINLINE_InitialLetterFrame frame{};
+  frame.body_baseline = GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+  ASSERT_EQ(glayinline_initial_letter_alignment_points_framed(&frame, &l.style, GLAYINLINE_INITIAL_LETTER_ALIGN_LEADING, 20, 13, 1,
+                &over, &under, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(over, 13 - (10 + 3.5 - 3), 1e-9);
+}
+
+TEST(Units, AnInitialLetterIsPlacedByTheMetricsItIsSetWith) {
+  // A two-line letter in 20 px text whose lines are 20 px apart: capitals of 0.8 em make it 45 px, of ascent 36 and descent 9,
+  // whose middle is 13.5 px above its alphabetic baseline and 13 on whole pixels. The body's is 6 px.
+  OneLine l(20, 1);
+  GLAYINLINE_InitialLetterFrame frame{};
+  frame.body_baseline = GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+  frame.letter_baseline = GLAYINLINE_DOMINANT_BASELINE_CENTRAL;
+  GLAYINLINE_InitialLetterBox box{};
+  ASSERT_EQ(glayinline_initial_letter_box_framed(&frame, &l.style, &l.style, GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC, 20, 10, 2, 2,
+                &box, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(box.size, 45, 1e-9);
+  EXPECT_NEAR(box.baseline, 10 + 20 + 6 - 13, 1e-9);
+}
+
+TEST(Units, ARubyBasesEmBoxIsHalvedOnTheStep) {
+  // At 12.5 px: 10 and 2.5 px are the em exactly, and 10 and 3 on whole pixels are half a pixel over it, of which the whole
+  // pixel below its half, -1, is over the text. The annotation stands on that edge.
+  for (const double step : {0.0, 1.0}) {
+    OneLine l(12.5, step);
+    GLAYINLINE_Annotation ruby{};
+    ruby.base_start = 0;
+    ruby.base_end = 1;
+    ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+    ruby.position = GLAYINLINE_ANNOTATION_OVER;
+    ruby.style = l.style;
+    ruby.text = "B";
+    ruby.text_length = 1;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = &ruby;
+    options.annotation_count = 1;
+    options.ruby_em_leading = true;
+    options.device_pixel_ratio = 1;
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style = l.style;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.lines[0].annotation_count, 1u);
+    const GLAYINLINE_Rect box = layout.lines[0].annotations[0].box;
+    EXPECT_NEAR(layout.lines[0].baseline - (box.y + box.height), step > 0 ? 9 : 10, 1.0 / 64) << step;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(Units, AMetricsStepThatIsNotALengthIsRefused) {
+  Font font(1000);
+  const GFNT_Face * faces[] = {font.face};
+  for (double bad : {-1.0, std::nan(""), std::numeric_limits<double>::infinity()}) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = 12;
+    span.style.metrics_step = bad;
+    GLAYINLINE_Paragraph * p = nullptr;
+    EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID) << bad;
+    EXPECT_EQ(p, nullptr);
   }
 }
 

@@ -974,6 +974,12 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
   return GLAYINLINE_OK;
 }
 
+/** The part of a line gap over the line's glyphs: half, on the paragraph's metrics grid the step at or below it. */
+static GFNT_F26Dot6 half_gap(const LI_Paragraph * p, GFNT_F26Dot6 gap) {
+  if (!(p->metrics_step > 0)) return gap / 2;
+  return (GFNT_F26Dot6)glayinline_lay_i64(glayinline_lay_metric_below(glayinline_lay_f64(gap) / 2, p->metrics_step) + 0.5);
+}
+
 /** Assemble logical units into bidi-reordered visual run slices and establish the line box. */
 static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Error * error) {
   const LI_Paragraph * p = state->paragraph;
@@ -1131,7 +1137,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     }
     else if (!glayinline_lay_central(p)) {
       /* A row's line box turned: the line gap is shared out on both sides as in a row. */
-      const GFNT_F26Dot6 gap_over = state->measured->gap / 2;
+      const GFNT_F26Dot6 gap_over = half_gap(p, state->measured->gap);
       line->ascent = state->measured->ascent + gap_over;
       line->descent = state->measured->descent + (state->measured->gap - gap_over);
       line->text_ascent = state->measured->text_ascent;
@@ -1154,7 +1160,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     line->descent = state->measured->descent;
     line->text_ascent = state->measured->text_ascent;
     line->text_descent = state->measured->text_descent;
-    line->baseline = state->top_y + (state->measured->gap < 0 ? 0 : state->measured->gap / 2)
+    line->baseline = state->top_y + (state->measured->gap < 0 ? 0 : half_gap(p, state->measured->gap))
         + state->measured->ascent;
   }
   state->slice_count = ns;

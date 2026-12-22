@@ -651,6 +651,16 @@ typedef struct GLAYINLINE_TextStyle {
   /** Whose line metrics a line takes from this span; zero is the font's own. */
   GFNT_LineMetricsPolicy line_metrics;
   /**
+   * The grid each face's ascent, descent and line gap at its size are put on, in the caller's unit, each at its nearest
+   * step (glayinline_metric_on_grid()). Browsers put them on whole device pixels, so a caller laying out as they do
+   * gives one (1 where the unit is the CSS pixel and the display's ratio is 1, 0.5 at a ratio of 2). Everything measured
+   * from the three follows: the content area, `line-height: normal`, the half-leading, `text-top`, `text-bottom`, and
+   * the baselines the ascent and descent stand in for where the face's BASE table has none (the central one, halfway
+   * between them, is on the step at or below that). The x-height, the cap height and the BASE table's baselines stay
+   * exact. 0 leaves them all exact. Finite and not negative.
+   */
+  double metrics_step;
+  /**
    * Extra space after every character (negative tightens it, and past a glyph's
    * advance takes the pen back; documentation/design.md section 2.8).
    * It is added to the advance of the last glyph of each cluster, in reading
@@ -1598,7 +1608,7 @@ typedef struct GLAYINLINE_ParagraphOptions {
   bool text_autospace_size_set;
   /**
    * How many CSS pixels one of the caller's units is; 0 means 1, the caller's unit being the CSS pixel.
-   * Three things read it, each defined in CSS pixels whatever the unit: half-leading, rounded toward zero to
+   * Three things read it, each defined in CSS pixels whatever the unit: half-leading, rounded down to
    * whole pixels as Chromium does (::GLAYINLINE_LINE_HEIGHT_MULTIPLE and ::GLAYINLINE_LINE_HEIGHT_LENGTH);
    * the skip-ink clearance of a decoration, at least one pixel; and the Japanese phrase model
    * (::GLAYINLINE_WORD_BREAK_AUTO_PHRASE), trained on line widths in CSS pixels. A caller laying out in SVG
@@ -1610,7 +1620,7 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * How many device pixels one CSS pixel is on the display the paragraph will be drawn on; 0 means 1. A browser rounds
    * the half-leading that centers a font in its line to whole device pixels, not whole CSS pixels, so at a ratio of 2
    * a 13px font in a 30px line has 8.5px of it above the text, not 8: the baseline falls on a different device row.
-   * With this set the half-leading is rounded toward zero to a whole number of device pixels (one CSS pixel at 0
+   * With this set the half-leading is rounded down to a whole number of device pixels (one CSS pixel at 0
    * and 1). The line's own height, its other metrics and everything else stay in CSS pixels. Finite and more than
    * zero when given.
    */
@@ -2536,6 +2546,17 @@ GLAYINLINE_API void glayinline_layout_free(GLAYINLINE_Layout * layout);
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * paragraph,
     double * out);
+
+/**
+ * @brief A font metric on the grid ::GLAYINLINE_TextStyle::metrics_step gives: the multiple of @p step nearest to @p metric,
+ *   the greater of two as near.
+ *
+ * For a caller that measures a face's ascent or descent itself and must agree with a paragraph set in it.
+ *
+ * @param metric An ascent, descent or line gap at its size. @param step The grid; 0 for none.
+ * @return The metric on the grid; @p metric itself where the step is not more than zero or either is not finite.
+ */
+GLAYINLINE_API double glayinline_metric_on_grid(double metric, double step);
 
 /**
  * @brief How much `text-box-trim` takes from the first line box's over side and the last line box's under side, in the

@@ -204,8 +204,10 @@ zero-default `normal` (the legacy metrics path), a nonnegative multiple
 of the style's font size, or a nonnegative length. Explicit
 values form a per-run inline box centered around its baseline; half-leading is
 split above and below, including negative half-leading when the requested
-height is below the face metrics. The half is rounded toward zero to whole CSS
-pixels (§3) to match Chromium; any remaining leading stays below the box. CSS `vertical-align` is two fields that
+height is below the face metrics. The over half is the whole CSS pixels at or
+below it (§3), a negative one too, to match Chromium; the rest of the leading is below the box. A face's ascent,
+descent and line gap are exact, or each at its nearest step of
+`GLAYINLINE_TextStyle.metrics_step` (§3). CSS `vertical-align` is two fields that
 both apply: `alignment` (baseline, text-top, text-bottom or middle) places the
 box, and `baseline_shift` (none, sub, super, a signed length, a signed
 percentage of that style's computed line-height, top or bottom) moves it from
@@ -1873,8 +1875,8 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 - **Refused.** NaN, an infinity other than `GLAYINLINE_UNBOUNDED` as a width, a negative value where none is
   meaningful (a size, a width, a thickness, a line height, an object's advance), and a size of zero, are
   `GLAYINLINE_ERR_INVALID`.
-- **CSS pixels.** Two things are defined in CSS pixels whatever the unit: half-leading is rounded toward
-  zero to whole pixels, as Chromium does (§2.4), counting one less than half a grid step short of a pixel as that
+- **CSS pixels.** Two things are defined in CSS pixels whatever the unit: half-leading is rounded down
+  to whole pixels, as Chromium does (§2.4), counting one less than half a grid step short of a pixel as that
   pixel (to whole device pixels where `device_pixel_ratio` says the display's ratio: at 2 a 13 px font in a
   30 px line keeps 8.5 px above it, as Chromium and Firefox do), and a skip-ink decoration clears ink by at least one
   pixel.
@@ -1883,6 +1885,15 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   size (a sub- or superscript shift, a tab width, a ruby or emphasis track) is linear in it, so the scale
   carries it exactly; nothing is asked of `font` at a pixel size (no ppem, point size or hinting), so shaping at
   the internal scale is shaping at the caller's size.
+- **Metrics on device pixels.** CSS gives the ascent and descent of a font at a size as plain products (CSS Inline 3,
+  3.2.1) and leaves the precision of numbers to the implementation (CSS Values 4, 5). Chromium 156 and 159 and Firefox
+  158 and 162 put them on whole device pixels, measured on 17 faces at 80 sizes and four ratios: Chromium each of the
+  ascent, the descent and the line gap at its nearest, halves up; Firefox the same where `@font-face` overrides give
+  them or the face asks for its OS/2 metrics, and rounded up for the rest, with the line gap exact. A caller asks for
+  Chromium's with `GLAYINLINE_TextStyle.metrics_step`, a device pixel in its unit. One function rounds
+  (`glayinline_metric_on_grid()`), for a paragraph's runs, `text-box-trim`, an initial letter's body and a caller's own
+  measuring. The halves of a ruby base's em box (`ruby_em_leading`) are taken as a line's half-leading is when the style gives a step, and are equal without one. A central baseline that stands halfway between the two is on the step at or below that, where
+  Chromium has it. The default is exact metrics.
 - **Exclusions.** `glayinline_exclusions_band()` called on its own, outside a paragraph, takes its geometry in
   the caller's unit too, at a power-of-two scale of its own chosen from the geometry's extent.
 - **The same answer everywhere.** The library calls no `libm` (`check-libm`): the conversions are exact

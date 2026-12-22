@@ -432,9 +432,10 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   }
   o->position = s->position;
   o->forbid_synthesis = s->forbid_synthesis;
-  if (not_finite(s->size) || !(s->size >= 0)) {
+  if (not_finite(s->size) || !(s->size >= 0) || not_finite(s->metrics_step) || !(s->metrics_step >= 0)) {
     return GLAYINLINE_ERR_INVALID;
   }
+  o->metrics_step = s->metrics_step * c->scale;
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = to26(s->letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
       || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK

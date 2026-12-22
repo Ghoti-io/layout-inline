@@ -334,6 +334,28 @@ void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation 
   if (out->have_math) out->math = value - romn;
 }
 
+double glayinline_lay_metric_below(double metric, double step) {
+  if (!(step > 0)) return metric;
+  /* A quotient short of a whole number by no more than the arithmetic's error is that number. */
+  const double steps = metric / step + 0x1p-20;
+  if (!(steps > -0x1p52 && steps < 0x1p52)) return metric;
+  int64_t whole = glayinline_lay_i64(steps);
+  if (glayinline_lay_f64(whole) > steps) whole--;
+  return glayinline_lay_f64(whole) * step;
+}
+
+double glayinline_metric_on_grid(double metric, double step) {
+  return step > 0 && metric - metric == 0 && step - step == 0 ? glayinline_lay_metric_below(metric + step / 2, step) : metric;
+}
+
+/* A metric of @p units font units at @p run's size, on @p step's grid. */
+static GFNT_F26Dot6 metric_at(int32_t units, GFNT_F16Dot16 scale, const PRun * run, uint16_t upem, double step) {
+  if (!(step > 0)) return gfnt_units_to_pixels(units, scale);
+  /* From the size itself: the scale is rounded, which could move a metric halfway between two steps. */
+  const double on = glayinline_metric_on_grid((double)units * (double)run->size / upem, step);
+  return (GFNT_F26Dot6)glayinline_lay_i64(on + (on < 0 ? -0.5 : 0.5));
+}
+
 GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
     PRun * run, uint16_t * upem_out, size_t offset, GLAYINLINE_Error * error) {
   GFNT_LineMetrics m;
@@ -359,9 +381,9 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     *upem_out = upem;
   }
   scale = (GFNT_F16Dot16)(((int64_t)run->size * 1024 + upem / 2) / upem);
-  run->ascent = gfnt_units_to_pixels(m.ascent, scale);
-  run->descent = gfnt_units_to_pixels(-m.descent, scale);
-  run->gap = gfnt_units_to_pixels(m.line_gap, scale);
+  run->ascent = metric_at(m.ascent, scale, run, upem, style->metrics_step);
+  run->descent = metric_at(-m.descent, scale, run, upem, style->metrics_step);
+  run->gap = metric_at(m.line_gap, scale, run, upem, style->metrics_step);
   const GFNT_Os2 * os2 = NULL;
   got = gfnt_face_os2(face, &os2, &font_error);
   if (got == GFNT_OK && os2->x_height > 0) {
@@ -382,7 +404,8 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     run->ideographic = b.have_ideographic ? gfnt_units_to_pixels(b.ideographic, scale) : -run->descent;
     /* Without them the ascent and descent stand for the ideographic baselines (A.2's third rule). */
     run->central = b.have_central ? gfnt_units_to_pixels(b.central, scale)
-        : (GFNT_F26Dot6)(((int64_t)run->ascent - run->descent) / 2);
+        : (GFNT_F26Dot6)glayinline_lay_i64(
+              glayinline_lay_metric_below(glayinline_lay_f64((int64_t)run->ascent - run->descent) / 2, style->metrics_step));
     run->hanging = b.have_hanging ? gfnt_units_to_pixels(b.hanging, scale) : (GFNT_F26Dot6)(((int64_t)run->size * 3) / 5);
     /* No numeric stand-in is suggested for the math baseline: the axis maths is set on is about halfway to the x-height. */
     run->math = b.have_math ? gfnt_units_to_pixels(b.math, scale) : run->x_height / 2;
@@ -455,6 +478,26 @@ static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
   return GLAYINLINE_OK;
 }
 
+bool glayinline_lay_half_leading(const LI_Paragraph * p, int64_t leading, int64_t * over) {
+  /* The over half is the whole CSS pixels at or below it, a negative one too (Chromium 156 and 159: 10px text of ascent
+   * 10 and descent 2 in an 11.5px line starts 1px above it). The product is the nearest engine unit to that many pixels
+   * (exact at 64 to the pixel). */
+  const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
+  /* The whole pixel is a device pixel (a browser rounds it there: at a ratio of 2 a half CSS pixel is kept), which is
+   * css_px over the device pixel ratio engine units. */
+  const double step = p->options.device_pixel_ratio > 0 ? css_px / p->options.device_pixel_ratio : css_px;
+  /* The height and the font's metrics are each rounded to the grid, so a half-leading less than half a step short of a
+   * whole pixel is that pixel: 15 px must not become 14 because the grid holds it as 14.9999. */
+  const double half = glayinline_lay_f64(leading) / 2.0;
+  const double pixels = (half + 0.5) / step;
+  /* Very large text is laid out scaled down, where a pixel can be so small a part of a unit that the count of them passes an
+   * int64: there the grid is finer than the units and there is nothing to snap. */
+  const double whole = pixels > -9.0e18 && pixels < 9.0e18 ? glayinline_lay_metric_below(pixels, 1) * step : half;
+  if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
+  *over = glayinline_lay_i64(whole + (whole < 0 ? -0.5 : 0.5));
+  return true;
+}
+
 /* Prepare the per-run inline box. Arithmetic is kept in 64 bits until range checked. */
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style) {
   int64_t content = (int64_t)run->ascent + run->descent;
@@ -481,21 +524,8 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   if (style->line_height.at_most && height > content) height = content;
   if (height < 0 || height > INT32_MAX || natural > INT32_MAX) return false;
   leading = height - content;
-  /* Toward zero to whole CSS pixels. The quotient is truncated by the cast; the product is the
-   * nearest engine unit to that many pixels (exact at 64 to the pixel). */
-  const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
-  /* The whole pixel is a device pixel (a browser rounds it there: at a ratio of 2 a half CSS pixel is kept), which is
-   * css_px over the device pixel ratio engine units. */
-  const double step = p->options.device_pixel_ratio > 0 ? css_px / p->options.device_pixel_ratio : css_px;
-  /* The height and the font's metrics are each rounded to the grid, so a half-leading less than half a step short of a
-   * whole pixel is that pixel: 15 px must not become 14 because the grid holds it as 14.9999. */
-  const double half = glayinline_lay_f64(leading) / 2.0;
-  const double pixels = (half + (half < 0 ? -0.5 : 0.5)) / step;
-  /* Very large text is laid out scaled down, where a pixel can be so small a part of a unit that the count of them passes an
-   * int64: there the grid is finer than the units and there is nothing to snap. */
-  const double whole = pixels > -9.0e18 && pixels < 9.0e18 ? glayinline_lay_f64(glayinline_lay_i64(pixels)) * step : half;
-  if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
-  int64_t half_leading = glayinline_lay_i64(whole + (whole < 0 ? -0.5 : 0.5));
+  int64_t half_leading;
+  if (!glayinline_lay_half_leading(p, leading, &half_leading)) return false;
   if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
   /* An atomic inline's layout bounds are its margin box (CSS 2 10.8.1, css-inline-3 4.1): its line-height adds no
    * leading, though a percentage shift is still of it. */
@@ -3996,6 +4026,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
       if (glayinline_lay_style_baseline(p, &p->styles[s]) != usual) p->mixed_baselines = true;
     }
 
+    p->metrics_step = root->metrics_step;
     p->fallback_metrics.face = root->faces[0];
     if ((r = glayinline_lay_face_size(p, root, 0, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
              error)) != GLAYINLINE_OK) {

@@ -134,8 +134,8 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   if ((got = gfnt_face_line_metrics(root->faces[0], root->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
   }
-  ascent = (double)metrics.ascent * size / upem;
-  descent = (double)-metrics.descent * size / upem;
+  ascent = glayinline_metric_on_grid((double)metrics.ascent * size / upem, root->metrics_step);
+  descent = glayinline_metric_on_grid((double)-metrics.descent * size / upem, root->metrics_step);
   over_height = ascent;   /* `text` */
   under_depth = descent;
   if ((r = glayinline_lay_text_edge(root->faces[0], variation, over, true, size, upem, &over_height, error))

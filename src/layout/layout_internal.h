@@ -330,6 +330,7 @@ struct LI_Paragraph {
   KPoint * kpoints;            // for ::GLAYINLINE_JUSTIFY_KASHIDA
   size_t kcount;
   GFNT_F26Dot6 kmin_adv;       // the shortest tatweel among the points
+  double metrics_step;         // that style's LI_TextStyle::metrics_step
   PRun fallback_metrics;       // the strut style's (the first span's when none) first face, for an empty text
   GFNT_F26Dot6 root_offset;     ///< What LI_ParagraphOptions::root_shift raises every baseline by.
   LI_TextStyle strut_style;    // the strut's own style, when the options gave one
@@ -665,9 +666,11 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     PRun * run, uint16_t * upem, size_t offset, GLAYINLINE_Error * error);
 /*
  * Fill a run's inline box from its style. @p p supplies the size of a CSS pixel in the engine's units
- * (LI_ParagraphOptions.caller_scale): half-leading is rounded toward zero to whole CSS pixels, as
+ * (LI_ParagraphOptions.caller_scale): half-leading is rounded down to whole CSS pixels, as
  * Chromium does, and a CSS pixel is not 64 of the engine's units once the public API has scaled.
  */
+/** The multiple of @p step at or below @p metric; @p metric where the step is not more than zero (glayinline_metric_on_grid()). */
+double glayinline_lay_metric_below(double metric, double step);
 /** A face's BASE baselines in font units above its alphabetic one, for @p script (0 for none) or the usual one. */
 typedef struct {
   bool have_ideographic, have_central, have_hanging, have_math;
@@ -675,6 +678,8 @@ typedef struct {
 } LI_FaceBaselines;
 void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation * variation, GFNT_Tag script,
     uint16_t upem, LI_FaceBaselines * out);
+/** What of a line's @p leading is over its text, in engine units: its half on a whole device pixel. False out of range. */
+bool glayinline_lay_half_leading(const LI_Paragraph * p, int64_t leading, int64_t * over);
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
 
 /*
