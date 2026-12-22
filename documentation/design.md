@@ -418,6 +418,15 @@ holds: one the quirk sets aside but `vertical-align` moves, which leaving out of
 line's top or bottom, such a box is aligned by its content alone, or by its baseline where it holds nothing on the line.
 A line on which nothing has a height has none (and only what `strut` and its empty boxes give it).
 
+**Lines in multiples of a step.** `GLAYINLINE_ParagraphOptions.line_height_step` is CSS Rhythmic Sizing 1's
+`line-height-step`: a line box's height, with its ruby and emphasis marks, is rounded up to a multiple of it. The text has
+the added space "assuming that there is an inline-level box that has adjusted A' and D' in the line box", so it is put half
+over and half under before anything is aligned to the line box, and what `vertical-align` puts at the line's top or bottom
+is at the edges of the taller line. The rounding comes last in measuring a line, so line breaking, a flow's question for
+room and the stacking of lines all see the rounded height. Lines that share a line box, in segments beside one another,
+are rounded once, over the tallest of them. Annotations are lines of their own that the step does not reach. A line of no
+height is a multiple already.
+
 **White space per box.** A box with `has_white_space` has its own `white-space-collapse` and `text-wrap-mode`; the
 others inherit, from the paragraph options at the root. Each character is collapsed, converted, kept or hung as its own
 box says. A run of collapsible white space crosses box boundaries and leaves one space, the first (CSS Text 3 section

@@ -20740,6 +20740,172 @@ TEST(LayoutQuirks, ARemovedSpaceDoesNotMakeItsBoxsStrutCount) {
   }
 }
 
+// ---- line boxes in multiples of a step (ParagraphOptions::line_height_step; css-rhythm-1, line-height-step)
+
+TEST(LayoutLineStep, RoundsALineUpAndSharesWhatIsAddedBetweenItsTwoSides) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    // An object 700 over and 100 under the baseline: a line of 800.
+    GLAYINLINE_InlineObject object{};
+    object.advance = kLetter;
+    object.ascent = 700;
+    object.descent = 100;
+    std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 3)};
+    spans[0].style.inline_object = &object;
+    spans[0].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    GLAYINLINE_ParagraphOptions options{};
+    const auto at = [&](double step) {
+      options.line_height_step = step;
+      return first_line_extents("\xEF\xBF\xBC", spans, options, mode);
+    };
+    EXPECT_EQ(at(0), std::make_pair(700.0, 100.0)) << mode;
+    EXPECT_EQ(at(800), std::make_pair(700.0, 100.0)) << "a multiple already " << mode;
+    EXPECT_EQ(at(400), std::make_pair(700.0, 100.0)) << "a multiple already " << mode;
+    EXPECT_EQ(at(1000), std::make_pair(800.0, 200.0)) << "200 more, 100 a side " << mode;
+    EXPECT_EQ(at(500), std::make_pair(800.0, 200.0)) << "up, not to the nearest " << mode;
+    EXPECT_EQ(at(799), std::make_pair(700.0 + 399, 100.0 + 399)) << "1,598 is two of 799 " << mode;
+    const auto odd = at(801);
+    EXPECT_NEAR(odd.first + odd.second, 801, 1e-6) << mode;
+    EXPECT_LE(odd.first, 700.5) << "the odd step of the grid goes under " << mode;
+    EXPECT_NEAR(odd.first, 700.5, 0.05) << mode;
+    // An object that ends between two steps of the paragraph's grid does not take the line off the multiple.
+    object.ascent = 700.003;
+    EXPECT_EQ(at(800), std::make_pair(700.0, 100.0)) << mode;
+    object.ascent = 700;
+  }
+}
+
+TEST(LayoutLineStep, StacksLinesByMultiplesOfTheStep) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.writing_mode = mode;
+    options.line_height_step = 900;
+    Para plain("AB CD", {font.face}, [&] { auto o = options; o.line_height_step = 0; return o; }());
+    Para para("AB CD", {font.face}, options);
+    ASSERT_EQ(plain.lay(2 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    const bool vertical = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+    const auto across = [&](const GLAYINLINE_Line & l) { return vertical ? l.box.width : l.box.height; };
+    ASSERT_LT(across(plain.layout.lines[0]), 900) << mode;
+    EXPECT_EQ(across(para.layout.lines[0]), 900) << mode;
+    EXPECT_EQ(across(para.layout.lines[1]), 900) << mode;
+    EXPECT_EQ(vertical ? para.layout.width : para.layout.height, 1800) << mode;
+    if (!vertical) {
+      EXPECT_EQ(para.layout.lines[1].box.y, 900);
+      const double over = std::floor((900 - plain.layout.lines[0].box.height) / 2);
+      EXPECT_EQ(para.layout.lines[0].baseline, plain.layout.lines[0].baseline + over);
+      EXPECT_EQ(para.layout.lines[1].baseline, 900 + para.layout.lines[0].baseline);
+    }
+  }
+}
+
+TEST(LayoutLineStep, WhatIsAlignedToTheLineBoxGoesToItsNewEdges) {
+  Font font(latin());
+  // On the baseline an object of 700 over and 100 under; beside it one of 200 at the line's top, and one at its bottom.
+  GLAYINLINE_InlineObject tall{}, low{}, bottom{};
+  tall.advance = low.advance = kLetter;
+  tall.ascent = 700;
+  tall.descent = 100;
+  low.ascent = 200;
+  std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 3), plain_span(font, 3), plain_span(font, 3)};
+  spans[0].style.inline_object = &tall;
+  bottom = low;
+  low.baseline_shift = GLAYINLINE_BASELINE_SHIFT_TOP;
+  bottom.baseline_shift = GLAYINLINE_BASELINE_SHIFT_BOTTOM;
+  spans[1].style.inline_object = &low;
+  spans[2].style.inline_object = &bottom;
+  for (auto & span : spans) span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+  GLAYINLINE_ParagraphOptions options{};
+  options.line_height_step = 1000;
+  Para para("\xEF\xBF\xBC\xEF\xBF\xBC\xEF\xBF\xBC", spans, options);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.run_count, 3u);
+  EXPECT_EQ(line.box.height, 1000);
+  EXPECT_EQ(line.baseline, 800) << "100 more over the 700";
+  EXPECT_EQ(line.runs[0].glyphs[0].pen_y, 800);
+  EXPECT_EQ(line.runs[1].glyphs[0].pen_y, 200) << "its top is the line's";
+  EXPECT_EQ(line.runs[2].glyphs[0].pen_y, 1000) << "its bottom is the line's";
+}
+
+TEST(LayoutLineStep, LinesOfOneBoxAreRoundedAsOne) {
+  Font font(latin());
+  // Two segments: an object 700 over and 200 under the baseline, and one 600 over and 200 under. The box is 700 over and
+  // 200 under, which is one step of 900; the second line rounded by itself would be 650 over and 250 under.
+  GLAYINLINE_InlineObject left{}, right{};
+  left.advance = right.advance = 2 * kLetter;
+  left.ascent = 700;
+  left.descent = 200;
+  right.ascent = 600;
+  right.descent = 200;
+  std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 3), plain_span(font, 3)};
+  spans[0].style.inline_object = &left;
+  spans[1].style.inline_object = &right;
+  for (auto & span : spans) span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+  GLAYINLINE_ParagraphOptions options{};
+  options.line_height_step = 900;
+  Para para("\xEF\xBF\xBC\xEF\xBF\xBC", spans, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  double height = 0;
+  room.answer = [&](double, double h, double *) {
+    height = h;
+    return std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}, {2000, 3 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions flow = flow_of(room);
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &flow, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(l.line_count, 2u);
+  EXPECT_EQ(height, 900) << "what the boxes are asked for is the rounded height";
+  for (size_t i = 0; i < 2; ++i) {
+    EXPECT_EQ(l.lines[i].box_index, 0u) << i;
+    EXPECT_EQ(l.lines[i].box.height, 900) << i;
+    EXPECT_EQ(l.lines[i].baseline, 700) << i;
+  }
+  glayinline_layout_free(&l);
+}
+
+TEST(LayoutLineStep, AnAnnotationIsInTheHeightThatIsRounded) {
+  Font font(latin());
+  const auto laid = [&](double step) {
+    GLAYINLINE_TextSpan span = plain_span(font, 2);
+    GLAYINLINE_Annotation ruby = ruby_over(span, 0, 2, "A", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = &ruby;
+    options.annotation_count = 1;
+    options.line_height_step = step;
+    Para para("AB", {span}, options);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    EXPECT_EQ(l.annotation_count, 1u);
+    return std::vector<double>{l.box.height, l.baseline, l.annotations[0].box.y};
+  };
+  const auto plain = laid(0);
+  const double step = plain[0] - 100;
+  const auto stepped = laid(step);
+  const double over = std::floor((2 * step - plain[0]) / 2);
+  EXPECT_EQ(stepped, (std::vector<double>{2 * step, plain[1] + over, plain[2] + over}));
+}
+
+TEST(LayoutLineStep, ALineWithoutHeightKeepsNoneAndABadStepIsRefused) {
+  Font font(latin());
+  GLAYINLINE_InlineObject none{};
+  none.no_line_height = true;
+  std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 3)};
+  spans[0].style.inline_object = &none;
+  GLAYINLINE_ParagraphOptions options{};
+  options.line_height_step = 500;
+  EXPECT_EQ(first_line_extents("\xEF\xBF\xBC", spans, options, GLAYINLINE_WRITING_HORIZONTAL_TB), std::make_pair(0.0, 0.0));
+  for (double bad : {-1.0, (double)NAN, (double)INFINITY}) {
+    options.line_height_step = bad;
+    Para para("A", {font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID) << bad;
+  }
+}
+
 TEST(LayoutQuirks, AnObjectWithNoLineHeightTakesNoPartInItsLine) {
   Font font(latin());
   GLAYINLINE_InlineObject object{};

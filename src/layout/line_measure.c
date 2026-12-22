@@ -979,6 +979,27 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
   return true;
 }
 
+void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line) {
+  const int64_t step = p->options.line_height_step;
+  const int64_t past = step > 0 && !line->invalid && line->thickness > 0 ? line->thickness % step : 0;
+  const int64_t extra = past ? step - past : 0, over = extra / 2;
+
+  line->step_over = line->step_under = 0;
+  if (!extra) return;
+  if (line->thickness + extra > INT32_MAX || line->ascent + over > INT32_MAX || line->descent + (extra - over) > INT32_MAX) {
+    line->invalid = true;
+    return;
+  }
+  line->step_over = (GFNT_F26Dot6)over;
+  line->step_under = (GFNT_F26Dot6)(extra - over);
+  /* The text's own part of the line grows with it, but on a side where an annotation stands between the two. */
+  if (line->text_ascent == line->ascent) line->text_ascent += line->step_over;
+  if (line->text_descent == line->descent) line->text_descent += line->step_under;
+  line->ascent += line->step_over;
+  line->descent += line->step_under;
+  line->thickness += (GFNT_F26Dot6)extra;
+}
+
 /** Measure the shaped units that will be placed on one line. */
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     LI_Room room, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
@@ -1328,6 +1349,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (thickness < INT32_MIN || thickness > INT32_MAX) state.invalid = true;
     else state.thickness = (GFNT_F26Dot6)thickness;
   }
+  glayinline_lay_step_line(p, &state);
   return state;
 }
 

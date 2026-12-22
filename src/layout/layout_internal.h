@@ -437,6 +437,7 @@ typedef struct {
   GFNT_F26Dot6 over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
   GFNT_F26Dot6 text_ascent, text_descent; /* ascent and descent before annotations grow them */
   GFNT_F26Dot6 loose_ascent, loose_descent; /* as LI_Line's */
+  GFNT_F26Dot6 step_over, step_under; /* what LI_ParagraphOptions::line_height_step added, in the ascent and descent */
   bool invalid;
 } LayoutLineState;
 
@@ -1117,6 +1118,9 @@ int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept, GFNT_F26Dot6 * out);
+/** Round the height of @p line, which has not been, up to the paragraph's step (LI_ParagraphOptions::line_height_step). */
+void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line);
+
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     LI_Room room, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim);

@@ -1290,9 +1290,10 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         p->options.tabs_from_container ? band_starts[li] : 0, ew, tabadv, state->ruby_reclaim, state->spacing_trim);
     const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
-    if (m.ascent > box_ascent[b]) box_ascent[b] = m.ascent;
-    if (m.descent > box_descent[b]) box_descent[b] = m.descent;
-    const GFNT_F26Dot6 base = m.thickness - m.over_growth - m.under_growth;
+    /* The box's height is rounded to the step once, below, and not each line's in it. */
+    if (m.ascent - m.step_over > box_ascent[b]) box_ascent[b] = m.ascent - m.step_over;
+    if (m.descent - m.step_under > box_descent[b]) box_descent[b] = m.descent - m.step_under;
+    const GFNT_F26Dot6 base = m.thickness - m.step_over - m.step_under - m.over_growth - m.under_growth;
     if (base > box_thickness[b]) box_thickness[b] = base;
     if (m.over_growth > box_over[b]) box_over[b] = m.over_growth;
     if (m.under_growth > box_under[b]) box_under[b] = m.under_growth;
@@ -1333,6 +1334,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       line_state.thickness = box_thickness[b] + box_over[b] + box_under[b];
       line_state.over_growth = box_over[b];
       line_state.under_growth = box_under[b];
+      glayinline_lay_step_line(p, &line_state);
     }
 
     if (line_state.invalid) {

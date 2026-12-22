@@ -380,6 +380,7 @@ typedef struct LI_ParagraphOptions {
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   bool removed_space_no_height; ///< As ::GLAYINLINE_ParagraphOptions::removed_space_no_height.
+  GFNT_F26Dot6 line_height_step; ///< As ::GLAYINLINE_ParagraphOptions::line_height_step.
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
   const LI_TextStyle * strut_style;
   /** A shift of all the content from the strut: an annotation's own, over spans that carry their own styles. */

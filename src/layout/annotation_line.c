@@ -461,6 +461,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   options.direction = annotation->direction;
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
+  options.line_height_step = 0;   /* a step is of the lines that hold the marks */
   options.ellipsis = NULL;
   options.annotation_text = true;
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
@@ -887,6 +888,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     options.direction = source->direction;
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
+    options.line_height_step = 0;   /* a step is of the lines that hold the marks */
     options.ellipsis = NULL;
     options.annotation_text = true;
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
@@ -1161,6 +1163,7 @@ GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, 
   options.direction = GFNT_BIDI_AUTO;
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
+  options.line_height_step = 0;   /* a step is of the lines that hold the marks */
   options.ellipsis = NULL;
   options.annotation_text = true;
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's

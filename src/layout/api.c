@@ -106,6 +106,7 @@ struct GLAYINLINE_Paragraph {
   LI_InlineObject * objects;      ///< The inline-object descriptors the engine keeps pointers to.
   size_t object_count;
   bool clamped;                   ///< One of them is shorter than it was given.
+  bool line_step;                 ///< The heights of line boxes are multiples of a step.
 };
 
 /* ------------------------------------------------------------------------------------------ the scale */
@@ -951,6 +952,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
       }
     }
     if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
+        && (r = to26(options->line_height_step, c.scale, false, &o.line_height_step)) == GLAYINLINE_OK
         && (r = along_in(options->text_indent, c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK
         && (r = to26(options->text_group_space, c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
         && (r = to26(options->hyphenate_limit_zone, c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
@@ -1005,6 +1007,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   p->objects = c.objects;
   p->object_count = c.object_count;
   p->clamped = c.clamped;
+  p->line_step = o.line_height_step > 0;
   *out = p;
   return GLAYINLINE_OK;
 }
@@ -1263,9 +1266,10 @@ static void move_annotations(GLAYINLINE_LineAnnotation * items, size_t count, do
  * that much further out, and nothing that ends on another step is further than it. The line box grows by the
  * most of these on each side, from its block-start edge, and what is aligned by a baseline moves with the line's; an
  * object at an edge of the line box is aligned to that edge. Where such an object alone reaches the other edge, that
- * side has only what the object is higher than the first one by, which may be less than nothing.
+ * side has only what the object is higher than the first one by, which may be less than nothing. With @p step
+ * (GLAYINLINE_ParagraphOptions::line_height_step) the line box does not grow.
  */
-static void block_exact(const LI_Layout * engine, GLAYINLINE_Layout * out, size_t first, size_t end, double scale) {
+static void block_exact(const LI_Layout * engine, GLAYINLINE_Layout * out, size_t first, size_t end, double scale, bool step) {
   const BlockAxis axis = {
     .vertical = engine->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB,
     .over_far = engine->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB
@@ -1300,7 +1304,10 @@ static void block_exact(const LI_Layout * engine, GLAYINLINE_Layout * out, size_
       if (u == 0 && run->placed->descent_rest > under) under = run->placed->descent_rest;
     }
   }
-  if (over + under < whole || under_loose) {
+  if (step) {
+    over = under = 0;   /* its height is a multiple of the step, and stays that */
+  }
+  else if (over + under < whole || under_loose) {
     under = whole - over;
   }
   else if (over_loose) {
@@ -1433,7 +1440,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   out->ink = rect_out(engine->ink, p->scale);
   for (size_t i = 0, end; p->object_count && i < engine->line_count; i = end) {
     for (end = i + 1; end < engine->line_count && same_box(&engine->lines[end], &engine->lines[end - 1]); end++) {}
-    block_exact(engine, out, i, end, p->scale);
+    block_exact(engine, out, i, end, p->scale, p->line_step);
   }
   if (p->object_count) glayinline_lay_along_exact(p->engine, engine, out, p->scale);
   out->allocator = a;

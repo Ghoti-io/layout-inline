@@ -268,6 +268,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.direction = glayinline_lay_annotation_direction(p, a);
   options.align = GLAYINLINE_ALIGN_START;
   options.max_lines = 0;
+  options.line_height_step = 0;   /* a step is of the lines that hold the marks */
   options.ellipsis = NULL;
   options.annotation_text = true;
   options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
@@ -1156,6 +1157,7 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     options.direction = annotation->direction;
     options.align = GLAYINLINE_ALIGN_START;
     options.max_lines = 0;
+    options.line_height_step = 0;   /* a step is of the lines that hold the marks */
     options.ellipsis = NULL;
     options.annotation_text = true;
     options.block_ellipsis_box = 0;   // the base text's mark, not the annotation's
