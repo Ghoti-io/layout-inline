@@ -310,7 +310,10 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   }
   // Where the cut changes nothing after all (the flag only says it may), the paragraph's glyphs stand.
   if (r == GLAYINLINE_OK && !window_unchanged(p, s, e, glyphs, made)) {
+    const size_t was = rtl ? p->units[s].g_hi - p->units[e].g_lo : p->units[e].g_hi - p->units[s].g_lo;
+
     r = add_windows(p, s, e, glyphs, of, made, out, ok, error);
+    out->growth += *ok && made > was ? made - was : 0;
     *width = (GFNT_F26Dot6)sum;
   }
   allocator->free_fn(allocator->ctx, of);

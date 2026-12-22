@@ -412,6 +412,7 @@ typedef struct {
 typedef struct {
   ReshapeWindow * w;
   size_t count, capacity;
+  size_t growth;               // how many more glyphs the stretches are than the paragraph has for them, where they are more
   GFNT_F26Dot6 delta;          // the line's width now, less what it was
 } LineReshape;
 
@@ -592,6 +593,7 @@ typedef struct {
   LI_LineRun * runs;
   LI_PlacedGlyph * placed;
   size_t line_count, total_lines, runs_bytes, total_bytes, stroke_room;
+  size_t growth_room;             // glyphs `placed` still holds beyond the paragraph's own, for stretches shaped again into more
   size_t run_used, glyph_used;
   bool more, any_truncated;
   GFNT_F26Dot6 y, widest;

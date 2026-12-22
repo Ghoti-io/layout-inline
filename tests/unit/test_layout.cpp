@@ -9974,6 +9974,126 @@ TEST(LayoutReshape, AFailedAllocationWhileALineIsShapedAgainLeaksNothing) {
   }
 }
 
+static void put16(std::vector<uint8_t> & out, std::initializer_list<size_t> values) {
+  for (size_t v : values) {
+    out.push_back(static_cast<uint8_t>(v >> 8));
+    out.push_back(static_cast<uint8_t>(v));
+  }
+}
+
+/**
+ * layout-gsub.ttf with another GSUB, whose `ss01` makes an "a" that a "b" follows a "c", and any other "a" @p count of them:
+ * less is drawn for "ab" than for "a" and "b" on lines of their own.
+ */
+struct GrowingFixture {
+  std::vector<uint8_t> bytes;
+  GFNT_Blob * blob = nullptr;
+  GFNT_Face * face = nullptr;
+  explicit GrowingFixture(size_t count) {
+    std::vector<uint8_t> gsub;
+    const auto coverage = [](size_t glyph) { std::vector<uint8_t> c; put16(c, {1, 1, glyph}); return c; };
+    const auto append = [](std::vector<uint8_t> & to, const std::vector<uint8_t> & from) { to.insert(to.end(), from.begin(), from.end()); };
+    std::vector<uint8_t> before_b, alone, chain, single, multiple, lookups, scripts, features;
+    put16(before_b, {3, 0, 1, 18, 1, 24, 1, 0, 1});           // format, backtrack, input, lookahead, {sequence 0, lookup 1}
+    append(before_b, coverage(2));
+    append(before_b, coverage(3));
+    put16(alone, {3, 0, 1, 16, 0, 1, 0, 2});                  // {sequence 0, lookup 2}
+    append(alone, coverage(2));
+    put16(chain, {6, 0, 2, 10, 10 + before_b.size()});
+    append(chain, before_b);
+    append(chain, alone);
+    put16(single, {1, 0, 1, 8, 1, 6, 2});                     // format 1: the coverage at 6, a glyph index 2 higher
+    append(single, coverage(2));
+    put16(multiple, {2, 0, 1, 8, 1, 8, 1, 14});               // format 1: the coverage at 8, one sequence at 14
+    append(multiple, coverage(2));
+    put16(multiple, {count});
+    for (size_t i = 0; i < count; i++) put16(multiple, {2});
+    put16(lookups, {3, 8, 8 + chain.size(), 8 + chain.size() + single.size()});
+    append(lookups, chain);
+    append(lookups, single);
+    append(lookups, multiple);
+    put16(scripts, {1, 0x4446, 0x4C54, 8, 4, 0, 0, 0xFFFF, 1, 0});
+    put16(features, {1, 0x7373, 0x3031, 8, 0, 1, 0});
+    put16(gsub, {1, 0, 10, 10 + scripts.size(), 10 + scripts.size() + features.size()});
+    append(gsub, scripts);
+    append(gsub, features);
+    append(gsub, lookups);
+
+    std::ifstream in(glayinlinetest::data("fonts/layout-gsub.ttf"), std::ios::binary);
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    while (bytes.size() % 4) bytes.push_back(0);
+    const size_t tables = static_cast<size_t>(bytes[4]) << 8 | bytes[5];
+    for (size_t t = 0; t < tables; t++) {
+      uint8_t * record = &bytes[12 + 16 * t];
+      if (std::memcmp(record, "GSUB", 4) == 0) {
+        for (int k = 0; k < 4; k++) {
+          record[8 + k] = static_cast<uint8_t>(bytes.size() >> (24 - 8 * k));
+          record[12 + k] = static_cast<uint8_t>(gsub.size() >> (24 - 8 * k));
+        }
+      }
+    }
+    append(bytes, gsub);
+    EXPECT_EQ(gfnt_blob_create_memory(bytes.data(), bytes.size(), GFNT_BLOB_BORROWED, nullptr, nullptr, &blob, nullptr), GFNT_OK);
+    EXPECT_EQ(gfnt_face_load(blob, 0, nullptr, nullptr, &face, nullptr), GFNT_OK);
+  }
+  ~GrowingFixture() {
+    gfnt_face_free(face);
+    gfnt_blob_destroy(blob);
+  }
+};
+
+// The layout's glyphs were given the room of the paragraph's, and what a line's edge shapes to alone can be any number more:
+// 30 of 41 glyphs each here, where the paragraph has 60 in all, were written past the end of it.
+TEST(LayoutReshape, AStretchThatShapesToMoreGlyphsAloneHasRoomForThem) {
+  GrowingFixture font(41);
+  const GFNT_Face * faces[1] = {font.face};
+  const std::vector<GFNT_ShapeFeature> features{feature_on("ss01")};
+  std::string text;
+  GLAYINLINE_TextSpan span{};
+  GLAYINLINE_ParagraphOptions o{};
+
+  for (int i = 0; i < 30; i++) text += "ab";
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  span.style.features = features.data();
+  span.style.feature_count = features.size();
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+
+  size_t requests = SIZE_MAX;
+  for (size_t fail = SIZE_MAX; fail == SIZE_MAX || fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout layout{};
+    GLAYINLINE_Result r = glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, failing.get(), &p, nullptr);
+    if (fail == SIZE_MAX) {
+      ASSERT_EQ(r, GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+      const auto whole = glyphs_by_line(layout);
+      ASSERT_EQ(whole.size(), 1u);
+      ASSERT_EQ(whole[0].size(), 60u) << "every a is a c before its b";
+      EXPECT_EQ(whole[0][0], kGlyphC);
+      glayinline_layout_free(&layout);
+      layout = GLAYINLINE_Layout{};
+    }
+    if (r == GLAYINLINE_OK) r = glayinline_paragraph_layout(p, 1, &layout, nullptr);
+    if (fail == SIZE_MAX) {
+      ASSERT_EQ(r, GLAYINLINE_OK);
+      requests = failing.requests();
+      const auto lines = glyphs_by_line(layout);
+      ASSERT_EQ(lines.size(), 60u) << "one letter to a line";
+      for (size_t l = 0; l < lines.size(); l++) {
+        EXPECT_EQ(lines[l], l % 2 ? std::vector<uint32_t>{kGlyphB} : std::vector<uint32_t>(41, kGlyphA)) << l;
+      }
+    }
+    EXPECT_TRUE(r == GLAYINLINE_OK || r == GLAYINLINE_ERR_OOM) << "request " << fail << ": " << r;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+    EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+  }
+}
+
 /** arabic-join.ttf, whose letters have isolated, initial, medial and final forms. */
 struct ArabicFixture {
   std::vector<uint8_t> bytes;

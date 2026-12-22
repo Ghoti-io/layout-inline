@@ -1482,6 +1482,10 @@ own, as in the paragraph), letter-spacing is added once to each cluster, and the
 difference, so that alignment, justification and truncation see it. Hit testing, ink and the output's clusters come
 from the new glyphs.
 
+A stretch can be more glyphs alone than it was in the paragraph, any number more (a font may write a letter in one glyph
+beside another and in many alone), so the layout's block of glyphs, made for the paragraph's, grows where one is
+(`make_growth_room()`).
+
 A stretch is left as the paragraph shaped it when it holds anything the line adds to a unit afterwards that the new
 glyphs would lose: a space (it hangs, collapses or takes justification), a tab, an inline object, a composition, ruby
 or `text-spacing-trim` room, a unit of an upright vertical run, text that was not shaped together

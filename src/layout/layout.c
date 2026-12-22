@@ -293,6 +293,51 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   return GLAYINLINE_OK;
 }
 
+/**
+ * Make room for @p growth more placed glyphs than the paragraph has: a stretch at a line's edge that is shaped again can be more
+ * glyphs than it was (a font may write a letter in one glyph beside another and in many alone). What the first @p lines_done
+ * lines placed moves with the storage.
+ */
+static GLAYINLINE_Result make_growth_room(LayoutState * state, size_t lines_done, size_t run_used, size_t growth,
+    GLAYINLINE_Error * error) {
+  const GLAYINLINE_Allocator * allocator = state->allocator;
+
+  if (growth > state->growth_room) {
+    const size_t held = (state->total_bytes - state->runs_bytes) / sizeof *state->placed;
+    uint8_t * storage = NULL;
+
+    /* Half as much again as there is, so that a text of many such lines moves a few times. */
+    if (growth <= (SIZE_MAX - state->total_bytes) / sizeof *state->placed - held / 2) {
+      const size_t more = growth + held / 2, bytes = state->total_bytes + more * sizeof *state->placed;
+
+      storage = allocator->calloc_fn(allocator->ctx, bytes, 1);
+      if (storage) {
+        LI_LineRun * runs = (LI_LineRun *)storage;
+        LI_PlacedGlyph * placed = (LI_PlacedGlyph *)(storage + state->runs_bytes);
+
+        memcpy(storage, state->storage, state->total_bytes);
+        for (size_t k = 0; k < run_used; k++) {
+          runs[k].glyphs = placed + (runs[k].glyphs - state->placed);
+        }
+        for (size_t li = 0; li < lines_done; li++) {
+          state->lines[li].runs = runs + (state->lines[li].runs - state->runs);
+        }
+        allocator->free_fn(allocator->ctx, state->storage);
+        state->storage = storage;
+        state->runs = runs;
+        state->placed = placed;
+        state->total_bytes = bytes;
+        state->growth_room += more;
+      }
+    }
+    if (!storage) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for a reshaped stretch");
+    }
+  }
+  state->growth_room -= growth;
+  return GLAYINLINE_OK;
+}
+
 static void layout_state_free(LayoutState * state) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
 
@@ -1449,6 +1494,15 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         &reshape, error);
     if (r != GLAYINLINE_OK) {
       goto fail;
+    }
+    if (reshape.growth) {
+      r = make_growth_room(state, li, run_used, reshape.growth, error);
+      if (r != GLAYINLINE_OK) {
+        glayinline_lay_reshape_free(p, &reshape);
+        goto fail;
+      }
+      runs = state->runs;
+      placed = state->placed;
     }
     natural += reshape.delta;
     if (bounded) natural = fill_leaders(p, ua, hang_from, natural, line_width, tabadv);
