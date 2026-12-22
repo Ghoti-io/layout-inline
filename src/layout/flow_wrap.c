@@ -92,7 +92,7 @@ static bool flow_band_valid(const LI_Band * band) {
 /** What a measured line takes, held to a room that leaves @p part out; with the hyphen it ends in when @p hyphenated. */
 static int64_t line_advance(const LI_Paragraph * p, const LayoutLineState * line, bool hyphenated, LI_Part part) {
   const size_t end = line->unit_end;
-  int64_t advance = line->natural + glayinline_lay_over(p, line->unit_start, line->hang_from, part);
+  int64_t advance = line->natural + glayinline_lay_room_over(p, line->unit_start, line->hang_from, line->unit_end, part);
 
   if (hyphenated && end > line->unit_start && p->units[end - 1].hyphen) {
     advance += p->hyphen_width[p->runs[p->units[end - 1].run].span];

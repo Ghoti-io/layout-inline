@@ -218,6 +218,7 @@ typedef struct {
   size_t anchor;     // 1 + the nearest box at or above it aligned to the line's top or bottom, or 0
   double offset;     // its baseline above that box's, or above the paragraph's when there is no anchor
   GFNT_F26Dot6 edge_start, edge_end;
+  LI_Part start_part, end_part; // what they leave out
   bool start_edged, end_edged; // whether it has the edge, which may be 0 as a sum of parts that are not
   double edge_over, edge_under;
   double content_over, content_under; // its content area above and below the alphabetic baseline
@@ -255,15 +256,26 @@ typedef struct {
   bool after;        // after that unit rather than before it
 } PEmpty;
 
-/** What the units before a boundary hold of what the grid leaves out of inline objects' advances. */
+/** What the grid leaves out of the edges of inline boxes at a unit (object_parts.c). */
 typedef struct {
-  int64_t parts;   // the objects' LI_InlineObject::advance_part, summed
-  size_t objects;  // how many objects there are
-  size_t tab;      // one past the last tab, which ends at a stop: what was left out before it is in its width
+  int64_t before, after;             // of Unit.edge_before and Unit.edge_after
+  int64_t lead, trail;               // of Unit.line_lead and Unit.line_trail
+  int64_t empty_before, empty_after; // of Unit.empty_before and Unit.empty_after
+} EdgeParts;
+
+/** What the units before a boundary hold of what the grid leaves out of inline objects' advances and boxes' edges. */
+typedef struct {
+  int64_t parts;     // the objects' LI_InlineObject::advance_part, summed
+  int64_t edges;     // the edges', summed
+  int64_t tab_edges; // `edges` where the last tab begins, after its own edge before it
+  size_t objects;    // how many objects there are, and units with an edge
+  size_t tab;        // one past the last tab, which ends at a stop: what was left out before it is in its width
 } ObjectSum;
 
 struct LI_Paragraph {
-  ObjectSum * objects;   // per unit boundary, unit_count + 1; NULL where there is no inline object
+  ObjectSum * objects;   // per unit boundary, unit_count + 1; NULL where there is no inline object and no edge of a box
+  EdgeParts * edge_parts; // per unit; NULL where no edge leaves anything out
+  int64_t trail_empty_part; // of trail_empty_width
   PBox * boxes;
   size_t box_count;
   /* Where bidi reordering divides a box on an infinitely long line (CSS Writing Modes 4, 2.4.4): for each box, in
@@ -416,6 +428,7 @@ typedef struct {
   size_t b_lo, b_hi;   // the bytes of text it stands for
   GFNT_F26Dot6 advance;
   GFNT_F26Dot6 edge_left, edge_right; // the room of inline boxes beside the slice, on the line's left and right
+  int64_t left_part, right_part;      // what the grid leaves out of them
   size_t u_lo, u_hi;                  // its first and last unit, or SIZE_MAX for a hyphen or an ellipsis
 } Slice;
 
@@ -487,6 +500,12 @@ typedef struct {
   size_t * spool_len, * spool_cap;
 } JustificationState;
 
+/** Where a piece begins and ends, as its things are taken. */
+typedef struct {
+  int64_t lo, hi;
+  LI_PieceEnd low, high;
+} Extent;
+
 /** Where one inline box's pieces are on the line being built. */
 typedef struct {
   size_t left, right;   // slices
@@ -499,7 +518,7 @@ typedef struct {
   /* While the pieces are made. */
   size_t piece;         // 1 + its latest piece
   size_t piece_frag;    // the reordering fragment its latest slice is in
-  int64_t lo, hi;       // what it has taken and not yet given its piece and the box around it
+  Extent has;           // what it has taken and not yet given its piece and the box around it
   int64_t over_left, over_right; // how far its piece reaches past the slice at hand
   size_t over_next;     // 1 + the next box with such a reach, or 0
   bool broken;          // its next thing begins a new piece
@@ -652,26 +671,40 @@ bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t 
 void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,
     int64_t * current, int64_t * previous);
 
-/* object_parts.c: what the grid leaves out of inline objects' advances */
-/** Sum the objects' parts, when the units are made. Returns false when memory runs out. */
+/* object_parts.c: what the grid leaves out of inline objects' advances and of the edges of inline boxes */
+/** Sum the parts, when the units are made. Returns false when memory runs out. */
 bool glayinline_lay_index_objects(LI_Paragraph * p);
 /** The stops a tab goes to, apart by this; 0 for what is no tab, or has none. */
 int64_t glayinline_lay_tab_stop(const LI_Paragraph * p, const Unit * u);
-/** What the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
+/** What the objects of the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
 int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end);
+/**
+ * What the grid's width of the units [start, end) of a line that starts at @p start is short of their exact one, in LI_PART_ONE to
+ * the step: more than a step either way where edges add up, each being its own nearest step. A cloned end edge is not in it.
+ */
+int64_t glayinline_lay_line_rest(const LI_Paragraph * p, size_t start, size_t end);
+/** That of a whole line, whose units from @p hang_from on hang: with its cloned end edge, and the edges that do not hang. */
+int64_t glayinline_lay_whole_rest(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end);
+/** That of what is before the tab @p j's own glyph. */
+int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j);
 /** The whole steps nearest to @p part. */
 int64_t glayinline_lay_part_steps(int64_t part);
 /** The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. */
 int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
-/** glayinline_lay_over() for a paragraph with objects. */
-int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part);
+/** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with objects or edges. */
+int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
 /**
- * What the width of the units [start, end), summed on the grid, is short of when it is held to a room that leaves
- * @p width_part out: the least number of steps with which one is no wider than the other exactly when their lengths
- * are. 0 for a line without an object, whose text and whose room are on the grid.
+ * What the width of the units [start, end) with the cloned end edge after them, summed on the grid, is short of when it is held to a
+ * room that leaves @p width_part out: the least number of steps with which one is no wider than the other exactly when their
+ * lengths are. 0 for a line without an object and without an edge, whose text and whose room are on the grid.
  */
 static inline int64_t glayinline_lay_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part) {
-  return p->objects ? glayinline_lay_objects_over(p, start, end, width_part) : 0;
+  return p->objects ? glayinline_lay_objects_over(p, start, end, end, width_part) : 0;
+}
+/** The same of a whole line, of which what is from @p hang_from on hangs, but for its edges. */
+static inline int64_t glayinline_lay_room_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end,
+    LI_Part width_part) {
+  return p->objects ? glayinline_lay_objects_over(p, start, hang_from, end, width_part) : 0;
 }
 /** Whether line @p line, which starts at unit @p start_unit, takes the paragraph's indent. */
 bool glayinline_lay_line_indented(const LI_Paragraph * p, size_t line, size_t start_unit);
@@ -687,7 +720,12 @@ int64_t glayinline_lay_tab_width_at(const LI_Paragraph * p, size_t j, int64_t po
 static inline int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, size_t start, size_t j, int64_t pos,
     int64_t origin) {
   const Unit * u = &p->units[j];
-  if (u->tab) return glayinline_lay_tab_width_at(p, j, pos, origin);
+  if (u->tab) {
+    /* It goes to its stop from where what is before it ends, to the nearest step. */
+    const int64_t by = p->objects && glayinline_lay_tab_stop(p, u) > 0
+        ? glayinline_lay_part_steps(glayinline_lay_tab_rest(p, start, j)) : 0;
+    return glayinline_lay_tab_width_at(p, j, pos + by, origin) - by;
+  }
   return (int64_t)u->width + u->edge_before + u->edge_after + (u->object ? glayinline_lay_unit_steps(p, start, j) : 0);
 }
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
@@ -1199,6 +1237,7 @@ typedef struct {
   size_t count;
   size_t first;          // the first that the lines before the flow did not have
   int64_t * empty_sum;   // the edges of the empty boxes before each
+  int64_t * empty_part;  // and what the grid leaves out of them
 } FlowAnchors;
 
 /** The room of a line's units, added up from anchor to anchor. */

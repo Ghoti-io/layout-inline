@@ -371,16 +371,19 @@ static GFNT_F26Dot6 add_edge(GFNT_F26Dot6 sum, GFNT_F26Dot6 edge) {
 }
 
 /** Put the room of the empty boxes before and after a unit on its slice's sides, by the way the slice reads. */
-static void add_empty_edges(Slice * slice, const Unit * unit, bool before, bool after) {
+static void add_empty_edges(const LI_Paragraph * p, Slice * slice, size_t at, bool before, bool after) {
+  const Unit * unit = &p->units[at];
   const bool rtl = slice->level & 1;
 
   if (before) {
     GFNT_F26Dot6 * side = rtl ? &slice->edge_right : &slice->edge_left;
     *side = add_edge(*side, unit->empty_before);
+    if (p->edge_parts) *(rtl ? &slice->right_part : &slice->left_part) += p->edge_parts[at].empty_before;
   }
   if (after) {
     GFNT_F26Dot6 * side = rtl ? &slice->edge_left : &slice->edge_right;
     *side = add_edge(*side, unit->empty_after);
+    if (p->edge_parts) *(rtl ? &slice->left_part : &slice->right_part) += p->edge_parts[at].empty_after;
   }
 }
 
@@ -467,6 +470,8 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
         Slice * before = &state->slices[on->frag_slice - 1], * after = &state->slices[at];
         before->edge_right = add_edge(before->edge_right, box->rtl ? box->edge_start : box->edge_end);
         after->edge_left = add_edge(after->edge_left, box->rtl ? box->edge_end : box->edge_start);
+        before->right_part += box->rtl ? box->start_part : box->end_part;
+        after->left_part += box->rtl ? box->end_part : box->start_part;
         state->frag_edges[state->frag_edge_count++] = (FragEdge){on->frag_slice - 1, b - 1, false};
         state->frag_edges[state->frag_edge_count++] = (FragEdge){at, b - 1, true};
       }
@@ -492,6 +497,8 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
     on->end = end;
     state->slices[on->left].edge_left = add_edge(state->slices[on->left].edge_left, box->rtl ? at_end : at_start);
     state->slices[on->right].edge_right = add_edge(state->slices[on->right].edge_right, box->rtl ? at_start : at_end);
+    if (box->rtl ? end : start) state->slices[on->left].left_part += box->rtl ? box->end_part : box->start_part;
+    if (box->rtl ? start : end) state->slices[on->right].right_part += box->rtl ? box->start_part : box->end_part;
     if (!box->first) continue;
     if (box->rtl ? end : start) state->side_edges[state->side_edge_count++] = (SideEdge){on->left, index, true};
     if (box->rtl ? start : end) state->side_edges[state->side_edge_count++] = (SideEdge){on->right, index, false};
@@ -547,11 +554,6 @@ static GFNT_F26Dot6 saturate_coordinate(int64_t v) {
   return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
 }
 
-/** Where a piece begins and ends, as its things are taken. */
-typedef struct {
-  int64_t lo, hi;
-} Extent;
-
 /** The pieces of one line, as they are made. */
 typedef struct {
   const LineBuildState * line;
@@ -563,7 +565,10 @@ typedef struct {
   size_t base, depth;
   bool hanging;     // the slice at hand is a removed space or a break
   bool failed;
+  LI_PieceEnd at;   // where the next thing begins
 } Pieces;
+
+static const Extent nothing = {.lo = INT64_MAX, .hi = INT64_MIN};
 
 /** Start a piece for box @p b, 1 + its index. */
 static bool new_piece(Pieces * out, size_t b) {
@@ -585,17 +590,22 @@ static bool new_piece(Pieces * out, size_t b) {
   }
   memset(&out->items[out->count], 0, sizeof *out->items);
   out->items[out->count].box = b - 1;
-  out->extents[out->count] = (Extent){INT64_MAX, INT64_MIN};
+  on->has = nothing;
+  out->extents[out->count] = nothing;
   on->piece = ++out->count;
-  on->lo = INT64_MAX;
-  on->hi = INT64_MIN;
   on->broken = false;
   return true;
 }
 
-static void take_extent(int64_t * lo, int64_t * hi, int64_t from, int64_t to) {
-  if (from < *lo) *lo = from;
-  if (to > *hi) *hi = to;
+static void take_extent(Extent * has, const Extent * more) {
+  if (more->lo < has->lo) {
+    has->lo = more->lo;
+    has->low = more->low;
+  }
+  if (more->hi >= has->hi) {   /* what is met later is further along, by less than a step here */
+    has->hi = more->hi;
+    has->high = more->high;
+  }
 }
 
 /** Give the open box at level @p level what it has taken: to its piece, and to the open box around it. */
@@ -603,14 +613,13 @@ static void give_extent(Pieces * out, size_t level) {
   const size_t b = out->line->box_open[level];
   BoxOnLine * on = &out->line->boxes_on_line[b - 1];
 
-  if (on->lo == INT64_MAX) return;
-  take_extent(&out->extents[on->piece - 1].lo, &out->extents[on->piece - 1].hi, on->lo, on->hi);
+  if (on->has.lo == INT64_MAX) return;
+  take_extent(&out->extents[on->piece - 1], &on->has);
   if (level > out->base) {
     BoxOnLine * around = &out->line->boxes_on_line[out->line->box_open[level - 1] - 1];
-    take_extent(&around->lo, &around->hi, on->lo, on->hi);
+    take_extent(&around->has, &on->has);
   }
-  on->lo = INT64_MAX;
-  on->hi = INT64_MIN;
+  on->has = nothing;
 }
 
 /** Give every open box what has been taken. */
@@ -626,11 +635,12 @@ static void close_pieces(Pieces * out) {
 }
 
 /**
- * Take the next thing along the line, at @p pos and @p size long, into the piece of box @p innermost (1 + its index)
+ * Take the next thing along the line, at @p pos and @p size long, its ends at out->at and @p end, into the piece of box @p innermost (1 + its index)
  * and of every box around it: the same piece as the thing before where that was the box's too, else a new one. Only
  * the boxes that differ from the thing before's are walked.
  */
-static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos, int64_t size) {
+static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos, int64_t size, LI_PieceEnd end) {
+  const Extent thing = {pos, pos + size, out->at, end};
   const LI_Paragraph * p = out->line->paragraph;
   size_t * open = out->line->box_open;
   const size_t depth = innermost ? p->boxes[innermost - 1].depth + 1 : 0;
@@ -677,7 +687,7 @@ static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos, int64_t s
   }
   if (depth > base) {
     BoxOnLine * on = &out->line->boxes_on_line[innermost - 1];
-    take_extent(&on->lo, &on->hi, pos, pos + size);
+    take_extent(&on->has, &thing);
   }
 }
 
@@ -688,7 +698,10 @@ static int64_t add_edge_to_pieces(Pieces * out, size_t index, bool left, bool dr
   const int64_t size = drawn ? (start ? box->edge_start : box->edge_end) : 0;
 
   if (!drawn) return pos;
-  add_to_pieces(out, index + 1, pos, size);
+  LI_PieceEnd end = out->at;
+  end.part += start ? box->start_part : box->end_part;
+  add_to_pieces(out, index + 1, pos, size, end);
+  out->at = end;
   const size_t at = out->line->boxes_on_line[index].piece;
   if (at && !out->failed) {
     if (start) out->items[at - 1].start_edge = true;
@@ -719,7 +732,7 @@ static void take_overhang(const LineBuildState * state, size_t * noted, size_t b
  * whatever else it holds (several bases, or text beside them). A box that begins before the base already covers the
  * neighbor the annotation hangs over, so nothing is added there. @p pos and @p size are the slice's text's.
  */
-static void add_overhangs(Pieces * out, const Slice * slice, size_t inner, int64_t pos, int64_t size) {
+static void add_overhangs(Pieces * out, const Slice * slice, size_t v, size_t inner, int64_t pos, int64_t size) {
   const LineBuildState * state = out->line;
   const LI_Paragraph * p = state->paragraph;
 
@@ -748,8 +761,8 @@ static void add_overhangs(Pieces * out, const Slice * slice, size_t inner, int64
   /* Its own piece only reaches further, not those around. */
   while (noted) {
     BoxOnLine * on = &state->boxes_on_line[noted - 1];
-    take_extent(&out->extents[on->piece - 1].lo, &out->extents[on->piece - 1].hi, pos - on->over_left,
-        pos + size + on->over_right);
+    const Extent reach = {pos - on->over_left, pos + size + on->over_right, {v, false, 0}, {v, true, 0}};
+    take_extent(&out->extents[on->piece - 1], &reach);
     on->over_left = on->over_right = 0;
     noted = on->over_next;
   }
@@ -899,7 +912,7 @@ static int piece_order(const void * a, const void * b) {
 static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line * line, size_t ns,
     GLAYINLINE_Error * error) {
   const LI_Paragraph * p = state->paragraph;
-  Pieces out = {state, NULL, NULL, 0, 0, 0, 0, false, false};
+  Pieces out = {.line = state};
   size_t chain = 0;   // how much of state->box_chain is one chain of boxes
 
   for (size_t v = 0; v < ns && !out.failed; v++) {
@@ -930,12 +943,15 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     /* line-padding is inside the innermost box: its piece covers it, and the box's edges are outside it. */
     const int64_t pad_left = at == state->pad_left_at ? state->pad_left : 0;
     const int64_t pad_right = at == state->pad_right_at ? state->pad_right : 0;
+    out.at = (LI_PieceEnd){v, false, -run->before_part};
     add_side(&out, slice, at, depth, true, (int64_t)run->pos - run->edge_before);
+    out.at = (LI_PieceEnd){v, false, 0};
     if (inner) {
-      add_to_pieces(&out, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
-      add_overhangs(&out, slice, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
+      add_to_pieces(&out, inner, run->pos - pad_left, run->advance + pad_left + pad_right, (LI_PieceEnd){v, true, 0});
+      add_overhangs(&out, slice, v, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
     }
     else close_pieces(&out);   // text of no box still comes between the pieces of one
+    out.at = (LI_PieceEnd){v, true, 0};
     add_side(&out, slice, at, depth, false, (int64_t)run->pos + run->advance + pad_right);
   }
   if (!ns && state->unit_start == p->unit_count && p->trail_empty_lo < p->empty_count) {
@@ -945,6 +961,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     alone.level = glayinline_lay_level_at(p, p->length);
     alone.u_lo = alone.u_hi = p->unit_count;
     out.hanging = false;
+    out.at = (LI_PieceEnd){SIZE_MAX, false, 0};
     add_side(&out, &alone, SIZE_MAX, 0, !(alone.level & 1), 0);
   }
   give_all(&out);
@@ -955,6 +972,8 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     if (!out.failed) {
       piece->pos = saturate_coordinate(out.extents[k].lo);
       piece->size = saturate_coordinate(out.extents[k].hi - out.extents[k].lo);
+      piece->low = out.extents[k].low;
+      piece->high = out.extents[k].high;
     }
     const double raised = glayinline_lay_box_shift(p, piece->box + 1, state->unit_start, state->unit_end,
         state->measured->exact_ascent, state->measured->exact_descent, &kept);
@@ -1034,11 +1053,12 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_hi = p->cp_byte[p->units[w->last].cp_end];
       slice->advance = 0;
       slice->edge_left = slice->edge_right = 0;
+      slice->left_part = slice->right_part = 0;
       j = w->last;
-      add_empty_edges(slice, &p->units[w->first], true, false);
+      add_empty_edges(p, slice, w->first, true, false);
       slice->u_lo = w->first;
       slice->u_hi = w->last;
-      add_empty_edges(slice, &p->units[w->last], false, true);
+      add_empty_edges(p, slice, w->last, false, true);
       continue;
     }
     if (!slice || slice->src != p->glyphs || slice->pr != run || slice->level != level || slice->hang != hang
@@ -1057,10 +1077,11 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->b_hi = p->cp_byte[unit->cp_end];
       slice->advance = 0;
       slice->edge_left = slice->edge_right = 0;
+      slice->left_part = slice->right_part = 0;
       slice->u_lo = j;
     }
     slice->u_hi = j;
-    add_empty_edges(slice, unit, true, true);
+    add_empty_edges(p, slice, j, true, true);
     if (p->cp_byte[unit->cp_start] < slice->b_lo) slice->b_lo = p->cp_byte[unit->cp_start];
     if (p->cp_byte[unit->cp_end] > slice->b_hi) slice->b_hi = p->cp_byte[unit->cp_end];
     if (unit->g_lo < slice->g_lo) slice->g_lo = unit->g_lo;
@@ -1085,6 +1106,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
     slice->edge_left = slice->edge_right = 0;
+      slice->left_part = slice->right_part = 0;
   }
   if (state->truncated) {
     size_t at = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end]
@@ -1106,6 +1128,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->b_lo = slice->b_hi = at;
     slice->advance = 0;
     slice->edge_left = slice->edge_right = 0;
+      slice->left_part = slice->right_part = 0;
   }
   /* An isolate's initiator and PDI keep its content apart from the text beside it in reordering (UAX #9 BD13, L2):
    * they are put back between two slices of different spans, at their own level, and dropped from the order. */
@@ -1388,7 +1411,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       natural += hy_w;
     }
     const bool too_long = bounded
-        && natural + glayinline_lay_over(p, ua, hang_from, state->width_parts[li]) > line_width;
+        && natural + glayinline_lay_room_over(p, ua, hang_from, ub, state->width_parts[li]) > line_width;
     if (p->ell_count
         && ((p->options.max_lines && li + 1 == line_count && (more || too_long))
             || (p->options.overflow_ellipsis && too_long))) {
@@ -1519,7 +1542,10 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       if (placement.lead) placement.lead -= line_state.held;
     }
     line->offset = line_state.start_offset - placement.lead;
-    if (ua == p->unit_count && p->trail_empty_width > 0) line->extent = p->trail_empty_width;
+    if (ua == p->unit_count && p->trail_empty_width > 0) {
+      line->extent = p->trail_empty_width;
+      line->empty_part = p->trail_empty_part;
+    }
     if (line->extent > widest) {
       widest = line->extent;
     }

@@ -21,14 +21,14 @@
 /**
  * @file
  *
- * Inline objects' advances along the line, which the grid of the text does not hold.
+ * Inline objects' advances and the edges of inline boxes along the line, which the grid of the text does not hold.
  */
 
 #include <string.h>
 #include "layout_internal.h"
 
 /*
- * What the grid leaves out of inline objects' advances.
+ * What the grid leaves out of inline objects' advances and of boxes' edges.
  *
  * The engine's coordinates are whole steps, and an object's advance is the caller's. Rounded one by one, a line of n
  * objects would be up to n halves of a step off. So a unit's width is its nearest step, and:
@@ -38,8 +38,12 @@
  * - Where a sum is held to a room, what both leave out decides (glayinline_lay_over()).
  * - The parts themselves go back in when the layout is given to the caller (glayinline_lay_along_exact()).
  *
- * The text's advances and spacing are on the grid, and so are the edges of inline boxes; a tab ends at a stop, which is
- * on it too.
+ * An edge of an inline box is its nearest step wherever it is, on each line and fragment that repeats it too, so n of them are up
+ * to n halves of a step off, and an object after them takes none of that: it is only counted (glayinline_lay_line_rest()), held to
+ * the room and put back in.
+ *
+ * The text's advances and spacing are on the grid, and line-padding is; a tab ends at a stop, which is on it too, and goes there
+ * from the exact place of what is before it.
  */
 
 /** What an exact length may be off by, the caller's having come through a product of doubles. */
@@ -48,21 +52,29 @@
 bool glayinline_lay_index_objects(LI_Paragraph * p) {
   bool any = false;
 
-  for (size_t j = 0; !any && j < p->unit_count; j++) any = p->units[j].object;
-  if (!any) return true;
+  for (size_t j = 0; !any && j < p->unit_count; j++) {
+    const Unit * u = &p->units[j];
+    any = u->object || u->edge_before || u->edge_after || u->line_lead != u->line_pad || u->line_trail != u->line_pad;
+  }
+  if (!any && !p->edge_parts) return true;
   p->objects = p->allocator->calloc_fn(p->allocator->ctx, p->unit_count + 1, sizeof *p->objects);
   if (!p->objects) return false;
   for (size_t j = 0; j < p->unit_count; j++) {
     const Unit * u = &p->units[j];
     ObjectSum sum = p->objects[j];
 
+    const EdgeParts edges = p->edge_parts ? p->edge_parts[j] : (EdgeParts){0};
+
+    sum.objects += u->object || u->edge_before || u->edge_after || edges.before || edges.after;
+    sum.edges += edges.before;
     if (u->object) {
-      sum.objects++;
       sum.parts += p->runs[u->run].object->advance_part;
     }
     else if (glayinline_lay_tab_stop(p, u) > 0) {
       sum.tab = j + 1;
+      sum.tab_edges = sum.edges;
     }
+    sum.edges += edges.after;
     p->objects[j + 1] = sum;
   }
   return true;
@@ -72,6 +84,32 @@ int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t en
   if (!p->objects || end <= start) return 0;
   const size_t from = p->objects[end].tab > start ? p->objects[end].tab : start;
   return p->objects[end].parts - p->objects[from].parts;
+}
+
+int64_t glayinline_lay_line_rest(const LI_Paragraph * p, size_t start, size_t end) {
+  if (!p->objects || end <= start) return 0;
+  const ObjectSum * sum = &p->objects[end];
+  const int64_t part = glayinline_lay_line_part(p, start, end);
+  const int64_t rest = part - glayinline_lay_part_steps(part) * LI_PART_ONE;
+
+  if (!p->edge_parts) return rest;
+  if (sum->tab > start) return rest + sum->edges - sum->tab_edges;
+  return rest + sum->edges - p->objects[start].edges + p->edge_parts[start].lead;
+}
+
+int64_t glayinline_lay_whole_rest(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end) {
+  int64_t rest = glayinline_lay_line_rest(p, start, hang_from);
+
+  if (!p->edge_parts) return rest;
+  if (hang_from > start) rest += p->edge_parts[hang_from - 1].trail;
+  return end > hang_from ? rest + p->objects[end].edges - p->objects[hang_from].edges : rest;
+}
+
+int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j) {
+  int64_t rest = glayinline_lay_line_rest(p, start, j);
+
+  if (p->edge_parts) rest += p->edge_parts[j].before + (j == start ? p->edge_parts[j].lead : 0);
+  return rest;
 }
 
 int64_t glayinline_lay_part_steps(int64_t part) {
@@ -86,10 +124,11 @@ int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j
       - glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j));
 }
 
-int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part) {
-  if (end <= start || p->objects[end].objects == p->objects[start].objects) return 0;
-  const int64_t part = glayinline_lay_line_part(p, start, end);
-  const int64_t past = part - glayinline_lay_part_steps(part) * LI_PART_ONE - width_part - PART_SLIP;
+int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part) {
+  if (end <= start) return 0;
+  const int64_t rest = glayinline_lay_whole_rest(p, start, hang_from, end);
+  if (!rest && p->objects[end].objects == p->objects[start].objects) return 0;
+  const int64_t past = rest - width_part - PART_SLIP;
 
   return past > 0 ? (past + LI_PART_ONE - 1) / LI_PART_ONE : -(-past / LI_PART_ONE);
 }
@@ -169,6 +208,17 @@ static double moved_at(const Moved * m, double at, bool before) {
   return at >= (double)run->pos + run->advance ? high : low + (high - low) * (at - run->pos) / run->advance;
 }
 
+/** How far an end of a box's piece has moved: with the end of the run it is told from, and by what the edges between leave out. */
+static double piece_end_moved(const Moved * m, const LI_PieceEnd * end) {
+  const double part = m->turned ? -steps_of(end->part) : steps_of(end->part);
+
+  if (end->run >= m->count) return m->all + part;
+  const LI_LineRun * run = &m->grid[end->run];
+  const GLAYINLINE_LineRun * r = &m->exact[end->run];
+  return part + (end->after != m->turned ? (r->pos + r->advance) * m->scale - run->pos - run->advance
+                                         : r->pos * m->scale - run->pos);
+}
+
 static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Line * l, double width_part, bool vertical,
     double scale) {
   const bool turned = p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
@@ -179,6 +229,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   for (size_t i = 0; i < s->run_count; i++) {
     const LI_LineRun * run = &s->runs[i];
 
+    held += steps_of(run->before_part + run->after_part);   /* a box's edge does not hang with what it holds */
     if (!run->hanging) {   /* what hangs is on the grid: spaces and punctuation */
       held += steps_of(run->part);
       extent += (double)run->advance;
@@ -203,7 +254,10 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   }
   extent += held + spread;
   if (extent < 0) extent = 0;
-  if (!s->run_count) extent = s->extent;
+  if (!s->run_count) {
+    held = steps_of(s->empty_part);
+    extent = s->extent + held;
+  }
   /* Leaders are in the natural width; what justification adds is not. */
   if (s->filled) extent = (double)available + width_part;   /* its last spaces take what room there is */
   const double natural = s->filled ? extent : s->natural + held + (leaders && !s->justified ? spread : 0);
@@ -224,6 +278,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   for (size_t i = 0; i < s->run_count; i++) {
     const LI_LineRun * run = &s->runs[i];
     GLAYINLINE_LineRun * r = (GLAYINLINE_LineRun *)&l->runs[i];
+    d += steps_of(turned ? run->after_part : run->before_part);
     const double at = d;
 
     for (size_t g = 0; g < run->glyph_count; g++) {
@@ -258,6 +313,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
     }
     r->pos += ((turned ? ends - d : at) + column) / scale;
     r->advance += (d - at) / scale;
+    d += steps_of(turned ? run->before_part : run->after_part);
   }
   for (size_t i = 0; i < s->run_count; i++) {
     /* A leader's copies are on a grid from the line's end edge. */
@@ -291,8 +347,9 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   }
   for (size_t i = 0; i < s->box_count; i++) {
     const LI_BoxPiece * piece = &s->boxes[i];
-    const double from = moved_at(&m, piece->pos, true);
-    const double to = piece->size > 0 ? moved_at(&m, (double)piece->pos + piece->size, false) : from;
+    /* A turned piece's low end is where its place ends. */
+    const double low_by = piece_end_moved(&m, &piece->low), high_by = piece_end_moved(&m, &piece->high);
+    const double from = turned ? high_by : low_by, to = turned ? low_by : high_by;
 
     ((GLAYINLINE_BoxPiece *)l->boxes)[i].pos += from / scale;
     ((GLAYINLINE_BoxPiece *)l->boxes)[i].size += (to - from) / scale;
@@ -306,12 +363,17 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   }
 }
 
-/** What a line leaves out of its extent. */
+/** What a line leaves out of its extent, and whether it has an object or an edge of a box on it. */
 static double line_held(const LI_Line * line, bool * object) {
-  int64_t part = 0;
+  int64_t part = line->run_count ? 0 : line->empty_part;
+
+  *object = *object || part;
 
   for (size_t i = 0; i < line->run_count; i++) {
-    *object = *object || line->runs[i].placed;
+    const LI_LineRun * run = &line->runs[i];
+
+    *object = *object || run->placed || run->edge_before || run->edge_after || run->before_part || run->after_part;
+    part += run->before_part + run->after_part;
     if (!line->runs[i].hanging) part += line->runs[i].part;
   }
   return steps_of(part);

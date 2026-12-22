@@ -4338,6 +4338,347 @@ TEST(LayoutObjectAdvance, ALineMovedBackForALongerLastOneHoldsItsClonedEdgeExact
   }
 }
 
+/** Text with inline boxes that have edges, and the same with an inline object of its width in the place of each edge. */
+struct EdgesAndObjects {
+  struct Mark {
+    size_t box;
+    bool start;
+    double width;
+  };
+  GLAYINLINE_ParagraphOptions options{};
+  const GFNT_Face * faces[1];
+  double size;
+  const char * letter;                         ///< Its UTF-8, two bytes at most.
+  std::string text[2];                         ///< With the edges, and with the objects.
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  std::vector<GLAYINLINE_InlineObject> objects;
+  std::vector<GLAYINLINE_TextSpan> spans[2];
+  std::vector<size_t> at[2];                   ///< Where each letter begins.
+  std::vector<Mark> marks;                     ///< What edge each object stands for.
+  std::vector<size_t> object_at;
+  GLAYINLINE_Paragraph * p[2] = {};
+  GLAYINLINE_Layout layout[2] = {};
+
+  EdgesAndObjects(const Font & font, double em, const char * of) : size(em), letter(of) { faces[0] = font.face; }
+  EdgesAndObjects(const EdgesAndObjects &) = delete;
+  ~EdgesAndObjects() {
+    for (int k = 0; k < 2; k++) {
+      glayinline_layout_free(&layout[k]);
+      glayinline_paragraph_free(p[k]);
+    }
+  }
+  /** @p pattern: `(` and `)` begin and end a box, whose edges are the next two of @p with, over again. */
+  void make(const std::string & pattern, const std::vector<double> & with) {
+    std::vector<size_t> open;
+    for (size_t i = 0; i < pattern.size(); i++) {
+      const char c = pattern[i];
+      if (c == '(' || c == ')') {
+        const bool start = c == '(';
+        if (start) {
+          GLAYINLINE_InlineBox box{};
+          box.parent = open.empty() ? 0 : open.back() + 1;
+          box.start = text[0].size();
+          box.direction = GFNT_BIDI_AUTO;
+          box.style.faces = faces;
+          box.style.face_count = 1;
+          box.style.size = size;
+          box.edge_start = with[2 * boxes.size() % with.size()];
+          box.edge_end = with[(2 * boxes.size() + 1) % with.size()];
+          open.push_back(boxes.size());
+          boxes.push_back(box);
+        }
+        const size_t b = open.back();
+        if (!start) {
+          boxes[b].end = text[0].size();
+          open.pop_back();
+        }
+        marks.push_back({b, start, start ? boxes[b].edge_start : boxes[b].edge_end});
+        // A line may break beside an object and not beside an edge, so joiners stand between it and its word.
+        if (i && pattern[i - 1] != ' ') text[1] += "\xE2\x81\xA0";
+        object_at.push_back(text[1].size());
+        text[1] += "\xEF\xBF\xBC";
+        if (i + 1 < pattern.size() && pattern[i + 1] != ' ') text[1] += "\xE2\x81\xA0";
+        continue;
+      }
+      for (int k = 0; k < 2; k++) {
+        if (c != ' ') at[k].push_back(text[k].size());
+        text[k] += c == ' ' ? " " : letter;
+      }
+    }
+    objects.assign(marks.size(), {});
+    for (int k = 0; k < 2; k++) {
+      GLAYINLINE_TextSpan span{};
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = size;
+      size_t from = 0;
+      const auto words = [&](size_t to) {
+        span.length = to - from;
+        span.style.inline_object = nullptr;
+        if (to > from) spans[k].push_back(span);
+        from = to;
+      };
+      for (size_t n = 0; n < marks.size(); n++) {   // boxes are over whole spans
+        if (!k) {
+          words(marks[n].start ? boxes[marks[n].box].start : boxes[marks[n].box].end);
+          continue;
+        }
+        words(object_at[n]);
+        objects[n].advance = marks[n].width;
+        objects[n].ascent = 1;
+        span.length = 3;
+        span.style.inline_object = &objects[n];
+        spans[k].push_back(span);
+        from += 3;
+      }
+      words(text[k].size());
+      options.boxes = k ? nullptr : boxes.data();
+      options.box_count = k ? 0 : boxes.size();
+      GLAYINLINE_Error error{};
+      ASSERT_EQ(glayinline_paragraph_create(text[k].data(), text[k].size(), spans[k].data(), spans[k].size(), &options,
+                    nullptr, &p[k], &error), GLAYINLINE_OK) << k << ": " << error.message;
+    }
+  }
+  void lay(double width) {
+    for (int k = 0; k < 2; k++) {
+      glayinline_layout_free(&layout[k]);
+      layout[k] = {};
+      ASSERT_EQ(glayinline_paragraph_layout(p[k], width, &layout[k], nullptr), GLAYINLINE_OK);
+    }
+  }
+  bool vertical() const { return options.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB; }
+  struct Place {
+    size_t line = SIZE_MAX;
+    double pos = 0;
+  };
+  Place letter_place(int k, size_t n) const {
+    for (size_t l = 0; l < layout[k].line_count; l++) {
+      const GLAYINLINE_Line & line = layout[k].lines[l];
+      for (size_t i = 0; i < line.run_count; i++) {
+        for (size_t g = 0; g < line.runs[i].glyph_count; g++) {
+          const GLAYINLINE_PlacedGlyph & glyph = line.runs[i].glyphs[g];
+          if (glyph.cluster == at[k][n]) return {l, vertical() ? glyph.pen_y : glyph.pen_x};
+        }
+      }
+    }
+    return {};
+  }
+  /** That the two are laid out alike: the letters, the extents, and each box's ends where its objects' are. */
+  void check() const {
+    ASSERT_EQ(layout[0].line_count, layout[1].line_count);
+    for (size_t n = 0; n < at[0].size(); n++) {
+      const Place edges = letter_place(0, n), objs = letter_place(1, n);
+      ASSERT_NE(edges.line, SIZE_MAX) << n;
+      ASSERT_EQ(edges.line, objs.line) << n;
+      EXPECT_NEAR(edges.pos, objs.pos, 1e-6) << n;
+    }
+    for (size_t l = 0; l < layout[0].line_count; l++) {
+      const GLAYINLINE_Line & line = layout[0].lines[l], & other = layout[1].lines[l];
+      EXPECT_NEAR(line.extent, other.extent, 1e-6) << l;
+      EXPECT_NEAR(line.offset, other.offset, 1e-6) << l;
+      EXPECT_NEAR(line.remaining, other.remaining, 1e-6) << l;
+      for (size_t i = 0; i < other.run_count; i++) {
+        const GLAYINLINE_LineRun & run = other.runs[i];
+        if (!run.object) continue;
+        const Mark & mark = marks[static_cast<size_t>(
+            std::find(object_at.begin(), object_at.end(), run.start) - object_at.begin())];
+        bool found = false;
+        for (size_t b = 0; b < line.box_count; b++) {
+          const GLAYINLINE_BoxPiece & piece = line.boxes[b];
+          if (piece.box != mark.box || !(mark.start ? piece.start_edge : piece.end_edge)) continue;
+          found = true;
+          const bool back = (options.direction == GFNT_BIDI_RTL) != (options.writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
+          if (mark.start != back) EXPECT_NEAR(piece.pos, run.pos, 1e-6) << "box " << mark.box;
+          else EXPECT_NEAR(piece.pos + piece.size, run.pos + run.advance, 1e-6) << "box " << mark.box;
+        }
+        EXPECT_TRUE(found) << "box " << mark.box << " on line " << l;
+      }
+    }
+  }
+};
+
+TEST(LayoutBoxEdges, ManyEdgesAreAsLongAsTheirSum) {
+  // Edges of a third of a pixel, or of ten where the grid does not hold ten, add up as inline objects of that length.
+  Font font({'a', ' ', 0x2060, 0xFFFC});
+  size_t between = 0;
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (double width : {1.0 / 3, 10.0, 14 + 1.0 / 64}) {
+        SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " of " << width);
+        EdgesAndObjects row(font, size, "a");
+        row.options.writing_mode = mode;
+        ASSERT_NO_FATAL_FAILURE(row.make("(a)(a)(a)(a)(a)(a)(((((((a)))))))", {width}));
+        const double step = glayinline_paragraph_resolution(row.p[0]);
+        between += std::fabs(width / step - std::round(width / step)) > 0.01;
+        ASSERT_NO_FATAL_FAILURE(row.lay(GLAYINLINE_UNBOUNDED));
+        ASSERT_NO_FATAL_FAILURE(row.check());
+        double text = 0, most = 0;
+        for (size_t i = 0; i < row.layout[0].lines[0].run_count; i++) text += row.layout[0].lines[0].runs[i].advance;
+        EXPECT_NEAR(row.layout[0].lines[0].extent, text + 26 * width, 1e-6);
+        ASSERT_EQ(glayinline_paragraph_max_content(row.p[0], &most), GLAYINLINE_OK);
+        EXPECT_NEAR(most, text + 26 * width, 1e-6);
+      }
+    }
+  }
+  EXPECT_GT(between, 0u);
+}
+
+TEST(LayoutBoxEdges, ParagraphsWithEdgesAreLaidOutAsWithObjectsOfTheirWidths) {
+  uint32_t seed = 4242;
+  const auto next = [&seed](uint32_t below) {
+    seed = seed * 1103515245u + 12345u;
+    return (seed >> 16) % below;
+  };
+  Font latin_font({'a', ' ', 0x2060, 0xFFFC}), hebrew_font({0x5D0, ' ', 0x2060, 0xFFFC});
+  size_t wrapped = 0, boxed = 0;
+  for (int round = 0; round < 800; round++) {
+    std::string pattern;
+    size_t open = 0;
+    const size_t words = 1 + next(12);
+    for (size_t w = 0; w < words; w++) {
+      if (w) pattern += ' ';
+      const size_t letters = 1 + next(4);
+      bool emptied = false;
+      for (size_t i = 0; i < letters; i++) {
+        for (; !emptied && open < 6 && next(3) == 0; open++) pattern += '(';
+        pattern += 'a';
+        emptied = i + 1 < letters && next(6) == 0;
+        if (emptied) pattern += "()";
+        for (; !emptied && open && next(3) == 0; open--) pattern += ')';
+      }
+    }
+    for (; open; open--) pattern += ')';
+    std::vector<double> widths;
+    // (None is 0: a line with no edge and no object is text alone, whose room is on the grid.)
+    for (size_t i = 0; i < 7; i++) widths.push_back(next(2) ? (1 + next(12 * 64)) / 64.0 : (1 + next(30)) / 3.0);
+    const bool rtl = next(2);
+    const double size = 5 + next(200) / 7.0;
+    EdgesAndObjects row(rtl ? hebrew_font : latin_font, size, rtl ? "\xD7\x90" : "a");
+    row.options.direction = rtl ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+    row.options.writing_mode = kModes[next(5)];
+    const GLAYINLINE_Align aligns[] = {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END,
+        GLAYINLINE_ALIGN_JUSTIFY};
+    row.options.align = aligns[next(4)];
+    SCOPED_TRACE(::testing::Message() << round << ": '" << pattern << "' at " << size << " mode "
+                                      << row.options.writing_mode << " rtl " << rtl << " align " << row.options.align);
+    ASSERT_NO_FATAL_FAILURE(row.make(pattern, widths));
+    double least[2] = {}, most[2] = {};
+    for (int k = 0; k < 2; k++) {
+      ASSERT_EQ(glayinline_paragraph_min_content(row.p[k], &least[k]), GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_max_content(row.p[k], &most[k]), GLAYINLINE_OK);
+    }
+    EXPECT_NEAR(least[0], least[1], 1e-6);
+    EXPECT_NEAR(most[0], most[1], 1e-6);
+    boxed += row.boxes.size();
+    for (double room : {most[0], most[0] - 1.0 / 64, least[0], (20 * 64 + next(200 * 64)) / 64.0}) {
+      SCOPED_TRACE(room);
+      ASSERT_NO_FATAL_FAILURE(row.lay(room));
+      ASSERT_NO_FATAL_FAILURE(row.check());
+      wrapped += row.layout[0].line_count > 1;
+      if (room == most[0]) {
+        EXPECT_EQ(row.layout[0].line_count, 1u);
+      }
+      if (::testing::Test::HasFailure()) return;
+    }
+  }
+  EXPECT_GT(wrapped, 500u);
+  EXPECT_GT(boxed, 1000u);
+}
+
+TEST(LayoutBoxEdges, ClonedEdgesAreHeldToTheRoomByTheirSum) {
+  // Seven boxes around the text, whose edges of a third of a pixel every line repeats at both its ends.
+  Font font(latin());
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    SCOPED_TRACE(size);
+    const std::string text = "a a a a a a";
+    const GFNT_Face * faces[] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    std::vector<GLAYINLINE_InlineBox> boxes(7);
+    for (size_t b = 0; b < boxes.size(); b++) {
+      boxes[b].parent = b;
+      boxes[b].end = text.size();
+      boxes[b].style = span.style;
+      boxes[b].edge_start = boxes[b].edge_end = 1.0 / 3;
+      boxes[b].clone = true;
+    }
+    GLAYINLINE_ParagraphOptions options{};
+    options.boxes = boxes.data();
+    options.box_count = boxes.size();
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr, &p, nullptr),
+        GLAYINLINE_OK);
+    double most = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(p, &most), GLAYINLINE_OK);
+    const double edges = 14.0 / 3, all = most - edges;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, most, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    EXPECT_NEAR(layout.lines[0].extent, most, 1e-6);
+    ASSERT_EQ(layout.lines[0].box_count, 7u);
+    for (size_t b = 0; b < 7; b++) {
+      EXPECT_NEAR(layout.lines[0].boxes[b].size, most - 2.0 * layout.lines[0].boxes[b].box / 3, 1e-6);
+      EXPECT_NEAR(layout.lines[0].boxes[b].pos, layout.lines[0].boxes[b].box / 3.0, 1e-6);
+    }
+    const double step = glayinline_paragraph_resolution(p);
+    EXPECT_NEAR(all / step, std::round(all / step), 1e-3);   // the text is on the grid
+    glayinline_layout_free(&layout);
+    // Two lines of three words, with a room of just their length and one of a little less.
+    const double word = [&] {
+      double least = 0;
+      EXPECT_EQ(glayinline_paragraph_min_content(p, &least), GLAYINLINE_OK);
+      return least - edges;
+    }();
+    const double space = (all - 6 * word) / 5, half = 3 * word + 2 * space + edges;
+    for (double less : {0.0, 0.3}) {
+      layout = {};
+      ASSERT_EQ(glayinline_paragraph_layout(p, half - less * step, &layout, nullptr), GLAYINLINE_OK);
+      EXPECT_EQ(layout.line_count, less > 0 ? 3u : 2u);
+      if (less == 0) {
+        for (size_t l = 0; l < 2; l++) EXPECT_NEAR(layout.lines[l].extent, half, 1e-6);
+      }
+      glayinline_layout_free(&layout);
+    }
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(LayoutBoxEdges, ALineOfEmptyBoxesIsAsLongAsTheirEdges) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 13;
+  std::vector<GLAYINLINE_InlineBox> boxes(5);
+  for (GLAYINLINE_InlineBox & box : boxes) {
+    box.style = span.style;
+    box.edge_start = box.edge_end = 1.0 / 3;
+  }
+  GLAYINLINE_ParagraphOptions options{};
+  options.boxes = boxes.data();
+  options.box_count = boxes.size();
+  GLAYINLINE_Paragraph * p = nullptr;
+  ASSERT_EQ(glayinline_paragraph_create("", 0, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+  double most = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(p, &most), GLAYINLINE_OK);
+  EXPECT_NEAR(most, 10.0 / 3, 1e-6);
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout(p, 100, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 1u);
+  EXPECT_NEAR(layout.lines[0].extent, 10.0 / 3, 1e-6);
+  ASSERT_EQ(layout.lines[0].box_count, 5u);
+  for (size_t b = 0; b < 5; b++) {
+    EXPECT_NEAR(layout.lines[0].boxes[b].pos, 2.0 * b / 3, 1e-6);
+    EXPECT_NEAR(layout.lines[0].boxes[b].size, 2.0 / 3, 1e-6);
+  }
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
 TEST(LayoutObjectAdvance, AMarkGoesWhereTheRoomBesideTheObjectsEnds) {
   Font font({'A', 'B', ' ', 0x2026});
   const double one = 33 + 21.0 / 64, px = 1.0 / 64;

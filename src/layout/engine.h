@@ -317,6 +317,7 @@ typedef struct LI_InlineBox {
   LI_TextStyle style;
   GFNT_BidiDirection direction;      ///< Whose start edge_start is; AUTO is the paragraph's.
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
+  LI_Part start_part, end_part;      ///< What they leave out.
   bool edge_start_cancels, edge_end_cancels;
   GLAYINLINE_TextEdge content_over, content_under;
   double edge_over, edge_under, margin_over, margin_under; ///< Not rounded to a 26.6 pixel.
@@ -662,6 +663,7 @@ typedef struct LI_LineRun {
   double raised_rest;           ///< How much further over its line's baseline it is than its glyphs' pens are placed.
   int64_t part;                 ///< What @p advance leaves out, in LI_PART_ONE to the step.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
+  int64_t before_part, after_part; ///< What they leave out, in LI_PART_ONE to the step.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
   const LI_InlineObject * placed; ///< The object itself, borrowed; NULL for text.
   GFNT_F26Dot6 leader_width; ///< A leader's one copy, or 0.
@@ -676,10 +678,20 @@ typedef struct LI_LineRun {
   GFNT_F2Dot14 combine_scale;    ///< Its glyphs' horizontal scale, or 0.
 } LI_LineRun;
 
+/**
+ * @brief An end of a piece of an inline box, by the run it is beside: exact places are known of the runs (object_parts.c).
+ */
+typedef struct LI_PieceEnd {
+  size_t run;      ///< The run's index on the line, or SIZE_MAX on a line of none.
+  bool after;      ///< It is told from the run's far end, in the direction the line is laid out in, not from its near one.
+  int64_t part;    ///< What the grid leaves out of the edges between that and the end, in LI_PART_ONE to the step.
+} LI_PieceEnd;
+
 /** @brief One piece of an inline box on a line, as ::GLAYINLINE_BoxPiece. */
 typedef struct LI_BoxPiece {
   size_t box;
   GFNT_F26Dot6 pos, size;
+  LI_PieceEnd low, high;   ///< Its two ends in the direction the line is laid out in.
   bool start_edge, end_edge;
   GFNT_F26Dot6 baseline;
   double raised_rest;      ///< As ::LI_LineRun::raised_rest.
@@ -780,6 +792,7 @@ typedef struct LI_Line {
   const LI_BoxPiece * boxes; ///< Pieces of inline boxes; allocated per line.
   size_t box_count;
   /* Internal, for what the grid leaves out along a line with an inline object. */
+  int64_t empty_part;                 ///< What @p extent does, on a line of nothing but empty boxes.
   int64_t column_part;                ///< What the place of the line's column leaves out.
   LI_Part start_part;                 ///< What the start of the line's band does.
   LI_Part width_part;                 ///< What its width does.

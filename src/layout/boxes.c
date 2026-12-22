@@ -190,7 +190,7 @@ static LI_Segment band_segment(const LI_Band * band) {
 
 /** Whether a measured line is no wider than @p band. */
 static bool line_fits(const LI_Paragraph * p, const LayoutLineState * line, const LI_Band * band) {
-  return line->natural + glayinline_lay_over(p, line->unit_start, line->hang_from, band->width_part) <= band->width;
+  return line->natural + glayinline_lay_room_over(p, line->unit_start, line->hang_from, line->unit_end, band->width_part) <= band->width;
 }
 
 static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b, size_t bn) {
@@ -637,9 +637,11 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           need.width = whole > INT32_MAX ? INT32_MAX : whole > 0 ? (GFNT_F26Dot6)whole : 0;
           if (p->objects) {
             // As exact as the room is held to it: a place for less would be refused again.
-            const int64_t part = glayinline_lay_line_part(p, lines[0].from, lines[0].to);
+            const int64_t part = glayinline_lay_whole_rest(p, lines[0].measured.unit_start, lines[0].measured.hang_from,
+                lines[0].measured.unit_end), steps = glayinline_lay_part_steps(part);
 
-            need.part = (LI_Part)(part - glayinline_lay_part_steps(part) * LI_PART_ONE);
+            need.width = (GFNT_F26Dot6)(whole + steps > INT32_MAX ? INT32_MAX : whole + steps > 0 ? whole + steps : 0);
+            need.part = (LI_Part)(part - steps * LI_PART_ONE);
             if (glayinline_lay_line_indented(p, state->line_count + resumed, unit)) {
               need.part += p->options.text_indent_part;
             }

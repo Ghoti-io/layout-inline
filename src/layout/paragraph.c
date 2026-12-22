@@ -762,6 +762,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
 
   allocator->free_fn(allocator->ctx, p->objects);
+  allocator->free_fn(allocator->ctx, p->edge_parts);
   for (size_t i = 0; i < p->annotation_count; i++) {
     glayinline_engine_paragraph_free(p->annotations[i].shaped);
     glayinline_engine_paragraph_free(p->annotations[i].alternate_shaped);
@@ -3717,9 +3718,16 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     const PBox * box = &p->boxes[empty->box];
     const GFNT_F26Dot6 width = saturate26((int64_t)box->edge_start + box->edge_end);
 
+    const int64_t part = (int64_t)box->start_part + box->end_part;
     if (empty->unit == n) {
       trail += width;
+      p->trail_empty_part += part;
       continue;
+    }
+    if (part) {
+      EdgeParts * parts = &p->edge_parts[empty->unit];
+      *(empty->after ? &parts->after : &parts->before) += part;
+      *(empty->after ? &parts->empty_after : &parts->empty_before) += part;
     }
     Unit * unit = &p->units[empty->unit];
     GFNT_F26Dot6 * side = empty->after ? &unit->empty_after : &unit->empty_before;
@@ -3923,18 +3931,27 @@ size_t glayinline_lay_box_fragment(const LI_Paragraph * p, size_t box, size_t un
 /** What a unit's own edges and its lead and trail take from the boxes that begin or end at it. */
 typedef struct {
   int64_t before, after, left, right, lead, trail;
+  EdgeParts parts;
 } UnitEdges;
 
 static void begin_box(UnitEdges * at, const PBox * box) {
   at->before += box->edge_start;
   *(box->rtl ? &at->right : &at->left) += box->edge_start;
-  if (box->clone) at->lead += box->edge_start;
+  at->parts.before += box->start_part;
+  if (box->clone) {
+    at->lead += box->edge_start;
+    at->parts.lead += box->start_part;
+  }
 }
 
 static void end_box(UnitEdges * at, const PBox * box) {
   at->after += box->edge_end;
   *(box->rtl ? &at->left : &at->right) += box->edge_end;
-  if (box->clone) at->trail += box->edge_end;
+  at->parts.after += box->end_part;
+  if (box->clone) {
+    at->trail += box->edge_end;
+    at->parts.trail += box->end_part;
+  }
 }
 
 /**
@@ -3946,10 +3963,15 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   const size_t count = p->box_count;
   UnitEdges * at = cs->allocator->calloc_fn(cs->allocator->ctx, p->unit_count + 1, sizeof *at);
   /* For each box, the edges its cloned boxes, itself and those around it, repeat. */
-  int64_t * repeated = cs->allocator->calloc_fn(cs->allocator->ctx, count + 1, 2 * sizeof *repeated);
+  int64_t * repeated = cs->allocator->calloc_fn(cs->allocator->ctx, count + 1, 4 * sizeof *repeated);
   uint8_t * collapsed = cs->allocator->calloc_fn(cs->allocator->ctx, count + 1, sizeof *collapsed);
 
   if (!at || !repeated || !collapsed) goto oom;
+  for (size_t b = 0; !p->edge_parts && b < count; b++) {
+    if (!p->boxes[b].start_part && !p->boxes[b].end_part) continue;
+    p->edge_parts = cs->allocator->calloc_fn(cs->allocator->ctx, p->unit_count + 1, sizeof *p->edge_parts);
+    if (!p->edge_parts) goto oom;
+  }
   /* White space that collapsed away is on no line, so a box holding only that is one with nothing in it. A box
    * comes before those inside it, so taking them from the last gathers each one's content into its parent. */
   for (size_t k = 0; k < p->unit_count; k++) {
@@ -3984,8 +4006,8 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   if (!set_box_fragments(cs)) goto oom;
   for (size_t b = 0; b < count; b++) {
     const PBox * box = &p->boxes[b];
-    repeated[2 * (b + 1)] = repeated[2 * box->parent] + (box->clone ? box->edge_start : 0);
-    repeated[2 * (b + 1) + 1] = repeated[2 * box->parent + 1] + (box->clone ? box->edge_end : 0);
+    const int64_t own[4] = {box->edge_start, box->edge_end, box->start_part, box->end_part};
+    for (size_t k = 0; k < 4; k++) repeated[4 * (b + 1) + k] = repeated[4 * box->parent + k] + (box->clone ? own[k] : 0);
     if (!box->first) continue;
     begin_box(&at[box->first - 1], box);
     end_box(&at[box->last - 1], box);
@@ -4005,10 +4027,15 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
     /* line-padding: inside the innermost box, between its content edge and the content a line starts or ends with. */
     const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
     p->units[k].line_pad = pad;
-    p->units[k].line_lead = saturate26(repeated[2 * b] - u->lead + pad);
-    p->units[k].line_trail = saturate26(repeated[2 * b + 1] - u->trail + pad);
+    p->units[k].line_lead = saturate26(repeated[4 * b] - u->lead + pad);
+    p->units[k].line_trail = saturate26(repeated[4 * b + 1] - u->trail + pad);
     p->units[k].edge_left = saturate26(u->left);
     p->units[k].edge_right = saturate26(u->right);
+    if (p->edge_parts) {
+      p->edge_parts[k] = u->parts;
+      p->edge_parts[k].lead = repeated[4 * b + 2] - u->parts.lead;
+      p->edge_parts[k].trail = repeated[4 * b + 3] - u->parts.trail;
+    }
   }
   cs->allocator->free_fn(cs->allocator->ctx, at);
   cs->allocator->free_fn(cs->allocator->ctx, repeated);
@@ -4204,8 +4231,10 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->end_byte = in->end;
     box->edge_start = in->edge_start;
     box->edge_end = in->edge_end;
-    box->start_edged = in->edge_start || in->edge_start_cancels;
-    box->end_edged = in->edge_end || in->edge_end_cancels;
+    box->start_part = in->start_part;
+    box->end_part = in->end_part;
+    box->start_edged = in->edge_start || in->start_part || in->edge_start_cancels;
+    box->end_edged = in->edge_end || in->end_part || in->edge_end_cancels;
     box->clone = in->clone;
     box->no_strut = in->no_strut;
     box->edge_over = in->edge_over;

@@ -1266,7 +1266,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         edges += p->units[j].edge_before + p->units[j].edge_after;
         if (j < stop) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
       }
-      const int64_t room_left = width - (solid + edges + glayinline_lay_over(p, start, state.hang_from, room.part));
+      const int64_t room_left = width - (solid + edges + glayinline_lay_room_over(p, start, state.hang_from, end, room.part));
       if (blank > 0 && blank <= room_left) state.hang_from = stop;
       else if (blank > 0 && room_left > 0) state.held = (GFNT_F26Dot6)room_left;
     }
@@ -1283,7 +1283,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   state.natural += state.held;
   /* How wide the line is, held to its room: what hangs or is trimmed where it does not fit goes by this. */
-  const int64_t over = glayinline_lay_over(p, start, state.hang_from, room.part);
+  const int64_t over = glayinline_lay_room_over(p, start, state.hang_from, end, room.part);
   if (start == 0 && glayinline_lay_hang_start(p, 0)) state.start_hang = 1;
   if (p->hang_mixed && state.hang_from > start) {
     /* The units at the line's visual edges, found from its visual order, hang. */

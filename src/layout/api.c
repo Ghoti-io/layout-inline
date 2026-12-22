@@ -104,7 +104,6 @@ struct GLAYINLINE_Paragraph {
   double scale;                   ///< 26.6 units per caller unit.
   const GLAYINLINE_Allocator * allocator;
   LI_InlineObject * objects;      ///< The inline-object descriptors the engine keeps pointers to.
-  size_t object_count;
   bool clamped;                   ///< One of them is shorter than it was given.
 };
 
@@ -570,8 +569,8 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->edge_start_cancels = in->edge_start_cancels;
   out->edge_end_cancels = in->edge_end_cancels;
   if ((r = style_in(c, &in->style, &out->style)) == GLAYINLINE_OK
-      && (r = to26(in->edge_start, c->scale, true, &out->edge_start)) == GLAYINLINE_OK
-      && (r = to26(in->edge_end, c->scale, true, &out->edge_end)) == GLAYINLINE_OK
+      && (r = along_in(in->edge_start, c->scale, true, &out->edge_start, &out->start_part)) == GLAYINLINE_OK
+      && (r = along_in(in->edge_end, c->scale, true, &out->edge_end, &out->end_part)) == GLAYINLINE_OK
       && (r = exact_in(in->edge_over, c->scale, true, &out->edge_over)) == GLAYINLINE_OK
       && (r = exact_in(in->edge_under, c->scale, true, &out->edge_under)) == GLAYINLINE_OK
       && (r = exact_in(in->margin_over, c->scale, true, &out->margin_over)) == GLAYINLINE_OK) {
@@ -1011,7 +1010,6 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   p->scale = c.scale;
   p->allocator = allocator;
   p->objects = c.objects;
-  p->object_count = c.object_count;
   p->clamped = c.clamped;
   *out = p;
   return GLAYINLINE_OK;
@@ -1140,8 +1138,8 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     r->glyph_count = in[i].glyph_count;
     r->pos = from26(in[i].pos, c->scale);
     r->advance = from26(in[i].advance, c->scale);
-    r->edge_before = from26(in[i].edge_before, c->scale);
-    r->edge_after = from26(in[i].edge_after, c->scale);
+    r->edge_before = ((double)in[i].edge_before + (double)in[i].before_part / (double)LI_PART_ONE) / c->scale;
+    r->edge_after = ((double)in[i].edge_after + (double)in[i].after_part / (double)LI_PART_ONE) / c->scale;
     r->object = in[i].object;
     r->leader_count = in[i].leader_count;
     r->leader_pos = from26(in[i].leader_pos, c->scale);
@@ -1411,7 +1409,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     };
     for (size_t i = 0; i < engine->line_count; i++) block_exact(&engine->lines[i], &out->lines[i], axis, p->scale, c.grain);
   }
-  if (p->object_count) glayinline_lay_along_exact(p->engine, engine, out, p->scale);
+  if (p->engine->objects) glayinline_lay_along_exact(p->engine, engine, out, p->scale);
   out->allocator = a;
   out->storage_ = st;
   out->paragraph_ = p;

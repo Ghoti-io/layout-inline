@@ -116,7 +116,8 @@ GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_P
   }
   out->at = allocator->calloc_fn(allocator->ctx, spec->anchor_count, sizeof *out->at);
   out->empty_sum = allocator->calloc_fn(allocator->ctx, p->empty_count + 1, sizeof *out->empty_sum);
-  if (!out->at || !out->empty_sum) {
+  out->empty_part = allocator->calloc_fn(allocator->ctx, p->empty_count + 1, sizeof *out->empty_part);
+  if (!out->at || !out->empty_sum || !out->empty_part) {
     glayinline_lay_flow_anchors_free(out);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the flow's anchors");
   }
@@ -125,6 +126,7 @@ GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_P
     const PBox * box = &p->boxes[p->empties[e].box];
 
     out->empty_sum[e + 1] = out->empty_sum[e] + box->edge_start + box->edge_end;
+    out->empty_part[e + 1] = out->empty_part[e] + box->start_part + box->end_part;
   }
   for (size_t i = 0; i < out->count; i++) {
     const GLAYINLINE_FlowAnchor * anchor = &spec->anchors[i];
@@ -164,6 +166,7 @@ void glayinline_lay_flow_anchors_free(FlowAnchors * a) {
   if (a->paragraph) {
     a->paragraph->allocator->free_fn(a->paragraph->allocator->ctx, a->at);
     a->paragraph->allocator->free_fn(a->paragraph->allocator->ctx, a->empty_sum);
+    a->paragraph->allocator->free_fn(a->paragraph->allocator->ctx, a->empty_part);
   }
   memset(a, 0, sizeof *a);
 }
@@ -179,14 +182,16 @@ bool glayinline_lay_flow_anchor_on(const FlowAnchors * a, size_t i, size_t from,
 
 /**
  * The room the edges of inline boxes take between the text before anchor @p i and it, beyond what the widths of that text's units
- * hold: less than zero where those hold an edge that comes after the anchor.
+ * hold: less than zero where those hold an edge that comes after the anchor. @p part receives what the grid leaves out of it.
  */
-static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from) {
+static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from, int64_t * part) {
   const LI_Paragraph * p = a->paragraph;
   const FlowAnchorAt * at = &a->at[i];
   const bool text = at->live > from;   // the line has text before it
   const size_t lo = at->empty_lo, hi = at->empty_split;
   int64_t edges = 0;
+
+  *part = 0;
 
   // Empty boxes: those after a unit are in its width, those before the next one are in no width yet.
   if (lo < at->empty_hi) {
@@ -204,9 +209,11 @@ static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from) {
     }
     if (hi > mid_lo) {
       edges += a->empty_sum[hi] - a->empty_sum[mid_lo];
+      *part += a->empty_part[hi] - a->empty_part[mid_lo];
     }
     else if (text) {
       edges -= a->empty_sum[mid_lo] - a->empty_sum[hi];
+      *part -= a->empty_part[mid_lo] - a->empty_part[hi];
     }
   }
   // The boxes that hold it: a box that has text on both sides has no edge here, and nor has any that holds it.
@@ -215,6 +222,7 @@ static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from) {
 
     if (!box->first) {
       edges -= box->edge_end;
+      *part -= box->end_part;
       continue;
     }
     if (box->first <= at->unit && box->last > at->unit) {
@@ -222,9 +230,11 @@ static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from) {
     }
     if (box->first > at->unit) {
       edges += box->edge_start;
+      *part += box->start_part;
     }
     else if (text) {
       edges -= box->edge_end;
+      *part -= box->end_part;
     }
   }
   return edges;
@@ -233,7 +243,9 @@ static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from) {
 bool glayinline_lay_flow_anchor_leads(const FlowAnchors * a, size_t i, size_t from) {
   const LI_Paragraph * p = a->paragraph;
 
-  return a->at[i].live <= from && edges_before(a, i, from) == 0 && !(from < p->unit_count && p->units[from].line_lead);
+  int64_t part;
+  return a->at[i].live <= from && edges_before(a, i, from, &part) == 0 && !part
+      && !(from < p->unit_count && (p->units[from].line_lead || (p->edge_parts && p->edge_parts[from].lead)));
 }
 
 bool glayinline_lay_flow_anchors_lead(const FlowAnchors * a) {
@@ -261,7 +273,7 @@ GLAYINLINE_Result glayinline_engine_flow_anchors_lead(const LI_Paragraph * p, co
 GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, FlowAnchorSum * sum, const GFNT_F26Dot6 * ew,
     size_t hang_from, LI_Room room, LI_Part * used_part) {
   const LI_Paragraph * p = a->paragraph;
-  int64_t used;
+  int64_t used, whole;
 
   for (; sum->at < a->at[i].unit; sum->at++) {
     const Unit * u = &p->units[sum->at];
@@ -282,15 +294,17 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
       sum->hangs = sum->removed = 0;
     }
   }
-  used = edges_before(a, i, sum->from);
+  used = edges_before(a, i, sum->from, &whole);
   if (a->at[i].unit == sum->from && sum->from < p->unit_count) {
     used += p->units[sum->from].line_lead;
+    if (p->edge_parts) whole += p->edge_parts[sum->from].lead;
   }
   // Preserved spaces take the room there is, and hang beyond it (css-text-3 4.1.2).
   {
-    const int64_t kept = used + sum->width - sum->removed, bare = used + sum->width - sum->hangs;
-    const int64_t whole = glayinline_lay_line_part(p, sum->from, a->at[i].unit);
-    const LI_Part part = (LI_Part)(whole - glayinline_lay_part_steps(whole) * LI_PART_ONE);
+    whole += glayinline_lay_line_rest(p, sum->from, a->at[i].unit);
+    const int64_t steps = glayinline_lay_part_steps(whole);
+    const int64_t kept = used + steps + sum->width - sum->removed, bare = used + steps + sum->width - sum->hangs;
+    const LI_Part part = (LI_Part)(whole - steps * LI_PART_ONE);
     const bool past = part > room.part;
 
     if (kept < room.width || (kept == room.width && !past)) used = kept, *used_part = part;

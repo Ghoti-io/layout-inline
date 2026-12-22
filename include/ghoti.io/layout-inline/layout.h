@@ -821,7 +821,7 @@ typedef struct GLAYINLINE_InlineBox {
    * signed (a negative margin takes room back); 0 for none. It takes room on its line, and no line break falls
    * between it and the first character of the content. A box with no text takes both edges where it stands. They are on the line the content
    * begins on; where bidirectional reordering breaks the box into pieces, it is outside the one furthest to the
-   * start side.
+   * start side. It is as long as it is given, not rounded to the paragraph's grid, as an inline object is.
    */
   double edge_start;
   /** As @p edge_start, at its inline end: on the line the content ends on, outside the piece furthest to that side. */
@@ -2190,7 +2190,7 @@ GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
  *
  * A paragraph is laid out on a grid of its own (documentation/design.md section 3): a length the caller
  * gives is rounded to it on the way in, and every length that comes out is on it, but for the extents and advances of
- * inline objects, which are exact, and what they are added into. It is at most 1/1024 of
+ * inline objects and the edges of inline boxes, which are exact, and what they are added into. It is at most 1/1024 of
  * the em of the paragraph's smallest span (annotations included) when the paragraph's ems are within a
  * factor of 16 of each other, and otherwise at most 1/8192 of the largest span's em, a smaller span then
  * rounding on it. A length that comes out (a line's width, the max-content width), given back, is the same

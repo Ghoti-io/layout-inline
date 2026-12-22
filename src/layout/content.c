@@ -43,9 +43,9 @@
 
 /* ------------------------------------------------------------ content widths */
 
-/** A width of whole steps and what the grid left out of the objects in it, in LI_PART_ONE to the step. */
+/** A width of whole steps and what the grid left out of the objects and edges in it, in LI_PART_ONE to the step. */
 static int64_t whole_width(int64_t steps, int64_t part) {
-  return (part ? steps - glayinline_lay_part_steps(part) : steps) * LI_PART_ONE + part;
+  return steps * LI_PART_ONE + part;
 }
 
 static void width_out(int64_t whole, GFNT_F26Dot6 * out, LI_Part * part) {
@@ -61,6 +61,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
   int64_t total = 0, fit = 0, fit_part = 0, widest = 0, end_extra = 0;
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
+  int64_t end_part = 0;   /* what end_extra leaves out */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -91,8 +92,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       fit = total;
-      if (p->objects) fit_part = glayinline_lay_line_part(p, seg, j + 1);
+      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
+      end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       if (!u->hard && !u->space && !glayinline_lay_preformatted(p, u)
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* What hangs without condition takes no room where a stretch ends after it. */
@@ -113,17 +115,18 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       if (trim_end && shown >= trim_end) shown -= trim_end;
     }
     if (shown > INT32_MAX || shown < INT32_MIN) return GLAYINLINE_ERR_INVALID;
-    if (whole_width(shown, fit_part) > widest) {
-      widest = whole_width(shown, fit_part);
+    const int64_t ended = fit_part + (ends ? end_part : 0);
+    if (whole_width(shown, ended) > widest) {
+      widest = whole_width(shown, ended);
     }
     if (ends) {
-      total = fit = fit_part = end_extra = 0;
+      total = fit = fit_part = end_extra = end_part = 0;
       line_start = true;
       seg = j + 1;
     }
     else line_start = false;
   }
-  if (whole_width(p->trail_empty_width, 0) > widest) widest = whole_width(p->trail_empty_width, 0);
+  if (whole_width(p->trail_empty_width, p->trail_empty_part) > widest) widest = whole_width(p->trail_empty_width, p->trail_empty_part);
   {
     // A tab at the start of a stretch is a whole tab stop wide there and only the way to the next
     // stop in the unbroken line, so the stretches can add up to more than the line: a width at
@@ -146,6 +149,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
   int64_t spaced = 0;   /* `total` where only spaces that count before a forced break follow the text, else 0 */
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
+  int64_t end_part = 0;   /* what end_extra leaves out */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -167,8 +171,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       fit = total;
-      if (p->objects) fit_part = glayinline_lay_line_part(p, seg, j + 1);
+      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
+      end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;
       // `trim-both` trims a closing mark at the end of every line, so a line that ends at this unit is
       // that much narrower.
@@ -182,7 +187,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     /* What hangs conditionally is "taken into account for max-content sizes" (css-text-3 8.1). */
     if (spaced > fit && (glayinline_lay_ends_line(u) || j + 1 == p->unit_count)) {
       fit = spaced;
+      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
+      end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
@@ -196,19 +203,19 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (whole_width(fit - end_trim, fit_part) > widest) {
       widest = whole_width(fit - end_trim, fit_part);
     }
-    if ((glayinline_lay_ends_line(u) || j + 1 == p->unit_count) && whole_width(fit - end_trim + end_extra, fit_part) > widest) {
-      widest = whole_width(fit - end_trim + end_extra, fit_part);   /* the line ends here, so a cloned end edge repeats */
+    if ((glayinline_lay_ends_line(u) || j + 1 == p->unit_count) && whole_width(fit - end_trim + end_extra, fit_part + end_part) > widest) {
+      widest = whole_width(fit - end_trim + end_extra, fit_part + end_part);   /* the line ends here, so a cloned end edge repeats */
     }
     if (glayinline_lay_ends_line(u)) {
       end_trim = 0;
-      end_extra = 0;
+      end_extra = end_part = 0;
       total = fit = fit_part = spaced = 0;
       line_start = true;
       seg = j + 1;
     }
     else line_start = false;
   }
-  if (whole_width(p->trail_empty_width, 0) > widest) widest = whole_width(p->trail_empty_width, 0);
+  if (whole_width(p->trail_empty_width, p->trail_empty_part) > widest) widest = whole_width(p->trail_empty_width, p->trail_empty_part);
   width_out(widest, out, part);
   return GLAYINLINE_OK;
 }

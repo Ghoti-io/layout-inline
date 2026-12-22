@@ -77,6 +77,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->glyphs = &state->placed[*state->glyph_used];
     run->edge_before = slice->edge_left;   /* an inline box's edges lie outside the run */
     run->edge_after = slice->edge_right;
+    run->before_part = slice->left_part;
+    run->after_part = slice->right_part;
     if ((int64_t)state->cursor + run->edge_before > INT32_MAX || (int64_t)state->cursor + run->edge_before < INT32_MIN) {
       state->failed = true;
       return;
@@ -111,10 +113,10 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           natural += (GFNT_F26Dot6)steps;
           if (pr->object) run->part = pr->object->advance_part - steps * LI_PART_ONE;
           else if (glayinline_lay_tab_stop(p, &p->units[pg->unit]) > 0) {
-            /* A tab goes to its stop from where the objects before it end. */
-            const int64_t part = glayinline_lay_line_part(p, state->unit_start, pg->unit);
-            if (part) {
-              run->part = glayinline_lay_part_steps(part) * LI_PART_ONE - part;
+            /* A tab goes to its stop from where the objects and the edges before it end. */
+            const int64_t rest = glayinline_lay_tab_rest(p, state->unit_start, pg->unit);
+            if (rest) {
+              run->part = -rest;
               marks |= LI_GLYPH_TAKES_PART;
             }
           }
@@ -447,6 +449,9 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
 
         run->edge_before = run->edge_after;
         run->edge_after = before;
+        const int64_t part = run->before_part;
+        run->before_part = run->after_part;
+        run->after_part = part;
       }
       if (run->orientation == GLAYINLINE_ORIENT_RUN_CW) {
         run->orientation = GLAYINLINE_ORIENT_RUN_CCW;

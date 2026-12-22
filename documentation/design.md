@@ -1937,8 +1937,9 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   (`AFlowTellsItsCallerExactPlaces`). Elsewhere, and where a flow has one band, it begins on the grid, so it may reach
   less than two steps into the next: a caller that wants no such error stacks the lines by their thickness. Hit tests, carets,
   range rectangles, decorations and ink are on the grid.
-- **So is its advance along the line.** The text of a line is on the grid; its objects are as long as they were given, so
-  twelve boxes of a third of a pixel more than a whole one take exactly four pixels more. The engine's widths stay whole
+- **So is its advance along the line.** The text of a line is on the grid; its objects are as long as they were given, and
+  so are the edges of inline boxes, so twelve of a third of a pixel more than a whole one take exactly four pixels more, and
+  10px of padding are as long as an object of 10px. The engine's widths stay whole
   steps: from a line's start to any place in it they add up to the nearest step of the exact sum, an object taking the
   step where the parts left out have added up to one, and a tab ending at its stop whatever came before it. Where a line
   with an object on it is held to its room (breaking, `balance` and `pretty`, the truncation mark, punctuation that hangs
@@ -1947,8 +1948,10 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   alignment and the equal shares of justification are of the exact room, a leader takes what is left, and the min- and
   max-content widths, the rooms a flow is given and what a flow event says is used are exact too. (`object_parts.c`;
   the `LayoutObjectAdvance` tests.) A length within 1/1024 of a step of the room fits it: a caller's sums are of doubles.
-  A line of text alone is held to its room on the grid, as ever. Still on the grid, within a step: the edges of inline
-  boxes, the inside of an annotation, the shapes of `glayinline_exclusions_band()`, hit tests, carets and range rectangles.
+  An edge is its nearest step wherever a line or a fragment has it, for a cloned one is on many; what that leaves out is
+  counted for each line, and is no less exact (the `LayoutBoxEdges` tests, which put objects in the place of edges).
+  A line of text alone is held to its room on the grid, as ever. Still on the grid, within a step: line padding, the inside
+  of an annotation, the shapes of `glayinline_exclusions_band()`, hit tests, carets and range rectangles.
 - **An inline object out of range** is clamped, not refused, as a replaced element can be as long as a style sheet
   says: each of its three lengths to 2^30 steps, and those over 2^20 steps, of all the paragraph's objects together, to
   3/4 of 2^30 along the lines and 7/4 of it across them, the earlier ones first, so that no sum of a line or of the lines
