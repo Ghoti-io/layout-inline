@@ -2211,6 +2211,41 @@ static bool bidi_isolate_code(uint32_t cp) {
 }
 
 /**
+ * CSS Overflow 4: the block overflow ellipsis is isolated "with the same embedding level as the bidi paragraph", which
+ * an isolate between two words of the other direction, or inside an embedding, does not have by itself. The initiator
+ * and the PDI outermost round the mark are put at that level, and so stand it at the end of the line's text in the
+ * paragraph's direction; what the mark holds is deeper already.
+ * @param wraps The wrapping characters in order; LI_Paragraph.iso_level holds the levels of the isolates among them.
+ * @param part_level Each bidi paragraph's level under `plaintext`, otherwise NULL.
+ */
+static void block_ellipsis_level(CreateState * cs, const uint32_t * text, const BidiWrap * wraps, size_t count,
+    const uint8_t * part_level) {
+  LI_Paragraph * p = cs->p;
+  const size_t mark = cs->options->block_ellipsis_box - 1;
+  const LI_InlineBox * box = &cs->options->boxes[mark];
+  const size_t lo = bidi_byte_cp(p, cs->n, box->start), hi = bidi_byte_cp(p, cs->n, box->end);
+  uint8_t level = p->para_level;
+  size_t open = SIZE_MAX, close = SIZE_MAX;
+
+  if (part_level) {
+    size_t part = 0;
+    for (size_t i = 0; i < lo; i++) part += guni_bidi_class(text[i]) == GUNI_BIDI_PARAGRAPH_SEPARATOR;
+    level = part_level[part];
+  }
+  for (size_t w = 0, iso = 0; w < count; w++) {
+    if (!bidi_isolate_code(wraps[w].code)) continue;
+    /* The mark's box is outside its span, so its opener is the first there and its closer the last. */
+    if (wraps[w].cp == lo && open == SIZE_MAX && (wraps[w].rank == 3 || (wraps[w].rank == 2 && wraps[w].key / 2 == mark))) {
+      open = iso;
+    }
+    if (wraps[w].cp == hi
+        && (wraps[w].rank == 0 || (wraps[w].rank == 1 && wraps[w].key / 2 == cs->options->box_count - mark))) close = iso;
+    iso++;
+  }
+  if (open != SIZE_MAX && close != SIZE_MAX) p->iso_level[open] = p->iso_level[close] = level;
+}
+
+/**
  * Resolve the bidi levels, with each span's and each inline box's `unicode-bidi` given to the algorithm in the
  * formatting characters CSS Writing Modes 3 (2.2) says it stands for: a box's round all its content, nested boxes and
  * spans inside it. The levels of the wrapping characters are dropped, so the levels returned are those of the text;
@@ -2471,6 +2506,9 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
         if (!bidi_isolate_code(wraps[w].code)) continue;
         p->iso_cp[p->iso_count] = wraps[w].cp;
         p->iso_level[p->iso_count++] = wlevels[wrap_at[w]];
+      }
+      if (r == GUNI_OK && options->block_ellipsis_box) {
+        block_ellipsis_level(cs, text, wraps, count, part_level);
       }
     }
   }

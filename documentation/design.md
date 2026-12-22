@@ -369,7 +369,8 @@ The spaces before the opportunity that would hang are removed before insertion (
 phase II first, and removes the spaces "at the end of the line that would hang"), so they are not measured and the mark
 goes before them; laid out again they follow the mark and hang at the line's end, which is how they are removed (a
 `break-spaces` space does not hang, so it is content, measured, and before the mark). The caller inserts the mark's text there as an isolated
-box in the root's style and lays out again with `block_ellipsis_box` and `block_ellipsis_line_start`: lines before end
+box in the root's style (its isolate is put at the paragraph's embedding level, so the mark ends the line's text in the
+paragraph's direction even inside a word or an embedding of the other) and lays out again with `block_ellipsis_box` and `block_ellipsis_line_start`: lines before end
 where they did (a line with room for the mark does not take it), the clamp line ends after the box and the hanging
 spaces after it, and after the forced break that ended it if there was one (otherwise not a forced break: it is
 justified, and is not the last line for `text-align-last`), and what the mark displaced and the rest follow as ordinary

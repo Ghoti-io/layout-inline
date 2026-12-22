@@ -18917,6 +18917,34 @@ TEST(LayoutBlockEllipsis, WhereNoOpportunityLeavesRoomAnyTwoCharactersArePartedW
   }
 }
 
+TEST(LayoutBlockEllipsis, TheMarkEndsTheLineInTheParagraphsDirectionWhateverTheTextBesideItReads) {
+  const std::string hebrew = "\xD7\x90\xD7\x91\xD7\x92\xD7\x90\xD7\x91\xD7\x92";
+  struct Case { const char * what; std::string text; size_t cut; bool rtl, plaintext, left; };
+  for (const Case & c : {
+           Case{"in a left-to-right word of a right-to-left block", "ABCABC", 3, true, false, true},
+           Case{"between two such words", "A ABCABC", 1, true, false, true},
+           Case{"in a right-to-left word of it", hebrew, 6, true, false, true},
+           Case{"in a right-to-left word of a left-to-right block", hebrew, 6, false, false, false},
+           Case{"in a left-to-right word of it", "ABCABC", 3, false, false, false},
+           Case{"plaintext: the paragraph's own direction", hebrew, 6, false, true, true},
+           Case{"plaintext: not the block's", "ABCABC", 3, true, true, false}}) {
+    SCOPED_TRACE(c.what);
+    Font font({'A', 'B', 'C', 'M', ' ', 0x5D0, 0x5D1, 0x5D2});
+    GLAYINLINE_ParagraphOptions o{};
+    o.direction = c.rtl ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+    if (c.plaintext) o.unicode_bidi = GLAYINLINE_UNICODE_BIDI_PLAINTEXT;
+    std::unique_ptr<Para> para;
+    ASSERT_EQ(clamp_with_mark(font, c.text, kSize, kSize, 5 * kLetter, 0, o, para), c.cut);
+    const GLAYINLINE_Line & line = para->layout.lines[0];
+    const double mark = mark_pos(line, c.cut);
+    for (size_t r = 0; r < line.run_count; r++) {
+      if (!line.runs[r].glyph_count || line.runs[r].start >= c.cut) continue;   // (the space after the mark hangs past it)
+      if (c.left) EXPECT_LT(mark, line.runs[r].pos);
+      else EXPECT_GT(mark, line.runs[r].pos);
+    }
+  }
+}
+
 TEST(LayoutBlockEllipsis, ALetterBeforeTheMarkKeepsTheFormItHadInTheWord) {
   // Beh seen meem beh: the mark goes after seen, which keeps its medial form; it would be final at the end of a text.
   const std::string beh = "\xD8\xA8", seen = "\xD8\xB3", meem = "\xD9\x85";
