@@ -667,7 +667,7 @@ static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
   for (size_t e = first; e < end; e++) {
     const PBox * box = &p->boxes[p->empties[e].box];
-    if (box->edge_start || box->edge_end) return false;
+    if (box->start_edged || box->end_edged) return false;
   }
   return true;
 }

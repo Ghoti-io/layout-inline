@@ -827,6 +827,14 @@ typedef struct GLAYINLINE_InlineBox {
   /** As @p edge_start, at its inline end: on the line the content ends on, outside the piece furthest to that side. */
   double edge_end;
   /**
+   * True where @p edge_start is 0 as the sum of a margin, a border and a padding that are not all 0 (a negative margin
+   * takes back what a border adds). Such an edge takes no room, and is an edge all the same: the line it is on exists
+   * (CSS 2 section 9.4.2), with the box's strut in its height. Ignored where @p edge_start is not 0.
+   */
+  bool edge_start_cancels;
+  /** As @p edge_start_cancels, of @p edge_end. */
+  bool edge_end_cancels;
+  /**
    * `box-decoration-break: clone`: both edges are repeated on every line the box is broken over, and on each
    * fragment bidirectional reordering divides it into (the parts that text outside it would come between on an
    * infinitely long line, CSS Writing Modes 4 2.4.4), where they are measured as well as drawn. Otherwise

@@ -3973,7 +3973,7 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   /* Under the quirk a removed space adds no height, so a box it alone was in, without edges, gives none either. */
   for (size_t b = 0; cs->options->removed_space_no_height && b < count; b++) {
     PBox * box = &p->boxes[b];
-    if (collapsed[b + 1] && !box->first && !box->edge_start && !box->edge_end) box->no_strut = true;
+    if (collapsed[b + 1] && !box->first && !box->start_edged && !box->end_edged) box->no_strut = true;
   }
   for (size_t b = 0; b < count; b++) {
     PBox * box = &p->boxes[b];
@@ -3988,8 +3988,8 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
     if (!box->first) continue;
     begin_box(&at[box->first - 1], box);
     end_box(&at[box->last - 1], box);
-    if (box->edge_start) p->units[box->first - 1].box_edge = true;
-    if (box->edge_end) p->units[box->last - 1].box_edge = true;
+    if (box->start_edged) p->units[box->first - 1].box_edge = true;
+    if (box->end_edged) p->units[box->last - 1].box_edge = true;
     /* A cloned box has both edges on each of its reordering fragments (CSS Break 3, `box-decoration-break`). */
     for (size_t f = box->frag_lo; box->clone && f < box->frag_hi; f++) {
       begin_box(&at[p->box_frag_at[f]], box);
@@ -4202,6 +4202,8 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->end_byte = in->end;
     box->edge_start = in->edge_start;
     box->edge_end = in->edge_end;
+    box->start_edged = in->edge_start || in->edge_start_cancels;
+    box->end_edged = in->edge_end || in->edge_end_cancels;
     box->clone = in->clone;
     box->no_strut = in->no_strut;
     box->edge_over = in->edge_over;

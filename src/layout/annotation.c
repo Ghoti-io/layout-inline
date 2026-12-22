@@ -497,8 +497,8 @@ GLAYINLINE_Result glayinline_lay_annotation_content(const GLAYINLINE_Allocator *
       if (c->end < c->start) c->end = c->start;
       out->cut[n] = (unsigned char)((a->box_cut ? a->box_cut[k] : 0) | (b->start < start ? 1 : 0)
           | (b->end > end ? 2 : 0));
-      if ((out->cut[n] & 1) && !b->clone) c->edge_start = 0;
-      if ((out->cut[n] & 2) && !b->clone) c->edge_end = 0;
+      if ((out->cut[n] & 1) && !b->clone) c->edge_start = 0, c->edge_start_cancels = false;
+      if ((out->cut[n] & 2) && !b->clone) c->edge_end = 0, c->edge_end_cancels = false;
       c->parent = 0;
       /* What is kept so far is in order, so its parent is found by halves. */
       for (size_t lo = 0, hi = n; b->parent && lo < hi;) {

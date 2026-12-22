@@ -12107,6 +12107,29 @@ TEST(LayoutEmptyBoxes, ALineOfBoxesWithoutEdgesHasNoHeight) {
   ASSERT_EQ(edged.lay(1000), GLAYINLINE_OK);
   EXPECT_EQ(edged.layout.lines[0].box.height, 640);
   EXPECT_EQ(edged.layout.lines[0].extent, 80);
+  // An edge whose margin takes back its border and padding has no room, and its line is there.
+  boxes[0].edge_start = 0;
+  for (bool start : {true, false}) {
+    boxes[0].edge_start_cancels = start;
+    boxes[0].edge_end_cancels = !start;
+    Para cancels("", {none}, boxed(boxes));
+    ASSERT_EQ(cancels.lay(1000), GLAYINLINE_OK);
+    EXPECT_EQ(cancels.layout.lines[0].box.height, 640) << start;
+    EXPECT_EQ(cancels.layout.lines[0].extent, 0) << start;
+    GLAYINLINE_TextSpan blank = plain_span(font, 1);
+    std::vector<GLAYINLINE_InlineBox> round = {box_of(blank, 0, 0, 1)};
+    round[0].edge_start_cancels = start;
+    round[0].edge_end_cancels = !start;
+    GLAYINLINE_ParagraphOptions collapse{};
+    collapse.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    Para spaced(" ", {blank}, boxed(round, collapse));
+    ASSERT_EQ(spaced.lay(1000), GLAYINLINE_OK);
+    EXPECT_EQ(spaced.layout.lines[0].box.height, 640) << start;
+    round[0].edge_start_cancels = round[0].edge_end_cancels = false;
+    Para bare(" ", {blank}, boxed(round, collapse));
+    ASSERT_EQ(bare.lay(1000), GLAYINLINE_OK);
+    EXPECT_EQ(bare.layout.lines[0].box.height, 0) << start;
+  }
   double widest = 0;
   ASSERT_EQ(glayinline_paragraph_max_content(edged.p, &widest), GLAYINLINE_OK);
   EXPECT_EQ(widest, 80);

@@ -304,6 +304,7 @@ typedef struct LI_InlineBox {
   LI_TextStyle style;
   GFNT_BidiDirection direction;      ///< Whose start edge_start is; AUTO is the paragraph's.
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
+  bool edge_start_cancels, edge_end_cancels;
   GLAYINLINE_TextEdge content_over, content_under;
   GFNT_F26Dot6 edge_over, edge_under, margin_over, margin_under;
   bool has_text_rules;               ///< Whether the next is the box's own; else its parent's.

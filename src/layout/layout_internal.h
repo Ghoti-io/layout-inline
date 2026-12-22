@@ -215,6 +215,7 @@ typedef struct {
   size_t anchor;     // 1 + the nearest box at or above it aligned to the line's top or bottom, or 0
   int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
   GFNT_F26Dot6 edge_start, edge_end;
+  bool start_edged, end_edged; // whether it has the edge, which may be 0 as a sum of parts that are not
   GFNT_F26Dot6 edge_over, edge_under;
   GFNT_F26Dot6 content_over, content_under; // its content area above and below the alphabetic baseline
   int64_t margins_over, margins_under; // the negative block margins of this box and of those that hold it

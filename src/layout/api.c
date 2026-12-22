@@ -565,6 +565,8 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->white_space_collapse = in->white_space_collapse;
   out->no_wrap = in->no_wrap;
   out->direction = in->direction;
+  out->edge_start_cancels = in->edge_start_cancels;
+  out->edge_end_cancels = in->edge_end_cancels;
   if ((r = style_in(c, &in->style, &out->style)) == GLAYINLINE_OK
       && (r = to26(in->edge_start, c->scale, true, &out->edge_start)) == GLAYINLINE_OK
       && (r = to26(in->edge_end, c->scale, true, &out->edge_end)) == GLAYINLINE_OK
