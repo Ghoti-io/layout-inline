@@ -600,6 +600,47 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   return true;
 }
 
+/** Whether a run of text takes its layout bounds from another font than its own. */
+static bool bounds_of_first_font(const PRun * run, const LI_TextStyle * style) {
+  return !run->object && style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL
+      && run->face_index != glayinline_lay_first_face(style);
+}
+
+/** @p run as it would be in its style's first available font. */
+static GLAYINLINE_Result in_first_font(const LI_Paragraph * p, const PRun * run, const LI_TextStyle * style, PRun * out,
+    size_t offset, GLAYINLINE_Error * error) {
+  GLAYINLINE_Result r;
+
+  *out = *run;
+  out->face_index = (uint32_t)glayinline_lay_first_face(style);
+  out->face = style->faces[out->face_index];
+  if ((r = glayinline_lay_face_size(p, style, out->face_index, out->face, offset, &out->size, error)) != GLAYINLINE_OK
+      || (r = glayinline_lay_scale_metrics(out->face, style, out, NULL, offset, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  return glayinline_lay_set_inline_metrics(p, out, style) ? GLAYINLINE_OK
+      : glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE,
+          "a span has an invalid line-height or vertical alignment");
+}
+
+/*
+ * css-inline-3 4.6: an inline box whose `line-height` is not `normal` has its layout bounds from its first available font
+ * alone, "ignoring glyphs from other fonts". The run keeps its own face's metrics for all else, its baselines among them.
+ */
+GLAYINLINE_Result glayinline_lay_take_first_bounds(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style,
+    size_t offset, GLAYINLINE_Error * error) {
+  PRun first;
+  GLAYINLINE_Result r;
+
+  if (!bounds_of_first_font(run, style)) return GLAYINLINE_OK;
+  if ((r = in_first_font(p, run, style, &first, offset, error)) != GLAYINLINE_OK) return r;
+  run->inline_ascent = first.inline_ascent;
+  run->inline_descent = first.inline_descent;
+  run->line_height = first.line_height;
+  run->shift = first.shift;
+  return GLAYINLINE_OK;
+}
+
 const GFNT_ShapeFeature * glayinline_lay_face_feature_list(const LI_TextStyle * style, size_t face, size_t * count) {
   if (style->face_features && face < style->face_count) {
     *count = style->face_feature_counts[face];
@@ -3523,6 +3564,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
                 "a span has an invalid line-height or vertical alignment");
             break;
           }
+          if ((r = glayinline_lay_take_first_bounds(p, pr, pstyle, p->cp_byte[start], error)) != GLAYINLINE_OK) break;
           scale = (GFNT_F16Dot16)(((int64_t)pr->size * 1024 + upem / 2) / upem);
           for (size_t g = 0; g < n; g++) {
             // Upright text at an odd level is stored the way a right-to-left run is: visually.
@@ -4350,9 +4392,14 @@ static GLAYINLINE_Result take_line_fit(CreateState * cs) {
     const PBox * box = &p->boxes[run->box - 1];
     const LI_TextStyle * style = &p->styles[run->span];
     if (!line_fit_leading(style)) {
-      if ((r = fit_run_bounds(run, style, box->margins_over, box->margins_under, cs->error)) != GLAYINLINE_OK) {
+      PRun first = *run;
+      if (bounds_of_first_font(run, style)
+          && (r = in_first_font(p, run, style, &first, 0, cs->error)) != GLAYINLINE_OK) return r;
+      if ((r = fit_run_bounds(&first, style, box->margins_over, box->margins_under, cs->error)) != GLAYINLINE_OK) {
         return r;
       }
+      run->inline_ascent = first.inline_ascent;
+      run->inline_descent = first.inline_descent;
     }
     else {
       run->inline_ascent += box->margins_over;

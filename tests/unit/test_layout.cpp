@@ -6937,6 +6937,52 @@ TEST(LayoutFaces, ALineIsOfTheFirstFaceWhoseRangeHasTheSpace) {
   gfnt_face_free(half);
 }
 
+TEST(LayoutFaces, AFixedLineHeightTakesTheFirstFontsBoundsAloneWhateverFaceSetsTheText) {
+  // CSS Inline 3, 4.6: under a `line-height` that is not `normal`, glyphs of other fonts do not count. The second face is twice as
+  // large by its description, and sets the letter.
+  Font font({'A', ' '}, true, 500);
+  const GFNT_CodeRange space[] = {{' ', ' '}};
+  GFNT_FaceDescriptors d{};
+  GFNT_Face * first = nullptr, * twice = nullptr;
+  d.ranges = space;
+  d.range_count = 1;
+  ASSERT_EQ(gfnt_face_load_described(font.blob, 0, &d, nullptr, nullptr, &first, nullptr), GFNT_OK);
+  d = GFNT_FaceDescriptors{};
+  d.has_size_adjust = true;
+  d.size_adjust = 0x20000;
+  ASSERT_EQ(gfnt_face_load_described(font.blob, 0, &d, nullptr, nullptr, &twice, nullptr), GFNT_OK);
+  {
+    const GFNT_Face * faces[2] = {first, twice};
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 2;
+    span.style.size = kSize;
+    double heights[2][2], ascents[2][2];
+    for (int fixed = 0; fixed < 2; fixed++) {
+      if (fixed) {
+        span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+        span.style.line_height.value = 2.0 * kSize;
+      }
+      for (int letter = 0; letter < 2; letter++) {
+        GLAYINLINE_ParagraphOptions po{};
+        po.strut = true;
+        po.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+        Para para(letter ? "A" : " ", {span}, po);
+        ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+        ASSERT_EQ(para.layout.line_count, 1u);
+        heights[fixed][letter] = para.layout.lines[0].ascent + para.layout.lines[0].descent;
+        ascents[fixed][letter] = para.layout.lines[0].ascent;
+      }
+    }
+    EXPECT_GT(heights[0][1], heights[0][0]);   // `normal`: every glyph's font counts
+    EXPECT_DOUBLE_EQ(heights[1][1], heights[1][0]);
+    EXPECT_DOUBLE_EQ(ascents[1][1], ascents[1][0]);
+  }
+  gfnt_face_free(first);
+  gfnt_face_free(twice);
+}
+
 TEST(LayoutSizeAdjust, AFaceDescribedWithAMultiplierIsSetAtItsMultipleOfTheSize) {
   // CSS Fonts 5 `size-adjust`: the face's glyphs and metrics scale, whatever the size. The x-height is half an em in the file.
   Font font({'A', 'x'}, true, 500);

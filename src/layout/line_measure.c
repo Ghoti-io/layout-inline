@@ -124,6 +124,10 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a span has invalid computed line metrics");
   }
+  if ((r = glayinline_lay_take_first_bounds(p, run, style, 0, error)) != GLAYINLINE_OK) {
+    gfnt_face_runs_free(&fr);
+    return r;
+  }
   int64_t scale_wide = ((int64_t)run->size * 1024 + upem / 2) / upem;
   if (scale_wide > INT32_MAX) {
     gfnt_face_runs_free(&fr);

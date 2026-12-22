@@ -808,6 +808,10 @@ static inline bool glayinline_lay_atomic(const PRun * run) {
 }
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
 
+/** Give a run of a fallback face the layout bounds of its style's first available font, where its `line-height` is not `normal`. */
+GLAYINLINE_Result glayinline_lay_take_first_bounds(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style,
+    size_t offset, GLAYINLINE_Error * error);
+
 /*
  * The shaping inputs a style gives font: language, variation, capitals, position and their synthesis, and
  * the size in CSS pixels that a synthetic sub- or superscript's scale depends on (the style's size at the
