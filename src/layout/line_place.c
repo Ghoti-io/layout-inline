@@ -245,6 +245,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     }
     state->cursor += run->edge_after;
     run->object = pr->object ? pr->object->user : NULL;
+    run->placed = pr->object;
     run->leader_width = pr->object && pr->object->leader ? pr->object->advance : 0;
     run->leader_count = 0;
     run->leader_pos = 0;

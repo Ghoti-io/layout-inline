@@ -1875,6 +1875,14 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   a grid of step 1/*s*, which `glayinline_paragraph_resolution()` returns, at most 1/1024 of the smallest em
   for ems within a factor of 16. A length that came out (a line's width, the max-content width), given back,
   is the same *n*, so it breaks nowhere new. Ratios are held to 1/65536.
+- **An inline object's extents are exact across the line.** Its ascent and descent go in at the step at or below them,
+  and what that leaves out, less than a step, is put back when the lines come out: where an object's edge is its line
+  box's, the line box is that much higher, and what stands on the baseline moves with it. So a line box is exactly as
+  high as the objects that make it so, and each is exactly where its extents put it on the baseline, or at the edge of
+  the line box it is aligned to: a caller that places boxes on a grid of its own (1/64 px) sees none of this one's
+  (`ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`). A line box still begins where the engine placed it, so one
+  may reach less than two steps into the next: a caller that wants no such error stacks the lines by their thickness.
+  Hit tests, carets and range rectangles are on the grid. Along the line an object's advance is still the nearest step.
 - **Range.** A length given must be within 2^30 grid steps (about half a million to a million of the smallest
   em, for ems within a factor of 16); beyond it is `GLAYINLINE_ERR_LIMIT`, and so is a result the layout cannot
   hold in 31 bits, never a wrapped value. **One exception, the width of `glayinline_paragraph_layout()`:** a finite width

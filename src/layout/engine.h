@@ -97,6 +97,8 @@ typedef struct LI_InlineObject {
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   void * user; ///< Caller-owned object identity, returned on its line run.
+  /** What the grid holds too little of @p ascent and @p descent, in the caller's unit: from 0 to a step. The API's alone. */
+  double ascent_rest, descent_rest;
 } LI_InlineObject;
 
 /**
@@ -600,6 +602,7 @@ typedef struct LI_LineRun {
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
+  const LI_InlineObject * placed; ///< The object itself, borrowed; NULL for text.
   GFNT_F26Dot6 leader_width; ///< A leader's one copy, or 0.
   GFNT_F26Dot6 leader_pos;
   size_t leader_count;
@@ -689,6 +692,7 @@ typedef struct LI_Line {
   GFNT_F26Dot6 descent;   ///< Below it, positive.
   /** The ascent and descent without what annotations add to them: the text's own, for selection. */
   GFNT_F26Dot6 text_ascent, text_descent;
+  GFNT_F26Dot6 loose_ascent, loose_descent; ///< How far what an object at an edge of the line box takes on that side passes all a baseline aligns.
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
   size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).

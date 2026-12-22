@@ -3598,6 +3598,99 @@ TEST(LayoutInlineObject, ItsLineHeightAddsNoLeadingButAPercentageShiftIsOfIt) {
   }
 }
 
+TEST(LayoutInlineObject, ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine) {
+  // 1/64 px is no whole number of the grid's steps at most sizes, and a caller that places boxes by the line's numbers
+  // takes an error of a part of a step for a length. Whatever the size: the line box is as high as the objects make it,
+  // and each object is where its own extents put it, on the baseline or at an edge of the line box.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const double px = 1.0 / 64;
+  struct {
+    GLAYINLINE_BaselineShift shift;
+    double ascent, descent;
+  } cases[][3] = {
+    {{GLAYINLINE_BASELINE_SHIFT_LENGTH, 50 + px, 0}, {GLAYINLINE_BASELINE_SHIFT_LENGTH, 20 + 3 * px, 0},
+        {GLAYINLINE_BASELINE_SHIFT_LENGTH, 11 * px, 9}},
+    {{GLAYINLINE_BASELINE_SHIFT_LENGTH, 50 - px, 7 + 5 * px}, {GLAYINLINE_BASELINE_SHIFT_LENGTH, 40 + 21 * px, 7 + 5 * px},
+        {GLAYINLINE_BASELINE_SHIFT_LENGTH, 50 - 2 * px, 7 + 4 * px}},
+    {{GLAYINLINE_BASELINE_SHIFT_LENGTH, 33 + 23 * px, 3 + px}, {GLAYINLINE_BASELINE_SHIFT_TOP, 5 + 11 * px, 9 + 13 * px},
+        {GLAYINLINE_BASELINE_SHIFT_BOTTOM, 10 + 21 * px, 2 + 43 * px}},
+    {{GLAYINLINE_BASELINE_SHIFT_LENGTH, 5 + 9 * px, 3 + px}, {GLAYINLINE_BASELINE_SHIFT_TOP, 60 + 11 * px, 9 + 13 * px},
+        {GLAYINLINE_BASELINE_SHIFT_BOTTOM, 10 + 21 * px, 2 + 43 * px}},
+  };
+  // (A shift, here of nothing, makes a column align its content by baselines, and not by the middle of its thickness.)
+  size_t between = 0;
+  for (double size : {7.0, 13.0, 16.0, 20.0, 62.5, 100.0, 250.0}) {
+    for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL,
+             GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+      for (const auto & row : cases) {
+        SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " case " << (&row - cases));
+        GLAYINLINE_InlineObject objects[3]{};
+        GLAYINLINE_TextSpan spans[3]{};
+        double over = 0, under = 0, whole = 0;
+        for (size_t i = 0; i < 3; i++) {
+          objects[i].advance = 1;
+          objects[i].ascent = row[i].ascent;
+          objects[i].descent = row[i].descent;
+          objects[i].baseline_shift = row[i].shift;
+          spans[i].length = 3;
+          spans[i].style.faces = faces;
+          spans[i].style.face_count = 1;
+          spans[i].style.size = size;
+          spans[i].style.inline_object = &objects[i];
+          if (row[i].shift == GLAYINLINE_BASELINE_SHIFT_LENGTH) {
+            over = std::max(over, row[i].ascent);
+            under = std::max(under, row[i].descent);
+          }
+          whole = std::max(whole, row[i].ascent + row[i].descent);
+        }
+        whole = std::max(whole, over + under);
+        GLAYINLINE_ParagraphOptions options{};
+        options.writing_mode = mode;
+        GLAYINLINE_Paragraph * paragraph = nullptr;
+        ASSERT_EQ(glayinline_paragraph_create("\xEF\xBF\xBC\xEF\xBF\xBC\xEF\xBF\xBC", 9, spans, 3, &options, nullptr,
+                      &paragraph, nullptr), GLAYINLINE_OK);
+        const double steps = row[0].ascent / glayinline_paragraph_resolution(paragraph);
+        between += std::fabs(steps - std::round(steps)) > 0.01;
+        GLAYINLINE_Layout layout{};
+        ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(layout.line_count, 1u);
+        const GLAYINLINE_Line & line = layout.lines[0];
+        ASSERT_EQ(line.run_count, 3u);
+        const bool vertical = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+        const bool over_far = vertical && mode != GLAYINLINE_WRITING_SIDEWAYS_LR;
+        const double lo = vertical ? line.box.x : line.box.y, thick = vertical ? line.box.width : line.box.height;
+        EXPECT_NEAR(thick, whole, 1e-9);
+        for (size_t i = 0; i < 3; i++) {
+          // (A column that reads upward has its first object last.)
+          const size_t k = mode == GLAYINLINE_WRITING_SIDEWAYS_LR && line.runs[0].start != 0 ? 2 - i : i;
+          const GLAYINLINE_LineRun & run = line.runs[k];
+          const double pen = vertical ? run.glyphs[0].pen_x : run.glyphs[0].pen_y;
+          const double to_over = over_far ? lo + thick - pen : pen - lo;   // the pen's distance from the line-over edge
+          ASSERT_EQ(run.start, 3 * i);
+          EXPECT_NEAR(run.ascent, row[i].ascent, 1e-9);
+          EXPECT_NEAR(run.descent, row[i].descent, 1e-9);
+          if (row[i].shift == GLAYINLINE_BASELINE_SHIFT_TOP) {
+            EXPECT_NEAR(to_over, row[i].ascent, 1e-9);
+          }
+          else if (row[i].shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM) {
+            EXPECT_NEAR(to_over, whole - row[i].descent, 1e-9);
+          }
+          else {
+            EXPECT_NEAR(pen, line.baseline, 1e-9);
+            if (whole == over + under) {
+              EXPECT_NEAR(to_over, over, 1e-9);
+            }
+          }
+        }
+        glayinline_layout_free(&layout);
+        glayinline_paragraph_free(paragraph);
+      }
+    }
+  }
+  EXPECT_GT(between, 0u);   // the grid holds some of them and not others
+}
+
 TEST(LayoutInlineObject, InvalidDescriptorOrRangeIsRejected) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

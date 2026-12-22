@@ -186,6 +186,23 @@ static GLAYINLINE_Result to26(double v, double scale, bool sign, GFNT_F26Dot6 * 
 }
 
 /** A ratio in (a multiple, a fraction): finite, nonnegative unless @p sign, as 16.16. */
+/**
+ * One of an object's two extents in, on the grid step at or below it, with what that leaves out (block_exact() puts it
+ * back). One that is a step but for the error of a product of doubles is that step, and leaves nothing out.
+ */
+static GLAYINLINE_Result extent_in(double v, double scale, GFNT_F26Dot6 * out, double * rest) {
+  GLAYINLINE_Result r = to26(v, scale, true, out);
+
+  *rest = 0;
+  if (r == GLAYINLINE_OK && magnitude(v * scale - (double)*out) > 1.0 / 1024) {
+    if ((double)*out > v * scale) {
+      (*out)--;
+    }
+    *rest = v - (double)*out / scale;
+  }
+  return r;
+}
+
 static GLAYINLINE_Result to16(double v, bool sign, int32_t * out) {
   if (not_finite(v) || (!sign && v < 0)) {
     return GLAYINLINE_ERR_INVALID;
@@ -260,8 +277,8 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   n = &c->objects[c->object_count];
   memset(n, 0, sizeof *n);
   if ((r = to26(o->advance, c->scale, false, &n->advance)) != GLAYINLINE_OK
-      || (r = to26(o->ascent, c->scale, true, &n->ascent)) != GLAYINLINE_OK
-      || (r = to26(o->descent, c->scale, true, &n->descent)) != GLAYINLINE_OK
+      || (r = extent_in(o->ascent, c->scale, &n->ascent, &n->ascent_rest)) != GLAYINLINE_OK
+      || (r = extent_in(o->descent, c->scale, &n->descent, &n->descent_rest)) != GLAYINLINE_OK
       || (r = align_in(o->baseline_shift, o->baseline_shift_value, c->scale, &n->baseline_shift_value)) != GLAYINLINE_OK) {
     return r;
   }
@@ -1127,6 +1144,159 @@ static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_Li
   return n ? first : NULL;
 }
 
+/** Whether a line shares its line box with the line before it: the later segments of a flow's box. */
+static bool same_box(const LI_Line * line, const LI_Line * before) {
+  return line->box_index == before->box_index && line->segment > before->segment;
+}
+
+/** How a line's block axis lies: its extent there, and which way its line-over side is. */
+typedef struct {
+  bool vertical;
+  bool over_far;   ///< The line-over side is the one with the greater coordinate: a column's right.
+  bool far_start;  ///< The block-start side is.
+} BlockAxis;
+
+/** What an object at @p run reaches over and under its line's box by, given on the grid: 0 is that edge itself. */
+static void object_reach(const LI_Line * line, const LI_LineRun * run, BlockAxis axis, int64_t * over, int64_t * under) {
+  const int64_t lo = axis.vertical ? line->box.x : line->box.y;
+  const int64_t hi = lo + (axis.vertical ? line->box.width : line->box.height);
+  const int64_t pen = axis.vertical ? run->glyphs[0].pen_x : run->glyphs[0].pen_y;
+
+  *over = axis.over_far ? pen + run->placed->ascent - hi : lo - (pen - run->placed->ascent);
+  *under = axis.over_far ? lo - (pen - run->placed->descent) : pen + run->placed->descent - hi;
+}
+
+/** Whether @p run is an object aligned to an edge of the line box, and not to a baseline: @p shift says which. */
+static bool at_edge(const LI_LineRun * run, GLAYINLINE_BaselineShift shift) {
+  return run->placed && run->glyph_count && run->placed->baseline_shift == shift;
+}
+
+static void move_block(GLAYINLINE_LineRun * runs, size_t count, double d, bool vertical) {
+  for (size_t i = 0; i < count; i++) {
+    GLAYINLINE_PlacedGlyph * g = (GLAYINLINE_PlacedGlyph *)runs[i].glyphs;
+
+    for (size_t k = 0; k < runs[i].glyph_count; k++) {
+      if (vertical) {
+        g[k].pen_x += d;
+        g[k].x += d;
+      }
+      else {
+        g[k].pen_y += d;
+        g[k].y += d;
+      }
+    }
+  }
+}
+
+static void move_annotations(GLAYINLINE_LineAnnotation * items, size_t count, double d, bool vertical) {
+  for (size_t i = 0; i < count; i++) {
+    *(vertical ? &items[i].box.x : &items[i].box.y) += d;
+    for (size_t k = 0; k < items[i].part_count; k++) {
+      GLAYINLINE_AnnotationPart * part = (GLAYINLINE_AnnotationPart *)&items[i].parts[k];
+      *(vertical ? &part->box.x : &part->box.y) += d;
+    }
+    for (size_t b = 0; b < items[i].box_count; b++) ((GLAYINLINE_BoxPiece *)items[i].boxes)[b].baseline += d;
+    move_block((GLAYINLINE_LineRun *)items[i].runs, items[i].run_count, d, vertical);
+    move_annotations((GLAYINLINE_LineAnnotation *)items[i].children, items[i].child_count, d, vertical);
+  }
+}
+
+/**
+ * Put back what the grid left out of the objects' extents, for the lines [@p first, @p end), which share a line box.
+ *
+ * An object's ascent and descent are on the step below them (extent_in()), so an object whose edge is the line box's is
+ * that much further out, and nothing that ends on another step is further than it. The line box grows by the
+ * most of these on each side, from its block-start edge, and what is aligned by a baseline moves with the line's; an
+ * object at an edge of the line box is aligned to that edge. Where such an object alone reaches the other edge, that
+ * side has only what the object is higher than the first one by, which may be less than nothing.
+ */
+static void block_exact(const LI_Layout * engine, GLAYINLINE_Layout * out, size_t first, size_t end, double scale) {
+  const BlockAxis axis = {
+    .vertical = engine->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB,
+    .over_far = engine->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB
+        && engine->writing_mode != GLAYINLINE_WRITING_SIDEWAYS_LR,
+    .far_start = engine->writing_mode == GLAYINLINE_WRITING_VERTICAL_RL
+        || engine->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_RL,
+  };
+  double over = 0, under = 0, whole = 0;
+  bool over_loose = true, under_loose = true;   /* nothing aligned by a baseline reaches that edge */
+
+  for (size_t i = first; i < end; i++) {
+    const LI_Line * s = &engine->lines[i];
+
+    over_loose = over_loose && s->loose_ascent > 0 && s->ascent == s->text_ascent;
+    under_loose = under_loose && s->loose_descent > 0 && s->descent == s->text_descent;
+    for (size_t k = 0; k < s->run_count; k++) {
+      const LI_LineRun * run = &s->runs[k];
+      int64_t o, u;
+
+      if (!run->placed || !run->glyph_count || run->placed->no_line_height) {
+        continue;
+      }
+      object_reach(s, run, axis, &o, &u);
+      if (at_edge(run, GLAYINLINE_BASELINE_SHIFT_TOP) || at_edge(run, GLAYINLINE_BASELINE_SHIFT_BOTTOM)
+          || at_edge(run, GLAYINLINE_BASELINE_SHIFT_CENTER)) {
+        /* How much higher than the line box it is. */
+        const double more = run->placed->ascent_rest + run->placed->descent_rest + from26(o + u, scale);
+        if (more > whole) whole = more;
+        continue;
+      }
+      if (o == 0 && run->placed->ascent_rest > over) over = run->placed->ascent_rest;
+      if (u == 0 && run->placed->descent_rest > under) under = run->placed->descent_rest;
+    }
+  }
+  if (over + under < whole || under_loose) {
+    under = whole - over;
+  }
+  else if (over_loose) {
+    over = whole - under;
+  }
+  for (size_t i = first; i < end; i++) {
+    const LI_Line * s = &engine->lines[i];
+    GLAYINLINE_Line * l = &out->lines[i];
+    const double all = over + under;
+    /* The block-start edge stays: what is on the baseline goes from it by what the side it is on grew by. */
+    const double toward = axis.over_far == axis.far_start ? over : under;
+    const double d = axis.far_start ? -toward : toward;
+
+    for (size_t k = 0; k < s->run_count; k++) {
+      const LI_LineRun * run = &s->runs[k];
+      GLAYINLINE_LineRun * r = (GLAYINLINE_LineRun *)&l->runs[k];
+      double own = d;
+
+      if (run->placed && run->glyph_count) {
+        const double rest_over = run->placed->ascent_rest, rest_under = run->placed->descent_rest;
+        /* From the baseline to the edge it is aligned to, toward the line-over side. */
+        const double up = at_edge(run, GLAYINLINE_BASELINE_SHIFT_TOP) ? over - rest_over
+            : at_edge(run, GLAYINLINE_BASELINE_SHIFT_BOTTOM) ? rest_under - under
+            : at_edge(run, GLAYINLINE_BASELINE_SHIFT_CENTER) ? (over - rest_over + rest_under - under) / 2 : 0;
+
+        own += axis.over_far ? up : -up;
+        r->ascent += rest_over;
+        r->descent += rest_under;
+      }
+      if (own != 0) move_block(r, 1, own, axis.vertical);
+    }
+    if (all == 0) {
+      continue;
+    }
+    l->ascent += over;
+    l->descent += under;
+    l->baseline += d;
+    if (axis.vertical) {
+      l->box.width += all;
+      l->box.x -= axis.far_start ? all : 0;
+      l->ink.x += l->ink.width > 0 ? d : 0;
+    }
+    else {
+      l->box.height += all;
+      l->ink.y += l->ink.width > 0 ? d : 0;
+    }
+    for (size_t b = 0; b < l->box_count; b++) ((GLAYINLINE_BoxPiece *)l->boxes)[b].baseline += d;
+    move_annotations((GLAYINLINE_LineAnnotation *)l->annotations, l->annotation_count, d, axis.vertical);
+  }
+}
+
 /** Fill @p out from the engine's @p engine (which it takes over), at @p scale. */
 static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * engine, GLAYINLINE_Layout * out,
     GLAYINLINE_Error * error) {
@@ -1206,6 +1376,10 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   out->next_byte = engine->next_byte;
   out->stopped_by_budget = engine->stopped_by_budget;
   out->ink = rect_out(engine->ink, p->scale);
+  for (size_t i = 0, end; p->object_count && i < engine->line_count; i = end) {
+    for (end = i + 1; end < engine->line_count && same_box(&engine->lines[end], &engine->lines[end - 1]); end++) {}
+    block_exact(engine, out, i, end, p->scale);
+  }
   out->allocator = a;
   out->storage_ = st;
   out->paragraph_ = p;

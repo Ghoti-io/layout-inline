@@ -1164,6 +1164,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     line->baseline = state->top_y + (state->measured->gap < 0 ? 0 : half_gap(p, state->measured->gap))
         + state->measured->ascent;
   }
+  line->loose_ascent = state->measured->loose_ascent;
+  line->loose_descent = state->measured->loose_descent;
   state->slice_count = ns;
   return GLAYINLINE_OK;
 }

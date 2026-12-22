@@ -1142,6 +1142,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.ascent = state.descent = 0;
     }
   }
+  const GFNT_F26Dot6 level_ascent = state.ascent, level_descent = state.descent;
   for (int centered = 0; inline_mode && start < end && centered < 2; centered++) {
     AnchorExtent kept = {0, 0, 0};
     for (size_t j = start; j < end; j++) {
@@ -1173,6 +1174,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   state.text_ascent = state.ascent;
   state.text_descent = state.descent;
+  if (inline_mode && inline_has_box) {
+    state.loose_ascent = state.ascent - level_ascent;
+    state.loose_descent = state.descent - level_descent;
+  }
   /* The greatest growth on each side, not the sum over the marked ranges. */
   if (annotation_on_line) {
     int64_t grow_over = 0, grow_under = 0;
