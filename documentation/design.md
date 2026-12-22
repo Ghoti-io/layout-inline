@@ -1931,7 +1931,10 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   in `api.c`). Boxes, baselines, pens, ruby and the pieces of inline boxes come out so; what went in as whole 1/64 of the caller's unit
   comes out as their sum to the last bit, for what comes out is on a power of two at most 1/65536 of a step
   (`ABaselineIsTheExactSumOfWhatIsOverIt`, `ARubyStandsOnItsBaseExactly`, `ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`).
-  A line box is exactly as high as what makes it so. It still begins on the grid, where the engine placed it, so one may reach
+  A line box is exactly as high as what makes it so. In a flow of boxes (`glayinline_paragraph_layout_boxes()`) it also begins
+  exactly where the heights over it and the caller's own places add up to, and so do the tops and heights the callbacks are
+  told: the caller compares them with lengths of its own, and rounded to a step they can fall on the wrong side of one
+  (`AFlowTellsItsCallerExactPlaces`). Elsewhere, and where a flow has one band, it begins on the grid, so it may reach
   less than two steps into the next: a caller that wants no such error stacks the lines by their thickness. Hit tests, carets,
   range rectangles, decorations and ink are on the grid.
 - **So is its advance along the line.** The text of a line is on the grid; its objects are as long as they were given, so

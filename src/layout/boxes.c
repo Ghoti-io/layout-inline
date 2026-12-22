@@ -68,10 +68,10 @@ static GLAYINLINE_Result limit_error(GLAYINLINE_Error * error) {
 }
 
 /** Ask the boxes at a position, validated; a negative or non-increasing hint is no hint. */
-static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * segments,
-    size_t capacity, size_t * count, GFNT_F26Dot6 * hint, GLAYINLINE_Error * error) {
+static GLAYINLINE_Result ask(Meter * meter, double top, double height, LI_Segment * segments,
+    size_t capacity, size_t * count, double * hint, GLAYINLINE_Error * error) {
   GLAYINLINE_Result r;
-  GFNT_F26Dot6 next = top;
+  double next = top;
 
   *count = 0;
   if (++meter->calls > meter->budget) {
@@ -103,9 +103,9 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
 }
 
 /** Where to go on when nothing fits: the caller's answer to the @p need, or the box's @p hint. */
-static GLAYINLINE_Result go_lower(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Room need, GFNT_F26Dot6 * hint) {
+static GLAYINLINE_Result go_lower(Meter * meter, double top, double height, LI_Room need, double * hint) {
   const LI_FlowSpec * spec = meter->spec;
-  GFNT_F26Dot6 next = top;
+  double next = top;
   GLAYINLINE_Result r;
 
   if (!spec->lower) {
@@ -164,9 +164,23 @@ static GLAYINLINE_Result listed_end(const LI_Paragraph * p, const LI_FlowSpec * 
   return GLAYINLINE_OK;
 }
 
+/** The grid step nearest to @p top, a place across the lines. */
+static GFNT_F26Dot6 on_step(double top) {
+  return (GFNT_F26Dot6)glayinline_lay_unit(top);
+}
+
+/**
+ * The height of a measured line, exact but for the last bits, by which the sums of two equal lines may differ. The one
+ * band's answers are to places on the grid, and `text-wrap` moves its lines there: such a flow is on the grid throughout.
+ */
+static double line_height(const LI_FlowSpec * spec, const LayoutLineState * line) {
+  return spec->band ? (double)line->thickness
+      : glayinline_lay_f64(glayinline_lay_unit(glayinline_lay_exact_thickness(line) * 65536)) / 65536;
+}
+
 /** A segment as the band of a line at @p top. */
-static LI_Band segment_band(const LI_Segment * segment, GFNT_F26Dot6 top) {
-  return (LI_Band){segment->start, segment->width, top, segment->start_part, segment->width_part};
+static LI_Band segment_band(const LI_Segment * segment, double top) {
+  return (LI_Band){segment->start, segment->width, on_step(top), segment->start_part, segment->width_part};
 }
 
 /** A line's room, after the indent. */
@@ -199,8 +213,8 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
  * taken to make progress. @p fits says whether anything did. Lines are broken @p narrow short of their room (FlowGroup).
  */
 static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state, const LI_Segment * segments,
-    size_t count, size_t unit, size_t limit, GFNT_F26Dot6 narrow, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
-    GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
+    size_t count, size_t unit, size_t limit, GFNT_F26Dot6 narrow, size_t line_base, double top, BoxLine * lines, size_t * line_count,
+    double * height, bool * fits, GLAYINLINE_Error * error) {
   // The segment the text begins in: the last where its line reads leftward, or upward (sideways-lr turns the line).
   const bool from_far = glayinline_lay_unit_rtl(p, unit) != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
   size_t cursor = unit;
@@ -238,7 +252,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
     line.to = br.end;
     line.hyphen = br.hyphen;
     line.band = band_segment(&band);
-    line.measured = glayinline_lay_measure_line(p, cursor, br.end, (LI_Room){band.width, band.width_part}, top, tab_origin, state->ew,
+    line.measured = glayinline_lay_measure_line(p, cursor, br.end, (LI_Room){band.width, band.width_part}, on_step(top), tab_origin, state->ew,
         state->tabadv, state->ruby_reclaim, state->spacing_trim);
     if (line.measured.invalid || line.measured.thickness < 0) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -259,8 +273,8 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
     lines[n++] = line;
     run = line.hyphen ? run + 1 : 0;
     *fits = true;
-    if (line.measured.thickness > *height) {
-      *height = line.measured.thickness;
+    if (line_height(spec, &line.measured) > *height) {
+      *height = line_height(spec, &line.measured);
     }
     cursor = br.end;
     if (cursor >= limit || (br.end > 0 && glayinline_lay_ends_line(&p->units[br.end - 1]))) {
@@ -269,21 +283,21 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
   }
   if (!*fits && have_fallback) {
     lines[n++] = fallback;
-    *height = fallback.measured.thickness;
+    *height = line_height(spec, &fallback.measured);
   }
   *line_count = n;
   return GLAYINLINE_OK;
 }
 
 /** Whether the next piece takes no width: a forced break alone, objects of no width. It fits where a band has no width left. */
-static bool takes_no_width(const LI_Paragraph * p, LayoutState * state, size_t unit, size_t limit, GFNT_F26Dot6 top) {
+static bool takes_no_width(const LI_Paragraph * p, LayoutState * state, size_t unit, size_t limit, double top) {
   const BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, (LI_Room){0, 0}, 0,
       glayinline_lay_hyphenate_ok(p, state->hyphen_run)
           && !(state->no_hyphen && state->no_hyphen[state->line_count]),
       state->cand_at, state->cand_fit);
-  const LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, (LI_Room){0, 0}, top, 0, state->ew,
+  const LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, (LI_Room){0, 0}, on_step(top), 0, state->ew,
       state->tabadv, state->ruby_reclaim, state->spacing_trim);
-  const LI_Band none = {0, 0, top, 0, 0};
+  const LI_Band none = {0, 0, on_step(top), 0, 0};
 
   return !piece.invalid && br.end > unit && line_fits(p, &piece, &none);
 }
@@ -296,7 +310,7 @@ static bool takes_no_width(const LI_Paragraph * p, LayoutState * state, size_t u
  * @return OK with *found set, or the position left unset when none lies within the limit or the budget is spent.
  */
 static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state, Meter * meter, LI_Segment * segments,
-    size_t capacity, size_t unit, size_t limit, size_t line_base, GFNT_F26Dot6 top, GFNT_F26Dot6 * found, bool * have,
+    size_t capacity, size_t unit, size_t limit, size_t line_base, double top, double * found, bool * have,
     GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   const GFNT_F26Dot6 tab_origin = 0;
@@ -304,11 +318,11 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
       glayinline_lay_hyphenate_ok(p, state->hyphen_run)
           && !(state->no_hyphen && state->no_hyphen[state->line_count]),
       state->cand_at, state->cand_fit);
-  LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, (LI_Room){0, 0}, top, tab_origin, state->ew, state->tabadv,
+  LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, (LI_Room){0, 0}, on_step(top), tab_origin, state->ew, state->tabadv,
       state->ruby_reclaim, state->spacing_trim);
-  GFNT_F26Dot6 step, lo = top, probe;
+  GFNT_F26Dot6 step;
+  double lo = top, probe, hint, height;
   size_t count;
-  GFNT_F26Dot6 hint;
   bool exact = false;
 
   *have = false;
@@ -316,6 +330,7 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "line metrics exceed the supported layout range");
   }
+  height = line_height(spec, &piece);
   step = spec->step > 0 ? spec->step : piece.thickness / 4;
   if (step < 1) {
     step = 1;
@@ -325,7 +340,7 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
     bool takes = false;
 
     if (probe > top) {
-      r = ask(meter, probe, piece.thickness, segments, capacity, &count, &hint, error);
+      r = ask(meter, probe, height, segments, capacity, &count, &hint, error);
       if (r != GLAYINLINE_OK) {
         return meter->spent ? GLAYINLINE_OK : r;
       }
@@ -339,10 +354,10 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
       }
       lo = probe;
       exact = hint > probe;
-      probe = exact ? hint : (int64_t)probe + step > INT32_MAX ? INT32_MAX : probe + step;
+      probe = exact ? hint : probe + step > INT32_MAX ? INT32_MAX : probe + step;
     }
     else {
-      probe = (int64_t)probe + step > INT32_MAX ? INT32_MAX : probe + step;
+      probe = probe + step > INT32_MAX ? INT32_MAX : probe + step;
     }
     if (probe > spec->block_limit || probe <= lo) {
       return GLAYINLINE_OK;
@@ -350,11 +365,11 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
   }
   if (!exact) {
     // The lowest position that takes it, between the last that did not and this one.
-    GFNT_F26Dot6 hi = probe;
+    double hi = probe;
 
     for (int refine = 0; refine < 14 && hi - lo > 1; refine++) {
-      const GFNT_F26Dot6 mid = lo + (hi - lo) / 2;
-      GLAYINLINE_Result r = ask(meter, mid, piece.thickness, segments, capacity, &count, &hint, error);
+      const double mid = lo + (double)((GFNT_F26Dot6)(hi - lo) / 2);
+      GLAYINLINE_Result r = ask(meter, mid, height, segments, capacity, &count, &hint, error);
       bool takes = false;
 
       if (r != GLAYINLINE_OK) {
@@ -402,8 +417,8 @@ static size_t anchor_line(const FlowAnchors * a, size_t i, const BoxLine * lines
  * which is dropped; the box then has its room back and still ends where it did.
  */
 static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * state, Meter * meter, const FlowAnchors * a,
-    BoxAnchors * box, BoxLine * lines, size_t filled, size_t line_base, bool fits, GFNT_F26Dot6 top, GFNT_F26Dot6 height,
-    GFNT_F26Dot6 tall, LI_Segment * raw, size_t * raw_count, LI_Segment * act, size_t capacity, bool * again, GLAYINLINE_Error * error) {
+    BoxAnchors * box, BoxLine * lines, size_t filled, size_t line_base, bool fits, double top, double height,
+    double tall, LI_Segment * raw, size_t * raw_count, LI_Segment * act, size_t capacity, bool * again, GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   FlowAnchorSum sum = {0};
   size_t summed = SIZE_MAX, k = 0;
@@ -441,7 +456,7 @@ static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * stat
   while (box->next < a->count) {
     LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_MET, .anchor = box->next, .top = top, .height = height};
     size_t act_count = 0;
-    GFNT_F26Dot6 hint;
+    double hint;
 
     k = anchor_line(a, box->next, lines, filled, k);
     if (k == filled) {
@@ -505,7 +520,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   LI_Segment * act = raw ? raw + capacity : NULL, * scratch = raw ? raw + 2 * capacity : NULL;
   BoxLine * lines = allocator->calloc_fn(allocator->ctx, capacity, sizeof *lines);
   GLAYINLINE_Result r = GLAYINLINE_OK;
-  GFNT_F26Dot6 top = spec->top;
+  double top = spec->top;   /* the sum of the boxes' heights, rounded to the grid only where a line is placed on it */
   size_t unit = spec->start_unit;
   const size_t resumed = spec->line_base;   /* the lines the calls before this one placed */
   size_t box = 0, next_anchor = anchors->first;
@@ -522,7 +537,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   if (!spec->max_queries && spec->stop && spec->block_limit < INT32_MAX && spec->block_limit > top) {
     // A tall shape with short text costs the scan of its height (four probes to a step), not the text's length.
     const uint64_t step = spec->step > 0 ? (uint64_t)spec->step : 16u;
-    uint64_t scan = 4u * ((uint64_t)((int64_t)spec->block_limit - top) / step + 1);
+    uint64_t scan = 4u * ((uint64_t)((int64_t)spec->block_limit - on_step(top)) / step + 1);
 
     if (scan > ((uint64_t)1 << 24)) {
       scan = (uint64_t)1 << 24;
@@ -551,7 +566,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   }
   while (!finished && r == GLAYINLINE_OK) {
     size_t raw_count = 0, act_count = 0, filled = 0;
-    GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0;
+    double raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0;
     LI_Room need = {0, 0};
     size_t retries = 0;
     bool stable = false, have = false, fits = false, again = false, fell = false, kept = false;
@@ -685,7 +700,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         continue;
       }
       if (spec->stop) {
-        GFNT_F26Dot6 found = top;
+        double found = top;
         bool got = false;
 
         r = search_room(p, state, &meter, scratch, capacity, unit, spec->end_unit, state->line_count + resumed, top, &found, &got,
@@ -733,7 +748,8 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       state->band_widths[li] = lines[k].band.width;
       state->start_parts[li] = lines[k].band.start_part;
       state->width_parts[li] = lines[k].band.width_part;
-      state->line_tops[li] = top;
+      state->line_tops[li] = on_step(top);
+      state->top_rests[li] = top - (double)on_step(top);
       state->box_of[li] = box;
       state->seg_of[li] = lines[k].segment;
       if (group && lines[k].from < group->end) {
@@ -746,7 +762,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       }
     }
     box++;
-    if (height > 0 && top > INT32_MAX - height) {
+    if (height > 0 && top + height > INT32_MAX) {
       r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "line block position exceeds the coordinate range");
       goto out;

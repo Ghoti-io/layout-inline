@@ -990,10 +990,14 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
   return true;
 }
 
+double glayinline_lay_exact_thickness(const LayoutLineState * line) {
+  return (double)line->thickness + (line->exact_ascent - (double)line->ascent)
+      + (line->exact_descent - (double)line->descent) + (line->gap > 0 ? line->exact_gap - (double)line->gap : 0);
+}
+
 void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line) {
   const double step = p->options.line_height_step;
-  const double height = (double)line->thickness + (line->exact_ascent - (double)line->ascent)
-      + (line->exact_descent - (double)line->descent) + (line->gap > 0 ? line->exact_gap - (double)line->gap : 0);
+  const double height = glayinline_lay_exact_thickness(line);
 
   line->step_over = line->step_under = 0;
   if (!(step > 0) || line->invalid || line->thickness <= 0) return;

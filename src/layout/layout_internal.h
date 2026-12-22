@@ -557,6 +557,7 @@ typedef struct {
   FlowGroup * groups;            // a flow's that is balanced as it is laid: its forced-break groups in order; or NULL
   size_t group_count;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
+  double * top_rests;   /* what the grid leaves out of line_tops */
   LI_Part * start_parts, * width_parts;  // what those of the bands leave out
   Slice * slices;
   uint8_t * slice_levels, * gjf;
@@ -1151,6 +1152,9 @@ double glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo,
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     double line_ascent, double line_descent, AnchorExtent * kept, double * out);
+/** The height of the line box of a measured line, with what the grid leaves out of its parts. */
+double glayinline_lay_exact_thickness(const LayoutLineState * line);
+
 /** Round the height of @p line, which has not been, up to the paragraph's step (LI_ParagraphOptions::line_height_step). */
 void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line);
 

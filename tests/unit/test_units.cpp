@@ -634,6 +634,80 @@ TEST(Units, ABaselineIsTheExactSumOfWhatIsOverIt) {
   EXPECT_GT(between, 300u) << "sizes at which a device pixel is no whole number of the engine's units";
 }
 
+TEST(Units, AFlowTellsItsCallerExactPlaces) {
+  // Lines one under another are where the heights over them add up to, however many, and so is what a flow's callbacks are
+  // told: a caller holds these against lengths of its own, in 1/64 px, and one a part of a step over is the next 1/64 px.
+  struct Told {
+    double height, sum = 0, jump;
+    size_t asked = 0, ended = 0;
+  };
+  const double px = 1.0 / 64;
+  size_t between = 0;
+  for (const GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_LR}) {
+    for (int i = 0; i < 40; i++) {
+      Told told;
+      told.height = (321 + 7 * i) * px;
+      told.jump = 13 * px;
+      SCOPED_TRACE(::testing::Message() << told.height << " mode " << mode);
+      Font font(1000);
+      const GFNT_Face * faces[1] = {font.face};
+      GLAYINLINE_TextSpan span{};
+      span.length = 24;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = 16;
+      span.style.metrics_step = 1;
+      span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, told.height};
+      GLAYINLINE_ParagraphOptions options{};
+      options.device_pixel_ratio = 1;
+      options.writing_mode = mode;
+      options.text_orientation = GLAYINLINE_ORIENT_SIDEWAYS;
+      options.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+      options.strut = true;
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(glayinline_paragraph_create("A\nA\nA\nA\nA\nA\nA\nA\nA\nA\nA\nA\n", 24, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+      const double steps = told.height / glayinline_paragraph_resolution(p);
+      between += std::fabs(steps - std::round(steps)) > 0.01;
+      GLAYINLINE_FlowOptions flow{};
+      flow.ctx = &told;
+      flow.block_limit = HUGE_VAL;
+      flow.boxes = [](void * ctx, double top, double height, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+        Told & t = *static_cast<Told *>(ctx);
+        EXPECT_EQ(top, t.sum);
+        EXPECT_TRUE(height == 0 || height == t.height) << height;
+        t.asked += height == t.height;
+        segments[0] = {0, 100};
+        *count = 1;
+        return GLAYINLINE_OK;
+      };
+      flow.on_event = [](void * ctx, const GLAYINLINE_FlowEvent * event, GLAYINLINE_FlowAnswer * answer) {
+        Told & t = *static_cast<Told *>(ctx);
+        if (event->kind == GLAYINLINE_FLOW_EVENT_LINE_END) {
+          t.sum += t.height;
+          EXPECT_EQ(event->top, t.sum) << "line " << t.ended;
+          if (t.ended++ == 5) {
+            t.sum += t.jump;   // the caller's own place for the next line is kept as well
+            answer->next_top = t.sum;
+          }
+        }
+        return GLAYINLINE_OK;
+      };
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(p, &flow, &layout, nullptr), GLAYINLINE_OK);
+      EXPECT_GE(layout.line_count, 12u);
+      EXPECT_GE(told.asked, 12u);
+      for (size_t k = 0; k < layout.line_count; k++) {
+        const GLAYINLINE_Rect & box = layout.lines[k].box;
+        EXPECT_EQ(mode == GLAYINLINE_WRITING_HORIZONTAL_TB ? box.y : box.x, static_cast<double>(k) * told.height + (k > 5 ? told.jump : 0)) << k;
+        EXPECT_EQ(mode == GLAYINLINE_WRITING_HORIZONTAL_TB ? box.height : box.width, told.height) << k;
+      }
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
+  }
+  EXPECT_GT(between, 60u) << "heights that are no whole number of the engine's units";
+}
+
 TEST(Units, ARubyStandsOnItsBaseExactly) {
   // A ruby annotation of half the size: its box ends where the base's content area begins, wherever that is raised to, and
   // its text is its own descent over that.

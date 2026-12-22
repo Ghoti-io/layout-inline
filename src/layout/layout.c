@@ -153,6 +153,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       sizeof *state->band_widths);
   state->line_tops = allocator->calloc_fn(allocator->ctx, p->unit_count + 2,
       sizeof *state->line_tops);
+  state->top_rests = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->top_rests);
   state->start_parts = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->start_parts);
   state->width_parts = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->width_parts);
   state->box_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->box_of);
@@ -170,7 +171,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       || !state->ew || !state->tabadv || !state->ruby_reclaim || !state->spacing_trim || !state->gjf
       || !state->hyphened || !state->gk
       || !state->kres || !state->cand_at || !state->cand_fit || !state->band_starts
-      || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of || !state->aug_slice
+      || !state->band_widths || !state->line_tops || !state->top_rests || !state->box_of || !state->seg_of || !state->aug_slice
       || !state->boxes_on_line || !state->boxes_found || !state->start_parts || !state->width_parts
       || !state->box_chain || !state->box_tokens || !state->frag_edges || !state->box_open || !state->side_edges) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
@@ -309,6 +310,7 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->start_parts);
   allocator->free_fn(allocator->ctx, state->width_parts);
   allocator->free_fn(allocator->ctx, state->line_tops);
+  allocator->free_fn(allocator->ctx, state->top_rests);
   allocator->free_fn(allocator->ctx, state->box_of);
   allocator->free_fn(allocator->ctx, state->boxes_on_line);
   allocator->free_fn(allocator->ctx, state->boxes_found);
@@ -1343,6 +1345,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     GFNT_F26Dot6 hy_w = 0;
     PRun hy_run;
     bool hy_line = false;
+
+    line->top_rest = state->top_rests[li];
     bool trunc_line = false;
     bool bounded = line_width != LI_LAYOUT_UNBOUNDED;
 
@@ -1652,11 +1656,12 @@ done:
 }
 
 /** The one-band callback as boxes: a band is one segment, of no width when it has no room. */
-static GLAYINLINE_Result band_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * segments,
-    size_t capacity, size_t * count, GFNT_F26Dot6 * next_top) {
+static GLAYINLINE_Result band_boxes(void * ctx, double top, double height, LI_Segment * segments,
+    size_t capacity, size_t * count, double * next_top) {
   const LI_LineConstraint * constraint = ctx;
   LI_Band band = {0};
-  GLAYINLINE_Result r = constraint->band(constraint->ctx, top, height, &band);
+  GLAYINLINE_Result r = constraint->band(constraint->ctx, (GFNT_F26Dot6)glayinline_lay_unit(top),
+      (GFNT_F26Dot6)glayinline_lay_unit(height), &band);
 
   (void)capacity;
   if (r != GLAYINLINE_OK) {

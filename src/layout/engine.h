@@ -508,26 +508,31 @@ typedef struct LI_Segment {
 /** The most segments a line box may have; a flow's own limit is at most this. */
 #define LI_SEGMENTS_MAX 4096
 
-/** @brief The free segments of the line box [top, top + height); see ::GLAYINLINE_LineBoxFn. */
-typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * segments,
-    size_t capacity, size_t * count, GFNT_F26Dot6 * next_top);
+/**
+ * @brief The free segments of the line box [top, top + height); see ::GLAYINLINE_LineBoxFn.
+ *
+ * Places and heights across the lines are in steps here and not rounded to them: they are the exact sums of what the
+ * caller gave, who compares them with its own.
+ */
+typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, double top, double height, LI_Segment * segments,
+    size_t capacity, size_t * count, double * next_top);
 
 /** The engine's form of ::GLAYINLINE_LowerFn. */
-typedef GLAYINLINE_Result (*LI_LowerFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Room width,
-    GFNT_F26Dot6 * next_top);
+typedef GLAYINLINE_Result (*LI_LowerFn)(void * ctx, double top, double height, LI_Room width, double * next_top);
 
 /** The engine's form of ::GLAYINLINE_FlowEvent, and of its answer. */
 typedef struct LI_FlowEvent {
   GLAYINLINE_FlowEventKind kind;
   size_t anchor;
-  GFNT_F26Dot6 top, height, used, room;
+  double top, height;    ///< Exact, as for ::LI_BoxFn.
+  GFNT_F26Dot6 used, room;
   LI_Part used_part, room_part; ///< What they leave out.
   bool leading;
   size_t end;
   size_t box;            ///< LINE_END: how many line boxes the flow has laid.
   bool stop;             ///< Answer: the flow ends after this box.
   bool placed;           ///< Answer.
-  GFNT_F26Dot6 next_top; ///< Answer; comes in as `top`.
+  double next_top;       ///< Answer; comes in as `top`.
 } LI_FlowEvent;
 
 typedef GLAYINLINE_Result (*LI_FlowEventFn)(void * ctx, LI_FlowEvent * event);
@@ -538,7 +543,7 @@ typedef struct LI_FlowSpec {
   LI_LowerFn lower;               ///< Or NULL: ::GLAYINLINE_FlowOptions::lower.
   void * ctx;
   const LI_LineConstraint * band; ///< The one-band callback these boxes come from, or NULL: only then is text-wrap optimised.
-  GFNT_F26Dot6 top;               ///< The first box's block position.
+  double top;                     ///< The first box's block position, exact.
   size_t start_byte;              ///< The byte the text starts at: 0, the text's length, or the first byte of a unit.
   size_t start_unit;              ///< Resolved from start_byte by the engine.
   size_t end_byte;                ///< The byte the text stops at, 0 for none: the first byte of a unit after the start.
@@ -758,6 +763,7 @@ typedef struct LI_Line {
    * the line gap's halves the whole box.
    */
   double ascent_rest, descent_rest, over_rest, under_rest;
+  double top_rest;        ///< How much further than the grid has it the line box begins.
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
   size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).

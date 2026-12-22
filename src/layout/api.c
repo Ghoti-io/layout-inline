@@ -1295,7 +1295,8 @@ static void block_exact(const LI_Line * s, GLAYINLINE_Line * l, BlockAxis axis, 
   const double under = (feet_over ? s->over_rest : s->under_rest) / scale;
   const double all = over + under;
   const double toward = axis.over_far == axis.far_start ? over : under;
-  const double d = axis.far_start ? -toward : toward;
+  const double down = s->top_rest / scale, start = axis.far_start ? -down : down;   /* the box itself */
+  const double d = start + (axis.far_start ? -toward : toward);
 
   for (size_t k = 0; k < s->run_count; k++) {
     const double up = s->runs[k].raised_rest / scale;
@@ -1310,12 +1311,12 @@ static void block_exact(const LI_Line * s, GLAYINLINE_Line * l, BlockAxis axis, 
   move_place(&l->baseline, d, grain);
   if (axis.vertical) {
     move_place(&l->box.width, all, grain);
-    move_place(&l->box.x, axis.far_start ? -all : 0, grain);
+    move_place(&l->box.x, start - (axis.far_start ? all : 0), grain);
     l->ink.x += l->ink.width > 0 ? d : 0;
   }
   else {
     move_place(&l->box.height, all, grain);
-    move_place(&l->box.y, 0, grain);
+    move_place(&l->box.y, start, grain);
     l->ink.y += l->ink.width > 0 ? d : 0;
   }
   move_annotations(s->annotations, (GLAYINLINE_LineAnnotation *)l->annotations, l->annotation_count, d, axis, scale, grain);
@@ -2111,17 +2112,22 @@ static GLAYINLINE_Result exclusions_in(const GLAYINLINE_Allocator * a, const GLA
 typedef struct {
   const GLAYINLINE_FlowOptions * options;
   GLAYINLINE_Segment * segments;   ///< Room for the caller's answer.
-  double scale;
+  double scale, grain;
   bool stop;
 } BoxBridge;
 
-static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * out,
-    size_t capacity, size_t * count, GFNT_F26Dot6 * next_top) {
+/** A place or a height across the lines out, to the caller's callbacks. */
+static double across_out(const BoxBridge * b, double v) {
+  return on_grain(v / b->scale, b->grain);
+}
+
+static GLAYINLINE_Result bridge_boxes(void * ctx, double top, double height, LI_Segment * out,
+    size_t capacity, size_t * count, double * next_top) {
   BoxBridge * b = ctx;
-  const double t = from26(top, b->scale);
+  const double t = across_out(b, top);
   double next = t;
   size_t n = 0;
-  GLAYINLINE_Result r = b->options->boxes(b->options->ctx, t, from26(height, b->scale), b->segments, capacity, &n,
+  GLAYINLINE_Result r = b->options->boxes(b->options->ctx, t, across_out(b, height), b->segments, capacity, &n,
       &next);
 
   *count = 0;
@@ -2143,23 +2149,22 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
   }
   *count = n;
   // A hint that goes nowhere (not greater, not a number, or beyond the range) is none.
-  if (!(next > t) || not_finite(next) || to26(next, b->scale, true, next_top) != GLAYINLINE_OK) {
+  if (!(next > t) || not_finite(next) || exact_in(next, b->scale, true, next_top) != GLAYINLINE_OK) {
     *next_top = top;
   }
   return GLAYINLINE_OK;
 }
 
-static GLAYINLINE_Result bridge_lower(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Room width,
-    GFNT_F26Dot6 * next_top) {
+static GLAYINLINE_Result bridge_lower(void * ctx, double top, double height, LI_Room width, double * next_top) {
   BoxBridge * b = ctx;
-  const double t = from26(top, b->scale);
+  const double t = across_out(b, top);
   double next = t;
-  GLAYINLINE_Result r = b->options->lower(b->options->ctx, t, from26(height, b->scale),
+  GLAYINLINE_Result r = b->options->lower(b->options->ctx, t, across_out(b, height),
       along_out(width.width, width.part, b->scale), &next);
 
   *next_top = top;
   if (r == GLAYINLINE_OK
-      && (!(next > t) || not_finite(next) || to26(next, b->scale, true, next_top) != GLAYINLINE_OK)) {
+      && (!(next > t) || not_finite(next) || exact_in(next, b->scale, true, next_top) != GLAYINLINE_OK)) {
     *next_top = top;
   }
   return r;
@@ -2175,8 +2180,8 @@ static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   memset(&e, 0, sizeof e);
   e.kind = event->kind;
   e.anchor = event->anchor;
-  e.top = from26(event->top, b->scale);
-  e.height = from26(event->height, b->scale);
+  e.top = across_out(b, event->top);
+  e.height = across_out(b, event->height);
   e.used = along_out(event->used, event->used_part, b->scale);
   e.room = along_out(event->room, event->room_part, b->scale);
   e.leading = event->leading;
@@ -2191,7 +2196,7 @@ static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   event->placed = answer.placed;
   event->stop = answer.stop;
   if (answer.next_top > e.top) {
-    return to26(answer.next_top, b->scale, true, &event->next_top);
+    return exact_in(answer.next_top, b->scale, true, &event->next_top);
   }
   return answer.next_top != answer.next_top ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
 }
@@ -2221,6 +2226,7 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   memset(&b, 0, sizeof b);
   b.options = options;
   b.scale = paragraph->scale;
+  b.grain = block_grain(paragraph->scale);
   b.stop = options->policy == GLAYINLINE_FLOW_STOP;
   b.segments = paragraph->allocator->calloc_fn(paragraph->allocator->ctx, max_segments, sizeof *b.segments);
   if (!b.segments) {
@@ -2249,7 +2255,7 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   spec.line_ends = options->line_ends;
   spec.line_end_count = options->line_end_count;
   spec.block_limit = INT32_MAX;
-  r = to26(options->top, b.scale, true, &spec.top);
+  r = exact_in(options->top, b.scale, true, &spec.top);
   if (r == GLAYINLINE_OK && options->search_step > 0) {
     r = to26(options->search_step, b.scale, false, &spec.step);
     if (r == GLAYINLINE_OK && spec.step < 1) {
