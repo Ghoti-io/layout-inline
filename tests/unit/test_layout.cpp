@@ -7741,6 +7741,44 @@ TEST(LayoutTabs, TheDefaultStopIsEightSpacesAndALineBreaksAfterATab) {
   EXPECT_EQ(wrap.layout.lines[1].start, 3u);
 }
 
+TEST(LayoutTabs, ATabAndAForcedBreakDrawNothing) {
+  // CSS Text 4.1: a preserved tab is an advance and a preserved break the end of a line. The faces here draw every glyph,
+  // the one for a character they lack too; the second has a glyph for the tab and the line feed themselves.
+  const std::vector<std::vector<uint32_t>> faces = {{'A', ' '}, {'A', ' ', '\t', '\n', '\r'}, {'A'}};
+  for (const std::vector<uint32_t> & chars : faces) {
+    Font font(chars, true);
+    uint32_t space = 0;
+    ASSERT_EQ(gfnt_face_glyph_for_codepoint(font.face, ' ', &space, nullptr), GFNT_OK);
+    if (!space) space = GFNT_GLYPH_NONE;
+    for (const std::string text : {"A\tA\nA", "A\tA\r\nA", "A\tA\xE2\x80\xA8" "A"}) {
+      SCOPED_TRACE(text);
+      Para para(text, {font.face});
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 2u);
+      size_t blanks = 0, letters = 0;
+      for (size_t l = 0; l < 2; l++) {
+        const GLAYINLINE_Line & line = para.layout.lines[l];
+        for (size_t k = 0; k < line.run_count; k++) {
+          for (size_t g = 0; g < line.runs[k].glyph_count; g++) {
+            const GLAYINLINE_PlacedGlyph & at = line.runs[k].glyphs[g];
+            if (text[at.cluster] == 'A') {
+              EXPECT_EQ(at.glyph, 1u);
+              letters++;
+            }
+            else {
+              EXPECT_EQ(at.glyph, space) << "at " << at.cluster;
+              blanks++;
+            }
+          }
+        }
+      }
+      EXPECT_EQ(letters, 3u);
+      EXPECT_EQ(blanks, text[3] == '\r' ? 3u : 2u) << "every character keeps its glyph";
+    }
+  }
+}
+
 TEST(LayoutTabs, StopsRestartOnEachLine) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions o{};

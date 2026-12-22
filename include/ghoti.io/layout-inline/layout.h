@@ -1771,7 +1771,11 @@ typedef struct GLAYINLINE_Paragraph GLAYINLINE_Paragraph;
  * the shaper's offset and, in vertical text, the centring on the line's axis).
  */
 typedef struct GLAYINLINE_PlacedGlyph {
-  uint32_t glyph;        ///< The glyph ID in the run's face.
+  /**
+   * The glyph ID in the run's face, or ::GFNT_GLYPH_NONE for one that draws nothing. A preserved tab, a forced line break and a
+   * character that white space processing removed draw nothing: they have the face's space, or that where it has none.
+   */
+  uint32_t glyph;
   uint32_t cluster;      ///< The byte offset in the text of the first character it stands for.
   double pen_x;    ///< The pen position before the glyph: along a horizontal line, else on its axis.
   double pen_y;    ///< The pen position's y: its run's alphabetic baseline on a horizontal line, the place along a vertical one.

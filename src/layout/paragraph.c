@@ -3429,6 +3429,22 @@ static GLAYINLINE_Result measure_ic(LI_Paragraph * p, GLAYINLINE_Error * error) 
   return GLAYINLINE_OK;
 }
 
+/**
+ * Give @p u glyphs that draw nothing: its face's space, or no glyph where it has none. A kept tab is an advance, a kept
+ * break the end of a line, and a removed character is not there (CSS Text 4.1): the shaper has no rule for them, and gives
+ * the glyph for a character the face lacks, a box in most. The clusters and the places stay.
+ */
+static void blank_unit(LI_Paragraph * p, const Unit * u) {
+  const GFNT_Face * face = p->runs[u->run].face;
+  uint32_t space = 0;
+
+  if (!face || gfnt_face_glyph_for_codepoint(face, 0x20, &space, NULL) != GFNT_OK || !space) space = GFNT_GLYPH_NONE;
+  for (size_t g = u->g_lo; g < u->g_hi; g++) {
+    p->glyphs[g].glyph = space;
+    p->glyphs[g].has_ink = false;
+  }
+}
+
 /** Put the break opportunities, collapsed spaces and hard breaks onto the units. */
 static GLAYINLINE_Result create_units(CreateState * cs) {
   LI_Paragraph * p = cs->p;
@@ -3530,6 +3546,11 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
           p->glyphs[g].advance = 0;
           p->glyphs[g].spacing = 0;
         }
+      }
+      /* The first half of a CR LF is no break of its own, and no more to be seen than the second. */
+      if (u->tab || u->hard || u->collapsed_away
+          || (last == 0x0D && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last))) {
+        blank_unit(p, u);
       }
       if (u->object) {
         const LI_InlineObject * object = p->runs[u->run].object;
