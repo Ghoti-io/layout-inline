@@ -649,7 +649,7 @@ static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool an
 
 /**
  * Whether the line [lo, hi) is one CSS 2 section 9.4.2 gives no height: nothing on it but inline boxes without
- * edges and white space that collapses away.
+ * edges and white space that is removed there (which U+3000 is not).
  */
 static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
   size_t first, end;
@@ -658,11 +658,8 @@ static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
   for (size_t j = lo; j < hi; j++) {
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
-    const GLAYINLINE_WhiteSpaceCollapse collapse = glayinline_lay_unit_collapse(p, unit);
-    const bool collapses = collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
-        || collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
 
-    if (!collapses || !unit->space || unit->hard || run->object || unit->line_lead != unit->line_pad
+    if (!glayinline_lay_space_goes(p, unit) || run->object || unit->line_lead != unit->line_pad
         || unit->line_trail != unit->line_pad || unit->box_edge) return false;
   }
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
@@ -1215,6 +1212,28 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       && glayinline_lay_spaces_hang(p, &p->units[state.hang_from - 1])) {
     state.hang_from--;
   }
+  state.solid_end = state.hang_from;
+  /* Before a forced break, or at the text's end, preserved spaces hang only as far as they do not fit (css-text-3 4.1.2 and
+   * 8.1); U+3000 of other white space before them hangs only if all of them do. (An annotation's text is measured apart
+   * from the rest of it, and its end is no such break.) */
+  if (!p->options.annotation_text && state.hang_from < end
+      && (end == p->unit_count || glayinline_lay_ends_line(&p->units[end - 1]))) {
+    size_t stop = end;
+    while (stop > state.hang_from && glayinline_lay_unit_of_break(p, &p->units[stop - 1])) stop--;
+    int64_t solid = 0, blank = 0, edges = 0;
+
+    if (stop > start && stop > state.hang_from && glayinline_lay_space_may_fit(p, &p->units[stop - 1])) {
+      if (state.hang_from > start) solid = p->units[state.hang_from - 1].line_trail;
+      for (size_t j = start; j < state.hang_from; j++) solid += ew[j];
+      for (size_t j = state.hang_from; j < end; j++) {
+        edges += p->units[j].edge_before + p->units[j].edge_after;
+        if (j < stop) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
+      }
+      const int64_t room_left = width - (solid + edges + glayinline_lay_over(p, start, state.hang_from, room.part));
+      if (blank > 0 && blank <= room_left) state.hang_from = stop;
+      else if (blank > 0 && room_left > 0) state.held = (GFNT_F26Dot6)room_left;
+    }
+  }
   /* ... and a cloned end edge after the last unit that does not hang, where the line ends inside its element. */
   if (state.hang_from > start) ew[state.hang_from - 1] += p->units[state.hang_from - 1].line_trail;
   for (size_t j = start; j < state.hang_from; j++) {
@@ -1225,6 +1244,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = state.hang_from; j < end; j++) {
     state.natural += p->units[j].edge_before + p->units[j].edge_after;
   }
+  state.natural += state.held;
   /* How wide the line is, held to its room: what hangs or is trimmed where it does not fit goes by this. */
   const int64_t over = glayinline_lay_over(p, start, state.hang_from, room.part);
   if (start == 0 && glayinline_lay_hang_start(p, 0)) state.start_hang = 1;
@@ -1247,7 +1267,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.end_hang = eu + 1;
     }
   }
-  else if (state.hang_from > start) {
+  else if (state.hang_from > start && !state.held) {   /* css-text-3 8.1: not before spaces some of which do not hang */
     /* A closing mark or a stop that hangs takes no room, and the line is that much narrower. */
     const size_t last = state.hang_from - 1;
     const int64_t hung = ew[last] > 0
@@ -1260,7 +1280,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.end_hang = last + 1;
     }
   }
-  if (state.hang_from > start && !state.end_hang
+  if (state.hang_from > start && !state.end_hang && !state.held
       && (state.natural + over > width || glayinline_lay_text_spacing_end_always_trim(p, state.hang_from - 1))
       && glayinline_lay_text_spacing_end_fit_trim(p, state.hang_from - 1)) {
     size_t last = state.hang_from - 1;

@@ -257,9 +257,8 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
       continue;
     }
     if (u->space && !u->hard && glayinline_lay_spaces_hang(p, u)) {
-      const GLAYINLINE_WhiteSpaceCollapse ws = glayinline_lay_unit_collapse(p, u);
       const int64_t blank = width - u->edge_before - u->edge_after - (sum->at == sum->from ? u->line_lead : 0);
-      const bool goes = ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+      const bool goes = glayinline_lay_space_goes(p, u);
 
       sum->hangs += blank;
       sum->removed = goes ? sum->removed + blank : 0;

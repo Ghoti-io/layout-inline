@@ -3764,7 +3764,16 @@ struct ObjectRow {
    */
   void check(const GLAYINLINE_Line & line, double from, double width, GLAYINLINE_Align align) const {
     const bool back = options.writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;   // runs from the greater coordinate
-    double sum = 0, at = back ? line.offset + line.extent : line.offset;
+    double sum = 0, at = back ? line.offset + line.extent : line.offset, hung = 0;
+
+    /* Spaces at the text's end fill what room there is, on the line's end side, and hang beyond it. */
+    for (size_t i = 0; line.last && i < line.run_count; i++) {
+      if (line.runs[i].hanging) hung += line.runs[i].advance;
+      else sum += line.runs[i].advance;
+    }
+    const double fill = hung > 0 && sum < width ? width - sum : 0;
+    sum = fill;
+    if (line.rtl) at += back ? -fill : fill;
 
     for (size_t i = 0; i < line.run_count; i++) {
       const GLAYINLINE_LineRun & run = line.runs[i];
@@ -7831,7 +7840,7 @@ TEST(LayoutInk, AlignmentMovesTheInkAndSpacesHaveNone) {
   Para para("A \nB", {font.face}, o);
   ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 2u);
-  EXPECT_EQ(para.layout.lines[0].ink.x, 1000 - 320 + 32);
+  EXPECT_EQ(para.layout.lines[0].ink.x, 1000 - 160 - 320 + 32) << "the space before the break fits, and counts";
   EXPECT_EQ(para.layout.lines[0].ink.width, 256);
   EXPECT_EQ(para.layout.lines[1].ink.y, 640 + 64);
   EXPECT_EQ(para.layout.ink.y, 64);
@@ -8210,11 +8219,11 @@ TEST(LayoutHang, OnlyTheSpaceAndTheIdeographicSpaceHangAtTheEndOfALine) {
   options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
 
   for (const auto & [space, hangs] : cases) {
-    const std::string text = "AAA" + space;   // the separator ends the line, and the paragraph
+    const std::string text = "AAA" + space + "AAA";   // the separator ends the first line
     GLAYINLINE_TextSpan span = plain_span(font, text.size());
     Para para(text, {span}, options);
     ASSERT_EQ(para.created, GLAYINLINE_OK);
-    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
     const GLAYINLINE_Line & line = para.layout.lines[0];
     bool any_hanging = false;
 
@@ -8227,6 +8236,51 @@ TEST(LayoutHang, OnlyTheSpaceAndTheIdeographicSpaceHangAtTheEndOfALine) {
       EXPECT_EQ(line.extent, 3 * kLetter) << "a hanging space is not in the extent";
     }
   }
+}
+
+TEST(LayoutHang, BeforeAForcedBreakPreservedSpacesHangOnlyAsFarAsTheyDoNotFit) {
+  // CSS Text 3 4.1.2 and 8.1, and Chromium 159 and Firefox 154: a space is 160 wide, and two follow the text.
+  Font font(latin());
+  for (const std::string text : {"AAA  \nA", "AAA  "}) {
+    SCOPED_TRACE(text);
+    GLAYINLINE_ParagraphOptions options{};
+    options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    options.align = GLAYINLINE_ALIGN_RIGHT;
+    Para para(text, {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    double max = 0, min = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+    EXPECT_EQ(max, 3 * kLetter + 320);
+    EXPECT_EQ(min, 3 * kLetter);
+
+    ASSERT_EQ(para.lay(3 * kLetter + 400), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].extent, 3 * kLetter + 320) << "both fit";
+    EXPECT_EQ(para.layout.lines[0].runs[0].pos, 80);
+    EXPECT_FALSE(para.layout.lines[0].runs[0].hanging);
+
+    ASSERT_EQ(para.lay(3 * kLetter + 200), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].extent, 3 * kLetter + 200) << "they fill the room, and hang beyond it";
+    EXPECT_EQ(para.layout.lines[0].runs[0].pos, 0);
+    ASSERT_GE(para.layout.lines[0].run_count, 2u);
+    EXPECT_TRUE(para.layout.lines[0].runs[1].hanging);
+    EXPECT_EQ(para.layout.lines[0].runs[1].advance, 320);
+  }
+}
+
+TEST(LayoutHang, TheCarriageReturnOfAForcedBreakTakesNoRoom) {
+  Font font(latin());
+  Para para("AA \r\nA", {font.face});
+  double max = 0;
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+  EXPECT_EQ(max, 2 * kLetter + 160) << "the space counts, and the break does not";
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  double along = 0;
+  for (size_t i = 0; i < para.layout.lines[0].run_count; i++) along += para.layout.lines[0].runs[i].advance;
+  EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter + 160);
+  EXPECT_EQ(along, 2 * kLetter + 160);
 }
 
 TEST(LayoutStrut, TheStrutTakesTheRootsStyleAndNotTheFirstSpansWhenOneIsGiven) {
@@ -11615,6 +11669,13 @@ GLAYINLINE_ParagraphOptions boxed(const std::vector<GLAYINLINE_InlineBox> & boxe
   return options;
 }
 
+/** The same in `white-space: normal`, where a space at the end of a line is removed; without it, it hangs. */
+GLAYINLINE_ParagraphOptions normal(const std::vector<GLAYINLINE_InlineBox> & boxes) {
+  GLAYINLINE_ParagraphOptions options = boxed(boxes);
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  return options;
+}
+
 }  // namespace
 
 
@@ -11672,25 +11733,50 @@ TEST(LayoutEdges, TheyCountInTheLineBreakingAndMeasures) {
   EXPECT_EQ(min, 80 + 640) << "CD with its start edge is the widest word";
 }
 
-TEST(LayoutEdges, AnEndEdgeAfterAHangingSpaceStaysAgainstTheText) {
+TEST(LayoutHang, AnIdeographicSpaceThatHangsKeepsItsAdvanceAndIsInItsBox) {
+  // White space that collapses is removed at a line's end; U+3000 is not collapsible, and hangs. Its box holds it, and the
+  // box's end edge comes after it.
+  Font font(latin());
+  const std::string text = "AA\u3000 BB";
+  GLAYINLINE_TextSpan first = plain_span(font, 6), second = plain_span(font, 2);
+  const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, 0, 6, 0, 40)};
+  GLAYINLINE_ParagraphOptions options = boxed(boxes);
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  Para para(text, {first, second}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(2 * kLetter + 60), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  double hung = 0;
+
+  for (size_t i = 0; i < line.run_count; i++) hung += line.runs[i].hanging ? line.runs[i].advance : 0;
+  EXPECT_GT(hung, 0);
+  EXPECT_EQ(line.extent, 2 * kLetter + 40);
+  ASSERT_EQ(line.box_count, 1u);
+  EXPECT_EQ(line.boxes[0].size, 2 * kLetter + hung + 40);
+}
+
+TEST(LayoutEdges, AnEndEdgeStaysAgainstTheTextAfterARemovedSpaceAndFollowsOneThatHangs) {
   Font font(latin());
   GLAYINLINE_TextSpan first = plain_span(font, 3), second = plain_span(font, 2);
   const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(first, 0, 0, 3, 0, 40)};
-  Para para("AB CD", {first, second}, boxed(boxes));
-  // Mid-line the edge follows the space: 640 + 160 + 40 + 640 = 1480.
-  ASSERT_EQ(para.lay(1480), GLAYINLINE_OK);
-  ASSERT_EQ(para.layout.line_count, 1u);
-  EXPECT_EQ(para.layout.lines[0].extent, 1480);
-  // One short, the line breaks at the space, whose edge then sits against AB: 640 + 40 fits.
-  ASSERT_EQ(para.lay(1479), GLAYINLINE_OK);
-  ASSERT_EQ(para.layout.line_count, 2u);
-  const GLAYINLINE_Line & line = para.layout.lines[0];
-  EXPECT_EQ(line.extent, 2 * kLetter + 40);
-  ASSERT_GE(line.run_count, 1u);
-  EXPECT_EQ(line.runs[0].edge_after, 40);
-  for (size_t i = 1; i < line.run_count; ++i) {
-    EXPECT_TRUE(line.runs[i].hanging);
-    EXPECT_EQ(line.runs[i].edge_after, 0) << "the hanging space has none: it moved to the text";
+  for (bool removed : {true, false}) {
+    SCOPED_TRACE(removed ? "normal" : "pre-wrap");
+    Para para("AB CD", {first, second}, removed ? normal(boxes) : boxed(boxes));
+    // Mid-line the edge follows the space: 640 + 160 + 40 + 640 = 1480.
+    ASSERT_EQ(para.lay(1480), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    EXPECT_EQ(para.layout.lines[0].extent, 1480);
+    // One short, the line breaks at the space: 640 + 40 fits.
+    ASSERT_EQ(para.lay(1479), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.extent, 2 * kLetter + 40);
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_TRUE(line.runs[1].hanging);
+    EXPECT_EQ(line.runs[1].advance, removed ? 0 : 160);
+    EXPECT_EQ(line.runs[0].edge_after, removed ? 40 : 0);
+    EXPECT_EQ(line.runs[1].edge_after, removed ? 0 : 40) << "a hanging space is inside its box";
   }
 }
 
@@ -11839,7 +11925,7 @@ TEST(LayoutEdges, ABoxOfTheOtherDirectionStartsOnTheRightOfItsFirstLine) {
   GLAYINLINE_TextSpan span = plain_span(font, 5);
   std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 5, 80, 40)};
   boxes[0].direction = GFNT_BIDI_RTL;
-  Para para("AB CD", {span}, boxed(boxes));
+  Para para("AB CD", {span}, normal(boxes));
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(para.lay(300), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 2u);
@@ -12143,7 +12229,7 @@ TEST(LayoutEdges, AClonedBoxRepeatsItsEdgesOnEachLineItIsBrokenOver) {
   for (bool cloned : {false, true}) {
     GLAYINLINE_TextSpan span = plain_span(font, 8);
     const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 8, 80, 40, cloned)};
-    Para para("AB CD EF", {span}, boxed(boxes));
+    Para para("AB CD EF", {span}, normal(boxes));
     ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
     ASSERT_EQ(para.layout.line_count, 3u);
     const GLAYINLINE_Line * lines = para.layout.lines;
@@ -12165,7 +12251,7 @@ TEST(LayoutEdges, AClonedBoxsEdgesRepeatAcrossTheSpansItHolds) {
   // A cloned element (40 each side) holds "AB " and then "CD EF"; the spans are what its content is cut into.
   GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 5);
   const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(a, 0, 0, 8, 40, 40, true)};
-  Para para("AB CD EF", {a, b}, boxed(boxes));
+  Para para("AB CD EF", {a, b}, normal(boxes));
   ASSERT_EQ(para.lay(740), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 3u);
   const GLAYINLINE_Line * lines = para.layout.lines;
@@ -14067,9 +14153,12 @@ TEST(LayoutHangingPunctuation, LastHangsAClosingMarkOffTheEndOfTheLastLineOnly) 
   // An opening mark and a stop are not what `last` hangs.
   EXPECT_EQ(last.extent("ab(", GLAYINLINE_UNBOUNDED), 3 * kLetter);
   EXPECT_EQ(last.extent("ab.", GLAYINLINE_UNBOUNDED), 3 * kLetter);
-  // A line that is not the last keeps its mark; spaces and a forced break at the end of the last do not move it.
-  EXPECT_EQ(last.extent("ab) \nab", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
-  EXPECT_EQ(last.extent("ab)  ", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  // A line that is not the last keeps its mark; a forced break at the end of the last does not move it.
+  EXPECT_EQ(last.extent("ab)\nab", GLAYINLINE_UNBOUNDED, 0), 3 * kLetter);
+  // Before spaces that hang conditionally it hangs if and only if all of them do (CSS Text 3 8.1).
+  EXPECT_EQ(last.extent("ab)  ", GLAYINLINE_UNBOUNDED), 3 * kLetter + 2 * kSpace);
+  EXPECT_EQ(last.extent("ab)  ", 3 * kLetter + kSpace), 3 * kLetter + kSpace);
+  EXPECT_EQ(last.extent("ab)  ", 3 * kLetter), 2 * kLetter);
   EXPECT_EQ(last.extent("ab)\n", GLAYINLINE_UNBOUNDED), 2 * kLetter);
   // It lets the last line fit.
   EXPECT_EQ(last.lines("a b)", 2 * kLetter + kSpace), 1u);
@@ -14081,7 +14170,7 @@ TEST(LayoutHangingPunctuation, ForceEndHangsAStopOrCommaAtTheEndOfEveryLineAndAl
 
   EXPECT_EQ(force.extent("ab.", GLAYINLINE_UNBOUNDED), 2 * kLetter);
   EXPECT_EQ(force.extent("ab,", GLAYINLINE_UNBOUNDED), 2 * kLetter);
-  EXPECT_EQ(force.extent("ab) ", GLAYINLINE_UNBOUNDED), 3 * kLetter);   // not a stop
+  EXPECT_EQ(force.extent("ab)", GLAYINLINE_UNBOUNDED), 3 * kLetter);   // not a stop
   // Every line, not only the last.
   EXPECT_EQ(force.extent("ab.\nab", GLAYINLINE_UNBOUNDED, 0), 2 * kLetter);
   EXPECT_EQ(force.extent("ab. ab", 3 * kLetter, 0), 2 * kLetter);
@@ -15795,7 +15884,7 @@ TEST(LayoutWrapControls, ALineValueForcesABreakAtTheEdge) {
     ASSERT_EQ(glayinline_paragraph_max_content(para.p, &plain_width), GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_max_content(forced.p, &forced_width), GLAYINLINE_OK);
     EXPECT_EQ(plain_width, 3 * kLetter + kLetter / 2);
-    EXPECT_EQ(forced_width, 2 * kLetter);
+    EXPECT_EQ(forced_width, 2 * kLetter + kLetter / 2) << "with its space, which hangs only where it does not fit";
     (void)boxes;
   }
   {
@@ -16583,7 +16672,7 @@ TEST(LayoutBoxPieces, ABoxHasAPieceOnEachLineWithItsEdgesWhereTheyAreDrawn) {
   ASSERT_EQ(para.lay(1400), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 3u);
   EXPECT_EQ(pieces_of(para.layout.lines[0]), "");
-  EXPECT_EQ(pieces_of(para.layout.lines[1]), "0:0+960< 1:80+880<");
+  EXPECT_EQ(pieces_of(para.layout.lines[1]), "0:0+1120< 1:80+1040<") << "with the space that hangs, 160";
   EXPECT_EQ(pieces_of(para.layout.lines[2]), "0:0+800> 1:0+640>");
 }
 

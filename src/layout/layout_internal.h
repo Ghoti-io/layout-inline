@@ -400,6 +400,7 @@ typedef struct {
   const PGlyph * src;
   uint8_t level;
   bool hang;
+  bool gone;           // it hangs and takes no room: a removed space, or a forced break
   bool ellipsis;
   bool hyphen;
   size_t g_lo, g_hi;
@@ -427,6 +428,8 @@ typedef struct {
 /** Per-line measurements and inputs shared by placement and alignment. */
 typedef struct {
   size_t unit_start, unit_end, hang_from;
+  size_t solid_end;      /* where the spaces at the line's end begin, whether or not they hang: none of them is widened */
+  GFNT_F26Dot6 held;     /* the part of the spaces that hang which fits, and so counts in `natural` */
   size_t end_hang;   /* 1 + the unit whose glyph hangs off the end edge; 0 when none */
   size_t start_hang; /* 1 + the unit whose glyph hangs off the start edge; 0 when none */
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
@@ -1269,6 +1272,24 @@ static inline bool glayinline_lay_preformatted(const LI_Paragraph * p, const Uni
 static inline bool glayinline_lay_spaces_hang(const LI_Paragraph * p, const Unit * u) {
   return glayinline_lay_unit_collapse(p, u) != GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
       && !glayinline_lay_preformatted(p, u);
+}
+
+/** Whether a space that ends a line is removed there (css-text-3 4.1.2, phase II): a collapsible one, which U+3000 is not. */
+static inline bool glayinline_lay_space_goes(const LI_Paragraph * p, const Unit * u) {
+  return u->space && !u->hard && glayinline_lay_spaces_collapse(glayinline_lay_unit_collapse(p, u))
+      && p->cps[u->cp_start] != 0x3000;
+}
+
+/** Whether a unit is the CR of a CR LF that breaks the line, or any other kept segment break: no text, and takes no room. */
+static inline bool glayinline_lay_unit_of_break(const LI_Paragraph * p, const Unit * u) {
+  return u->hard || (u->space && u < p->units + p->unit_count - 1 && u[1].hard && p->cps[u->cp_end - 1] == 0x0D
+      && p->cps[u[1].cp_start] == 0x0A);
+}
+
+/** Whether a space hangs before a forced break only as far as it does not fit (css-text-3, "conditionally hang"): `pre-wrap`. */
+static inline bool glayinline_lay_space_may_fit(const LI_Paragraph * p, const Unit * u) {
+  return u->space && !glayinline_lay_unit_of_break(p, u) && glayinline_lay_spaces_hang(p, u)
+      && glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
 }
 
 #endif // GHOTI_IO_GLAYINLINE_LAYOUT_INTERNAL_H

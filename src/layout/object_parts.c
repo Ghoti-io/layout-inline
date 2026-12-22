@@ -205,7 +205,8 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   if (extent < 0) extent = 0;
   if (!s->run_count) extent = s->extent;
   /* Leaders are in the natural width; what justification adds is not. */
-  const double natural = s->natural + held + (leaders && !s->justified ? spread : 0);
+  if (s->filled) extent = (double)available + width_part;   /* its last spaces take what room there is */
+  const double natural = s->filled ? extent : s->natural + held + (leaders && !s->justified ? spread : 0);
   const Aligned was = aligned(p, s, (double)available, s->natural, s->extent, true);
   const Aligned is = aligned(p, s, available + width_part, natural, extent, false);
   const double band = steps_of(s->start_part), column = steps_of(s->column_part);
@@ -216,6 +217,9 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   const double ends = 2 * band + width_part + (s->rtl ? 1 : -1) * steps_of(s->indent_part);
   double d = low;
   size_t expanded = 0;
+
+  /* Right to left, what follows the spaces that fill the line ends at its right edge. */
+  if (s->filled && s->rtl) d += longer - held - spread;
 
   for (size_t i = 0; i < s->run_count; i++) {
     const LI_LineRun * run = &s->runs[i];

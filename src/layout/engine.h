@@ -614,8 +614,8 @@ typedef struct LI_LineRun {
    */
   bool hyphen;
   /**
-   * True for spaces at the end of the line that hang: they are placed (with no advance when the white
-   * space collapses, as in `white-space: normal`) and left out of the line's extent. A caller that anchors
+   * True for spaces at the end of the line that hang: they are placed (with no advance where the white
+   * space is removed, as collapsible spaces are; U+3000 is not) and left out of the line's extent. A caller that anchors
    * text at its end adds their advances back.
    */
   bool hanging;
@@ -733,6 +733,7 @@ typedef struct LI_Line {
   bool last;              ///< The paragraph's last line, or one that ends at a forced break.
   GFNT_F26Dot6 remaining; ///< As ::GLAYINLINE_Line::remaining.
   GFNT_F26Dot6 natural;   ///< Its content's length before justification, without what hangs.
+  bool filled;            ///< Spaces before a forced break fill the rest of its room, and hang beyond it.
   GFNT_F26Dot6 group_pad; ///< The group alignment's padding it takes in all, set where it is justified.
   bool rtl;               ///< Its inline base direction is right to left.
   LI_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.

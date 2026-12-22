@@ -1815,9 +1815,13 @@ typedef struct GLAYINLINE_LineRun {
    */
   bool hyphen;
   /**
-   * True for spaces at the end of the line that hang: they are placed (with no advance when the white
-   * space collapses, as in `white-space: normal`) and left out of the line's extent. A caller that anchors
-   * text at its end adds their advances back.
+   * True for spaces at the end of the line that hang: they are placed (with no advance where the white
+   * space is removed, as collapsible spaces are; U+3000 is not) and left out of the line's extent. A caller that
+   * anchors text at its end adds their advances back.
+   *
+   * Before a forced break, or at the end of the text, preserved spaces that wrap (`pre-wrap`) hang only as far as they do
+   * not fit (CSS Text 3 8.1): where they all fit they do not hang and this is false, and where they do not it is true
+   * and the line's extent is its whole room.
    */
   bool hanging;
   uint8_t level;                ///< The bidirectional level; odd reads right to left.
@@ -1968,7 +1972,7 @@ typedef struct GLAYINLINE_Line {
    */
   double offset;
   /**
-   * The text's length along the line, not counting spaces that hang off the end; 0, not less, when
+   * The text's length along the line, not counting spaces that hang off the end (::GLAYINLINE_LineRun::hanging); 0, not less, when
    * negative spacing has taken the pen back past the line's start.
    */
   double extent;

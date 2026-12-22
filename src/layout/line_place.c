@@ -47,6 +47,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
 
   line->runs = &state->runs[*state->run_used];
   line->run_count = slice_count;
+  const bool rtl = glayinline_lay_unit_rtl(p, state->unit_start);   /* what hangs is at the line's left */
   AnchorExtent kept = {0, 0, 0};
   for (size_t v = 0; v < slice_count; v++) {
     const Slice * slice = &state->slices[state->order[v]];
@@ -167,8 +168,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           }
           advance += gap;
         }
-        if (slice->hang && glayinline_lay_spaces_collapse(slice->src == p->glyphs && pg->unit < p->unit_count
-                ? glayinline_lay_unit_collapse(p, &p->units[pg->unit]) : p->options.white_space_collapse)) {
+        if (slice->gone) {
           advance = 0;
           natural = 0;   /* collapsed: the space is not there */
         }
@@ -270,7 +270,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->leader_pos = 0;
     run->start = slice->b_lo;
     run->end = slice->b_hi;
-    if (slice->hang && !state->seen_text) state->lead += run->advance;
+    if (slice->hang && !state->seen_text && rtl) state->lead += run->advance;
     if (!slice->hang) {
       state->seen_text = true;
       line->extent += run->advance + run->edge_before + run->edge_after;

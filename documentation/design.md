@@ -181,7 +181,11 @@ so `glayinline_paragraph_layout(width)` is a pass over units and never calls the
 shaper again. It breaks greedily at the UAX #14 opportunities (`unicode`'s
 `guni_break_all_codepoints`) and at newline characters; a stretch with no
 opportunity overflows. Trailing spaces hang (U+0020 and U+3000, as Chromium 154 and Firefox 153.4 do; an em, en or thin space does not, nor a no-break one; `GLAYINLINE_LineRun::hanging` marks the run): they are placed, and not counted in
-the line's width. Each line's units are cut into slices of one face and one
+the line's width. A collapsible space there is removed, and placed with no advance; U+3000 is not collapsible and keeps its own. Before a forced
+break, and at the text's end, which is one, `pre-wrap` spaces hang conditionally (CSS Text 3 8.1): only as far as they do not
+fit. Those that fit count in the line's extent and alignment and in the max-content width, not in the min-content width,
+and justification does not widen them (Chromium and Firefox agree on each). An annotation's text is set apart from
+the line it belongs to, and its end is no such break. Each line's units are cut into slices of one face and one
 level, ordered by rule L2, and placed; the trailing spaces take the paragraph's
 level (rule L1). Alignment is start/end/left/right/centre; a line wider than its
 box overflows toward the end side. A line's ascent and descent are the greatest
@@ -1436,7 +1440,8 @@ content: `GLAYINLINE_InlineBox.edge_start` and `edge_end`, each the sum of the t
   an edge is one sum), which edges are there, and its content area from its own first face. A box has more than one
   piece where other content comes between its parts after reordering; parts that end up side by side are one, although
   CSS Writing Modes 4 section 2.4.5.1 counts them as two when only line breaking brought them together. A space that
-  hangs is outside the piece of a box that has other text on the line. A truncated line's ellipsis is in no box.
+  hangs is inside its box's piece, whose end edge follows it (CSS Text 3 8.1: it "is still enclosed inside its parent inline
+  box"); a removed space or a forced break is outside the piece of a box that has other text on the line. A truncated line's ellipsis is in no box.
 - **Not covered.** An annotation's own text (ruby) has no
   boxes. A reshaped stretch at a line's edge (§2.9) is not reshaped when an edge lies inside it. Ruby over a base that spans
   an edge is placed from the base's glyphs, so it ignores the room between them (not yet pinned by a test). A truncated line's

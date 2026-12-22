@@ -143,6 +143,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
 GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p,
     GFNT_F26Dot6 * out, LI_Part * part) {
   int64_t total = 0, fit = 0, fit_part = 0, widest = 0, end_trim = 0, end_extra = 0;
+  int64_t spaced = 0;   /* `total` where only spaces that count before a forced break follow the text, else 0 */
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
 
@@ -175,6 +176,14 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
         end_trim = glayinline_lay_text_spacing_half_ic(p, j);
         if (end_trim > unit_width) end_trim = unit_width > 0 ? unit_width : 0;
       }
+      spaced = 0;
+    }
+    else if (!glayinline_lay_unit_of_break(p, u)) spaced = !p->options.annotation_text && glayinline_lay_space_may_fit(p, u) ? total : 0;
+    /* What hangs conditionally is "taken into account for max-content sizes" (css-text-3 8.1). */
+    if (spaced > fit && (glayinline_lay_ends_line(u) || j + 1 == p->unit_count)) {
+      fit = spaced;
+      end_extra = u->line_trail;
+      end_trim = 0;
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
       return GLAYINLINE_ERR_INVALID;
@@ -193,7 +202,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (glayinline_lay_ends_line(u)) {
       end_trim = 0;
       end_extra = 0;
-      total = fit = fit_part = 0;
+      total = fit = fit_part = spaced = 0;
       line_start = true;
       seg = j + 1;
     }

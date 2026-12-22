@@ -404,8 +404,8 @@ static void take_places(size_t * left, size_t * right, size_t from, size_t to) {
 /**
  * Put each inline box's edges beside the slices of this line, in visual order (CSS 2 8.6): the left edge outside
  * the leftmost piece of the box, the right edge outside the rightmost. Which of them is the start edge, and so on
- * which line it is drawn, follows the box's own direction. A box with text on the line keeps its edges against
- * that, not against a space or break that hangs.
+ * which line it is drawn, follows the box's own direction. A space that hangs is inside its box (css-text-3 8.1); a
+ * box with text on the line keeps its edges against that, not against a removed space or a break.
  */
 static void place_box_edges(LineBuildState * state, size_t ns) {
   const LI_Paragraph * p = state->paragraph;
@@ -426,7 +426,7 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
       on->used = true;
       boxes[found++] = b - 1;
     }
-    if (slice->hang) take_places(&on->hang_left, &on->hang_right, v + 1, v + 1);
+    if (slice->gone) take_places(&on->hang_left, &on->hang_right, v + 1, v + 1);
     else take_places(&on->solid_left, &on->solid_right, v + 1, v + 1);
   }
   for (size_t i = 0; i < found; i++) {
@@ -557,9 +557,9 @@ typedef struct {
   Extent * extents;
   size_t count, capacity;
   /* The boxes the things just taken are in, outermost first. Those from `base` on have a piece that goes on; those
-   * outside `base` are passed over by what hangs, since they have text on the line. */
+   * outside `base` are passed over by a removed space or a break, since they have text on the line. */
   size_t base, depth;
-  bool hanging;     // the slice at hand hangs
+  bool hanging;     // the slice at hand is a removed space or a break
   bool failed;
 } Pieces;
 
@@ -642,7 +642,7 @@ static void add_to_pieces(Pieces * out, size_t innermost, int64_t pos, int64_t s
       break;
     }
   }
-  /* A box with text on the line does not reach out to what hangs of it, nor do those around it. */
+  /* A box with text on the line does not reach out to what is removed of it, nor do those around it. */
   if (out->hanging && innermost) {
     size_t b = innermost;
     while (b && !out->line->boxes_on_line[b - 1].used) b = p->boxes[b - 1].parent;
@@ -924,7 +924,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
       if (on->piece && frag != on->piece_frag) on->broken = true;
       on->piece_frag = frag;
     }
-    out.hanging = slice->hang;
+    out.hanging = slice->gone;
     /* line-padding is inside the innermost box: its piece covers it, and the box's edges are outside it. */
     const int64_t pad_left = at == state->pad_left_at ? state->pad_left : 0;
     const int64_t pad_right = at == state->pad_right_at ? state->pad_right : 0;
@@ -997,14 +997,17 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   const size_t ua = state->unit_start, ub = state->unit_end;
   LI_Line * line = state->line;
   size_t ns = 0;
+  size_t gone_from = ub;   // where what takes no room at the line's end begins
 
+  while (gone_from > state->hang_from
+      && (glayinline_lay_unit_of_break(p, &p->units[gone_from - 1]) || glayinline_lay_space_goes(p, &p->units[gone_from - 1]))) gone_from--;
   size_t next_window = 0;
 
   for (size_t j = ua; j < ub; j++) {
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
-    bool hang = j >= state->hang_from;
-    uint8_t level = hang ? glayinline_lay_level_at(p, unit->cp_start) : run->level;
+    const bool hang = j >= state->hang_from, gone = j >= gone_from;
+    uint8_t level = hang || j >= state->measured->solid_end ? glayinline_lay_level_at(p, unit->cp_start) : run->level;
     Slice * slice = ns ? &state->slices[ns - 1] : NULL;
 
     if (state->reshape && next_window < state->reshape->count && state->reshape->w[next_window].first == j) {
@@ -1017,7 +1020,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->ellipsis = false;
       slice->hyphen = false;
       slice->level = level;
-      slice->hang = false;
+      slice->hang = slice->gone = false;
       slice->g_lo = 0;
       slice->g_hi = w->count;
       slice->b_lo = p->cp_byte[p->units[w->first].cp_start];
@@ -1031,7 +1034,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       add_empty_edges(slice, &p->units[w->last], false, true);
       continue;
     }
-    if (!slice || slice->src != p->glyphs || slice->pr != run || slice->level != level || slice->hang != hang) {
+    if (!slice || slice->src != p->glyphs || slice->pr != run || slice->level != level || slice->hang != hang
+        || slice->gone != gone) {
       slice = &state->slices[ns++];
       slice->pr = run;
       slice->src = p->glyphs;
@@ -1039,6 +1043,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->hyphen = false;
       slice->level = level;
       slice->hang = hang;
+      slice->gone = gone;
       slice->g_lo = unit->g_lo;
       slice->g_hi = unit->g_hi;
       slice->b_lo = p->cp_byte[unit->cp_start];
@@ -1067,7 +1072,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->hyphen = true;
     slice->u_lo = slice->u_hi = SIZE_MAX;
     slice->level = state->hyphen_run->level;
-    slice->hang = false;
+    slice->hang = slice->gone = false;
     slice->g_lo = 0;
     slice->g_hi = state->hyphen_count;
     slice->b_lo = slice->b_hi = at;
@@ -1088,7 +1093,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->u_lo = slice->u_hi = SIZE_MAX;
     slice->hyphen = false;
     slice->level = glayinline_lay_level_at(p, ua < p->unit_count ? p->units[ua].cp_start : p->length);
-    slice->hang = false;
+    slice->hang = slice->gone = false;
     slice->g_lo = 0;
     slice->g_hi = state->ellipsis_count;
     slice->b_lo = slice->b_hi = at;
@@ -1111,7 +1116,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       /* L1: among the white space that ends the line they are at the paragraph's level, as it is. */
       for (; lo < p->iso_count && p->iso_cp[lo] == at; lo++) {
         state->aug_slice[na] = SIZE_MAX;
-        state->levels[na++] = b->hang ? glayinline_lay_level_at(p, at) : p->iso_level[lo];
+        state->levels[na++] = b->hang || b->u_lo >= state->measured->solid_end ? glayinline_lay_level_at(p, at)
+            : p->iso_level[lo];
       }
     }
     state->aug_slice[na] = k;
@@ -1409,7 +1415,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         const int64_t left = (int64_t)line_width - natural;
         line->group_pad = left <= 0 ? 0 : p->options.text_group_space < left ? p->options.text_group_space : (GFNT_F26Dot6)left;
       }
-      r = glayinline_lay_justify_line(&justification, line, ua, ub, hang_from, natural,
+      r = glayinline_lay_justify_line(&justification, line, ua, ub,
+          hang_from < line_state.solid_end ? hang_from : line_state.solid_end, natural,
           line_width - line->group_pad, li, total_lines, bounded, trunc_line,
           &extra, &extra_rem, error);
       if (r != GLAYINLINE_OK) {
@@ -1476,6 +1483,12 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     line->last = ub >= p->unit_count || (ub > ua && glayinline_lay_ends_line(&p->units[ub - 1]));
     line->rtl = glayinline_lay_unit_rtl(p, ua);
     place_leaders(line, line->run_count);
+    /* What fits of spaces that hang counts, on the side they are on. */
+    if (line_state.held && !trunc_line) {
+      line->extent += line_state.held;
+      line->filled = true;
+      if (placement.lead) placement.lead -= line_state.held;
+    }
     line->offset = line_state.start_offset - placement.lead;
     if (ua == p->unit_count && p->trail_empty_width > 0) line->extent = p->trail_empty_width;
     if (line->extent > widest) {
