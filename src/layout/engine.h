@@ -476,6 +476,10 @@ typedef struct LI_Segment {
 typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * segments,
     size_t capacity, size_t * count, GFNT_F26Dot6 * next_top);
 
+/** The engine's form of ::GLAYINLINE_LowerFn. */
+typedef GLAYINLINE_Result (*LI_LowerFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, GFNT_F26Dot6 width,
+    GFNT_F26Dot6 * next_top);
+
 /** The engine's form of ::GLAYINLINE_FlowEvent, and of its answer. */
 typedef struct LI_FlowEvent {
   GLAYINLINE_FlowEventKind kind;
@@ -492,6 +496,7 @@ typedef GLAYINLINE_Result (*LI_FlowEventFn)(void * ctx, LI_FlowEvent * event);
 /** Where the text flows: the engine's form of ::GLAYINLINE_FlowOptions. */
 typedef struct LI_FlowSpec {
   LI_BoxFn boxes;
+  LI_LowerFn lower;               ///< Or NULL: ::GLAYINLINE_FlowOptions::lower.
   void * ctx;
   const LI_LineConstraint * band; ///< The one-band callback these boxes come from, or NULL: only then is text-wrap optimised.
   GFNT_F26Dot6 top;               ///< The first box's block position.

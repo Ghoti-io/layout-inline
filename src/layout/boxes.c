@@ -100,6 +100,26 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
   return GLAYINLINE_OK;
 }
 
+/** Where to go on when nothing fits: the caller's answer to the @p need, or the box's @p hint. */
+static GLAYINLINE_Result go_lower(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 height, GFNT_F26Dot6 need, GFNT_F26Dot6 * hint) {
+  const LI_FlowSpec * spec = meter->spec;
+  GFNT_F26Dot6 next = top;
+  GLAYINLINE_Result r;
+
+  if (!spec->lower) {
+    return GLAYINLINE_OK;
+  }
+  if ((r = spec->lower(spec->ctx, top, height, need > 0 ? need : 1, &next)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *hint = next > top && !(spec->stop && next > spec->block_limit) ? next : top;
+  if (*hint > top) {
+    // Every place it names is a line's to be tried in, at the few questions that takes: the caller bounds their number.
+    meter->budget += 8;
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Tell the caller of an anchor or a line's end; @p event comes back with the answer. */
 static GLAYINLINE_Result tell(const LI_FlowSpec * spec, LI_FlowEvent * event) {
   event->placed = false;
@@ -316,7 +336,7 @@ static size_t anchor_line(const FlowAnchors * a, size_t i, const BoxLine * lines
  */
 static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * state, Meter * meter, const FlowAnchors * a,
     BoxAnchors * box, BoxLine * lines, size_t filled, size_t line_base, bool fits, GFNT_F26Dot6 top, GFNT_F26Dot6 height,
-    LI_Segment * raw, size_t * raw_count, LI_Segment * act, size_t capacity, bool * again, GLAYINLINE_Error * error) {
+    GFNT_F26Dot6 tall, LI_Segment * raw, size_t * raw_count, LI_Segment * act, size_t capacity, bool * again, GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   FlowAnchorSum sum = {0};
   size_t summed = SIZE_MAX, k = 0;
@@ -380,7 +400,7 @@ static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * stat
       continue;
     }
     box->own = true;
-    if ((r = ask(meter, top, height, act, capacity, &act_count, &hint, error)) != GLAYINLINE_OK) {
+    if ((r = ask(meter, top, tall, act, capacity, &act_count, &hint, error)) != GLAYINLINE_OK) {
       return r;
     }
     if (same_segments(raw, *raw_count, act, act_count)) {
@@ -462,9 +482,9 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   }
   while (!finished && r == GLAYINLINE_OK) {
     size_t raw_count = 0, act_count = 0, filled = 0;
-    GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0;
+    GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0, need = 0;
     size_t retries = 0;
-    bool stable = false, have = false, fits = false, again = false;
+    bool stable = false, have = false, fits = false, again = false, fell = false, kept = false;
     BoxAnchors met;
 
     if (spec->stop && top > spec->block_limit) {
@@ -495,6 +515,8 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
             goto out;
           }
           have = true;
+          tall = asked = 0;
+          fell = kept = false;
         }
         for (size_t i = 0; i < raw_count && !room; i++) {
           LI_Band band = {raw[i].start, raw[i].width, top};
@@ -516,7 +538,22 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         if (r != GLAYINLINE_OK) {
           goto out;
         }
-        r = ask(&meter, top, height, act, capacity, &act_count, &act_hint, error);
+        need = 0;
+        if (!fits && filled) {
+          // The indent is part of what the line needs, a hanging one less of it.
+          const int64_t whole = (int64_t)lines[0].measured.natural
+              + glayinline_lay_line_indent(p, state->line_count + resumed, unit);
+
+          need = whole > INT32_MAX ? INT32_MAX : whole > 0 ? (GFNT_F26Dot6)whole : 0;
+        }
+        // A piece that made the line taller and was then without room for it goes on, and what stays is asked for at its own
+        // height. Where the piece fits again in the room that has, and so on for ever, or where nothing fitted, the line
+        // keeps the room it had at the greatest height.
+        kept = kept || !fits || (fell && height > asked);
+        fell = fell || height < asked;
+        tall = height > tall ? height : tall;
+        asked = kept ? tall : height;
+        r = ask(&meter, top, asked, act, capacity, &act_count, &act_hint, error);
         if (r != GLAYINLINE_OK) {
           goto out;
         }
@@ -556,6 +593,9 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         break;
       }
       // Nothing fits at this position.
+      if ((r = go_lower(&meter, top, height, need, &act_hint)) != GLAYINLINE_OK) {
+        goto out;
+      }
       if (act_hint > top) {
         top = act_hint;   // a hint is never past a stopping flow's limit
         continue;
@@ -582,7 +622,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       break;
     }
     if (met.limit == spec->end_unit && next_anchor < anchors->count && filled) {
-      r = meet_anchors(p, state, &meter, anchors, &met, lines, filled, state->line_count + resumed, fits, top, height, raw,
+      r = meet_anchors(p, state, &meter, anchors, &met, lines, filled, state->line_count + resumed, fits, top, height, asked, raw,
           &raw_count, act, capacity, &again, error);
       if (r != GLAYINLINE_OK) {
         goto out;

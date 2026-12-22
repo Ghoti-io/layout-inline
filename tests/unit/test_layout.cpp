@@ -9148,6 +9148,125 @@ TEST(LayoutHyphen, HyphenateLimitLastActsAtTheBreakAFlowStopsAt) {
   EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_INVALID);
 }
 
+/** The room of a flow beside a slope, which widens by one for every unit down, and what is asked of it below a line that does not fit. */
+struct Slope {
+  size_t boxes = 0, lower = 0;
+  double height = 0, width = 0;
+  GLAYINLINE_Result fail = GLAYINLINE_OK;
+  bool none = false;
+};
+
+static GLAYINLINE_Result slope_box(void * ctx, double top, double, GLAYINLINE_Segment * out, size_t, size_t * count, double *) {
+  ++static_cast<Slope *>(ctx)->boxes;
+  out[0] = {0, top};
+  *count = 1;
+  return GLAYINLINE_OK;
+}
+
+static GLAYINLINE_Result slope_lower(void * ctx, double top, double height, double width, double * next_top) {
+  Slope * s = static_cast<Slope *>(ctx);
+
+  ++s->lower;
+  s->height = height;
+  s->width = width;
+  EXPECT_EQ(*next_top, top);
+  *next_top = s->none ? top : width;
+  return s->fail;
+}
+
+TEST(LayoutBoxes, ALineThatDoesNotFitGoesWhereTheCallerPutsAPieceOfItsWidth) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_indent = 100;
+  Para para("ABCDEF", {font.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Slope slope;
+  GLAYINLINE_FlowOptions o{};
+  o.boxes = slope_box;
+  o.lower = slope_lower;
+  o.ctx = &slope;
+  o.top = 10;
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(l.line_count, 1u);
+  EXPECT_EQ(slope.lower, 1u) << "told what is needed, it is asked once however far down the place is";
+  EXPECT_LE(slope.boxes, 4u);
+  EXPECT_EQ(slope.width, 6 * kLetter + 100) << "the indent is part of it";
+  EXPECT_EQ(slope.height, l.lines[0].box.height);
+  EXPECT_EQ(l.lines[0].box.y, 6 * kLetter + 100);
+  glayinline_layout_free(&l);
+
+  slope = Slope();
+  slope.none = true;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(l.line_count, 1u);
+  EXPECT_EQ(l.lines[0].box.y, 10) << "nowhere to go: it overflows where it is";
+  glayinline_layout_free(&l);
+
+  slope = Slope();
+  slope.fail = GLAYINLINE_ERR_LIMIT;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_LIMIT);
+}
+
+// What makes a line taller changes its room beside a contour, and may then have none. What stays on the line then has the room of
+// its own height, unless what left would fit again there: that has no end, and the line keeps the narrower room.
+TEST(LayoutBoxes, ATallPieceThatLosesItsRoomLeavesTheLineToItsOwnHeight) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = 4 * kLetter;
+  object.ascent = 10 * kSize;
+  // "ABC ", the object, " D"
+  const std::string text = "ABC \xEF\xBF\xBC D";
+  std::vector<GLAYINLINE_TextSpan> spans(3);
+  const size_t lengths[] = {4, 3, 2};
+  for (size_t i = 0; i < 3; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.inline_object = &object;
+  Para para(text, spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+
+  struct {
+    double plain, tall; // the letters there is room for at the text's own height, and at the object's
+    size_t end;         // where the first line's text ends
+    bool narrow;        // whether it keeps the room of the greatest height
+    double top;         // the first line's
+  } cases[] = {
+      {7, 4, 4, false, 0},  // the object is out, and has no room at the text's height either
+      {9, 4, 4, true, 0},   // the object would come back for ever
+      {9, 2, 9, true, 5000}, // not even the text has room at the object's height: below, where all of it has
+      {20, 20, 9, true, 0}, // it fits where it is
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(std::to_string(c.plain) + " " + std::to_string(c.tall));
+    Room room;
+    std::vector<std::pair<double, double>> asked;
+    room.answer = [&](double top, double height, double * next) {
+      asked.push_back({top, height});
+      const double letters = top >= 5000 ? 9 : height == 0 ? 20 : height > 5 * kSize ? c.tall : c.plain;
+      *next = top < 5000 ? 5000 : top;
+      return std::vector<GLAYINLINE_Segment>{{0, letters * kLetter}};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(l.line_count, 1u);
+    double last = 0;
+    for (const auto & a : asked) {
+      last = a.first == l.lines[0].box.y ? a.second : last;
+    }
+    EXPECT_EQ(l.lines[0].box.y, c.top);
+    EXPECT_EQ(l.lines[0].end, c.end);
+    EXPECT_EQ(last > 5 * kSize, c.narrow);
+    EXPECT_LE(asked.size(), 24u);
+    glayinline_layout_free(&l);
+  }
+}
+
 TEST(LayoutBoxes, TheSegmentsOfABoxAreEachALineAndTheBoxIsAsTallAsItsTallestLine) {
   Font font(latin());
   Para para("ABC DEF", {font.face});

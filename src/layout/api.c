@@ -2142,6 +2142,21 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
   return GLAYINLINE_OK;
 }
 
+static GLAYINLINE_Result bridge_lower(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, GFNT_F26Dot6 width,
+    GFNT_F26Dot6 * next_top) {
+  BoxBridge * b = ctx;
+  const double t = from26(top, b->scale);
+  double next = t;
+  GLAYINLINE_Result r = b->options->lower(b->options->ctx, t, from26(height, b->scale), from26(width, b->scale), &next);
+
+  *next_top = top;
+  if (r == GLAYINLINE_OK
+      && (!(next > t) || not_finite(next) || to26(next, b->scale, true, next_top) != GLAYINLINE_OK)) {
+    *next_top = top;
+  }
+  return r;
+}
+
 /** The engine's event as the caller's, and the answer back. */
 static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   BoxBridge * b = ctx;
@@ -2201,6 +2216,7 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   }
   memset(&spec, 0, sizeof spec);
   spec.boxes = bridge_boxes;
+  spec.lower = options->lower ? bridge_lower : NULL;
   spec.ctx = &b;
   spec.stop = b.stop;
   spec.start_byte = options->start_byte;

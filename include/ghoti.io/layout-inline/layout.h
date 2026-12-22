@@ -2385,8 +2385,20 @@ typedef struct GLAYINLINE_FlowAnswer {
 typedef GLAYINLINE_Result (*GLAYINLINE_FlowEventFn)(void * ctx, const GLAYINLINE_FlowEvent * event,
     GLAYINLINE_FlowAnswer * answer);
 
+/**
+ * @brief Where to go on when nothing fits the line box [@p top, @p top + @p height): its widest free stretch takes less than
+ * the @p width the next piece of text needs (its indent included; at least one unit of the layout's grid).
+ *
+ * Unlike the hint of ::GLAYINLINE_LineBoxFn it is told what is wanted, so that a caller whose room changes at every height,
+ * as beside a curve, can look for the place itself instead of being asked at each. *next_top comes in as @p top; a
+ * position below it is where the line box is asked for next, at which the text may still not fit (then this is asked
+ * again), and one not below it says that there is none.
+ */
+typedef GLAYINLINE_Result (*GLAYINLINE_LowerFn)(void * ctx, double top, double height, double width, double * next_top);
+
 typedef struct GLAYINLINE_FlowOptions {
   GLAYINLINE_LineBoxFn boxes; ///< Required.
+  GLAYINLINE_LowerFn lower;   ///< Or NULL: asked, instead of the hint of @p boxes, when text does not fit. What it takes is not counted against @p max_queries: a caller that names place after place bounds that itself.
   void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
   double top;                 ///< The first box's block position; may be negative.
   size_t start_byte;          ///< Where the text starts: 0, or the first byte of a unit (a cluster), else ::GLAYINLINE_ERR_INVALID.
@@ -2474,9 +2486,14 @@ typedef struct GLAYINLINE_FlowOptions {
  * `each-line`. A segment the next piece of text does not fit in (even broken, where `overflow-wrap` or `break-all` lets
  * it be) takes nothing and the text tries the next one; a forced break ends the box and its later segments stay empty.
  * The box is as tall as its tallest line, its lines share a baseline, and it is asked for again at that height until
- * it gives the same segments.
+ * it gives the same segments. Where a tall piece of text makes the box too narrow for
+ * that piece, the piece goes on, and the box is asked for at the height of what stays; where nothing stays,
+ * the layout goes on below as for any box nothing fits in. If the piece would fit again in the room
+ * it has at that height, no height gives the same segments: the line then keeps the room the box had at the greatest
+ * height it was asked for at that position (what browsers do beside floats).
  *
- * When no segment of the box takes the next piece: the layout goes to the callback's `next_top`, and without one
+ * When no segment of the box takes the next piece: the layout goes to the callback's `next_top` (or to what
+ * ::GLAYINLINE_FlowOptions::lower answers, where there is that callback), and without one
  * ::GLAYINLINE_FLOW_PROGRESS lays one overflowing piece where it is, while ::GLAYINLINE_FLOW_STOP searches the block axis
  * below for the lowest position where one does (probes at the hints, else at ::GLAYINLINE_FlowOptions::search_step,
  * then 14 bisections), up to the block limit. If there is none the layout ends: the lines placed are the result, which may

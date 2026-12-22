@@ -272,7 +272,11 @@ zero height, breaks and measures the line, then asks again with that height;
 when the band changes it rebreaks until the band is stable or the bounded
 callback budget returns `GLAYINLINE_ERR_LIMIT`. A later `next_top` lets a caller move
 an unbreakable stretch below an exclusion; with no later band the stretch
-overflows to guarantee progress. Each line retains its own start and width for
+overflows to guarantee progress. In `glayinline_paragraph_layout_boxes()` a caller whose room is another at every
+position gives `GLAYINLINE_FlowOptions::lower` instead of a hint: it is told what the piece needs and
+answers where that fits, so that a search costs one call. There a piece that makes the box taller and then has no
+room leaves it, and the box is asked for at the height of what stays; where the piece would come back for ever, the
+line keeps the room of the greatest height asked for. Each line retains its own start and width for
 alignment, justification, boxes and hit testing. A whole-width callback keeps
 the legacy geometry. `text_indent` and `hanging_indent` adjust, from the start edge (the right one
 in a right-to-left paragraph), the first line or
