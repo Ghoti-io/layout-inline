@@ -113,7 +113,7 @@ TEST(Exclusions, EveryBoundaryCaseGivesTheAnswerTheLongDoubleVersionGave) {
   ASSERT_EQ(cases.size(), sizeof kExpected / sizeof kExpected[0]);
   for (size_t i = 0; i < cases.size(); ++i) {
     const glayinlinetest::ExclusionCase & k = cases[i];
-    LI_Exclusions exclusions{&k.item, 1, k.line_start, k.line_width};
+    LI_Exclusions exclusions{&k.item, 1, k.line_start, k.line_width, 0, 0};
     LI_Band band{};
     const GLAYINLINE_Result result = glayinline_engine_exclusions_band(&exclusions, k.top, k.height, &band);
 
@@ -143,7 +143,7 @@ TEST(Exclusions, ACirclesEdgeIsTheCeilingOfItsHalfWidth) {
       // A circle at x = 1073741824 so its left edge is positive and the line
       // 0..INT32_MAX ends there: the width of the band is the left edge.
       const LI_Exclusion item = glayinlinetest::circle(GLAYINLINE_EXCLUSION_TEXT_LEFT, 0, 1073741824, 0, radius);
-      LI_Exclusions exclusions{&item, 1, 0, INT32_MAX};
+      LI_Exclusions exclusions{&item, 1, 0, INT32_MAX, 0, 0};
       LI_Band band{};
 
       ASSERT_EQ(glayinline_engine_exclusions_band(&exclusions, static_cast<GFNT_F26Dot6>(dy), 0, &band),
@@ -176,7 +176,7 @@ TEST(Exclusions, ThePublicBandAnswersInTheCallersUnits) {
   fixed.side = GLAYINLINE_EXCLUSION_TEXT_RIGHT;
   fixed.geometry.circle.center = {25 * 64, 5 * 64};
   fixed.geometry.circle.radius = 160;
-  LI_Exclusions engine{&fixed, 1, 0, 50 * 64};
+  LI_Exclusions engine{&fixed, 1, 0, 50 * 64, 0, 0};
   LI_Band answer{};
   ASSERT_EQ(glayinline_engine_exclusions_band(&engine, 288, 64, &answer), GLAYINLINE_OK);
   EXPECT_NEAR(band.start, answer.start / 64.0, 1.0 / 64);

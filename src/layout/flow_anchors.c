@@ -244,7 +244,7 @@ GLAYINLINE_Result glayinline_engine_flow_anchors_lead(const LI_Paragraph * p, co
 }
 
 GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, FlowAnchorSum * sum, const GFNT_F26Dot6 * ew,
-    size_t hang_from, GFNT_F26Dot6 room) {
+    size_t hang_from, LI_Room room, LI_Part * used_part) {
   const LI_Paragraph * p = a->paragraph;
   int64_t used;
 
@@ -275,8 +275,13 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
   // Preserved spaces take the room there is, and hang beyond it (css-text-3 4.1.2).
   {
     const int64_t kept = used + sum->width - sum->removed, bare = used + sum->width - sum->hangs;
+    const int64_t whole = glayinline_lay_line_part(p, sum->from, a->at[i].unit);
+    const LI_Part part = (LI_Part)(whole - glayinline_lay_part_steps(whole) * LI_PART_ONE);
+    const bool past = part > room.part;
 
-    used = kept <= room ? kept : bare > room ? bare : room;
+    if (kept < room.width || (kept == room.width && !past)) used = kept, *used_part = part;
+    else if (bare > room.width || (bare == room.width && past)) used = bare, *used_part = part;
+    else used = room.width, *used_part = room.part;
   }
   return used > INT32_MAX ? INT32_MAX : used < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)used;
 }

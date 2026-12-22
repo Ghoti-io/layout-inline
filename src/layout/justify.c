@@ -212,6 +212,9 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
         const size_t slots = opportunities + (p->options.ruby_spread == 2 ? 1 : 0);
         *extra = spaced / (GFNT_F26Dot6)slots;
         *extra_rem = spaced % (GFNT_F26Dot6)slots;
+        line->share = *extra;
+        line->share_rest = *extra_rem;
+        line->share_count = slots;
       }
       line->justified = true;
     }

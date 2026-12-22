@@ -77,6 +77,21 @@ typedef struct LI_LineHeight {
 } LI_LineHeight;
 
 /**
+ * @brief What a step of the grid leaves out of a length, in LI_PART_ONE to the step.
+ *
+ * Text is set on the grid. The advance of an inline object is not of it: a line of them is as long as they are, so
+ * a length that meets one is the nearest step and this, from half a step under it to half a step over.
+ */
+typedef int32_t LI_Part;
+#define LI_PART_ONE ((int64_t)1 << 30)
+
+/** A room along the line: the nearest step, and the part of one left out. */
+typedef struct LI_Room {
+  GFNT_F26Dot6 width;
+  LI_Part part;
+} LI_Room;
+
+/**
  * @brief Metrics and caller identity for an atomic U+FFFC inline object, in 26.6 pixels.
  *
  * The descriptor and @p user remain owned by the caller and must outlive the paragraph and its
@@ -84,6 +99,7 @@ typedef struct LI_LineHeight {
  */
 typedef struct LI_InlineObject {
   GFNT_F26Dot6 advance; ///< Length along the line; zero is allowed.
+  LI_Part advance_part; ///< What @p advance, and its span's letter spacing, leave out.
   GFNT_F26Dot6 ascent;  ///< Distance above the baseline (or half-thickness in vertical text).
   GFNT_F26Dot6 descent; ///< Distance below the baseline (or half-thickness in vertical text).
   GLAYINLINE_Alignment alignment;
@@ -375,6 +391,7 @@ typedef struct LI_ParagraphOptions {
   size_t block_ellipsis_line_start; ///< As the public option.
   size_t clamp_end;                 ///< As the public option.
   /** Indent the first line in 26.6 pixels; with hanging_indent, indent every later line instead. */
+  LI_Part text_indent_part; ///< What @p text_indent leaves out.
   GFNT_F26Dot6 text_indent;
   bool hanging_indent;
   /** The indent applies to the first line and to each line after a forced break, not only the first. */
@@ -444,6 +461,7 @@ typedef struct LI_Band {
   GFNT_F26Dot6 start;    ///< Start along the line (x in horizontal text, y in vertical text; may be negative).
   GFNT_F26Dot6 width;    ///< Available length along the line; zero means no room at this position.
   GFNT_F26Dot6 next_top; ///< Next block position with room, or <= top when there is none.
+  LI_Part start_part, width_part; ///< What @p start and @p width leave out of the caller's lengths.
 } LI_Band;
 
 /**
@@ -467,6 +485,7 @@ typedef struct LI_LineConstraint {
 typedef struct LI_Segment {
   GFNT_F26Dot6 start;
   GFNT_F26Dot6 width;
+  LI_Part start_part, width_part; ///< As in ::LI_Band.
 } LI_Segment;
 
 /** The most segments a line box may have; a flow's own limit is at most this. */
@@ -477,7 +496,7 @@ typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
     size_t capacity, size_t * count, GFNT_F26Dot6 * next_top);
 
 /** The engine's form of ::GLAYINLINE_LowerFn. */
-typedef GLAYINLINE_Result (*LI_LowerFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, GFNT_F26Dot6 width,
+typedef GLAYINLINE_Result (*LI_LowerFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Room width,
     GFNT_F26Dot6 * next_top);
 
 /** The engine's form of ::GLAYINLINE_FlowEvent, and of its answer. */
@@ -485,6 +504,7 @@ typedef struct LI_FlowEvent {
   GLAYINLINE_FlowEventKind kind;
   size_t anchor;
   GFNT_F26Dot6 top, height, used, room;
+  LI_Part used_part, room_part; ///< What they leave out.
   bool leading;
   size_t end;
   bool placed;           ///< Answer.
@@ -548,10 +568,16 @@ typedef struct LI_Exclusions {
   size_t count;
   GFNT_F26Dot6 start;
   GFNT_F26Dot6 width;
+  LI_Part start_part;   ///< What the interval's start leaves out. The shapes themselves are on the grid.
+  LI_Part width_part;   ///< And its width.
 } LI_Exclusions;
 
 /** @brief A shaped, itemised paragraph. Opaque; free with ::glayinline_engine_paragraph_free(). */
 typedef struct LI_Paragraph LI_Paragraph;
+
+#define LI_GLYPH_EXPANDS_BEFORE 1 ///< Justification put a share of the line's room before the glyph.
+#define LI_GLYPH_EXPANDS_AFTER 2  ///< It put one after it.
+#define LI_GLYPH_TAKES_PART 4     ///< The glyph, a tab or an object, is what its run's LI_LineRun::part is about.
 
 /**
  * @brief One glyph, placed.
@@ -569,6 +595,7 @@ typedef struct LI_PlacedGlyph {
   GFNT_F26Dot6 y;        ///< The glyph origin's y; the line's baseline when the font has no offset.
   GFNT_F26Dot6 advance;  ///< How far the pen moves along the line (right, or down); negative for a kern, or spacing past it.
   uint8_t synthetic;     ///< GFNT_SYNTHETIC_SMALL_CAP and GFNT_SYNTHETIC_POSITION, or 0.
+  uint8_t marks;         ///< LI_GLYPH_* flags.
   GFNT_F26Dot6 natural_advance; ///< The shaper's advance (a tab's distance to its stop), before any spacing.
   GFNT_F26Dot6 space_before;    ///< Room justification put before it; advance = before + natural + after.
   GFNT_F26Dot6 space_after;     ///< Everything else spacing, trimming and justification added after it.
@@ -605,6 +632,7 @@ typedef struct LI_LineRun {
    */
   GFNT_F26Dot6 pos;
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
+  int64_t part;                 ///< What @p advance leaves out, in LI_PART_ONE to the step.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
   const LI_InlineObject * placed; ///< The object itself, borrowed; NULL for text.
@@ -712,6 +740,15 @@ typedef struct LI_Line {
   size_t annotation_count;
   const LI_BoxPiece * boxes; ///< Pieces of inline boxes; allocated per line.
   size_t box_count;
+  /* Internal, for what the grid leaves out along a line with an inline object. */
+  int64_t column_part;                ///< What the place of the line's column leaves out.
+  LI_Part start_part;                 ///< What the start of the line's band does.
+  LI_Part width_part;                 ///< What its width does.
+  LI_Part indent_part;                ///< What the indent taken off that band does.
+  uint8_t align_halves;               ///< The halves of the line's spare room that are before it: 0, 1 or 2.
+  bool unbounded;                     ///< The room is that of the widest line.
+  GFNT_F26Dot6 share, share_rest;     ///< Justification's share for each expansion, and how many take a step more.
+  size_t share_count;                 ///< The shares the room was divided into.
 } LI_Line;
 
 /** @brief A paragraph laid out at one width. Free with ::glayinline_engine_layout_free(). */
@@ -729,6 +766,7 @@ typedef struct LI_Layout {
    */
   GFNT_F26Dot6 width;
   GFNT_F26Dot6 height;
+  int64_t width_part;    ///< What the room leaves out: of the width, or of the height where lines are columns.
   bool truncated;        ///< True when text was dropped by the line limit or the width.
   size_t next_byte;      ///< Where the text goes on after the last line; its length when all of it was laid out.
   bool stopped_by_budget; ///< The search for room used its whole budget before the text was placed.
@@ -761,6 +799,7 @@ typedef struct LI_DecorationLayout {
 typedef struct LI_ColumnOptions {
   GFNT_F26Dot6 inline_size; ///< Width in horizontal writing; height in vertical writing.
   GFNT_F26Dot6 inline_gap; ///< Gap between columns, zero when omitted.
+  LI_Part inline_size_part, inline_gap_part; ///< What they leave out.
   GFNT_F26Dot6 block_extent; ///< Height in horizontal writing; width in vertical writing.
   size_t count; ///< Number of columns.
   GLAYINLINE_ColumnFill fill; ///< Zero selects balanced filling, the CSS initial value.
@@ -816,11 +855,12 @@ GLAYINLINE_INTERNAL_API void glayinline_engine_paragraph_free(LI_Paragraph * par
  *
  * @param width The room along the lines in 26.6 pixels (their width; their height in vertical
  *   text), or ::LI_LAYOUT_UNBOUNDED.
+ * @param width_part What @p width leaves out; lines with an inline object are held to it.
  * @param out Receives the layout; written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID, ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_layout(const LI_Paragraph * paragraph,
-    GFNT_F26Dot6 width, LI_Layout * out, GLAYINLINE_Error * error);
+    GFNT_F26Dot6 width, LI_Part width_part, LI_Layout * out, GLAYINLINE_Error * error);
 
 /**
  * @brief Resolve one CSS text-decoration line to physical rectangles over an existing layout.
@@ -925,17 +965,18 @@ GLAYINLINE_INTERNAL_API void glayinline_engine_layout_free(LI_Layout * layout);
  * line holds one such stretch.
  *
  * @param out Receives the width in 26.6 pixels. Written only on success.
+ * @param part Receives what the width leaves out, or NULL.
  * @return ::GLAYINLINE_OK or ::GLAYINLINE_ERR_INVALID.
  */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * paragraph,
-    GFNT_F26Dot6 * out);
+    GFNT_F26Dot6 * out, LI_Part * part);
 
 /**
  * @brief The width of the widest line when only newline characters break: the
  *   max-content width. A layout to any narrower width is no wider than this.
  */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * paragraph,
-    GFNT_F26Dot6 * out);
+    GFNT_F26Dot6 * out, LI_Part * part);
 
 /**
  * @brief Where a caret is drawn: a bar across the line's thickness.

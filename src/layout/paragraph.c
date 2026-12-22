@@ -761,6 +761,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   }
   const GLAYINLINE_Allocator * allocator = p->allocator;
 
+  allocator->free_fn(allocator->ctx, p->objects);
   for (size_t i = 0; i < p->annotation_count; i++) {
     glayinline_engine_paragraph_free(p->annotations[i].shaped);
     glayinline_engine_paragraph_free(p->annotations[i].alternate_shaped);
@@ -4346,6 +4347,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   r = create_finish(cs);
   if (r == GLAYINLINE_OK) r = create_boxes(cs);
   if (r != GLAYINLINE_OK) {
+    goto done;
+  }
+  if (!glayinline_lay_index_objects(cs->p)) {
+    r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline objects");
     goto done;
   }
   create_wrapping(cs);

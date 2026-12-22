@@ -205,12 +205,15 @@ GLAYINLINE_Result glayinline_engine_exclusions_band(void * ctx, GFNT_F26Dot6 top
     GFNT_F26Dot6 height, LI_Band * out) {
   const LI_Exclusions * exclusions = ctx;
   int64_t start, end, next_top;
+  int64_t start_part, end_part;   // of the interval's own ends, where no shape is at them
   bool blocked = false;
   if (!exclusions || !out || top < 0 || height < 0 || exclusions->width < 0
       || (exclusions->count && !exclusions->items)) return GLAYINLINE_ERR_INVALID;
   start = exclusions->start;
   end = start + (int64_t)exclusions->width;
   next_top = top;
+  start_part = exclusions->start_part;
+  end_part = start_part + exclusions->width_part;
   if (start < INT32_MIN || start > INT32_MAX || end < INT32_MIN || end > INT32_MAX) {
     return GLAYINLINE_ERR_INVALID;
   }
@@ -254,11 +257,13 @@ GLAYINLINE_Result glayinline_engine_exclusions_band(void * ctx, GFNT_F26Dot6 top
     if (item->side == GLAYINLINE_EXCLUSION_TEXT_RIGHT) {
       if (right > start) {
         start = right;
+        start_part = 0;
         affects = true;
       }
     }
     else if (left < end) {
       end = left;
+      end_part = 0;
       affects = true;
     }
     if (affects && bottom > top) {
@@ -270,6 +275,8 @@ GLAYINLINE_Result glayinline_engine_exclusions_band(void * ctx, GFNT_F26Dot6 top
       || end - start > INT32_MAX || next_top > INT32_MAX) return GLAYINLINE_ERR_INVALID;
   out->start = (GFNT_F26Dot6)start;
   out->width = end > start ? (GFNT_F26Dot6)(end - start) : 0;
+  out->start_part = (LI_Part)start_part;
+  out->width_part = end > start ? (LI_Part)(end_part - start_part) : 0;
   out->next_top = blocked ? (GFNT_F26Dot6)next_top : top;
   return GLAYINLINE_OK;
 }

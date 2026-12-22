@@ -3691,6 +3691,801 @@ TEST(LayoutInlineObject, ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine) {
   EXPECT_GT(between, 0u);   // the grid holds some of them and not others
 }
 
+/** Rows of inline objects and words, laid out and held to the lengths the objects were given. */
+struct ObjectRow {
+  std::string text;
+  std::vector<double> widths;                 ///< Of the objects, in the text's order.
+  std::vector<GLAYINLINE_InlineObject> objects;
+  std::vector<GLAYINLINE_TextSpan> spans;
+  std::vector<double> letter_spacing;         ///< Of the objects, or empty.
+  GLAYINLINE_ParagraphOptions options{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  const GFNT_Face * faces[1];
+  double size;
+
+  /** @p pattern: `o` is the next of @p with, over again; all else is itself. */
+  ObjectRow(const Font & font, double em, const std::string & pattern, const std::vector<double> & with) : size(em) {
+    faces[0] = font.face;
+    for (const char c : pattern) {
+      if (c == 'o') {
+        widths.push_back(with[widths.size() % with.size()]);
+        text += "\xEF\xBF\xBC";
+      }
+      else text += c;
+    }
+  }
+  ObjectRow(const ObjectRow &) = delete;
+  ~ObjectRow() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  void make() {
+    objects.assign(widths.size(), {});
+    for (size_t i = 0, n = 0; i < text.size();) {
+      GLAYINLINE_TextSpan span{};
+      const bool object = text[i] == '\xEF';
+
+      span.length = object ? 3 : 1;
+      while (!object && i + span.length < text.size() && text[i + span.length] != '\xEF') span.length++;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = size;
+      if (object) {
+        objects[n].advance = widths[n];
+        objects[n].ascent = 5;
+        objects[n].user = &objects[n];
+        if (!letter_spacing.empty()) span.style.letter_spacing = letter_spacing[n];
+        span.style.inline_object = &objects[n++];
+      }
+      spans.push_back(span);
+      i += span.length;
+    }
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans.data(), spans.size(), &options, nullptr, &p,
+                  nullptr), GLAYINLINE_OK);
+  }
+  GLAYINLINE_Result lay(double width) {
+    glayinline_layout_free(&layout);
+    layout = {};
+    return glayinline_paragraph_layout(p, width, &layout, nullptr);
+  }
+  bool vertical() const { return options.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB; }
+  double step() const { return glayinline_paragraph_resolution(p); }
+  double given(const GLAYINLINE_LineRun & run) const {
+    const size_t i = static_cast<size_t>(static_cast<const GLAYINLINE_InlineObject *>(run.object) - objects.data());
+    return widths[i] + (letter_spacing.empty() ? 0 : letter_spacing[i]);
+  }
+  double low(const GLAYINLINE_Line & line) const { return vertical() ? line.box.y : line.box.x; }
+  double room(const GLAYINLINE_Line & line) const { return vertical() ? line.box.height : line.box.width; }
+
+  /**
+   * That the line's runs lie end to end from its offset, over its extent, the objects as long as they were given; that
+   * its glyphs are in them; and that the whole is in [@p from, @p from + @p width) where the alignment says.
+   */
+  void check(const GLAYINLINE_Line & line, double from, double width, GLAYINLINE_Align align) const {
+    const bool back = options.writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;   // runs from the greater coordinate
+    double sum = 0, at = back ? line.offset + line.extent : line.offset;
+
+    for (size_t i = 0; i < line.run_count; i++) {
+      const GLAYINLINE_LineRun & run = line.runs[i];
+      double pen = back ? run.pos + run.advance : run.pos;
+
+      if (run.object) {
+        EXPECT_NEAR(run.advance, given(run), 1e-6) << i;
+      }
+      for (size_t g = 0; g < run.glyph_count; g++) {
+        EXPECT_NEAR(vertical() ? run.glyphs[g].pen_y : run.glyphs[g].pen_x, pen, 1e-6) << i;
+        EXPECT_NEAR(run.glyphs[g].advance,
+            run.glyphs[g].space_before + run.glyphs[g].natural_advance + run.glyphs[g].space_after, 1e-6);
+        pen += back ? -run.glyphs[g].advance : run.glyphs[g].advance;
+      }
+      EXPECT_NEAR(pen, back ? run.pos : run.pos + run.advance, 1e-6) << i;
+      if (i) {
+        const GLAYINLINE_LineRun & last = line.runs[i - 1];
+        EXPECT_NEAR(back ? run.pos + run.advance : run.pos, back ? last.pos : last.pos + last.advance, 1e-6) << i;
+      }
+      if (run.hanging) continue;
+      EXPECT_NEAR(back ? run.pos + run.advance : run.pos, at, 1e-6) << i;
+      at += back ? -run.advance : run.advance;
+      sum += run.advance;
+    }
+    EXPECT_NEAR(line.extent, sum, 1e-6);
+    EXPECT_NEAR(low(line), from, 1e-6);
+    EXPECT_NEAR(room(line), width, 1e-6);
+    const bool from_low = line.rtl == back;   // whether the line's start edge is the lesser coordinate
+    const double slack = width - sum;
+    double before = align == GLAYINLINE_ALIGN_CENTER ? slack / 2 : (align == GLAYINLINE_ALIGN_END) == from_low ? slack : 0;
+    if (slack < 0) before = from_low ? 0 : slack;
+    EXPECT_NEAR(line.offset, from + before, 1e-6);
+  }
+};
+
+const GLAYINLINE_WritingMode kModes[] = {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL,
+    GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR};
+
+TEST(LayoutObjectAdvance, ARowIsAsLongAsItsObjectsAndFitsARoomAsLong) {
+  // Rows of boxes a third of something wide, in 1/64 px as browsers have them or as they are: their sum is their
+  // sum whatever the grid, so a room of just that length holds the row, and one a 64th of a pixel less does not.
+  Font font(latin());
+  size_t between = 0;
+  for (double size : {7.0, 13.0, 16.0, 20.0, 62.5, 250.0}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+        for (size_t n : {3u, 7u, 12u, 100u}) {
+          for (double width : {33 + 21.0 / 64, 14 + 1.0 / 64, 100.0 / 3, 0.1}) {
+            SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " direction " << direction << " " << n << " of "
+                                              << width);
+            ObjectRow row(font, size, std::string(n, 'o'), {width});
+            row.options.writing_mode = mode;
+            row.options.direction = direction;
+            ASSERT_NO_FATAL_FAILURE(row.make());
+            const double steps = width / row.step(), all = n * width;
+            between += std::fabs(steps - std::round(steps)) > 0.01;
+            double least = 0, most = 0;
+            ASSERT_EQ(glayinline_paragraph_min_content(row.p, &least), GLAYINLINE_OK);
+            ASSERT_EQ(glayinline_paragraph_max_content(row.p, &most), GLAYINLINE_OK);
+            EXPECT_NEAR(least, width, 1e-6);
+            EXPECT_NEAR(most, all, 1e-6);
+            ASSERT_EQ(row.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+            ASSERT_EQ(row.layout.line_count, 1u);
+            row.check(row.layout.lines[0], 0, all, GLAYINLINE_ALIGN_START);
+            EXPECT_NEAR(row.vertical() ? row.layout.height : row.layout.width, all, 1e-6);
+            for (GLAYINLINE_Align align : {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END}) {
+              if (align != GLAYINLINE_ALIGN_START) {
+                glayinline_paragraph_free(row.p);
+                row.p = nullptr;
+                row.spans.clear();
+                row.options.align = align;
+                ASSERT_NO_FATAL_FAILURE(row.make());
+              }
+              for (double room : {all, all + 5 + 1.0 / 3}) {
+                ASSERT_EQ(row.lay(room), GLAYINLINE_OK);
+                const size_t fit = std::min(n, static_cast<size_t>(room / width + 1e-6));
+                ASSERT_EQ(row.layout.lines[0].run_count, fit);
+                row.check(row.layout.lines[0], 0, room, align);
+              }
+              // 1/64 px is part of a step where the grid is coarse, and an object of 0.1 px is not much more.
+              const double less = all - 1.0 / 64;
+              ASSERT_EQ(row.lay(less), GLAYINLINE_OK);
+              ASSERT_EQ(row.layout.line_count, 2u);
+              ASSERT_EQ(row.layout.lines[1].run_count, 1u);
+              row.check(row.layout.lines[0], 0, less, align);
+              row.check(row.layout.lines[1], 0, less, align);
+              ASSERT_EQ(row.lay(all - 0.4 * row.step()), GLAYINLINE_OK);   // nor does part of a step pass
+              ASSERT_EQ(row.layout.line_count, 2u);
+            }
+          }
+        }
+      }
+    }
+  }
+  EXPECT_GT(between, 0u);
+}
+
+TEST(LayoutObjectAdvance, LinesOfWordsAndObjectsAreFilledByTheirExactLengths) {
+  // Whatever stands between them: no line is longer than its room, none has room for the unit after it, and every run
+  // is where those before it end.
+  Font font(latin());
+  uint32_t seed = 12345;
+  const auto next = [&seed](uint32_t below) {
+    seed = seed * 1103515245u + 12345u;
+    return (seed >> 16) % below;
+  };
+  size_t wrapped = 0;
+  for (int round = 0; round < 600; round++) {
+    std::string pattern;
+    const size_t n = 1 + next(40);
+    for (size_t i = 0; i < n; i++) pattern += next(4) ? "o" : next(2) ? " ab " : "c";
+    std::vector<double> widths;
+    for (size_t i = 0; i < 5; i++) widths.push_back(next(60 * 64) / 64.0);
+    const double size = 5 + next(200) / 7.0;
+    ObjectRow row(font, size, pattern, widths);
+    row.options.writing_mode = kModes[next(5)];
+    row.options.direction = next(2) ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+    const GLAYINLINE_Align aligns[] = {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END};
+    const GLAYINLINE_Align align = row.options.align = aligns[next(3)];
+    SCOPED_TRACE(::testing::Message() << round << ": '" << pattern << "' at " << size << " mode "
+                                      << row.options.writing_mode << " direction " << row.options.direction << " align " << align);
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    const double room = (60 * 64 + next(200 * 64)) / 64.0;
+    ASSERT_EQ(row.lay(room), GLAYINLINE_OK);
+    wrapped += row.layout.line_count > 1;
+    for (size_t l = 0; l < row.layout.line_count; l++) {
+      const GLAYINLINE_Line & line = row.layout.lines[l];
+      bool object = false;
+      for (size_t i = 0; i < line.run_count; i++) object = object || line.runs[i].object;
+      if (!object) continue;   // text alone is on the grid, and so is the room it is held to
+      row.check(line, 0, room, align);
+      EXPECT_LE(line.extent, room + 1e-6);
+      EXPECT_NEAR(line.remaining, room - line.extent, 1e-6);
+      if (l + 1 == row.layout.line_count) continue;
+      const GLAYINLINE_Line & after = row.layout.lines[l + 1];
+      double first = -1;
+      for (size_t i = 0; i < after.run_count; i++) {
+        if (after.runs[i].start == after.start && after.runs[i].object) first = after.runs[i].advance;
+      }
+      // (Spaces that hang are before the break only when there are any, and then the line's content is all the same.)
+      if (first >= 0 && row.text[line.end - 1] != ' ') {
+        EXPECT_GT(line.extent + first, room - 1e-6);
+      }
+    }
+  }
+  EXPECT_GT(wrapped, 100u);
+}
+
+TEST(LayoutObjectAdvance, JustifiedObjectsStandApartByEqualShares) {
+  Font font(latin());
+  for (double size : {13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+        for (size_t n : {3u, 7u, 12u, 100u}) {
+          SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " direction " << direction << " " << n);
+          std::string pattern = "o";
+          for (size_t i = 1; i < n; i++) pattern += " o";
+          ObjectRow row(font, size, pattern, {33 + 21.0 / 64, 7 + 1.0 / 64});
+          row.options.writing_mode = mode;
+          row.options.direction = direction;
+          row.options.align = GLAYINLINE_ALIGN_JUSTIFY;
+          row.options.justify_last = true;
+          ASSERT_NO_FATAL_FAILURE(row.make());
+          double objects = 0, most = 0;
+          for (double width : row.widths) objects += width;
+          ASSERT_EQ(glayinline_paragraph_max_content(row.p, &most), GLAYINLINE_OK);
+          const double room = most + 10 + 5.0 / 64;
+          ASSERT_EQ(row.lay(room), GLAYINLINE_OK);
+          ASSERT_EQ(row.layout.line_count, 1u);
+          const GLAYINLINE_Line & line = row.layout.lines[0];
+          ASSERT_TRUE(line.justified);
+          EXPECT_NEAR(line.extent, room, 1e-6);
+          row.check(line, 0, room, GLAYINLINE_ALIGN_START);
+          for (size_t i = 0; i < line.run_count; i++) {
+            if (!line.runs[i].object) {
+              EXPECT_NEAR(line.runs[i].advance, (room - objects) / (n - 1), 1e-6);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, ATabGoesToItsStopFromWhereTheObjectsEnd) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kModes) {
+    for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+      SCOPED_TRACE(::testing::Message() << "mode " << mode << " direction " << direction);
+      ObjectRow row(font, 13, "ooooo\to\to", {7 + 21.0 / 64});
+      row.options.writing_mode = mode;
+      row.options.direction = direction;
+      row.options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+      row.options.tab_width = 50;
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      ASSERT_EQ(row.lay(200), GLAYINLINE_OK);
+      ASSERT_EQ(row.layout.line_count, 1u);
+      const GLAYINLINE_Line & line = row.layout.lines[0];
+      row.check(line, 0, 200, GLAYINLINE_ALIGN_START);
+      const bool leftward = (direction == GFNT_BIDI_RTL) != (mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
+      const double stop = std::round(50 / row.step()) * row.step();   // of the grid
+      size_t seen = 0;
+      for (size_t i = 0; i < line.run_count; i++) {
+        const GLAYINLINE_LineRun & run = line.runs[i];
+        if (!run.object) continue;
+        const size_t nth = static_cast<size_t>(static_cast<const GLAYINLINE_InlineObject *>(run.object) - row.objects.data());
+        const double start = nth < 5 ? nth * row.widths[0] : nth == 5 ? stop : 2 * stop;
+        EXPECT_NEAR(leftward ? 200 - run.pos - run.advance : run.pos, start, 1e-6) << nth;
+        seen++;
+      }
+      EXPECT_EQ(seen, 7u);
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, NegativeSpacingIndentAndBoxesKeepTheRow) {
+  // An object's own spacing is of its length, an indent is of the room, and a box around the row has its two ends.
+  Font font(latin());
+  for (double size : {13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+        SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " direction " << direction);
+        ObjectRow row(font, size, std::string(12, 'o'), {33 + 21.0 / 64});
+        row.letter_spacing.assign(12, -(2 + 11.0 / 64));
+        GLAYINLINE_InlineBox box{};
+        box.start = 3 * 3;
+        box.end = 9 * 3;
+        box.style.faces = row.faces;
+        box.style.face_count = 1;
+        box.style.size = size;
+        row.options.writing_mode = mode;
+        row.options.direction = direction;
+        row.options.text_indent = 3 + 1.0 / 64;
+        row.options.boxes = &box;
+        row.options.box_count = 1;
+        ASSERT_NO_FATAL_FAILURE(row.make());
+        const double one = 31 + 10.0 / 64, all = 12 * one, indent = row.options.text_indent;
+        ASSERT_EQ(row.lay(indent + all - 1.0 / 64), GLAYINLINE_OK);
+        EXPECT_EQ(row.layout.line_count, 2u);
+        ASSERT_EQ(row.lay(indent + all), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 1u);
+        const GLAYINLINE_Line & line = row.layout.lines[0];
+        const bool leftward = (direction == GFNT_BIDI_RTL) != (mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
+        row.check(line, leftward ? 0 : indent, all, GLAYINLINE_ALIGN_START);
+        ASSERT_EQ(line.box_count, 1u);
+        EXPECT_NEAR(line.boxes[0].size, 6 * one, 1e-6);
+        EXPECT_NEAR(line.boxes[0].pos, (leftward ? 0 : indent) + 3 * one, 1e-6);
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, TheIntervalOfExclusionsIsExactWhereNoneStands) {
+  Font font(latin());
+  const double one = 33 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    for (double less : {0.0, px}) {
+      SCOPED_TRACE(::testing::Message() << size << " less " << less);
+      ObjectRow row(font, size, std::string(12, 'o'), {one});
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      GLAYINLINE_Exclusions none{};
+      none.start = 10 + 7 * px;
+      none.width = 6 * one - less;
+      const GLAYINLINE_LineConstraint constraint{&none, glayinline_exclusions_band};
+      ASSERT_EQ(glayinline_paragraph_layout_flow(row.p, &constraint, &row.layout, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(row.layout.line_count, less > 0 ? 3u : 2u);
+      for (size_t l = 0; l < row.layout.line_count; l++) {
+        row.check(row.layout.lines[l], none.start, none.width, GLAYINLINE_ALIGN_START);
+      }
+    }
+  }
+}
+
+struct TwoRooms {
+  double start[2], width[2];
+};
+
+GLAYINLINE_Result two_rooms(void * ctx, double, double, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+  const TwoRooms * rooms = static_cast<const TwoRooms *>(ctx);
+  for (size_t i = 0; i < 2; i++) segments[i] = {rooms->start[i], rooms->width[i]};
+  *count = 2;
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result one_room(void * ctx, double, double, GLAYINLINE_Band * band) {
+  const TwoRooms * rooms = static_cast<const TwoRooms *>(ctx);
+  band->start = rooms->start[0];
+  band->width = rooms->width[0];
+  return GLAYINLINE_OK;
+}
+
+TEST(LayoutObjectAdvance, RoomsBesideFloatsAreHeldToTheirOwnLengths) {
+  Font font(latin());
+  const double one = 33 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+        for (GLAYINLINE_TextWrapStyle wrap : {GLAYINLINE_TEXT_WRAP_AUTO, GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+          for (double less : {0.0, px}) {
+            SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " direction " << direction << " wrap " << wrap
+                                              << " less " << less);
+            ObjectRow row(font, size, std::string(12, 'o'), {one});
+            row.options.writing_mode = mode;
+            row.options.direction = direction;
+            row.options.text_wrap_style = wrap;
+            ASSERT_NO_FATAL_FAILURE(row.make());
+            TwoRooms rooms{{10 + 7 * px, 200 + 13 * px}, {3 * one - less, 3 * one}};
+            GLAYINLINE_FlowOptions flow{};
+            flow.boxes = two_rooms;
+            flow.ctx = &rooms;
+            ASSERT_EQ(glayinline_paragraph_layout_boxes(row.p, &flow, &row.layout, nullptr), GLAYINLINE_OK);
+            ASSERT_EQ(row.layout.line_count, less > 0 ? 5u : 4u);
+            for (size_t l = 0; l < row.layout.line_count; l++) {
+              const GLAYINLINE_Line & line = row.layout.lines[l];
+              if (l + 1 < row.layout.line_count) {
+                EXPECT_EQ(line.run_count, line.segment == 1 || less == 0 ? 3u : 2u);
+              }
+              row.check(line, rooms.start[line.segment], rooms.width[line.segment], GLAYINLINE_ALIGN_START);
+            }
+            glayinline_layout_free(&row.layout);
+            row.layout = {};
+            const GLAYINLINE_LineConstraint constraint{&rooms, one_room};
+            ASSERT_EQ(glayinline_paragraph_layout_flow(row.p, &constraint, &row.layout, nullptr), GLAYINLINE_OK);
+            ASSERT_EQ(row.layout.line_count, less > 0 ? 6u : 4u);
+            for (size_t l = 0; l < row.layout.line_count; l++) {
+              row.check(row.layout.lines[l], rooms.start[0], rooms.width[0], GLAYINLINE_ALIGN_START);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, ACallerIsToldTheLengthOfWhatDoesNotFit) {
+  // The place it names has just the room it was told of, so the object is there at once, whichever way the grid rounds.
+  Font font(latin());
+  struct Told {
+    double width = 0;
+    size_t calls = 0;
+  };
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    for (double wide : {100.0 / 3, 33 + 5.0 / 64, 33 + 21.0 / 64, 33 + 39.0 / 64}) {
+      for (double indent : {0.0, 3 + 1.0 / 64}) {
+        SCOPED_TRACE(::testing::Message() << size << " " << wide << " " << indent);
+        ObjectRow row(font, size, "o", {wide});
+        row.options.text_indent = indent;
+        ASSERT_NO_FATAL_FAILURE(row.make());
+        Told told;
+        GLAYINLINE_FlowOptions flow{};
+        flow.ctx = &told;
+        flow.boxes = [](void * ctx, double top, double, GLAYINLINE_Segment * out, size_t, size_t * count, double *) {
+          out[0] = {0, top < 500 ? 10 : static_cast<Told *>(ctx)->width};
+          *count = 1;
+          return GLAYINLINE_OK;
+        };
+        flow.lower = [](void * ctx, double top, double, double width, double * next_top) {
+          Told * t = static_cast<Told *>(ctx);
+          t->width = width;
+          ++t->calls;
+          *next_top = top < 500 ? 500 : top;
+          return GLAYINLINE_OK;
+        };
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(row.p, &flow, &row.layout, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 1u);
+        EXPECT_NEAR(told.width, wide + indent, 1e-6);
+        EXPECT_EQ(told.calls, 1u);
+        EXPECT_NEAR(row.low(row.layout.lines[0]), indent, 1e-6);
+        EXPECT_NEAR(row.layout.lines[0].box.y, 500, 1e-6);
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, BalancedLinesAndColumnsKeepTheirRoom) {
+  Font font(latin());
+  const double one = 33 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {13.0, 16.0, 62.5}) {
+    for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+      for (GLAYINLINE_TextWrapStyle wrap : {GLAYINLINE_TEXT_WRAP_AUTO, GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY,
+               GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE}) {
+        SCOPED_TRACE(::testing::Message() << size << " direction " << direction << " wrap " << wrap);
+        ObjectRow row(font, size, std::string(12, 'o'), {one});
+        row.options.direction = direction;
+        row.options.text_wrap_style = wrap;
+        ASSERT_NO_FATAL_FAILURE(row.make());
+        for (double less : {0.0, px}) {
+          ASSERT_EQ(row.lay(6 * one - less), GLAYINLINE_OK);
+          ASSERT_EQ(row.layout.line_count, less > 0 ? 3u : 2u);
+          for (size_t l = 0; l < row.layout.line_count; l++) {
+            row.check(row.layout.lines[l], 0, 6 * one - less, GLAYINLINE_ALIGN_START);
+          }
+        }
+        GLAYINLINE_ColumnOptions columns{};
+        columns.count = 3;
+        columns.inline_size = 4 * one;
+        columns.inline_gap = 5 + px;
+        columns.block_extent = 5;
+        columns.orphans = columns.widows = 1;
+        GLAYINLINE_ColumnLayout out{};
+        ASSERT_EQ(glayinline_paragraph_layout_columns(row.p, &columns, &out, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(out.layout.line_count, 3u);
+        for (size_t l = 0; l < 3; l++) {
+          const size_t place = direction == GFNT_BIDI_RTL ? 2 - l : l;
+          row.check(out.layout.lines[l], place * (4 * one + 5 + px), 4 * one, GLAYINLINE_ALIGN_START);
+        }
+        EXPECT_NEAR(out.layout.width, 12 * one + 2 * (5 + px), 1e-6);
+        glayinline_column_layout_free(&out);
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, AnAnchorIsToldWhereTheObjectsBeforeItEnd) {
+  Font font(latin());
+  for (double size : {13.0, 16.0, 62.5}) {
+    ObjectRow row(font, size, std::string(12, 'o'), {33 + 21.0 / 64});
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    struct Heard {
+      std::vector<double> used, room;
+    } heard;
+    TwoRooms rooms{{0, 500}, {450 + 1.0 / 64, 0}};
+    struct Ctx {
+      Heard * heard;
+      TwoRooms * rooms;
+    } ctx{&heard, &rooms};
+    GLAYINLINE_FlowOptions flow{};
+    flow.ctx = &ctx;
+    flow.boxes = [](void * c, double, double, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+      const TwoRooms * r = static_cast<Ctx *>(c)->rooms;
+      segments[0] = {r->start[0], r->width[0]};
+      *count = 1;
+      return GLAYINLINE_OK;
+    };
+    flow.on_event = [](void * c, const GLAYINLINE_FlowEvent * event, GLAYINLINE_FlowAnswer * answer) {
+      Heard * h = static_cast<Ctx *>(c)->heard;
+      if (event->kind == GLAYINLINE_FLOW_EVENT_MET) {
+        h->used.push_back(event->used);
+        h->room.push_back(event->room);
+        answer->placed = true;
+      }
+      return GLAYINLINE_OK;
+    };
+    const GLAYINLINE_FlowAnchor anchors[] = {{3 * 3, 0, 0}, {7 * 3, 0, 0}, {12 * 3, 0, 0}};
+    flow.anchors = anchors;
+    flow.anchor_count = 3;
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(row.p, &flow, &row.layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(heard.used.size(), 3u);
+    const double ends[] = {3, 7, 12};
+    for (size_t i = 0; i < 3; i++) {
+      EXPECT_NEAR(heard.used[i], ends[i] * row.widths[0], 1e-6) << size;
+      EXPECT_NEAR(heard.room[i], 450 + 1.0 / 64, 1e-6) << size;
+    }
+    // Among the spaces that hang past the room, what is before the anchor fills it.
+    for (double more : {0.0, 0.3 * row.step(), 0.7 * row.step()}) {
+      ObjectRow spaced(font, size, "ooo    o", {33 + 21.0 / 64});
+      spaced.options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+      ASSERT_NO_FATAL_FAILURE(spaced.make());
+      heard = {};
+      rooms.width[0] = 3 * spaced.widths[0] + more;
+      const GLAYINLINE_FlowAnchor among{3 * 3 + 2, 0, 0};
+      flow.anchors = &among;
+      flow.anchor_count = 1;
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(spaced.p, &flow, &spaced.layout, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(heard.used.size(), 1u);
+      EXPECT_NEAR(heard.used[0], rooms.width[0], 1e-6) << size << " and " << more;
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, RoomsAnOptimizerFillsAreExactToo) {
+  // Balanced, eight boxes stand four and four in rooms of six, and in rooms of just four; and a last line of one box
+  // takes the one before it where the two just fit.
+  Font font(latin());
+  const double one = 33 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_TextWrapStyle wrap : {GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+      for (double n : {6.0, 7.0}) {
+        SCOPED_TRACE(::testing::Message() << size << " wrap " << wrap << " rooms of " << n);
+        ObjectRow row(font, size, "oooooooo", {one});
+        row.options.text_wrap_style = wrap;
+        ASSERT_NO_FATAL_FAILURE(row.make());
+        ASSERT_EQ(row.lay(n * one), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 2u);
+        EXPECT_EQ(row.layout.lines[0].run_count, 4u);
+        glayinline_layout_free(&row.layout);
+        row.layout = {};
+        TwoRooms rooms{{10 + 7 * px, 400 + 13 * px}, {n * one, n * one}};
+        GLAYINLINE_FlowOptions flow{};
+        flow.boxes = two_rooms;
+        flow.ctx = &rooms;
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(row.p, &flow, &row.layout, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 2u);
+        for (size_t l = 0; l < 2; l++) {
+          EXPECT_EQ(row.layout.lines[l].run_count, 4u);
+          row.check(row.layout.lines[l], rooms.start[l], rooms.width[l], GLAYINLINE_ALIGN_START);
+        }
+        glayinline_layout_free(&row.layout);
+        row.layout = {};
+        const GLAYINLINE_LineConstraint constraint{&rooms, one_room};
+        ASSERT_EQ(glayinline_paragraph_layout_flow(row.p, &constraint, &row.layout, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 2u);
+        for (size_t l = 0; l < 2; l++) {
+          EXPECT_EQ(row.layout.lines[l].run_count, 4u);
+          row.check(row.layout.lines[l], rooms.start[0], rooms.width[0], GLAYINLINE_ALIGN_START);
+        }
+        ObjectRow full(font, size, "oooooooo", {one});
+        full.options.text_wrap_style = wrap;
+        ASSERT_NO_FATAL_FAILURE(full.make());
+        ASSERT_EQ(full.lay(4 * one), GLAYINLINE_OK);
+        ASSERT_EQ(full.layout.line_count, 2u);
+        ASSERT_EQ(full.lay(4 * one - px), GLAYINLINE_OK);
+        ASSERT_EQ(full.layout.line_count, 3u);
+        for (size_t l = 0; l < 3; l++) EXPECT_LE(full.layout.lines[l].run_count, 3u);
+      }
+    }
+    SCOPED_TRACE(size);
+    const double small = 10 + 1.0 / 64;
+    for (double wide : {one, 33 + 5 * px, 33 + 9 * px}) {
+      ObjectRow pair(font, size, "o o", {small, wide});
+      ASSERT_NO_FATAL_FAILURE(pair.make());
+      double room = 0;
+      ASSERT_EQ(glayinline_paragraph_max_content(pair.p, &room), GLAYINLINE_OK);
+      for (double less : {0.0, px}) {
+        ObjectRow row(font, size, "o o o", {small, wide, small});
+        row.options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
+        ASSERT_NO_FATAL_FAILURE(row.make());
+        ASSERT_EQ(row.lay(room - less), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, less > 0 ? 3u : 2u);
+        if (less == 0) {
+          EXPECT_EQ(row.layout.lines[1].start, 4u);
+        }
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, ALineMovedBackForALongerLastOneHoldsItsClonedEdgeExactly) {
+  // A cloned box, 40 px at its start and 5 at its end, holds a box of 55 px, a space, and one drawn back over both by
+  // its margin. After the second the line ends at 97 px at most; broken after the first, whose edge is repeated there,
+  // it takes 100. So the last line, too short, may take the second where the room is 100 px, and not where it is less.
+  Font font(latin());
+  for (double less : {0.0, 0.4}) {
+    SCOPED_TRACE(less);
+    ObjectRow row(font, 16, "o o o", {55, 1, 10});
+    row.letter_spacing = {0, -12, 0};
+    GLAYINLINE_InlineBox box{};
+    box.end = 7;
+    box.style.faces = row.faces;
+    box.style.face_count = 1;
+    box.style.size = 16;
+    box.edge_start = 40;
+    box.edge_end = 5;
+    box.clone = true;
+    row.options.boxes = &box;
+    row.options.box_count = 1;
+    row.options.text_wrap_style = GLAYINLINE_TEXT_WRAP_AVOID_SHORT_LAST_LINE;
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    ASSERT_EQ(row.lay(100 - less * row.step()), GLAYINLINE_OK);
+    ASSERT_EQ(row.layout.line_count, 2u);
+    EXPECT_EQ(row.layout.lines[1].start, less > 0 ? 8u : 4u);
+  }
+}
+
+TEST(LayoutObjectAdvance, AMarkGoesWhereTheRoomBesideTheObjectsEnds) {
+  Font font({'A', 'B', ' ', 0x2026});
+  const double one = 33 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    SCOPED_TRACE(size);
+    ObjectRow mark(font, size, "\xE2\x80\xA6", {});
+    ASSERT_NO_FATAL_FAILURE(mark.make());
+    double long_mark = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(mark.p, &long_mark), GLAYINLINE_OK);
+    ASSERT_GT(long_mark, 0);
+    ASSERT_LT(long_mark, 2 * one);
+    ObjectRow row(font, size, std::string(12, 'o'), {one});
+    row.options.no_wrap = true;
+    row.options.overflow_ellipsis = true;
+    row.options.ellipsis = "\xE2\x80\xA6";
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    ASSERT_EQ(row.lay(12 * one), GLAYINLINE_OK);
+    EXPECT_FALSE(row.layout.truncated);
+    ASSERT_EQ(row.lay(12 * one - px), GLAYINLINE_OK);
+    EXPECT_TRUE(row.layout.truncated);
+    for (double n : {3.0, 5.0, 7.0}) {
+      ASSERT_EQ(row.lay(n * one + long_mark), GLAYINLINE_OK);
+      EXPECT_EQ(row.layout.lines[0].end, 3 * n);
+      row.check(row.layout.lines[0], 0, n * one + long_mark, GLAYINLINE_ALIGN_START);
+      for (double less : {0.4 * row.step(), px}) {
+        ASSERT_EQ(row.lay(n * one + long_mark - less), GLAYINLINE_OK);
+        EXPECT_EQ(row.layout.lines[0].end, 3 * (n - 1));
+      }
+      ObjectRow plain(font, size, std::string(12, 'o'), {one});
+      ASSERT_NO_FATAL_FAILURE(plain.make());
+      for (double less : {0.0, 0.4 * row.step(), px}) {
+        size_t cut = 0;
+        ASSERT_EQ(plain.lay(n * one + long_mark - less), GLAYINLINE_OK);
+        ASSERT_EQ(glayinline_layout_block_ellipsis_cut(plain.p, &plain.layout, 0, long_mark, &cut), GLAYINLINE_OK);
+        EXPECT_EQ(cut, 3 * (less > 0 ? n - 1 : n));
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, APunctuationMarkHangsOnlyWhereItDoesNotFit) {
+  Font font({'A', 'B', ' ', '.'});
+  const double one = 33 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {7.0, 13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      SCOPED_TRACE(::testing::Message() << size << " mode " << mode);
+      ObjectRow row(font, size, "oooooA.", {one});
+      row.options.writing_mode = mode;
+      row.options.hanging_punctuation = GLAYINLINE_HANGING_ALLOW_END;
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      double all = 0;
+      ASSERT_EQ(row.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      all = row.layout.lines[0].extent;
+      ASSERT_EQ(row.lay(all), GLAYINLINE_OK);
+      ASSERT_EQ(row.layout.line_count, 1u);
+      EXPECT_NEAR(row.layout.lines[0].extent, all, 1e-6);
+      row.check(row.layout.lines[0], 0, all, GLAYINLINE_ALIGN_START);
+      for (double less : {0.4 * row.step(), px}) {
+        ASSERT_EQ(row.lay(all - less), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 1u);
+        EXPECT_LE(row.layout.lines[0].extent, all - less + 1e-6);   // it hangs by as much as it has to
+        EXPECT_GT(row.layout.lines[0].extent, all - less - row.step());
+        row.check(row.layout.lines[0], 0, all - less, GLAYINLINE_ALIGN_START);
+      }
+    }
+  }
+}
+
+TEST(LayoutObjectAdvance, WhatStandsOnTheLineMovesWithIt) {
+  // A leader fills what the others leave; ruby is over its base, ink where its glyph is; a group's padding is of the room
+  // that is left.
+  Font font(latin(), true);
+  const double one = 7 + 21.0 / 64, px = 1.0 / 64;
+  for (double size : {13.0, 16.0, 62.5}) {
+    for (GLAYINLINE_WritingMode mode : kModes) {
+      for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+        SCOPED_TRACE(::testing::Message() << size << " mode " << mode << " direction " << direction);
+        const bool leftward = (direction == GFNT_BIDI_RTL) != (mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
+        {
+          ObjectRow row(font, size, std::string(40, 'o'), {one});
+          row.options.writing_mode = mode;
+          row.options.direction = direction;
+          ASSERT_NO_FATAL_FAILURE(row.make());
+          glayinline_paragraph_free(row.p);
+          row.p = nullptr;
+          row.widths[20] = 5;
+          row.objects[20].advance = 5;
+          row.objects[20].leader = true;
+          ASSERT_EQ(glayinline_paragraph_create(row.text.data(), row.text.size(), row.spans.data(), row.spans.size(),
+                        &row.options, nullptr, &row.p, nullptr), GLAYINLINE_OK);
+          const double room = 39 * one + 50 + 7 * px;
+          ASSERT_EQ(row.lay(room), GLAYINLINE_OK);
+          ASSERT_EQ(row.layout.line_count, 1u);
+          row.widths[20] = room - 39 * one;
+          row.check(row.layout.lines[0], 0, room, GLAYINLINE_ALIGN_START);
+        }
+        {
+          ObjectRow row(font, size, std::string(100, 'o') + "A", {one});
+          row.options.writing_mode = mode;
+          row.options.direction = direction;
+          GLAYINLINE_Annotation ruby{};
+          ruby.base_start = 300;
+          ruby.base_end = 301;
+          ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+          ruby.style.faces = row.faces;
+          ruby.style.face_count = 1;
+          ruby.style.size = size / 2;
+          ruby.text = "B";
+          ruby.text_length = 1;
+          ruby.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+          row.options.annotations = &ruby;
+          row.options.annotation_count = 1;
+          ASSERT_NO_FATAL_FAILURE(row.make());
+          ASSERT_EQ(row.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+          const GLAYINLINE_Line & line = row.layout.lines[0];
+          ASSERT_EQ(line.annotation_count, 1u);
+          const GLAYINLINE_LineRun & base = line.runs[leftward == (mode != GLAYINLINE_WRITING_SIDEWAYS_LR) ? 0 : 100];
+          ASSERT_EQ(base.start, 300u);
+          EXPECT_NEAR(leftward ? row.layout.lines[0].extent - base.pos - base.advance : base.pos, 100 * one, 1e-6);
+          const GLAYINLINE_Rect & over = line.annotations[0].box;
+          ObjectRow alone(font, size, "A", {});
+          alone.options.writing_mode = mode;
+          alone.options.direction = direction;
+          GLAYINLINE_Annotation same = ruby;
+          same.base_start = 0;
+          same.base_end = 1;
+          alone.options.annotations = &same;
+          alone.options.annotation_count = 1;
+          ASSERT_NO_FATAL_FAILURE(alone.make());
+          ASSERT_EQ(alone.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+          const GLAYINLINE_Line & only = alone.layout.lines[0];
+          const double ink = row.vertical() ? line.ink.y : line.ink.x, end = ink + (row.vertical() ? line.ink.height : line.ink.width);
+          const double was = row.vertical() ? only.ink.y : only.ink.x;
+          const double was_end = was + (row.vertical() ? only.ink.height : only.ink.width);
+          const GLAYINLINE_Rect & as = only.annotations[0].box;
+          EXPECT_NEAR((row.vertical() ? over.y : over.x) - base.pos, (row.vertical() ? as.y : as.x) - only.runs[0].pos, 1e-6);
+          ASSERT_GT(was_end, was);
+          EXPECT_NEAR(ink - base.pos, was - only.runs[0].pos, 1e-6);
+          EXPECT_NEAR(end - base.pos, was_end - only.runs[0].pos, 1e-6);
+        }
+        {
+          ObjectRow row(font, size, std::string(100, 'o'), {one});
+          row.options.writing_mode = mode;
+          row.options.direction = direction;
+          row.options.text_group_align = GLAYINLINE_TEXT_GROUP_ALIGN_END;
+          row.options.text_group_space = 20;
+          ASSERT_NO_FATAL_FAILURE(row.make());
+          const double left = 5 + 3 * px;
+          ASSERT_EQ(row.lay(100 * one + left), GLAYINLINE_OK);
+          ASSERT_EQ(row.layout.line_count, 1u);
+          row.check(row.layout.lines[0], leftward ? 0 : left, 100 * one, GLAYINLINE_ALIGN_START);
+        }
+      }
+    }
+  }
+}
+
 TEST(LayoutInlineObject, InvalidDescriptorOrRangeIsRejected) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

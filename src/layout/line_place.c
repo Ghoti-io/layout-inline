@@ -100,6 +100,23 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         GFNT_F26Dot6 before = 0, after = 0, origin, l, t, r, b;
         GFNT_F26Dot6 trim_before = 0, trim_here = 0;
         GFNT_F26Dot6 shift = 0;
+        uint8_t marks = 0;
+        if (p->objects && slice->src == p->glyphs && pg->unit < p->unit_count) {
+          const int64_t steps = pr->object ? glayinline_lay_unit_steps(p, state->unit_start, pg->unit) : 0;
+
+          advance += (GFNT_F26Dot6)steps;
+          natural += (GFNT_F26Dot6)steps;
+          if (pr->object) run->part = pr->object->advance_part - steps * LI_PART_ONE;
+          else if (glayinline_lay_tab_stop(p, &p->units[pg->unit]) > 0) {
+            /* A tab goes to its stop from where the objects before it end. */
+            const int64_t part = glayinline_lay_line_part(p, state->unit_start, pg->unit);
+            if (part) {
+              run->part = glayinline_lay_part_steps(part) * LI_PART_ONE - part;
+              marks |= LI_GLYPH_TAKES_PART;
+            }
+          }
+          if (pr->object) marks |= LI_GLYPH_TAKES_PART;
+        }
         if (slice->src == p->glyphs) advance -= state->ruby_reclaim[g];
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
             && pg->unit < p->unit_count && state->spacing_trim[pg->unit]) {
@@ -168,6 +185,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
 
         if (line->justified && !slice->hang && slice->src == p->glyphs
             && glyphs == &slice->src[g]) {
+          marks |= state->gjf[g] & (LI_GLYPH_EXPANDS_BEFORE | LI_GLYPH_EXPANDS_AFTER);
           if (state->gjf[g] & 1) {
             before += state->extra + (state->expanded < (size_t)state->extra_rem ? 1 : 0);
             state->expanded++;
@@ -188,6 +206,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         placed->glyph = pg->glyph;
         placed->cluster = pg->cluster;
         placed->synthetic = pg->synthetic;
+        placed->marks = marks;
         placed->advance = before + advance + after;
         placed->natural_advance = natural;
         placed->space_before = before;
@@ -343,6 +362,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
     off = align == GLAYINLINE_ALIGN_RIGHT ? slack
         : align == GLAYINLINE_ALIGN_CENTER ? slack / 2 : 0;
   }
+  line->align_halves = align == GLAYINLINE_ALIGN_RIGHT ? 2 : align == GLAYINLINE_ALIGN_CENTER ? 1 : 0;
   /* The line's content was placed from the band's start: the group's line-left padding moves it too. */
   shift = off + line->offset + (band_start - whole_start);
   line->offset = band_start + off;
@@ -451,7 +471,8 @@ LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size
     LI_Line * line = &lines[li];
 
     GFNT_F26Dot6 available = band_widths[li];
-    if (default_width == LI_LAYOUT_UNBOUNDED) available = widest;
+    line->unbounded = default_width == LI_LAYOUT_UNBOUNDED;
+    if (line->unbounded) available = widest;
     align_line(p, line, glayinline_lay_line_indent(p, line_base + li, starts[li]), band_starts[li], available, block_extent,
         vertical);
     if (line->ink.width || line->ink.height) {

@@ -41,7 +41,7 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
-static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_F26Dot6 width,
+static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Room room,
     const LI_FlowSpec * spec, LI_Layout * out, GLAYINLINE_Error * error);
 
 void glayinline_engine_layout_free(LI_Layout * layout) {
@@ -89,11 +89,12 @@ typedef struct {
 
 /** Reserve every paragraph and output buffer before placement begins. */
 static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Paragraph * p,
-    GFNT_F26Dot6 width, const LI_FlowSpec * spec, GLAYINLINE_Error * error) {
+    LI_Room room, const LI_FlowSpec * spec, GLAYINLINE_Error * error) {
+  const GFNT_F26Dot6 width = room.width;
   const GLAYINLINE_Allocator * allocator = state->allocator;
   GFNT_F26Dot6 max_content;
 
-  if (glayinline_engine_paragraph_max_content(p, &max_content) != GLAYINLINE_OK) {
+  if (glayinline_engine_paragraph_max_content(p, &max_content, NULL) != GLAYINLINE_OK) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "paragraph content width exceeds the 26.6 coordinate range");
   }
@@ -152,6 +153,8 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       sizeof *state->band_widths);
   state->line_tops = allocator->calloc_fn(allocator->ctx, p->unit_count + 2,
       sizeof *state->line_tops);
+  state->start_parts = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->start_parts);
+  state->width_parts = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->width_parts);
   state->box_of = allocator->calloc_fn(allocator->ctx, p->unit_count + 2, sizeof *state->box_of);
   state->boxes_on_line = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof(BoxOnLine));
   state->boxes_found = allocator->calloc_fn(allocator->ctx, p->box_count + 1, sizeof *state->boxes_found);
@@ -168,13 +171,13 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       || !state->hyphened || !state->gk
       || !state->kres || !state->cand_at || !state->cand_fit || !state->band_starts
       || !state->band_widths || !state->line_tops || !state->box_of || !state->seg_of || !state->aug_slice
-      || !state->boxes_on_line || !state->boxes_found
+      || !state->boxes_on_line || !state->boxes_found || !state->start_parts || !state->width_parts
       || !state->box_chain || !state->box_tokens || !state->frag_edges || !state->box_open || !state->side_edges) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
   }
   if (!spec) {
-    state->line_count = glayinline_lay_break_lines_balanced(p, width, state->starts, state->hyphened,
+    state->line_count = glayinline_lay_break_lines_balanced(p, room, state->starts, state->hyphened,
         state->cand_at, state->cand_fit, state->band_starts, state->band_widths);
     const size_t kept = p->options.max_lines;
     if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && kept && state->line_count > kept
@@ -193,9 +196,9 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
             &ell_run, -1, error);
 
         if (r != GLAYINLINE_OK) return r;
-        limit = glayinline_lay_clamp_cut(p, kept - 1, state->starts[kept - 1], limit, width, mark);
+        limit = glayinline_lay_clamp_cut(p, kept - 1, state->starts[kept - 1], limit, room, mark);
       }
-      glayinline_lay_rebalance_kept(p, width, kept, limit, mark, state->starts, state->hyphened);
+      glayinline_lay_rebalance_kept(p, room, kept, limit, mark, state->starts, state->hyphened);
     }
     if (p->ell_balance && p->ell_box_hi && width != LI_LAYOUT_UNBOUNDED) {
       /* css-overflow-4: after the block ellipsis is inserted, what is kept (through the line that holds it) is
@@ -207,7 +210,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
         bool stable_hyphened[11];
         memcpy(stable_starts, state->starts, (n + 1) * sizeof *stable_starts);
         memcpy(stable_hyphened, state->hyphened, (n + 1) * sizeof *stable_hyphened);
-        glayinline_lay_rebalance_kept(p, width, n + 1, n + 1 < state->line_count ? state->starts[n + 1] : p->unit_count,
+        glayinline_lay_rebalance_kept(p, room, n + 1, n + 1 < state->line_count ? state->starts[n + 1] : p->unit_count,
             0, state->starts, state->hyphened);
         /* A last line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
         if (state->starts[n] > p->ell_box_lo) {
@@ -221,16 +224,21 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       size_t n = 0;
       while (n < state->line_count && state->starts[n] < p->clamp_unit) n++;
       if (n >= 2 && n <= 10 && n < state->line_count && state->starts[n] == p->clamp_unit) {
-        glayinline_lay_rebalance_kept(p, width, n, p->clamp_unit, 0, state->starts, state->hyphened);
+        glayinline_lay_rebalance_kept(p, room, n, p->clamp_unit, 0, state->starts, state->hyphened);
       }
     }
     GFNT_F26Dot6 top = 0;
     for (size_t li = 0; li < state->line_count; li++) {
+      LI_Band band = {.width = width, .width_part = room.part};
+
+      if (!glayinline_lay_indent_band(p, li, state->starts[li], &band)) band.width_part = room.part;
+      state->start_parts[li] = band.start_part;
+      state->width_parts[li] = band.width_part;
       state->line_tops[li] = top;
       /* The entry past the last line is not filled in yet, so the last line is measured to the text's end. */
       LayoutLineState measured = glayinline_lay_measure_line(p, state->starts[li],
           li + 1 < state->line_count ? state->starts[li + 1] : p->unit_count,
-          state->band_widths[li], top,
+          (LI_Room){state->band_widths[li], band.width_part}, top,
           p->options.tabs_from_container ? state->band_starts[li] : 0,
           state->ew, state->tabadv, state->ruby_reclaim, state->spacing_trim);
       if (measured.invalid || measured.thickness < 0
@@ -298,6 +306,8 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->starts);
   allocator->free_fn(allocator->ctx, state->band_starts);
   allocator->free_fn(allocator->ctx, state->band_widths);
+  allocator->free_fn(allocator->ctx, state->start_parts);
+  allocator->free_fn(allocator->ctx, state->width_parts);
   allocator->free_fn(allocator->ctx, state->line_tops);
   allocator->free_fn(allocator->ctx, state->box_of);
   allocator->free_fn(allocator->ctx, state->boxes_on_line);
@@ -1269,7 +1279,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     shared = shared || state->box_of[li] == state->box_of[li - 1];
   }
   for (size_t li = 0; shared && li < line_count; li++) {
-    LayoutLineState m = glayinline_lay_measure_line(p, starts[li], starts[li + 1], band_widths[li], line_tops[li],
+    LayoutLineState m = glayinline_lay_measure_line(p, starts[li], starts[li + 1],
+        (LI_Room){band_widths[li], state->width_parts[li]}, line_tops[li],
         p->options.tabs_from_container ? band_starts[li] : 0, ew, tabadv, state->ruby_reclaim, state->spacing_trim);
     const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
@@ -1288,7 +1299,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     GFNT_F26Dot6 line_width = band_widths[li];
     GFNT_F26Dot6 line_top = line_tops[li];
     GFNT_F26Dot6 tab_origin = p->options.tabs_from_container ? band_starts[li] : 0;
-    LayoutLineState line_state = glayinline_lay_measure_line(p, ua, ub, line_width, line_top, tab_origin,
+    LayoutLineState line_state = glayinline_lay_measure_line(p, ua, ub,
+        (LI_Room){line_width, state->width_parts[li]}, line_top, tab_origin,
         ew, tabadv, state->ruby_reclaim, state->spacing_trim);
     size_t hang_from;
     size_t ns = 0;
@@ -1340,9 +1352,11 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       hy_line = true;
       natural += hy_w;
     }
+    const bool too_long = bounded
+        && natural + glayinline_lay_over(p, ua, hang_from, state->width_parts[li]) > line_width;
     if (p->ell_count
-        && ((p->options.max_lines && li + 1 == line_count && (more || (bounded && natural > line_width)))
-            || (p->options.overflow_ellipsis && bounded && natural > line_width))) {
+        && ((p->options.max_lines && li + 1 == line_count && (more || too_long))
+            || (p->options.overflow_ellipsis && too_long))) {
       size_t span = ub > ua ? p->runs[p->units[ub - 1].run].span
                             : (ua < p->unit_count ? p->runs[p->units[ua].run].span
                                                   : 0);
@@ -1356,7 +1370,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         GFNT_F26Dot6 room = line_width - ell_w, used = 0;
         size_t k = ua;
 
-        while (k < ub && used + ew[k] <= room) {
+        while (k < ub && used + ew[k] + glayinline_lay_over(p, ua, k + 1, state->width_parts[li]) <= room) {
           used += ew[k];
           k++;
         }
@@ -1386,6 +1400,9 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       };
 
       line->natural = natural;
+      line->start_part = state->start_parts[li];
+      line->width_part = state->width_parts[li];
+      if (glayinline_lay_line_indented(p, state->line_base + li, ua)) line->indent_part = p->options.text_indent_part;
       line->group_pad = 0;
       if (bounded && p->options.text_group_align != GLAYINLINE_TEXT_GROUP_ALIGN_NONE) {
         /* Group alignment's padding takes room from justification too, never more than the line has left. */
@@ -1489,14 +1506,15 @@ fail:
 
 
 
-GLAYINLINE_Result glayinline_engine_paragraph_layout(const LI_Paragraph * p, GFNT_F26Dot6 width,
+GLAYINLINE_Result glayinline_engine_paragraph_layout(const LI_Paragraph * p, GFNT_F26Dot6 width, LI_Part width_part,
     LI_Layout * out, GLAYINLINE_Error * error) {
-  return paragraph_layout_internal(p, width, NULL, out, error);
+  return paragraph_layout_internal(p, (LI_Room){width, width_part}, NULL, out, error);
 }
 
-static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_F26Dot6 width,
+static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Room room,
     const LI_FlowSpec * spec, LI_Layout * out, GLAYINLINE_Error * error) {
   LayoutState state = {0};
+  GFNT_F26Dot6 width = room.width;
   const LI_LineConstraint * constraint = spec ? spec->band : NULL;
   const bool flow = spec != NULL;
   LI_FlowSpec local;
@@ -1547,7 +1565,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
     spec = &local;
   }
   state.allocator = p->allocator;
-  r = layout_state_allocate(&state, p, flow ? LI_LAYOUT_UNBOUNDED : width,
+  r = layout_state_allocate(&state, p, flow ? (LI_Room){LI_LAYOUT_UNBOUNDED, 0} : room,
       spec, error);
   if (r != GLAYINLINE_OK) goto done;
   if (constraint && !state.more && !state.stopped_by_budget) {
@@ -1586,11 +1604,15 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
     width = 0;
     for (size_t li = 0; li < state.line_count; li++) {
       int64_t end = (int64_t)state.band_starts[li] + state.band_widths[li];
-      if (end > width) width = (GFNT_F26Dot6)end;
+      if (end > width) {
+        width = (GFNT_F26Dot6)end;
+        room.part = state.start_parts[li] + state.width_parts[li];
+      }
     }
   }
   layout_state_finish(&state, out, p, width, vertical, state.y, state.widest,
       state.line_count, state.any_truncated, state.ink);
+  out->width_part = room.part;
   return GLAYINLINE_OK;
 done:
   layout_state_free(&state);
@@ -1613,6 +1635,8 @@ static GLAYINLINE_Result band_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 h
   }
   segments[0].start = band.start;
   segments[0].width = band.width;
+  segments[0].start_part = band.start_part;
+  segments[0].width_part = band.width_part;
   *count = 1;
   *next_top = band.next_top;
   return GLAYINLINE_OK;
@@ -1630,11 +1654,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_layout_flow(const LI_Paragraph * p
   spec.block_limit = INT32_MAX;
   spec.max_segments = 1;
   spec.max_queries = p ? (p->unit_count > (SIZE_MAX - 16) / 2 ? UINT64_MAX : 2 * (uint64_t)p->unit_count + 16) : 0;
-  return paragraph_layout_internal(p, LI_LAYOUT_UNBOUNDED, &spec, out, error);
+  return paragraph_layout_internal(p, (LI_Room){LI_LAYOUT_UNBOUNDED, 0}, &spec, out, error);
 }
 
 GLAYINLINE_Result glayinline_engine_paragraph_layout_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec,
     LI_Layout * out, GLAYINLINE_Error * error) {
   if (!spec || !spec->boxes || !p) return GLAYINLINE_ERR_INVALID;
-  return paragraph_layout_internal(p, LI_LAYOUT_UNBOUNDED, spec, out, error);
+  return paragraph_layout_internal(p, (LI_Room){LI_LAYOUT_UNBOUNDED, 0}, spec, out, error);
 }

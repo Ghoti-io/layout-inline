@@ -101,7 +101,7 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
 }
 
 /** Where to go on when nothing fits: the caller's answer to the @p need, or the box's @p hint. */
-static GLAYINLINE_Result go_lower(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 height, GFNT_F26Dot6 need, GFNT_F26Dot6 * hint) {
+static GLAYINLINE_Result go_lower(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Room need, GFNT_F26Dot6 * hint) {
   const LI_FlowSpec * spec = meter->spec;
   GFNT_F26Dot6 next = top;
   GLAYINLINE_Result r;
@@ -109,7 +109,7 @@ static GLAYINLINE_Result go_lower(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 
   if (!spec->lower) {
     return GLAYINLINE_OK;
   }
-  if ((r = spec->lower(spec->ctx, top, height, need > 0 ? need : 1, &next)) != GLAYINLINE_OK) {
+  if ((r = spec->lower(spec->ctx, top, height, need.width > 0 ? need : (LI_Room){1, 0}, &next)) != GLAYINLINE_OK) {
     return r;
   }
   *hint = next > top && !(spec->stop && next > spec->block_limit) ? next : top;
@@ -127,12 +127,28 @@ static GLAYINLINE_Result tell(const LI_FlowSpec * spec, LI_FlowEvent * event) {
   return spec->event ? spec->event(spec->ctx, event) : GLAYINLINE_OK;
 }
 
+/** A segment as the band of a line at @p top. */
+static LI_Band segment_band(const LI_Segment * segment, GFNT_F26Dot6 top) {
+  return (LI_Band){segment->start, segment->width, top, segment->start_part, segment->width_part};
+}
+
+/** A line's room, after the indent. */
+static LI_Segment band_segment(const LI_Band * band) {
+  return (LI_Segment){band->start, band->width, band->start_part, band->width_part};
+}
+
+/** Whether a measured line is no wider than @p band. */
+static bool line_fits(const LI_Paragraph * p, const LayoutLineState * line, const LI_Band * band) {
+  return line->natural + glayinline_lay_over(p, line->unit_start, line->hang_from, band->width_part) <= band->width;
+}
+
 static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b, size_t bn) {
   if (an != bn) {
     return false;
   }
   for (size_t i = 0; i < an; i++) {
-    if (a[i].start != b[i].start || a[i].width != b[i].width) {
+    if (a[i].start != b[i].start || a[i].width != b[i].width || a[i].start_part != b[i].start_part
+        || a[i].width_part != b[i].width_part) {
       return false;
     }
   }
@@ -160,30 +176,26 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
   memset(&fallback, 0, sizeof fallback);
   for (size_t k = 0; k < count; k++) {
     const size_t i = from_far ? count - 1 - k : k;
-    LI_Band band;
+    LI_Band band = segment_band(&segments[i], top);
     BoxLine line;
     BreakResult br;
     GFNT_F26Dot6 tab_origin;
     bool ok;
 
-    band.start = segments[i].start;
-    band.width = segments[i].width;
-    band.next_top = top;
     if (!glayinline_lay_indent_band(p, line_base + n, cursor, &band)) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "line indentation exceeds the supported coordinate range");
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed, band.width > narrow ? band.width - narrow : 0,
-        tab_origin, glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
+    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed,
+        (LI_Room){band.width > narrow ? band.width - narrow : 0, band.width_part}, tab_origin, glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
         state->cand_at, state->cand_fit);
     line.segment = i;
     line.from = cursor;
     line.to = br.end;
     line.hyphen = br.hyphen;
-    line.band.start = band.start;
-    line.band.width = band.width;
-    line.measured = glayinline_lay_measure_line(p, cursor, br.end, band.width, top, tab_origin, state->ew,
+    line.band = band_segment(&band);
+    line.measured = glayinline_lay_measure_line(p, cursor, br.end, (LI_Room){band.width, band.width_part}, top, tab_origin, state->ew,
         state->tabadv, state->ruby_reclaim, state->spacing_trim);
     if (line.measured.invalid || line.measured.thickness < 0) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -193,7 +205,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
       return glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE,
           "line breaker did not advance");
     }
-    ok = line.measured.natural <= band.width;
+    ok = line_fits(p, &line.measured, &band);
     if (!ok) {
       if (!have_fallback || line.band.width > fallback.band.width) {
         fallback = line;
@@ -232,14 +244,13 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
     GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   const GFNT_F26Dot6 tab_origin = 0;
-  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, 0, tab_origin,
+  BreakResult br = glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, (LI_Room){0, 0}, tab_origin,
       glayinline_lay_hyphenate_ok(p, state->hyphen_run)
           && !(state->no_hyphen && state->no_hyphen[state->line_count]),
       state->cand_at, state->cand_fit);
-  LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, 0, top, tab_origin, state->ew, state->tabadv,
+  LayoutLineState piece = glayinline_lay_measure_line(p, unit, br.end, (LI_Room){0, 0}, top, tab_origin, state->ew, state->tabadv,
       state->ruby_reclaim, state->spacing_trim);
   GFNT_F26Dot6 step, lo = top, probe;
-  GFNT_F26Dot6 need = piece.natural;
   size_t count;
   GFNT_F26Dot6 hint;
   bool exact = false;
@@ -263,9 +274,9 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
         return meter->spent ? GLAYINLINE_OK : r;
       }
       for (size_t i = 0; i < count && !takes; i++) {
-        LI_Band band = {segments[i].start, segments[i].width, probe};
+        LI_Band band = segment_band(&segments[i], probe);
 
-        takes = glayinline_lay_indent_band(p, line_base, unit, &band) && band.width >= need;
+        takes = glayinline_lay_indent_band(p, line_base, unit, &band) && line_fits(p, &piece, &band);
       }
       if (takes) {
         break;
@@ -294,9 +305,9 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
         return meter->spent ? GLAYINLINE_OK : r;
       }
       for (size_t i = 0; i < count && !takes; i++) {
-        LI_Band band = {segments[i].start, segments[i].width, mid};
+        LI_Band band = segment_band(&segments[i], mid);
 
-        takes = glayinline_lay_indent_band(p, line_base, unit, &band) && band.width >= need;
+        takes = glayinline_lay_indent_band(p, line_base, unit, &band) && line_fits(p, &piece, &band);
       }
       if (takes) {
         hi = mid;
@@ -390,7 +401,9 @@ static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * stat
       summed = k;
     }
     event.room = lines[k].band.width;
-    event.used = glayinline_lay_flow_anchor_used(a, box->next, &sum, state->ew, lines[k].measured.hang_from, event.room);
+    event.room_part = lines[k].band.width_part;
+    event.used = glayinline_lay_flow_anchor_used(a, box->next, &sum, state->ew, lines[k].measured.hang_from,
+        (LI_Room){event.room, event.room_part}, &event.used_part);
     if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
       return r;
     }
@@ -408,16 +421,15 @@ static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * stat
     }
     if (filled == 1 && *raw_count == 1 && act_count == 1) {
       // Text that still fits, or did not before, breaks where it did: only the line's room is another.
-      LI_Band band = {act[0].start, act[0].width, top};
+      LI_Band band = segment_band(&act[0], top);
 
       if (!glayinline_lay_indent_band(p, line_base, lines[0].from, &band)) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "line indentation exceeds the supported coordinate range");
       }
-      if (!fits || lines[0].measured.natural <= band.width) {
+      if (!fits || line_fits(p, &lines[0].measured, &band)) {
         raw[0] = act[0];
-        lines[0].band.start = band.start;
-        lines[0].band.width = band.width;
+        lines[0].band = band_segment(&band);
         continue;
       }
     }
@@ -482,7 +494,8 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   }
   while (!finished && r == GLAYINLINE_OK) {
     size_t raw_count = 0, act_count = 0, filled = 0;
-    GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0, need = 0;
+    GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0;
+    LI_Room need = {0, 0};
     size_t retries = 0;
     bool stable = false, have = false, fits = false, again = false, fell = false, kept = false;
     BoxAnchors met;
@@ -519,7 +532,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           fell = kept = false;
         }
         for (size_t i = 0; i < raw_count && !room; i++) {
-          LI_Band band = {raw[i].start, raw[i].width, top};
+          LI_Band band = segment_band(&raw[i], top);
 
           if (!glayinline_lay_indent_band(p, state->line_count + resumed, unit, &band)) {
             r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -538,13 +551,22 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         if (r != GLAYINLINE_OK) {
           goto out;
         }
-        need = 0;
+        need = (LI_Room){0, 0};
         if (!fits && filled) {
           // The indent is part of what the line needs, a hanging one less of it.
           const int64_t whole = (int64_t)lines[0].measured.natural
               + glayinline_lay_line_indent(p, state->line_count + resumed, unit);
 
-          need = whole > INT32_MAX ? INT32_MAX : whole > 0 ? (GFNT_F26Dot6)whole : 0;
+          need.width = whole > INT32_MAX ? INT32_MAX : whole > 0 ? (GFNT_F26Dot6)whole : 0;
+          if (p->objects) {
+            // As exact as the room is held to it: a place for less would be refused again.
+            const int64_t part = glayinline_lay_line_part(p, lines[0].from, lines[0].to);
+
+            need.part = (LI_Part)(part - glayinline_lay_part_steps(part) * LI_PART_ONE);
+            if (glayinline_lay_line_indented(p, state->line_count + resumed, unit)) {
+              need.part += p->options.text_indent_part;
+            }
+          }
         }
         // A piece that made the line taller and was then without room for it goes on, and what stays is asked for at its own
         // height. Where the piece fits again in the room that has, and so on for ever, or where nothing fitted, the line
@@ -644,6 +666,8 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       state->hyphen_run = lines[k].hyphen ? state->hyphen_run + 1 : 0;
       state->band_starts[li] = lines[k].band.start;
       state->band_widths[li] = lines[k].band.width;
+      state->start_parts[li] = lines[k].band.start_part;
+      state->width_parts[li] = lines[k].band.width_part;
       state->line_tops[li] = top;
       state->box_of[li] = box;
       state->seg_of[li] = lines[k].segment;

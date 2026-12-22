@@ -285,7 +285,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
   options.box_count = content.box_count;
   ok = glayinline_engine_paragraph_create(a->text, a->text_length, content.spans, content.span_count, &options,
            p->allocator, &shaped, &error) == GLAYINLINE_OK
-      && glayinline_engine_paragraph_max_content(shaped, out) == GLAYINLINE_OK;
+      && glayinline_engine_paragraph_max_content(shaped, out, NULL) == GLAYINLINE_OK;
   glayinline_engine_paragraph_free(shaped);
   glayinline_lay_annotation_content_free(p->allocator, &content);
   return ok;
@@ -1178,11 +1178,11 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not shape ruby annotation text");
     }
-    if (glayinline_engine_paragraph_max_content(annotation->shaped, &annotation->advance) != GLAYINLINE_OK) {
+    if (glayinline_engine_paragraph_max_content(annotation->shaped, &annotation->advance, NULL) != GLAYINLINE_OK) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, source->base_start, GFNT_GLYPH_NONE,
           "ruby annotation advance exceeds the supported range");
     }
-    r = glayinline_engine_paragraph_layout(annotation->shaped, LI_LAYOUT_UNBOUNDED,
+    r = glayinline_engine_paragraph_layout(annotation->shaped, LI_LAYOUT_UNBOUNDED, 0,
         &annotation_layout, &child_error);
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not measure ruby annotation text");

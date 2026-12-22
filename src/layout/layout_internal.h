@@ -250,7 +250,15 @@ typedef struct {
   bool after;        // after that unit rather than before it
 } PEmpty;
 
+/** What the units before a boundary hold of what the grid leaves out of inline objects' advances. */
+typedef struct {
+  int64_t parts;   // the objects' LI_InlineObject::advance_part, summed
+  size_t objects;  // how many objects there are
+  size_t tab;      // one past the last tab, which ends at a stop: what was left out before it is in its width
+} ObjectSum;
+
 struct LI_Paragraph {
+  ObjectSum * objects;   // per unit boundary, unit_count + 1; NULL where there is no inline object
   PBox * boxes;
   size_t box_count;
   /* Where bidi reordering divides a box on an infinitely long line (CSS Writing Modes 4, 2.4.4): for each box, in
@@ -534,6 +542,7 @@ typedef struct {
   FlowGroup * groups;            // a flow's that is balanced as it is laid: its forced-break groups in order; or NULL
   size_t group_count;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
+  LI_Part * start_parts, * width_parts;  // what those of the bands leave out
   Slice * slices;
   uint8_t * slice_levels, * gjf;
   GFNT_F26Dot6 * ew, * tabadv, * cand_fit;
@@ -627,19 +636,53 @@ bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t 
 void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,
     int64_t * current, int64_t * previous);
 
+/* object_parts.c: what the grid leaves out of inline objects' advances */
+/** Sum the objects' parts, when the units are made. Returns false when memory runs out. */
+bool glayinline_lay_index_objects(LI_Paragraph * p);
+/** The stops a tab goes to, apart by this; 0 for what is no tab, or has none. */
+int64_t glayinline_lay_tab_stop(const LI_Paragraph * p, const Unit * u);
+/** What the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
+int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end);
+/** The whole steps nearest to @p part. */
+int64_t glayinline_lay_part_steps(int64_t part);
+/** The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. */
+int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
+/** glayinline_lay_over() for a paragraph with objects. */
+int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part);
+/**
+ * What the width of the units [start, end), summed on the grid, is short of when it is held to a room that leaves
+ * @p width_part out: the least number of steps with which one is no wider than the other exactly when their lengths
+ * are. 0 for a line without an object, whose text and whose room are on the grid.
+ */
+static inline int64_t glayinline_lay_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part) {
+  return p->objects ? glayinline_lay_objects_over(p, start, end, width_part) : 0;
+}
+/** Whether line @p line, which starts at unit @p start_unit, takes the paragraph's indent. */
+bool glayinline_lay_line_indented(const LI_Paragraph * p, size_t line, size_t start_unit);
+/** Move annotations, and all that is in them, by @p d along the line. */
+void glayinline_lay_shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, double d, bool vertical);
+/** Put back what the grid left out along the lines of @p engine in @p out, made from it at @p scale. */
+void glayinline_lay_along_exact(const LI_Paragraph * p, const LI_Layout * engine, GLAYINLINE_Layout * out, double scale);
+
 /* break.c */
-int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, const Unit * u,
-    int64_t pos, int64_t origin);
-int64_t glayinline_lay_eff_width(const LI_Paragraph * p, const Unit * u, int64_t pos);
+/** The width of the tab @p j, @p pos from @p origin. */
+int64_t glayinline_lay_tab_width_at(const LI_Paragraph * p, size_t j, int64_t pos, int64_t origin);
+/** The width of unit @p j on a line that starts at unit @p start, @p pos from @p origin: a tab goes to the next stop. */
+static inline int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, size_t start, size_t j, int64_t pos,
+    int64_t origin) {
+  const Unit * u = &p->units[j];
+  if (u->tab) return glayinline_lay_tab_width_at(p, j, pos, origin);
+  return (int64_t)u->width + u->edge_before + u->edge_after + (u->object ? glayinline_lay_unit_steps(p, start, j) : 0);
+}
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
 /** Whether a line after @p run successive lines ended at hyphenation points may end at one (hyphenate-limit-lines). */
 bool glayinline_lay_hyphenate_ok(const LI_Paragraph * p, size_t run);
 /** Break one line; with @p hyphenate clear, no hyphenation point ends it (hyphenate-limit-lines and -last). */
 BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at,
+    LI_Room room, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at,
     GFNT_F26Dot6 * cand_fit);
 BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t start, size_t limit, const bool * allowed,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
+    LI_Room room, GFNT_F26Dot6 tab_origin, bool hyphenate, size_t * cand_at, GFNT_F26Dot6 * cand_fit);
 /** Whether lines [first, first + count) keep hyphenate-limit-lines and `hyphenate-limit-last: always` (when @p
  *  ends_paragraph, the last of them is the paragraph's last). */
 bool glayinline_lay_hyphen_limits_hold(const LI_Paragraph * p, const size_t * starts, const bool * hyphened,
@@ -659,15 +702,15 @@ bool glayinline_lay_balance_optimum(const LI_Paragraph * p, size_t group_start, 
 bool glayinline_lay_hyphen_line_ok(const LI_Paragraph * p, size_t run, size_t index, size_t count, bool ends_paragraph);
 /** Whether hyphenate-limit-zone refuses the line [start, end) its hyphenation point in @p room: its last break that is not
  *  one leaves no more than the zone unfilled. */
-bool glayinline_lay_zone_refuses(const LI_Paragraph * p, size_t start, size_t end, int64_t room, int64_t tab_origin);
-size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, GFNT_F26Dot6 width,
+bool glayinline_lay_zone_refuses(const LI_Paragraph * p, size_t start, size_t end, LI_Room room, int64_t tab_origin);
+size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, LI_Room room,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
 size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
-    int64_t room, int64_t reserve);
-void glayinline_lay_rebalance_kept(const LI_Paragraph * p, GFNT_F26Dot6 width, size_t kept, size_t limit,
+    LI_Room room, int64_t reserve);
+void glayinline_lay_rebalance_kept(const LI_Paragraph * p, LI_Room room, size_t kept, size_t limit,
     GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened);
-size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, GFNT_F26Dot6 width,
+size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, LI_Room room,
     GFNT_F26Dot6 reserve);
 
 /* paragraph.c */
@@ -1072,7 +1115,7 @@ int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept, GFNT_F26Dot6 * out);
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
+    LI_Room room, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim);
 
 /* justify.c */
@@ -1130,9 +1173,10 @@ bool glayinline_lay_flow_anchor_on(const FlowAnchors * a, size_t i, size_t from,
 bool glayinline_lay_flow_anchor_leads(const FlowAnchors * a, size_t i, size_t from);
 /** Whether that is so of every anchor, on the paragraph's first line. */
 bool glayinline_lay_flow_anchors_lead(const FlowAnchors * a);
-/** ::GLAYINLINE_FlowEvent::used for anchor @p i: @p ew are the line's measured widths, @p sum goes on from the anchor before. */
+/** ::GLAYINLINE_FlowEvent::used for anchor @p i: @p ew are the line's measured widths, @p sum goes on from the anchor before.
+ *  @p used_part receives what it leaves out. */
 GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, FlowAnchorSum * sum, const GFNT_F26Dot6 * ew,
-    size_t hang_from, GFNT_F26Dot6 room);
+    size_t hang_from, LI_Room room, LI_Part * used_part);
 
 /* hit.c */
 /** Whether an anchor is a place in the text. */

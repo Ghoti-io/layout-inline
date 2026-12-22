@@ -184,7 +184,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_layout_columns(const LI_Paragraph 
         "column layout exceeds the supported coordinate range");
   }
   allocator = p->allocator;
-  r = glayinline_engine_paragraph_layout(p, options->inline_size, &full, error);
+  r = glayinline_engine_paragraph_layout(p, options->inline_size, options->inline_size_part, &full, error);
   if (r != GLAYINLINE_OK) return r;
   total_lines = full.line_count;
   if (full.truncated) {
@@ -274,10 +274,14 @@ GLAYINLINE_Result glayinline_engine_paragraph_layout_columns(const LI_Paragraph 
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, first->start,
           GFNT_GLYPH_NONE, "column placement exceeds the supported coordinate range");
     }
+    /* The columns before it, or after it where they go leftward. */
+    const int64_t before = !vertical && (p->para_level & 1) ? (int64_t)(options->count - 1 - ci) : (int64_t)ci;
+    const int64_t column_part = before * ((int64_t)options->inline_size_part + options->inline_gap_part);
     dx = (GFNT_F26Dot6)shifted_x;
     dy = (GFNT_F26Dot6)shifted_y;
     for (size_t li = begin; li < end; li++) {
       LI_Line * line = &full.lines[li];
+      line->column_part = column_part;
       if (!column_shift_rect(&line->box, dx, dy)
           || !column_shift_rect(&line->ink, dx, dy)
           || !column_shift_coord(&line->offset, vertical ? dy : dx)
@@ -345,6 +349,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_layout_columns(const LI_Paragraph 
       + (int64_t)options->inline_gap * (options->count - 1));
   full.width = vertical ? options->block_extent : total_inline;
   full.height = vertical ? options->inline_size : options->block_extent;
+  full.width_part = vertical ? options->inline_size_part
+      : (int64_t)options->inline_size_part * (int64_t)options->count
+          + (int64_t)options->inline_gap_part * (int64_t)(options->count - 1);
   full.ink = (LI_Rect){0};
   bool ink_set = false;
   for (size_t li = 0; li < used; li++) {

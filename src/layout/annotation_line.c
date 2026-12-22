@@ -488,7 +488,7 @@ static GLAYINLINE_Result ruby_fragment_cross_extent(const LI_Paragraph * parent,
   free_annotation_slice(parent->allocator, children, child_count);
   glayinline_lay_annotation_content_free(parent->allocator, &content);
   if (r != GLAYINLINE_OK) return glayinline_lay_error_nested(error, r, &child_error, cp_start, "could not shape a same-side ruby fragment");
-  r = glayinline_engine_paragraph_layout(fragment, LI_LAYOUT_UNBOUNDED, &layout, error);
+  r = glayinline_engine_paragraph_layout(fragment, LI_LAYOUT_UNBOUNDED, 0, &layout, error);
   if (r == GLAYINLINE_OK && layout.line_count)
     *extent = layout.lines[0].ascent + layout.lines[0].descent;
   glayinline_engine_layout_free(&layout);
@@ -920,14 +920,14 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     }
     fragment_source = *source;
     fragment_source.shaped = fragment_paragraph;
-    if (glayinline_engine_paragraph_max_content(fragment_paragraph, &fragment_source.advance) != GLAYINLINE_OK) {
+    if (glayinline_engine_paragraph_max_content(fragment_paragraph, &fragment_source.advance, NULL) != GLAYINLINE_OK) {
       glayinline_engine_paragraph_free(fragment_paragraph);
       glayinline_lay_annotation_content_free(allocator, &content);
       return GLAYINLINE_ERR_INVALID;
     }
     placement = &fragment_source;
   }
-  r = glayinline_engine_paragraph_layout(placement->shaped, LI_LAYOUT_UNBOUNDED, &shaped, error);
+  r = glayinline_engine_paragraph_layout(placement->shaped, LI_LAYOUT_UNBOUNDED, 0, &shaped, error);
   if (r != GLAYINLINE_OK) {
     goto done;
   }
@@ -980,7 +980,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   if (placement->shaped->options.ruby_spread && target > source_line->extent) {
     /* Spread over its base: laid out as wide, justified at its own opportunities (css-ruby-1 ruby-align). */
     LI_Layout wide = {0};
-    r = glayinline_engine_paragraph_layout(placement->shaped, target, &wide, error);
+    r = glayinline_engine_paragraph_layout(placement->shaped, target, 0, &wide, error);
     if (r != GLAYINLINE_OK) goto done;
     if (wide.line_count == 1) {
       glayinline_engine_layout_free(&shaped);
@@ -1173,8 +1173,8 @@ GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, 
   r = glayinline_engine_paragraph_create(text, length, &span, 1, &options, p->allocator,
       &shaped->shaped, error);
   if (r != GLAYINLINE_OK) return r;
-  r = glayinline_engine_paragraph_max_content(shaped->shaped, &shaped->advance);
-  if (r == GLAYINLINE_OK) r = glayinline_engine_paragraph_layout(shaped->shaped, LI_LAYOUT_UNBOUNDED,
+  r = glayinline_engine_paragraph_max_content(shaped->shaped, &shaped->advance, NULL);
+  if (r == GLAYINLINE_OK) r = glayinline_engine_paragraph_layout(shaped->shaped, LI_LAYOUT_UNBOUNDED, 0,
       &layout, error);
   if (r == GLAYINLINE_OK && layout.line_count) {
     shaped->ascent = layout.lines[0].ascent + shaped->descriptor.edge_over;

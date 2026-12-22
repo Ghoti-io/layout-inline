@@ -50,6 +50,7 @@
  */
 typedef struct {
   GFNT_F26Dot6 x[FLOW_WRAP_LINES_MAX], width[FLOW_WRAP_LINES_MAX], top[FLOW_WRAP_LINES_MAX];
+  LI_Part width_part[FLOW_WRAP_LINES_MAX];       ///< What the width leaves out.
   GFNT_F26Dot6 box_height[FLOW_WRAP_LINES_MAX];  ///< The height of the box the line is in.
   size_t box[FLOW_WRAP_LINES_MAX];               ///< Which box: lines of one box share the number.
 } FlowSlots;
@@ -68,12 +69,14 @@ typedef struct {
   bool path_hyphened[FLOW_WRAP_LINES_MAX];
   GFNT_F26Dot6 path_starts_x[FLOW_WRAP_LINES_MAX];
   GFNT_F26Dot6 path_widths[FLOW_WRAP_LINES_MAX];
+  LI_Part path_start_parts[FLOW_WRAP_LINES_MAX], path_width_parts[FLOW_WRAP_LINES_MAX];
   GFNT_F26Dot6 path_tops[FLOW_WRAP_LINES_MAX];
   int64_t path_advances[FLOW_WRAP_LINES_MAX];
   size_t best_starts[FLOW_WRAP_LINES_MAX + 1];
   bool best_hyphened[FLOW_WRAP_LINES_MAX];
   GFNT_F26Dot6 best_starts_x[FLOW_WRAP_LINES_MAX];
   GFNT_F26Dot6 best_widths[FLOW_WRAP_LINES_MAX];
+  LI_Part best_start_parts[FLOW_WRAP_LINES_MAX], best_width_parts[FLOW_WRAP_LINES_MAX];
   GFNT_F26Dot6 best_tops[FLOW_WRAP_LINES_MAX];
   uint64_t best_score;
   GFNT_F26Dot6 best_end_top;
@@ -84,6 +87,17 @@ typedef struct {
 static bool flow_band_valid(const LI_Band * band) {
   return band->width >= 0 && band->next_top >= 0
       && (int64_t)band->start + band->width <= INT32_MAX;
+}
+
+/** What a measured line takes, held to a room that leaves @p part out; with the hyphen it ends in when @p hyphenated. */
+static int64_t line_advance(const LI_Paragraph * p, const LayoutLineState * line, bool hyphenated, LI_Part part) {
+  const size_t end = line->unit_end;
+  int64_t advance = line->natural + glayinline_lay_over(p, line->unit_start, line->hang_from, part);
+
+  if (hyphenated && end > line->unit_start && p->units[end - 1].hyphen) {
+    advance += p->hyphen_width[p->runs[p->units[end - 1].run].span];
+  }
+  return advance;
 }
 
 /** Measure a candidate against the callback's actual-height band, retrying changed bands. */
@@ -122,7 +136,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
       continue;
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    measured = glayinline_lay_measure_line(p, start, end, band.width, top, tab_origin,
+    measured = glayinline_lay_measure_line(p, start, end, (LI_Room){band.width, band.width_part}, top, tab_origin,
         search->state->ew, search->state->tabadv, search->state->ruby_reclaim,
         search->state->spacing_trim);
     if (measured.invalid || measured.thickness < 0
@@ -134,20 +148,18 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
     result = search->constraint->band(search->constraint->ctx, top,
         measured.thickness, &actual);
     if (result != GLAYINLINE_OK || !flow_band_valid(&actual)) return false;
-    if (actual.start == raw.start && actual.width == raw.width) {
+    if (actual.start == raw.start && actual.width == raw.width && actual.start_part == raw.start_part
+        && actual.width_part == raw.width_part) {
       band = actual;
       if (!glayinline_lay_indent_band(p, line, start, &band)) return false;
       /* The tab origin can differ when the callback changes the band. */
       tab_origin = p->options.tabs_from_container ? band.start : 0;
-      measured = glayinline_lay_measure_line(p, start, end, band.width, top, tab_origin,
+      measured = glayinline_lay_measure_line(p, start, end, (LI_Room){band.width, band.width_part}, top, tab_origin,
           search->state->ew, search->state->tabadv, search->state->ruby_reclaim,
           search->state->spacing_trim);
       if (measured.invalid || measured.thickness < 0
           || top > INT32_MAX - measured.thickness) return false;
-      int64_t advance = measured.natural;
-      if (hyphenated && end > start && p->units[end - 1].hyphen) {
-        advance += p->hyphen_width[p->runs[p->units[end - 1].run].span];
-      }
+      const int64_t advance = line_advance(p, &measured, hyphenated, band.width_part);
       if (advance > band.width && band.next_top > top) {
         top = band.next_top;
         if (++search->callback_calls > search->callback_limit) {
@@ -166,7 +178,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
           }
         }
       }
-      if (hyphenated && glayinline_lay_zone_refuses(p, start, end, band.width, tab_origin)) return false;
+      if (hyphenated && glayinline_lay_zone_refuses(p, start, end, (LI_Room){band.width, band.width_part}, tab_origin)) return false;
       *out_top = top;
       *out_band = band;
       *out_measure = measured;
@@ -183,20 +195,17 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
     LayoutLineState * out_measure, int64_t * out_advance) {
   const LI_Paragraph * p = search->paragraph;
   const FlowSlots * slots = search->slots;
-  LayoutLineState measured = glayinline_lay_measure_line(p, start, end, slots->width[slot], slots->top[slot],
+  const LI_Room room = {slots->width[slot], slots->width_part[slot]};
+  LayoutLineState measured = glayinline_lay_measure_line(p, start, end, room, slots->top[slot],
       p->options.tabs_from_container ? slots->x[slot] : 0, search->state->ew, search->state->tabadv,
       search->state->ruby_reclaim, search->state->spacing_trim);
-  int64_t advance;
 
   if (measured.invalid || measured.thickness < 0) return false;
-  advance = measured.natural;
-  if (hyphenated && end > start && p->units[end - 1].hyphen) {
-    advance += p->hyphen_width[p->runs[p->units[end - 1].run].span];
-  }
+  const int64_t advance = line_advance(p, &measured, hyphenated, room.part);
   *out_measure = measured;
   *out_advance = advance;
   return advance <= slots->width[slot]
-      && !(hyphenated && glayinline_lay_zone_refuses(p, start, end, slots->width[slot],
+      && !(hyphenated && glayinline_lay_zone_refuses(p, start, end, room,
           p->options.tabs_from_container ? slots->x[slot] : 0));
 }
 
@@ -284,6 +293,10 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
           search->target_lines * sizeof search->best_starts_x[0]);
       memcpy(search->best_widths, search->path_widths,
           search->target_lines * sizeof search->best_widths[0]);
+      memcpy(search->best_start_parts, search->path_start_parts,
+          search->target_lines * sizeof search->best_start_parts[0]);
+      memcpy(search->best_width_parts, search->path_width_parts,
+          search->target_lines * sizeof search->best_width_parts[0]);
       memcpy(search->best_tops, search->path_tops,
           search->target_lines * sizeof search->best_tops[0]);
     }
@@ -360,6 +373,8 @@ static void flow_wrap_search_lines(FlowWrapSearch * search, size_t start,
     search->path_hyphened[slot] = hyphenated;
     search->path_starts_x[slot] = band.start;
     search->path_widths[slot] = band.width;
+    search->path_start_parts[slot] = band.start_part;
+    search->path_width_parts[slot] = band.width_part;
     search->path_advances[slot] = advance;
     search->path_starts[slot + 1] = end;
     if (search->path_tops[slot] > INT32_MAX - measured.thickness) continue;
@@ -435,6 +450,7 @@ static bool dp_reserve(const LI_Paragraph * p, DpTable * table) {
 typedef struct {
   int64_t advance, room;
   GFNT_F26Dot6 x, top_used, next_top;
+  LI_Part start_part, width_part;   // a band's; the slots keep theirs
   bool hyphenated;
 } DpStep;
 
@@ -459,6 +475,7 @@ static bool dp_step(FlowWrapSearch * search, size_t start, size_t end, size_t sl
     }
     /* That each box reaches the height it had is checked over the whole group, by the caller. */
     out->x = slots->x[slot];
+    out->start_part = out->width_part = 0;
     out->room = slots->width[slot];
     out->top_used = slots->top[slot];
     out->next_top = top;
@@ -475,6 +492,8 @@ static bool dp_step(FlowWrapSearch * search, size_t start, size_t end, size_t sl
     /* A defence against a callback's block position near the end of the range; no ordinary flow reaches it. */
     if (out->top_used > INT32_MAX - measured.thickness) return false;
     out->x = band.start;
+    out->start_part = band.start_part;
+    out->width_part = band.width_part;
     out->room = band.width;
     out->next_top = (GFNT_F26Dot6)(out->top_used + measured.thickness);
   }
@@ -604,6 +623,8 @@ static void flow_wrap_search_dp(FlowWrapSearch * search, size_t first, GFNT_F26D
     run = dp_run(p, step.hyphenated ? run + 1 : 0);
     search->best_starts_x[slot] = step.x;
     search->best_widths[slot] = (GFNT_F26Dot6)step.room;
+    search->best_start_parts[slot] = step.start_part;
+    search->best_width_parts[slot] = step.width_part;
     search->best_tops[slot] = step.top_used;
     advances[slot] = step.advance;
     room[slot] = step.room;
@@ -637,6 +658,7 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
   size_t * old_starts = NULL;
   bool * old_hyphened = NULL;
   GFNT_F26Dot6 * old_band_starts = NULL, * old_band_widths = NULL, * old_tops = NULL;
+  LI_Part * old_parts = NULL;
   bool changed = false, failed = false;
   size_t first_line = 0, group_start = 0;
   /* css-overflow-4: as glayinline_lay_boxes_wrap_optimize, what is kept is one group ending with the mark's line. */
@@ -649,7 +671,8 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
   old_band_starts = allocator->calloc_fn(allocator->ctx, count, sizeof *old_band_starts);
   old_band_widths = allocator->calloc_fn(allocator->ctx, count, sizeof *old_band_widths);
   old_tops = allocator->calloc_fn(allocator->ctx, count, sizeof *old_tops);
-  if (!old_starts || !old_hyphened || !old_band_starts || !old_band_widths || !old_tops) {
+  old_parts = allocator->calloc_fn(allocator->ctx, 2 * count, sizeof *old_parts);
+  if (!old_starts || !old_hyphened || !old_band_starts || !old_band_widths || !old_tops || !old_parts) {
     failed = true;
     goto done;
   }
@@ -658,6 +681,8 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
   memcpy(old_band_starts, state->band_starts, count * sizeof *old_band_starts);
   memcpy(old_band_widths, state->band_widths, count * sizeof *old_band_widths);
   memcpy(old_tops, state->line_tops, count * sizeof *old_tops);
+  memcpy(old_parts, state->start_parts, count * sizeof *old_parts);
+  memcpy(old_parts + count, state->width_parts, count * sizeof *old_parts);
 
   while (group_start < p->unit_count) {
     size_t group_end = group_start, after_group = first_line;
@@ -734,6 +759,8 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
           state->hyphened[first_line + i] = search.best_hyphened[i];
           state->band_starts[first_line + i] = search.best_starts_x[i];
           state->band_widths[first_line + i] = search.best_widths[i];
+          state->start_parts[first_line + i] = search.best_start_parts[i];
+          state->width_parts[first_line + i] = search.best_width_parts[i];
           state->line_tops[first_line + i] = search.best_tops[i];
         }
         state->starts[after_group] = group_end;
@@ -764,6 +791,8 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
     memcpy(state->band_starts, old_band_starts, count * sizeof *old_band_starts);
     memcpy(state->band_widths, old_band_widths, count * sizeof *old_band_widths);
     memcpy(state->line_tops, old_tops, count * sizeof *old_tops);
+    memcpy(state->start_parts, old_parts, count * sizeof *old_parts);
+    memcpy(state->width_parts, old_parts + count, count * sizeof *old_parts);
   }
 done:
   allocator->free_fn(allocator->ctx, old_starts);
@@ -771,6 +800,7 @@ done:
   allocator->free_fn(allocator->ctx, old_band_starts);
   allocator->free_fn(allocator->ctx, old_band_widths);
   allocator->free_fn(allocator->ctx, old_tops);
+  allocator->free_fn(allocator->ctx, old_parts);
 }
 
 /** Apply the whitespace-only last-line move using the callback band at each candidate height. */
@@ -855,9 +885,13 @@ void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
             state->hyphened[last] = false;
             state->band_starts[previous] = best_previous_band.start;
             state->band_widths[previous] = best_previous_band.width;
+            state->start_parts[previous] = best_previous_band.start_part;
+            state->width_parts[previous] = best_previous_band.width_part;
             state->line_tops[previous] = best_previous_top;
             state->band_starts[last] = best_last_band.start;
             state->band_widths[last] = best_last_band.width;
+            state->start_parts[last] = best_last_band.start_part;
+            state->width_parts[last] = best_last_band.width_part;
             state->line_tops[last] = best_last_top;
           }
         }
@@ -904,7 +938,7 @@ static size_t boxes_greedy_count(const FlowWrapSearch * search, size_t start, in
 
     if (cursor >= search->group_end) return SIZE_MAX;  /* A narrower measure never makes fewer lines. */
     if (width < 0) return SIZE_MAX;  /* Not a width to ask the breaker for (it would say the same, by overflowing). */
-    line = glayinline_lay_break_one_line(p, cursor, (GFNT_F26Dot6)width,
+    line = glayinline_lay_break_one_line(p, cursor, (LI_Room){(GFNT_F26Dot6)width, slots->width_part[slot]},
         p->options.tabs_from_container ? slots->x[slot] : 0, glayinline_lay_hyphenate_ok(p, run),
         search->state->cand_at, search->state->cand_fit);
     if (line.end <= cursor || line.end > search->group_end) return SIZE_MAX;
@@ -1013,6 +1047,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     for (size_t i = 0; i < group_lines; i++) {
       slots.x[i] = state->band_starts[first_line + i];
       slots.width[i] = state->band_widths[first_line + i];
+      slots.width_part[i] = state->width_parts[first_line + i];
       slots.top[i] = state->line_tops[first_line + i];
       slots.box[i] = state->box_of[first_line + i];
       slots_room[i] = slots.width[i];

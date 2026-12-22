@@ -192,6 +192,17 @@ static GLAYINLINE_Result to26(double v, double scale, bool sign, GFNT_F26Dot6 * 
   return GLAYINLINE_OK;
 }
 
+/** A length along the line in, and what the nearest step leaves out of it (object_parts.c). */
+static GLAYINLINE_Result along_in(double v, double scale, bool sign, GFNT_F26Dot6 * out, LI_Part * part) {
+  const GLAYINLINE_Result r = to26(v, scale, sign, out);
+  double rest = r == GLAYINLINE_OK ? v * scale - (double)*out : 0;
+
+  /* What the product of two doubles is off by is not a part of a step. */
+  if (magnitude(rest) < 1.0 / 1048576) rest = 0;
+  *part = (LI_Part)round_half_away(rest * (double)LI_PART_ONE);
+  return r;
+}
+
 /** A ratio in (a multiple, a fraction): finite, nonnegative unless @p sign, as 16.16. */
 /**
  * One of an object's two extents in, on the grid step at or below it, with what that leaves out (block_exact() puts it
@@ -219,6 +230,11 @@ static GLAYINLINE_Result to16(double v, bool sign, int32_t * out) {
   }
   *out = (int32_t)round_half_away(v * 65536.0);
   return GLAYINLINE_OK;
+}
+
+/** A length along the line out, with what the grid leaves out of it. */
+static double along_out(GFNT_F26Dot6 v, LI_Part part, double scale) {
+  return ((double)v + (double)part / (double)LI_PART_ONE) / scale;
 }
 
 static double from26(GFNT_F26Dot6 v, double scale) {
@@ -300,7 +316,8 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   }
   n = &c->objects[c->object_count];
   memset(n, 0, sizeof *n);
-  if ((r = to26(clamped_length(c, o->advance, API_ALONG, &c->along), c->scale, false, &n->advance)) != GLAYINLINE_OK
+  if ((r = along_in(clamped_length(c, o->advance, API_ALONG, &c->along), c->scale, false, &n->advance,
+               &n->advance_part)) != GLAYINLINE_OK
       || (r = extent_in(clamped_length(c, o->ascent, API_ACROSS, &c->across), c->scale, &n->ascent, &n->ascent_rest)) != GLAYINLINE_OK
       || (r = extent_in(clamped_length(c, o->descent, API_ACROSS, &c->across), c->scale, &n->descent, &n->descent_rest)) != GLAYINLINE_OK
       || (r = align_in(o->baseline_shift, o->baseline_shift_value, c->scale, &n->baseline_shift_value)) != GLAYINLINE_OK) {
@@ -507,7 +524,16 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     return r;
   }
   if (s->inline_object) {
-    return object_in(c, s->inline_object, &o->inline_object);
+    if ((r = object_in(c, s->inline_object, &o->inline_object)) == GLAYINLINE_OK) {
+      LI_InlineObject * object = &c->objects[c->object_count - 1];
+      GFNT_F26Dot6 spacing;
+      LI_Part part;
+
+      /* The spacing of the object's span is on the grid with its advance. A leader is copies of a glyph's length. */
+      r = along_in(s->letter_spacing, c->scale, true, &spacing, &part);
+      object->advance_part = object->leader ? 0 : object->advance_part + part;
+    }
+    return r;
   }
   return GLAYINLINE_OK;
 }
@@ -925,7 +951,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
       }
     }
     if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
-        && (r = to26(options->text_indent, c.scale, true, &o.text_indent)) == GLAYINLINE_OK
+        && (r = along_in(options->text_indent, c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK
         && (r = to26(options->text_group_space, c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
         && (r = to26(options->hyphenate_limit_zone, c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
         && (r = to16(options->hyphenate_limit_zone_fraction, false, &o.hyphenate_limit_zone_fraction))
@@ -1409,6 +1435,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     for (end = i + 1; end < engine->line_count && same_box(&engine->lines[end], &engine->lines[end - 1]); end++) {}
     block_exact(engine, out, i, end, p->scale);
   }
+  if (p->object_count) glayinline_lay_along_exact(p->engine, engine, out, p->scale);
   out->allocator = a;
   out->storage_ = st;
   out->paragraph_ = p;
@@ -1441,12 +1468,13 @@ static const LI_Layout * engine_layout(const GLAYINLINE_Paragraph * paragraph, c
 }
 
 /** A width the caller gives along the lines: GLAYINLINE_UNBOUNDED, or finite and nonnegative. */
-static GLAYINLINE_Result width_in(double width, double scale, GFNT_F26Dot6 * out) {
+static GLAYINLINE_Result width_in(double width, double scale, GFNT_F26Dot6 * out, LI_Part * part) {
+  *part = 0;
   if (not_finite(width) && width > 0) { /* +infinity: NaN compares false */
     *out = LI_LAYOUT_UNBOUNDED;
     return GLAYINLINE_OK;
   }
-  return to26(width, scale, false, out);
+  return along_in(width, scale, false, out, part);
 }
 
 static GLAYINLINE_Result refuse(GLAYINLINE_Error * error, GLAYINLINE_Result r) {
@@ -1474,7 +1502,7 @@ static void shift_runs(GLAYINLINE_LineRun * runs, size_t count, double d, bool v
   }
 }
 
-static void shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, double d, bool vertical) {
+void glayinline_lay_shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, double d, bool vertical) {
   for (size_t i = 0; i < count; i++) {
     if (vertical) items[i].box.y += d;
     else items[i].box.x += d;
@@ -1485,7 +1513,7 @@ static void shift_annotations(GLAYINLINE_LineAnnotation * items, size_t count, d
     }
     for (size_t b = 0; b < items[i].box_count; b++) ((GLAYINLINE_BoxPiece *)items[i].boxes)[b].pos += d;
     shift_runs((GLAYINLINE_LineRun *)items[i].runs, items[i].run_count, d, vertical);
-    shift_annotations((GLAYINLINE_LineAnnotation *)items[i].children, items[i].child_count, d, vertical);
+    glayinline_lay_shift_annotations((GLAYINLINE_LineAnnotation *)items[i].children, items[i].child_count, d, vertical);
   }
 }
 
@@ -1510,13 +1538,13 @@ static GLAYINLINE_Result layout_beyond_range(const GLAYINLINE_Paragraph * paragr
   memset(&near_end, 0, sizeof near_end);
   memset(&inside, 0, sizeof inside);
   if (paragraph->engine == NULL
-      || glayinline_engine_paragraph_max_content(paragraph->engine, &content) != GLAYINLINE_OK || content > w2) {
+      || glayinline_engine_paragraph_max_content(paragraph->engine, &content, NULL) != GLAYINLINE_OK || content > w2) {
     return refuse(error, GLAYINLINE_ERR_LIMIT);
   }
-  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w2, &inside, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w2, 0, &inside, error)) != GLAYINLINE_OK) {
     return r;
   }
-  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w1, &near_end, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w1, 0, &near_end, error)) != GLAYINLINE_OK) {
     glayinline_engine_layout_free(&inside);
     return r;
   }
@@ -1577,7 +1605,7 @@ static GLAYINLINE_Result layout_beyond_range(const GLAYINLINE_Paragraph * paragr
           if (full_box) l->box.width = width;
         }
         shift_runs((GLAYINLINE_LineRun *)l->runs, l->run_count, d, vertical);
-        shift_annotations((GLAYINLINE_LineAnnotation *)l->annotations, l->annotation_count, d, vertical);
+        glayinline_lay_shift_annotations((GLAYINLINE_LineAnnotation *)l->annotations, l->annotation_count, d, vertical);
         for (size_t b = 0; b < l->box_count; b++) ((GLAYINLINE_BoxPiece *)l->boxes)[b].pos += d;
         if (l->ink.width > 0 && l->ink.height > 0) {
           if (!ink_set) {
@@ -1608,19 +1636,20 @@ static GLAYINLINE_Result paragraph_layout_inner(const GLAYINLINE_Paragraph * par
     GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   LI_Layout engine;
   GFNT_F26Dot6 w;
+  LI_Part part;
   GLAYINLINE_Result r;
 
   if (!paragraph || !out) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a paragraph and an output are required");
   }
-  if ((r = width_in(width, paragraph->scale, &w)) != GLAYINLINE_OK) {
+  if ((r = width_in(width, paragraph->scale, &w, &part)) != GLAYINLINE_OK) {
     if (r == GLAYINLINE_ERR_LIMIT && !not_finite(width) && width > 0 && width * paragraph->scale <= 4503599627370496.0) {   // 2^52 steps
       return layout_beyond_range(paragraph, width, out, error);   // beyond the range of the paragraph's grid
     }
     return refuse(error, r);
   }
   memset(&engine, 0, sizeof engine);
-  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w, &engine, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w, part, &engine, error)) != GLAYINLINE_OK) {
     return r;
   }
   return layout_out(paragraph, &engine, out, error);
@@ -1636,26 +1665,28 @@ GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * parag
 
 GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLINE_Paragraph * paragraph, double * out) {
   GFNT_F26Dot6 v = 0;
+  LI_Part part = 0;
   GLAYINLINE_Result r;
 
   if (!paragraph || !out) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = glayinline_engine_paragraph_min_content(paragraph->engine, &v)) == GLAYINLINE_OK) {
-    *out = from26(v, paragraph->scale);
+  if ((r = glayinline_engine_paragraph_min_content(paragraph->engine, &v, &part)) == GLAYINLINE_OK) {
+    *out = along_out(v, part, paragraph->scale);
   }
   return r;
 }
 
 GLAYINLINE_Result glayinline_paragraph_max_content(const GLAYINLINE_Paragraph * paragraph, double * out) {
   GFNT_F26Dot6 v = 0;
+  LI_Part part = 0;
   GLAYINLINE_Result r;
 
   if (!paragraph || !out) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = glayinline_engine_paragraph_max_content(paragraph->engine, &v)) == GLAYINLINE_OK) {
-    *out = from26(v, paragraph->scale);
+  if ((r = glayinline_engine_paragraph_max_content(paragraph->engine, &v, &part)) == GLAYINLINE_OK) {
+    *out = along_out(v, part, paragraph->scale);
   }
   return r;
 }
@@ -1900,6 +1931,7 @@ typedef struct {
 static GLAYINLINE_Result paragraph_layout_columns_inner(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_ColumnOptions * options, GLAYINLINE_ColumnLayout * out, GLAYINLINE_Error * error) {
   LI_ColumnOptions o;
+  LI_Part extent_part;   /* across the lines, where only the grid's heights are partitioned */
   ColumnStorage * st;
   const GLAYINLINE_Allocator * a;
   GLAYINLINE_Result r;
@@ -1914,9 +1946,9 @@ static GLAYINLINE_Result paragraph_layout_columns_inner(const GLAYINLINE_Paragra
   o.overflow = options->overflow;
   o.orphans = options->orphans;
   o.widows = options->widows;
-  if ((r = to26(options->inline_size, paragraph->scale, false, &o.inline_size)) != GLAYINLINE_OK
-      || (r = to26(options->inline_gap, paragraph->scale, false, &o.inline_gap)) != GLAYINLINE_OK
-      || (r = width_in(options->block_extent, paragraph->scale, &o.block_extent)) != GLAYINLINE_OK) {
+  if ((r = along_in(options->inline_size, paragraph->scale, false, &o.inline_size, &o.inline_size_part)) != GLAYINLINE_OK
+      || (r = along_in(options->inline_gap, paragraph->scale, false, &o.inline_gap, &o.inline_gap_part)) != GLAYINLINE_OK
+      || (r = width_in(options->block_extent, paragraph->scale, &o.block_extent, &extent_part)) != GLAYINLINE_OK) {
     return refuse(error, r);
   }
   a = paragraph->allocator;
@@ -2004,8 +2036,8 @@ static GLAYINLINE_Result bridge_band(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 
   if (r != GLAYINLINE_OK) {
     return r;
   }
-  if ((r = to26(band.start, b->scale, true, &out->start)) != GLAYINLINE_OK
-      || (r = to26(band.width, b->scale, false, &out->width)) != GLAYINLINE_OK) {
+  if ((r = along_in(band.start, b->scale, true, &out->start, &out->start_part)) != GLAYINLINE_OK
+      || (r = along_in(band.width, b->scale, false, &out->width, &out->width_part)) != GLAYINLINE_OK) {
     return r;
   }
   /* No later room: next_top at or before top, or not a number at all. */
@@ -2038,8 +2070,8 @@ static GLAYINLINE_Result exclusions_in(const GLAYINLINE_Allocator * a, const GLA
   if (!in || (in->count && !in->items)) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = to26(in->start, scale, true, &out->start)) != GLAYINLINE_OK
-      || (r = to26(in->width, scale, false, &out->width)) != GLAYINLINE_OK) {
+  if ((r = along_in(in->start, scale, true, &out->start, &out->start_part)) != GLAYINLINE_OK
+      || (r = along_in(in->width, scale, false, &out->width, &out->width_part)) != GLAYINLINE_OK) {
     return r;
   }
   if (!in->count) {
@@ -2129,8 +2161,8 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
     if (not_finite(b->segments[i].start) || not_finite(b->segments[i].width)) {
       return GLAYINLINE_ERR_INVALID;
     }
-    if ((r = to26(b->segments[i].start, b->scale, true, &out[i].start)) != GLAYINLINE_OK
-        || (r = to26(b->segments[i].width, b->scale, false, &out[i].width)) != GLAYINLINE_OK) {
+    if ((r = along_in(b->segments[i].start, b->scale, true, &out[i].start, &out[i].start_part)) != GLAYINLINE_OK
+        || (r = along_in(b->segments[i].width, b->scale, false, &out[i].width, &out[i].width_part)) != GLAYINLINE_OK) {
       return r;
     }
   }
@@ -2142,12 +2174,13 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
   return GLAYINLINE_OK;
 }
 
-static GLAYINLINE_Result bridge_lower(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, GFNT_F26Dot6 width,
+static GLAYINLINE_Result bridge_lower(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Room width,
     GFNT_F26Dot6 * next_top) {
   BoxBridge * b = ctx;
   const double t = from26(top, b->scale);
   double next = t;
-  GLAYINLINE_Result r = b->options->lower(b->options->ctx, t, from26(height, b->scale), from26(width, b->scale), &next);
+  GLAYINLINE_Result r = b->options->lower(b->options->ctx, t, from26(height, b->scale),
+      along_out(width.width, width.part, b->scale), &next);
 
   *next_top = top;
   if (r == GLAYINLINE_OK
@@ -2169,8 +2202,8 @@ static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   e.anchor = event->anchor;
   e.top = from26(event->top, b->scale);
   e.height = from26(event->height, b->scale);
-  e.used = from26(event->used, b->scale);
-  e.room = from26(event->room, b->scale);
+  e.used = along_out(event->used, event->used_part, b->scale);
+  e.room = along_out(event->room, event->room_part, b->scale);
   e.leading = event->leading;
   e.end = event->end;
   answer.placed = false;
@@ -2727,7 +2760,7 @@ GLAYINLINE_Result glayinline_layout_block_ellipsis_cut(const GLAYINLINE_Paragrap
   for (end = start; end < p->unit_count && p->cp_byte[p->units[end].cp_start] < l->end; end++) {}
   const int64_t room = vertical ? l->box.height : l->box.width;
   const int64_t origin = p->options.tabs_from_container ? (vertical ? l->box.y : l->box.x) : 0;
-  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, origin, room, mark);
+  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, origin, (LI_Room){(GFNT_F26Dot6)room, l->width_part}, mark);
   *byte = cut < p->unit_count ? p->cp_byte[p->units[cut].cp_start] : p->cp_byte[p->length];
   return GLAYINLINE_OK;
 }

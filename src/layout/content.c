@@ -43,9 +43,22 @@
 
 /* ------------------------------------------------------------ content widths */
 
+/** A width of whole steps and what the grid left out of the objects in it, in LI_PART_ONE to the step. */
+static int64_t whole_width(int64_t steps, int64_t part) {
+  return (part ? steps - glayinline_lay_part_steps(part) : steps) * LI_PART_ONE + part;
+}
+
+static void width_out(int64_t whole, GFNT_F26Dot6 * out, LI_Part * part) {
+  const int64_t steps = glayinline_lay_part_steps(whole);
+
+  *out = (GFNT_F26Dot6)steps;
+  if (part) *part = (LI_Part)(whole - steps * LI_PART_ONE);
+}
+
 GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p,
-    GFNT_F26Dot6 * out) {
-  int64_t total = 0, fit = 0, widest = 0, end_extra = 0;
+    GFNT_F26Dot6 * out, LI_Part * part) {
+  /* The widest is in LI_PART_ONE to the step, the rest in steps. */
+  int64_t total = 0, fit = 0, fit_part = 0, widest = 0, end_extra = 0;
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
 
@@ -72,12 +85,13 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       total -= trim_previous;
       fit -= trim_previous;
     }
-    int64_t unit_width = glayinline_lay_eff_width(p, u, total);
+    int64_t unit_width = glayinline_lay_eff_width_at(p, seg, j, total, 0);
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       fit = total;
+      if (p->objects) fit_part = glayinline_lay_line_part(p, seg, j + 1);
       end_extra = u->line_trail;
       if (!u->hard && !u->space && !glayinline_lay_preformatted(p, u)
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
@@ -99,35 +113,36 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       if (trim_end && shown >= trim_end) shown -= trim_end;
     }
     if (shown > INT32_MAX || shown < INT32_MIN) return GLAYINLINE_ERR_INVALID;
-    if (shown > widest) {
-      widest = shown;
+    if (whole_width(shown, fit_part) > widest) {
+      widest = whole_width(shown, fit_part);
     }
     if (ends) {
-      total = fit = end_extra = 0;
+      total = fit = fit_part = end_extra = 0;
       line_start = true;
       seg = j + 1;
     }
     else line_start = false;
   }
-  if (p->trail_empty_width > widest) widest = p->trail_empty_width;
+  if (whole_width(p->trail_empty_width, 0) > widest) widest = whole_width(p->trail_empty_width, 0);
   {
     // A tab at the start of a stretch is a whole tab stop wide there and only the way to the next
     // stop in the unbroken line, so the stretches can add up to more than the line: a width at
     // which the line does not wrap needs no more than the line.
     GFNT_F26Dot6 max = 0;
+    LI_Part max_part = 0;
 
-    if (glayinline_engine_paragraph_max_content(p, &max) != GLAYINLINE_OK) return GLAYINLINE_ERR_INVALID;
-    if (widest > max) {
-      widest = max;
+    if (glayinline_engine_paragraph_max_content(p, &max, &max_part) != GLAYINLINE_OK) return GLAYINLINE_ERR_INVALID;
+    if (widest > max * LI_PART_ONE + max_part) {
+      widest = max * LI_PART_ONE + max_part;
     }
   }
-  *out = widest;
+  width_out(widest, out, part);
   return GLAYINLINE_OK;
 }
 
 GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p,
-    GFNT_F26Dot6 * out) {
-  int64_t total = 0, fit = 0, widest = 0, end_trim = 0, end_extra = 0;
+    GFNT_F26Dot6 * out, LI_Part * part) {
+  int64_t total = 0, fit = 0, fit_part = 0, widest = 0, end_trim = 0, end_extra = 0;
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
 
@@ -145,12 +160,13 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       total -= trim_previous;
       fit -= trim_previous;
     }
-    int64_t unit_width = glayinline_lay_eff_width(p, u, total);
+    int64_t unit_width = glayinline_lay_eff_width_at(p, seg, j, total, 0);
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       fit = total;
+      if (p->objects) fit_part = glayinline_lay_line_part(p, seg, j + 1);
       end_extra = u->line_trail;
       end_trim = 0;
       // `trim-both` trims a closing mark at the end of every line, so a line that ends at this unit is
@@ -168,22 +184,22 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
           ? glayinline_lay_hang_line(p, seg, j + 1, fit, LI_LAYOUT_UNBOUNDED, NULL, NULL, NULL, NULL, NULL)
           : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, fit, LI_LAYOUT_UNBOUNDED);
     }
-    if (fit - end_trim > widest) {
-      widest = fit - end_trim;
+    if (whole_width(fit - end_trim, fit_part) > widest) {
+      widest = whole_width(fit - end_trim, fit_part);
     }
-    if ((glayinline_lay_ends_line(u) || j + 1 == p->unit_count) && fit - end_trim + end_extra > widest) {
-      widest = fit - end_trim + end_extra;   /* the line ends here, so a cloned end edge repeats */
+    if ((glayinline_lay_ends_line(u) || j + 1 == p->unit_count) && whole_width(fit - end_trim + end_extra, fit_part) > widest) {
+      widest = whole_width(fit - end_trim + end_extra, fit_part);   /* the line ends here, so a cloned end edge repeats */
     }
     if (glayinline_lay_ends_line(u)) {
       end_trim = 0;
       end_extra = 0;
-      total = fit = 0;
+      total = fit = fit_part = 0;
       line_start = true;
       seg = j + 1;
     }
     else line_start = false;
   }
-  if (p->trail_empty_width > widest) widest = p->trail_empty_width;
-  *out = (GFNT_F26Dot6)widest;
+  if (whole_width(p->trail_empty_width, 0) > widest) widest = whole_width(p->trail_empty_width, 0);
+  width_out(widest, out, part);
   return GLAYINLINE_OK;
 }

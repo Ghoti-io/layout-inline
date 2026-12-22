@@ -987,8 +987,9 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
 
 /** Measure the shaped units that will be placed on one line. */
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
-    GFNT_F26Dot6 width, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
+    LI_Room room, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,
     GFNT_F26Dot6 * tabadv, GFNT_F26Dot6 * ruby_reclaim, GFNT_F26Dot6 * spacing_trim) {
+  const GFNT_F26Dot6 width = room.width;
   LayoutLineState state = {0};
   GFNT_F26Dot6 pos = 0;
   bool inline_mode = p->options.strut || p->box_count || p->mixed_baselines;
@@ -1068,7 +1069,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       spacing_trim[j - 1] += (GFNT_F26Dot6)trim_previous;
     }
     /* A line that starts inside a cloned element repeats that element's start edge before its first unit. */
-    ew[j] = glayinline_lay_eff_width_at(p, unit, pos + (j == start ? unit->line_lead : 0), tab_origin);
+    ew[j] = glayinline_lay_eff_width_at(p, start, j, pos + (j == start ? unit->line_lead : 0), tab_origin);
     if (j == start) ew[j] += unit->line_lead;
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, ew[j]);
     ew[j] -= (GFNT_F26Dot6)trim_current;
@@ -1227,13 +1228,15 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = state.hang_from; j < end; j++) {
     state.natural += p->units[j].edge_before + p->units[j].edge_after;
   }
+  /* How wide the line is, held to its room: what hangs or is trimmed where it does not fit goes by this. */
+  const int64_t over = glayinline_lay_over(p, start, state.hang_from, room.part);
   if (start == 0 && glayinline_lay_hang_start(p, 0)) state.start_hang = 1;
   if (p->hang_mixed && state.hang_from > start) {
     /* The units at the line's visual edges, found from its visual order, hang. */
     size_t su, eu;
     int64_t sa, ea;
 
-    glayinline_lay_hang_line(p, start, state.hang_from, state.natural, width, ew, &su, &sa, &eu, &ea);
+    glayinline_lay_hang_line(p, start, state.hang_from, state.natural + over, width, ew, &su, &sa, &eu, &ea);
     if (sa > 0) {
       ew[su] -= (GFNT_F26Dot6)sa;
       state.natural -= (GFNT_F26Dot6)sa;
@@ -1251,7 +1254,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     /* A closing mark or a stop that hangs takes no room, and the line is that much narrower. */
     const size_t last = state.hang_from - 1;
     const int64_t hung = ew[last] > 0
-        ? glayinline_lay_hang_end(p, last, last + 1, ew[last], state.natural, width) : 0;
+        ? glayinline_lay_hang_end(p, last, last + 1, ew[last], state.natural + over, width) : 0;
 
     if (hung > 0) {
       ew[last] -= (GFNT_F26Dot6)hung;
@@ -1261,12 +1264,12 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     }
   }
   if (state.hang_from > start && !state.end_hang
-      && (state.natural > width || glayinline_lay_text_spacing_end_always_trim(p, state.hang_from - 1))
+      && (state.natural + over > width || glayinline_lay_text_spacing_end_always_trim(p, state.hang_from - 1))
       && glayinline_lay_text_spacing_end_fit_trim(p, state.hang_from - 1)) {
     size_t last = state.hang_from - 1;
     if (glayinline_lay_text_spacing_punctuation(p, &p->units[last]) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, last);
-      if (trim_end && (glayinline_lay_text_spacing_end_always_trim(p, last) || state.natural - trim_end <= width)
+      if (trim_end && (glayinline_lay_text_spacing_end_always_trim(p, last) || state.natural + over - trim_end <= width)
           && trim_end <= ew[last]) {
         ew[last] -= (GFNT_F26Dot6)trim_end;
         state.natural -= (GFNT_F26Dot6)trim_end;
