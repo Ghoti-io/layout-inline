@@ -170,12 +170,15 @@ static GFNT_F26Dot6 on_step(double top) {
 }
 
 /**
- * The height of a measured line, exact but for the last bits, by which the sums of two equal lines may differ. The one
- * band's answers are to places on the grid, and `text-wrap` moves its lines there: such a flow is on the grid throughout.
+ * The height of a measured line, exact but for the last bits, by which the sums of two equal lines may differ. What is
+ * dropped adds up from line to line, so it is far below the grain of the places that come out (block_grain() in api.c):
+ * 2^-36 of a step, taken from the part under a step so that no height is too great for it. The one band's answers are to
+ * places on the grid, and `text-wrap` moves its lines there: such a flow is on the grid throughout.
  */
 static double line_height(const LI_FlowSpec * spec, const LayoutLineState * line) {
-  return spec->band ? (double)line->thickness
-      : glayinline_lay_f64(glayinline_lay_unit(line->exact_thickness * 65536)) / 65536;
+  const double whole = (double)line->thickness, fine = 68719476736.0;
+
+  return spec->band ? whole : whole + glayinline_lay_f64(glayinline_lay_unit((line->exact_thickness - whole) * fine)) / fine;
 }
 
 /** A segment as the band of a line at @p top. */

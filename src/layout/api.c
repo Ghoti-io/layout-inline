@@ -1117,14 +1117,19 @@ static double on_grain(double v, double grain) {
 }
 
 /**
- * The grain of what comes out across the lines: a power of two at most 1/65536 of a step. The engine's steps are not the
- * caller's, so lengths that went in as whole 1/64 px come back off by the last bits of a double, and a baseline on half a
- * device pixel must not fall under the half by those.
+ * The grain of what comes out across the lines: a power of two at most 2^-28 of a step. It gives a caller two things. The
+ * engine's steps are not the caller's, so lengths that went in as whole 1/64 px come back off by the last bits of a double,
+ * and a baseline on half a device pixel must not fall under the half by those: on the grain they come out as their sum. And
+ * the difference of two places is exact, for both are on one binary grid, wherever the line's origin is.
+ *
+ * A length that is on no such grid (95.168) comes out up to half a grain off, so the grain is far below any use of a place.
+ * It is no finer because it has to stay above what a sum in doubles loses at the far end of the engine's range: at 2^-32 the
+ * places of objects clamped to that range no longer come out as they went in.
  */
 static double block_grain(double scale) {
   double grain = 1;
-  while (grain * scale * 65536 > 1) grain /= 2;
-  while (grain * scale * 131072 <= 1) grain *= 2;
+  while (grain * scale * 268435456.0 > 1) grain /= 2;
+  while (grain * scale * 536870912.0 <= 1) grain *= 2;
   return grain;
 }
 

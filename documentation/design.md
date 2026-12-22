@@ -1941,12 +1941,15 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   box aligns to its edges, and what marks add to it. A line is placed at the nearest steps, for which the
   coordinates of the engine are made, and what each step leaves out is put back when the lines come out (`block_exact()`
   in `api.c`). Boxes, baselines, pens, ruby and the pieces of inline boxes come out so; what went in as whole 1/64 of the caller's unit
-  comes out as their sum to the last bit, for what comes out is on a power of two at most 1/65536 of a step
-  (`ABaselineIsTheExactSumOfWhatIsOverIt`, `ARubyStandsOnItsBaseExactly`, `ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`).
+  comes out as their sum to the last bit, and the difference of two places is exact, for what comes out is on a power of two at
+  most 2^-28 of a step (`block_grain()`, which says why no finer). Any other length comes out within half of that
+  (`ABaselineIsTheExactSumOfWhatIsOverIt`, `ARubyStandsOnItsBaseExactly`, `ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`,
+  `ALengthThatIsNoWholeSixtyFourthComesOutAsItWentIn`).
   A line box is exactly as high as what makes it so. In a flow of boxes (`glayinline_paragraph_layout_boxes()`) it also begins
   exactly where the heights over it and the caller's own places add up to, and so do the tops and heights the callbacks are
   told: the caller compares them with lengths of its own, and rounded to a step they can fall on the wrong side of one
-  (`AFlowTellsItsCallerExactPlaces`). Elsewhere, and where a flow has one band, it begins on the grid, so it may reach
+  (`AFlowTellsItsCallerExactPlaces`). The engine adds the heights in its own steps, so far down a flow the sum may be off by
+  the last bits: a hundred lines are held to be exact (`APlaceFarDownAFlowIsStillTheExactSum`). Elsewhere, and where a flow has one band, it begins on the grid, so it may reach
   less than two steps into the next: a caller that wants no such error stacks the lines by their thickness. Hit tests, carets,
   range rectangles, decorations and ink are on the grid.
 - **So is its advance along the line.** The text of a line is on the grid; its objects are as long as they were given, and

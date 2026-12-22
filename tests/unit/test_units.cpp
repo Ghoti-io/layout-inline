@@ -634,6 +634,87 @@ TEST(Units, ABaselineIsTheExactSumOfWhatIsOverIt) {
   EXPECT_GT(between, 300u) << "sizes at which a device pixel is no whole number of the engine's units";
 }
 
+TEST(Units, APlaceFarDownAFlowIsStillTheExactSum) {
+  // Lines whose height is no whole number of the engine's units: what each is off by adds up, and must not reach the places that
+  // come out.
+  struct Told {
+    double height;
+    size_t asked = 0, off = 0;
+  };
+  const size_t lines = 100;
+  std::string text;
+  for (size_t i = 0; i < lines; i++) {
+    text += "A\n";
+  }
+  for (const double size : {9.171875, 17.546875, 30.0}) {
+    Told told;
+    told.height = size + 5 + 37 / 64.0;
+    Font font(1000);
+    const GFNT_Face * faces[1] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    span.style.metrics_step = 1;
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, told.height};
+    GLAYINLINE_ParagraphOptions options{};
+    options.device_pixel_ratio = 1;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_FlowOptions flow{};
+    flow.ctx = &told;
+    flow.block_limit = HUGE_VAL;
+    flow.boxes = [](void * ctx, double top, double height, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+      Told & t = *static_cast<Told *>(ctx);
+      if (height > 0) {
+        t.off += t.asked < 100 && top != static_cast<double>(t.asked) * t.height;
+        t.asked++;
+      }
+      segments[0] = {0, 100};
+      *count = 1;
+      return GLAYINLINE_OK;
+    };
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(p, &flow, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(layout.line_count, lines);
+    EXPECT_GE(told.asked, lines);
+    EXPECT_EQ(told.off, 0u) << "places told at " << size;
+    size_t off = 0;
+    for (size_t i = 0; i < lines; i++) {
+      const double top = static_cast<double>(i) * told.height;
+      off += layout.lines[i].box.y != top || layout.lines[i].baseline != top + layout.lines[0].baseline;
+    }
+    EXPECT_EQ(off, 0u) << "lines at " << size;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(Units, ALengthThatIsNoWholeSixtyFourthComesOutAsItWentIn) {
+  // Places are on a binary grid, so that the difference of two is exact; one much finer than any use of a place, so that a caller
+  // who counts in tenths does not see it.
+  for (const double height : {40.3, 95.168, 66.4, 56.9}) {
+    for (const double size : {10.0, 16.0, 20.0}) {
+      Font font(1000);
+      const GFNT_Face * faces[1] = {font.face};
+      GLAYINLINE_TextSpan span{};
+      span.length = 1;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = size;
+      span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height};
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+      EXPECT_NEAR(layout.lines[0].box.height, height, 1e-9) << size;
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
+  }
+}
+
 TEST(Units, AFlowTellsItsCallerExactPlaces) {
   // Lines one under another are where the heights over them add up to, however many, and so is what a flow's callbacks are
   // told: a caller holds these against lengths of its own, in 1/64 px, and one a part of a step over is the next 1/64 px.
