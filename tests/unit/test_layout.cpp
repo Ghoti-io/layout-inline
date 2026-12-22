@@ -23395,6 +23395,12 @@ TEST(LayoutAnchor, AnEmptyBoxsEdgesLieBeforeItOrAfterItAsTheBoxDoes) {
       {"where a line is broken, after one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 1, 5, 1, 0},
       {"where a line is broken, before one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 0, 5, 0, 4},
   }, normal);
+  // One that holds it has an edge on each side, also where the text before it is what it is measured from (Chromium 159 and
+  // Firefox 162).
+  expect_among_empties({
+      {"at the end, held by one", "aa", {{2, 2, 0}}, 2, 1, 1, 10, 0, 3},
+      {"at the end, held by one, after its child", "aa", {{2, 2, 0}, {2, 2, 1}}, 2, 1, 2, 10, 0, 5},
+  }, normal);
   GLAYINLINE_ParagraphOptions kept{};
   expect_among_empties({
       {"after a forced break and one", "aa\nbb", {{3, 3, 0}}, 3, 0, 1, 20, 1, 2},
@@ -23416,6 +23422,80 @@ TEST(LayoutAnchor, AnEmptyBoxsEdgesLieBeforeItOrAfterItAsTheBoxDoes) {
   GLAYINLINE_Anchor anchor{};
   EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 0, 0, 1, &anchor), GLAYINLINE_ERR_INVALID)
       << "more boxes before it than there are";
+}
+
+/* Text of both directions on several lines, with a box around one word, empty boxes beside words and at the start and end,
+ * one in another, and every place in it. */
+TEST(LayoutAnchor, ManyAreAnsweredAsEachIs) {
+  Half half;
+  const std::string text = "ab אב  bא aa\nא ";
+  const GLAYINLINE_TextSpan span = plain_span(half.font, text.size());
+  const std::vector<CaseBox> holds = {{0, 0, 0}, {0, 0, 0}, {3, 7, 0}, {5, 5, 3}, {9, 9, 0}, {9, 9, 5}, {9, 12, 0}, {16, 16, 0}, {19, 19, 0}};
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  std::set<size_t> cuts = {text.size()};
+  ASSERT_EQ(text.size(), 19u);
+  for (const CaseBox & b : holds) {
+    boxes.push_back(box_of(span, b.parent, b.start, b.end, half.ch * (1 + static_cast<double>(boxes.size())), half.ch / 2));
+    cuts.insert(b.start);
+    cuts.insert(b.end);
+  }
+  std::vector<GLAYINLINE_TextSpan> spans;
+  size_t at = 0;
+  for (size_t end : cuts) {
+    if (end == at) continue;
+    spans.push_back(span);
+    spans.back().length = end - at;
+    at = end;
+  }
+  std::vector<GLAYINLINE_FlowAnchor> places;
+  for (size_t offset = 0; offset <= text.size(); ++offset) {
+    if (offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xC0) == 0x80) continue;
+    size_t begun = 0;
+    for (const CaseBox & b : holds) begun += b.start < offset;
+    for (size_t before = begun; before <= holds.size() && (before == begun || holds[before - 1].start == offset); ++before) {
+      places.push_back({offset, 0, before});
+      for (size_t b = 1; b <= before; ++b) {
+        if (holds[b - 1].start <= offset && offset <= holds[b - 1].end) places.push_back({offset, b, before});
+      }
+    }
+  }
+  ASSERT_GT(places.size(), 40u);
+  for (GLAYINLINE_WhiteSpaceCollapse collapse : {GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE}) {
+    for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+      for (double width : {4.0, 9.0, 60.0}) {
+        GLAYINLINE_ParagraphOptions o{};
+        o.white_space_collapse = collapse;
+        o.direction = direction;
+        Para para(text, spans, boxed(boxes, o));
+        ASSERT_EQ(para.created, GLAYINLINE_OK);
+        ASSERT_EQ(para.lay(width * half.ch), GLAYINLINE_OK);
+        std::vector<GLAYINLINE_FlowAnchor> asked = places;
+        for (bool backward : {false, true}) {
+          if (backward) std::reverse(asked.begin(), asked.end());
+          std::vector<GLAYINLINE_Anchor> all(asked.size());
+          ASSERT_EQ(glayinline_layout_anchors(para.p, &para.layout, asked.data(), asked.size(), all.data()), GLAYINLINE_OK);
+          for (size_t i = 0; i < asked.size(); ++i) {
+            GLAYINLINE_Anchor one{};
+            ASSERT_EQ(glayinline_layout_anchor(para.p, &para.layout, asked[i].offset, asked[i].box, asked[i].boxes_before, &one), GLAYINLINE_OK);
+            EXPECT_EQ(all[i].line, one.line) << asked[i].offset;
+            EXPECT_EQ(all[i].position, one.position) << asked[i].offset;
+            EXPECT_EQ(all[i].rtl, one.rtl) << asked[i].offset;
+            EXPECT_EQ(all[i].shown, one.shown) << asked[i].offset;
+            EXPECT_EQ(all[i].box.y, one.box.y) << asked[i].offset;
+          }
+        }
+      }
+    }
+  }
+  Para para(text, spans, boxed(boxes, GLAYINLINE_ParagraphOptions{}));
+  ASSERT_EQ(para.lay(60 * half.ch), GLAYINLINE_OK);
+  std::vector<GLAYINLINE_Anchor> all(places.size() + 1);
+  EXPECT_EQ(glayinline_layout_anchors(para.p, &para.layout, nullptr, 0, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_layout_anchors(para.p, &para.layout, nullptr, 1, all.data()), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(glayinline_layout_anchors(para.p, &para.layout, places.data(), 1, nullptr), GLAYINLINE_ERR_INVALID);
+  places.push_back({4, 0, 3});
+  EXPECT_EQ(glayinline_layout_anchors(para.p, &para.layout, places.data(), places.size(), all.data()), GLAYINLINE_ERR_INVALID)
+      << "the last is inside a character";
 }
 
 namespace {

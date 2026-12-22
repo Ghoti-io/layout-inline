@@ -3117,6 +3117,22 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Parag
     const GLAYINLINE_Layout * layout, size_t offset, size_t box, size_t boxes_before, GLAYINLINE_Anchor * out);
 
 /**
+ * @brief Where each of several out-of-flow boxes stands: ::glayinline_layout_anchor() of each.
+ *
+ * A line is read once for the anchors in a row that are on it, where the other function reads it for each: use this for
+ * many, in the order of the document. Any order gives the same answers.
+ *
+ * @param paragraph The paragraph @p layout was made from.
+ * @param layout The layout.
+ * @param anchors The places, @p count of them.
+ * @param count How many; 0 is allowed.
+ * @param out Receives @p count answers, in the order of @p anchors. After a failure what it holds is unspecified.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (one of @p anchors is not a place), ::GLAYINLINE_ERR_OOM.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_layout_anchors(const GLAYINLINE_Paragraph * paragraph,
+    const GLAYINLINE_Layout * layout, const GLAYINLINE_FlowAnchor * anchors, size_t count, GLAYINLINE_Anchor * out);
+
+/**
  * @brief Where an out-of-flow box in a ruby annotation's text stands: as ::glayinline_layout_anchor(), in the text of
  * an annotation.
  *

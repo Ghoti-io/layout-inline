@@ -1096,9 +1096,10 @@ typedef struct LI_Anchor {
   bool vertical; ///< @p position is a y.
 } LI_Anchor;
 
-/** As ::glayinline_layout_anchor(). */
-GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * paragraph,
-    const LI_Layout * layout, size_t offset, size_t box, size_t boxes_before, LI_Anchor * out);
+/** As ::glayinline_layout_anchors(): @p give is called with the answer of each, in their order. */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_anchors(const LI_Paragraph * paragraph,
+    const LI_Layout * layout, const GLAYINLINE_FlowAnchor * anchors, size_t count,
+    void (*give)(void * ctx, size_t index, const LI_Anchor * anchor), void * ctx);
 
 /** As ::glayinline_layout_annotation_anchor(). */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph * paragraph,

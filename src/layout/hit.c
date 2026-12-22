@@ -36,6 +36,7 @@
 
 #include "engine.h"
 #include <ghoti.io/unicode/break.h>
+#include <stdlib.h>
 #include <string.h>
 #include "layout_internal.h"
 
@@ -434,11 +435,24 @@ typedef struct {
 
 /** Whether an empty inline box of @p p begins at the place and lies before it. */
 static bool follows_empty(const LI_Paragraph * p, const Place * place) {
-  for (size_t e = 0; e < p->empty_count; e++) {
-    const size_t index = p->empties[e].box;
+  size_t around = place->box, lo = 0, index = place->boxes_before;
 
-    if (p->boxes[index].start_byte == place->offset && index < place->boxes_before
-        && !holds(p, index + 1, place->box)) {
+  // The boxes are in document order, so those that begin there are together, and one with text there holds the place.
+  while (lo < index) {
+    const size_t mid = lo + (index - lo) / 2;
+
+    if (p->boxes[mid].start_byte <= place->offset) {
+      lo = mid + 1;
+    }
+    else {
+      index = mid;
+    }
+  }
+  while (index-- && p->boxes[index].start_byte == place->offset) {
+    while (around > index + 1) {
+      around = p->boxes[around - 1].parent;
+    }
+    if (!p->boxes[index].first && around != index + 1) {
       return true;
     }
   }
@@ -476,26 +490,152 @@ bool glayinline_lay_anchor_goes_on(const LI_Paragraph * p, const GLAYINLINE_Flow
   return opens_box(p, &place) || after_break(p, place.offset);
 }
 
+/** A box of a line among those in the order of their ends, and what an anchor before the next of them is beside. */
+typedef struct {
+  size_t hi, box;   // where it ends, and its index in the line's boxes
+  size_t before;    // of it and those that end before it, the last in the text
+  size_t after;     // of it and those that end after it, the first in the text
+} Near;
+
+/** An empty inline box of a line: where it is, its index in the paragraph's boxes, and the edges of those before it. */
+typedef struct {
+  size_t at, box;
+  int64_t sum;
+} Beside;
+
+/** One line of text as anchors are looked up in it, so that each costs no pass over the line. */
+typedef struct {
+  Box * boxes;
+  Near * near;       // count of them
+  size_t count;
+  Beside * empties;  // empty_count of them in document order, and one past them for the sum
+  size_t empty_count;
+} AnchorLine;
+
+static int near_order(const void * a, const void * b) {
+  const Near * x = a, * y = b;
+
+  return x->hi != y->hi ? (x->hi < y->hi ? -1 : 1) : x->box < y->box ? -1 : x->box > y->box;
+}
+
+static int beside_order(const void * a, const void * b) {
+  const Beside * x = a, * y = b;
+
+  return x->box < y->box ? -1 : x->box > y->box;
+}
+
+static void anchor_line_free(const LI_Paragraph * p, AnchorLine * line) {
+  p->allocator->free_fn(p->allocator->ctx, line->boxes);
+  p->allocator->free_fn(p->allocator->ctx, line->near);
+  p->allocator->free_fn(p->allocator->ctx, line->empties);
+  memset(line, 0, sizeof *line);
+}
+
 /**
- * Where @p place stands along one line of text, whose boxes are @p boxes: the text runs from @p from to @p to in the
- * frame it reads toward larger values in, the empty inline boxes on the line are among [first, end) of p->empties,
- * and begin in the bytes [lo, hi].
+ * Make @p out of a line of @p p whose boxes are those of @p line: the empty inline boxes on it are among [first, end) of
+ * p->empties, and begin in the bytes [lo, hi]. Free with anchor_line_free(), a failure included.
  */
-static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const Box * boxes, size_t n, int64_t from, int64_t to,
-    bool line_rtl, const Place * place, size_t first, size_t end, size_t lo, size_t hi, bool * out_rtl) {
+static GLAYINLINE_Result anchor_line_make(AnchorLine * out, const LI_Paragraph * p, const LI_Layout * l,
+    const LI_Line * line, size_t first, size_t end, size_t lo, size_t hi) {
+  const GLAYINLINE_Allocator * allocator = p->allocator;
+  GLAYINLINE_Result r;
+  int64_t sum = 0;
+
+  memset(out, 0, sizeof *out);
+  r = line_boxes(p, l, line, &out->boxes, &out->count);
+  if (r != GLAYINLINE_OK) {
+    return r;
+  }
+  out->near = allocator->calloc_fn(allocator->ctx, out->count + 1, sizeof *out->near);
+  out->empties = allocator->calloc_fn(allocator->ctx, end - first + 1, sizeof *out->empties);
+  if (!out->near || !out->empties) {
+    return GLAYINLINE_ERR_OOM;
+  }
+  for (size_t i = 0; i < out->count; i++) {
+    out->near[i].hi = out->boxes[i].hi;
+    out->near[i].box = i;
+  }
+  if (out->count > 1) {
+    qsort(out->near, out->count, sizeof *out->near, near_order);
+  }
+  for (size_t i = 0; i < out->count; i++) {
+    const size_t box = out->near[i].box, last = i ? out->near[i - 1].before : box;
+
+    out->near[i].before = out->boxes[box].lo > out->boxes[last].lo ? box : last;
+  }
+  for (size_t i = out->count; i--;) {
+    const size_t box = out->near[i].box, next = i + 1 < out->count ? out->near[i + 1].after : box;
+
+    out->near[i].after = out->boxes[box].lo < out->boxes[next].lo ? box : next;
+  }
+  for (size_t e = first; e < end; e++) {
+    const size_t box = p->empties[e].box, at = p->boxes[box].start_byte;
+
+    if (at >= lo && at <= hi) {
+      out->empties[out->empty_count].at = at;
+      out->empties[out->empty_count++].box = box;
+    }
+  }
+  if (out->empty_count > 1) {
+    qsort(out->empties, out->empty_count, sizeof *out->empties, beside_order);
+  }
+  for (size_t e = 0; e < out->empty_count; e++) {
+    const PBox * box = &p->boxes[out->empties[e].box];
+
+    out->empties[e].sum = sum;
+    sum += (int64_t)box->edge_start + box->edge_end;
+  }
+  out->empties[out->empty_count].sum = sum;
+  return GLAYINLINE_OK;
+}
+
+/** How many of a line's empty boxes begin before byte @p at, or at it with an index below @p box. */
+static size_t empties_before(const AnchorLine * line, size_t at, size_t box) {
+  size_t lo = 0, hi = line->empty_count;
+
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    const Beside * e = &line->empties[mid];
+
+    if (e->at < at || (e->at == at && e->box < box)) {
+      lo = mid + 1;
+    }
+    else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * Where @p place stands along one line of text: the text runs from @p from to @p to in the frame it reads toward larger
+ * values in.
+ */
+static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const AnchorLine * line, int64_t from, int64_t to,
+    bool line_rtl, const Place * place, bool * out_rtl) {
   const size_t offset = place->offset, box = place->box;
   const Box * before = NULL, * after = NULL;
   int64_t x, back = 0, on = 0, edges_in = 0, preceding = 0, following = 0;
   bool rtl;
 
-  for (size_t i = 0; i < n; i++) {
-    if (boxes[i].hi <= offset) {
-      if (!before || boxes[i].lo >= before->lo) {
-        before = &boxes[i];
+  {
+    size_t lo = 0, hi = line->count;   // the boxes that end by the offset
+
+    while (lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+
+      if (line->near[mid].hi <= offset) {
+        lo = mid + 1;
+      }
+      else {
+        hi = mid;
       }
     }
-    else if (!after || boxes[i].lo < after->lo) {
-      after = &boxes[i];
+    if (lo) {
+      before = &line->boxes[line->near[lo - 1].before];
+    }
+    if (lo < line->count) {
+      after = &line->boxes[line->near[lo].after];
     }
   }
   // Between two directions it takes the line's, as a neutral there would.
@@ -526,25 +666,28 @@ static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const Box * boxes, siz
     }
   }
   // Empty boxes are no text's: their edges lie before it or after it by the order of the two in the document.
-  for (size_t e = first; e < end; e++) {
-    const size_t index = p->empties[e].box;
-    const PBox * empty = &p->boxes[index];
-    const size_t at = empty->start_byte;
+  {
+    const size_t split = empties_before(line, offset, place->boxes_before);
+    size_t lo = before ? empties_before(line, before->hi, 0) : 0;
+    size_t hi = after ? empties_before(line, after->lo, SIZE_MAX) : line->empty_count;
 
-    if (at < lo || at > hi) {
-      continue;
-    }
-    if (holds(p, index + 1, box)) {
+    lo = lo < split ? lo : split;
+    hi = hi > split ? hi : split;
+    preceding = line->empties[split].sum - line->empties[lo].sum;
+    following = line->empties[hi].sum - line->empties[split].sum;
+    // One that holds it has an edge on each side.
+    for (size_t b = box; b && !p->boxes[b - 1].first; b = p->boxes[b - 1].parent) {
+      const PBox * empty = &p->boxes[b - 1];
+      const size_t e = empties_before(line, empty->start_byte, b - 1);
+
+      if (e == line->empty_count || line->empties[e].box != b - 1) {
+        continue;
+      }
+      if (e >= lo && e < split) {
+        preceding -= (int64_t)empty->edge_start + empty->edge_end;
+      }
       preceding += empty->edge_start;
       following += empty->edge_end;
-    }
-    else if (at < offset || (at == offset && index < place->boxes_before)) {
-      if (!before || at >= before->hi) {
-        preceding += (int64_t)empty->edge_start + empty->edge_end;
-      }
-    }
-    else if (!after || at <= after->lo) {
-      following += (int64_t)empty->edge_start + empty->edge_end;
     }
   }
   back += following;
@@ -566,23 +709,13 @@ static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const Box * boxes, siz
   return x > INT32_MAX ? INT32_MAX : x < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)x;
 }
 
-GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const LI_Layout * l, size_t offset,
-    size_t box, size_t boxes_before, LI_Anchor * out) {
-  const Place place = {offset, box, boxes_before};
-  LI_Anchor anchor = {0, 0, false, true, {0, 0, 0, 0}, false};
-  const LI_Line * line;
-  Box * boxes = NULL;
-  size_t n = 0, li = 0, hi, unit_lo, unit_hi, first, end;
-  bool rtl;
-  GFNT_F26Dot6 from, x;
-  GLAYINLINE_Result r;
+/** The line @p place is on, l->line_count where that is one after them all, or SIZE_MAX where its text was cut off. */
+static size_t line_of_place(const LI_Paragraph * p, const LI_Layout * l, const Place * place) {
+  const size_t offset = place->offset;
+  size_t li = 0;
 
-  if (!valid(p, l) || !out || !valid_place(p, &place)) {
-    return GLAYINLINE_ERR_INVALID;
-  }
-  anchor.vertical = is_vertical(l);
   // The first line that reaches the offset (lines are in the order of the text).
-  for (hi = l->line_count; li < hi;) {
+  for (size_t hi = l->line_count; li < hi;) {
     size_t mid = li + (hi - li) / 2;
 
     if (l->lines[mid].end < offset) {
@@ -594,57 +727,94 @@ GLAYINLINE_Result glayinline_engine_layout_anchor(const LI_Paragraph * p, const 
   }
   if (li == l->line_count) {
     if (l->truncated) {
-      anchor.shown = false;
-      *out = anchor;
-      return GLAYINLINE_OK;
+      return SIZE_MAX;
     }
     li--;
   }
   if (offset && offset == l->lines[li].end
-      && (opens_box(p, &place) || sends_on(p, offset) || (li + 1 < l->line_count && follows_empty(p, &place)))) {
+      && (opens_box(p, place) || sends_on(p, offset) || (li + 1 < l->line_count && follows_empty(p, place)))) {
     if (li + 1 < l->line_count) {
       li++;
     }
     else if (l->truncated) {
-      anchor.shown = false;
-      *out = anchor;
-      return GLAYINLINE_OK;
+      return SIZE_MAX;
     }
     else if (text_end(p, &l->lines[li]) != l->lines[li].end) {
-      anchor.line = l->line_count;
-      anchor.rtl = l->lines[li].rtl;
-      *out = anchor;
-      return GLAYINLINE_OK;
+      return l->line_count;
     }
   }
-  line = &l->lines[li];
-  r = line_boxes(p, l, line, &boxes, &n);
-  if (r != GLAYINLINE_OK) {
-    return r;
-  }
+  return li;
+}
+
+/** Make @p out of line @p line of a layout. */
+static GLAYINLINE_Result anchor_line_of(AnchorLine * out, const LI_Paragraph * p, const LI_Layout * l,
+    const LI_Line * line) {
+  size_t lo = 0, hi = p->unit_count, end, first_empty, end_empty;
+
   // The empty boxes on the line: those beside its units.
-  for (unit_lo = 0, hi = p->unit_count; unit_lo < hi;) {
-    size_t mid = unit_lo + (hi - unit_lo) / 2;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
 
     if (p->cp_byte[p->units[mid].cp_end] <= line->start) {
-      unit_lo = mid + 1;
+      lo = mid + 1;
     }
     else {
       hi = mid;
     }
   }
-  for (unit_hi = unit_lo; unit_hi < p->unit_count && p->cp_byte[p->units[unit_hi].cp_start] < line->end; unit_hi++) {}
-  glayinline_lay_line_empties(p, unit_lo, unit_hi, &first, &end);
-  // Where the line's text runs, in the frame it reads toward larger values in.
-  from = is_flipped(l) ? l->height - (line->offset + line->extent) : line->offset;
-  x = place_on_line(p, boxes, n, from, (int64_t)from + line->extent, line->rtl, &place, first, end, 0, SIZE_MAX, &rtl);
-  p->allocator->free_fn(p->allocator->ctx, boxes);
-  anchor.line = li;
-  anchor.position = canon(l, x);
-  anchor.rtl = rtl;
-  anchor.box = line->box;
-  *out = anchor;
-  return GLAYINLINE_OK;
+  for (end = lo; end < p->unit_count && p->cp_byte[p->units[end].cp_start] < line->end; end++) {}
+  glayinline_lay_line_empties(p, lo, end, &first_empty, &end_empty);
+  return anchor_line_make(out, p, l, line, first_empty, end_empty, 0, SIZE_MAX);
+}
+
+GLAYINLINE_Result glayinline_engine_layout_anchors(const LI_Paragraph * p, const LI_Layout * l,
+    const GLAYINLINE_FlowAnchor * anchors, size_t count, void (*give)(void * ctx, size_t index, const LI_Anchor * anchor),
+    void * ctx) {
+  AnchorLine text = {0};
+  size_t made = SIZE_MAX;   // the line `text` is
+  GLAYINLINE_Result r = GLAYINLINE_OK;
+
+  if (!valid(p, l) || (count && !anchors)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (!glayinline_lay_anchor_valid(p, &anchors[i])) {
+      return GLAYINLINE_ERR_INVALID;
+    }
+  }
+  for (size_t i = 0; i < count; i++) {
+    const Place place = {anchors[i].offset, anchors[i].box, anchors[i].boxes_before};
+    LI_Anchor anchor = {0, 0, false, true, {0, 0, 0, 0}, is_vertical(l)};
+    const size_t li = line_of_place(p, l, &place);
+
+    if (li == SIZE_MAX) {
+      anchor.shown = false;
+    }
+    else if (li == l->line_count) {
+      anchor.line = li;
+      anchor.rtl = l->lines[li - 1].rtl;
+    }
+    else {
+      const LI_Line * line = &l->lines[li];
+      // Where the line's text runs, in the frame it reads toward larger values in.
+      const GFNT_F26Dot6 from = is_flipped(l) ? l->height - (line->offset + line->extent) : line->offset;
+
+      if (li != made) {
+        anchor_line_free(p, &text);
+        made = li;
+        r = anchor_line_of(&text, p, l, line);
+        if (r != GLAYINLINE_OK) {
+          break;
+        }
+      }
+      anchor.line = li;
+      anchor.position = canon(l, place_on_line(p, &text, from, (int64_t)from + line->extent, line->rtl, &place, &anchor.rtl));
+      anchor.box = line->box;
+    }
+    give(ctx, i, &anchor);
+  }
+  anchor_line_free(p, &text);
+  return r;
 }
 
 /** The record of annotation @p index among @p count, merged ones by any of the siblings in it, or NULL. */
@@ -700,8 +870,7 @@ GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph 
   const PAnnotation * a = NULL;
   const LI_LineAnnotation * found = NULL;
   size_t found_line = 0;
-  Box * boxes = NULL;
-  size_t n = 0;
+  AnchorLine line = {0};
   bool rtl, sends, done = false;
   GFNT_F26Dot6 from, x;
   LI_Line run_line = {0};
@@ -791,14 +960,15 @@ GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph 
     if (found->vertical && !is_vertical(l)) {
       frame.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
     }
-    r = line_boxes(text, &frame, &run_line, &boxes, &n);
+    r = anchor_line_make(&line, text, &frame, &run_line, 0, text->empty_count,
+        part && part->text_start > found->text_lo ? part->text_start : found->text_lo,
+        part && part->text_end < found->text_hi ? part->text_end : found->text_hi);
     if (r != GLAYINLINE_OK) {
+      anchor_line_free(text, &line);
       return r;
     }
     from = is_flipped(&frame) ? frame.height - (found->along + found->extent) : found->along;
-    x = place_on_line(text, boxes, n, from, (int64_t)from + found->extent, found->rtl, &place, 0, text->empty_count,
-        part && part->text_start > found->text_lo ? part->text_start : found->text_lo,
-        part && part->text_end < found->text_hi ? part->text_end : found->text_hi, &rtl);
+    x = place_on_line(text, &line, from, (int64_t)from + found->extent, found->rtl, &place, &rtl);
     // Under ruby-align: space-around the two ends of the text are the two ends of its column.
     if (place.offset == 0 && text->length) {
       x += found->rtl ? (is_flipped(&frame) ? found->lead : found->trail)
@@ -810,7 +980,7 @@ GLAYINLINE_Result glayinline_engine_layout_annotation_anchor(const LI_Paragraph 
     }
     anchor.position = canon(&frame, x);
   }
-  p->allocator->free_fn(p->allocator->ctx, boxes);
+  anchor_line_free(text, &line);
   anchor.line = found_line;
   anchor.rtl = rtl;
   anchor.shown = true;

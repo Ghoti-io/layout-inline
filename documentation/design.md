@@ -265,6 +265,10 @@ column, as in Chromium 156 and Firefox 158. Under the other values the browsers 
 the box stays with the text, where Chromium puts it at the end of the column. A box that follows an empty box at a
 space where a line is broken begins the next line.
 
+A paragraph can have as many out-of-flow boxes on a line as it has characters, so `glayinline_layout_anchors()` answers
+for many at once: the line's characters are put in the order they end in and its empty boxes in the document's, with
+running sums of their edges, once a line, and each box is then found by bisection.
+
 **Inline objects (L2).** A span may carry `GLAYINLINE_TextStyle.inline_object` only
 when it covers exactly one U+FFFC. The descriptor is caller-owned for the life
 of the paragraph and supplies an along-line advance, ascent, descent, alignment,

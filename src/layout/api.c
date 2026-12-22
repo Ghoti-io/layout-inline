@@ -1742,20 +1742,34 @@ static void anchor_out(const GLAYINLINE_Paragraph * paragraph, const LI_Anchor *
   out->vertical = a->vertical;
 }
 
-GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
-    size_t offset, size_t box, size_t boxes_before, GLAYINLINE_Anchor * out) {
-  const LI_Layout * e = engine_layout(paragraph, layout);
-  LI_Anchor a;
-  GLAYINLINE_Result r;
+/** Where the answers of glayinline_layout_anchors() go. */
+typedef struct {
+  const GLAYINLINE_Paragraph * paragraph;
+  GLAYINLINE_Anchor * out;
+} AnchorsOut;
 
-  if (!e || !out) {
+static void anchors_give(void * ctx, size_t index, const LI_Anchor * a) {
+  const AnchorsOut * to = ctx;
+
+  anchor_out(to->paragraph, a, &to->out[index]);
+}
+
+GLAYINLINE_Result glayinline_layout_anchors(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    const GLAYINLINE_FlowAnchor * anchors, size_t count, GLAYINLINE_Anchor * out) {
+  const LI_Layout * e = engine_layout(paragraph, layout);
+  AnchorsOut to = {paragraph, out};
+
+  if (!e || (count && (!anchors || !out))) {
     return GLAYINLINE_ERR_INVALID;
   }
-  if ((r = glayinline_engine_layout_anchor(paragraph->engine, e, offset, box, boxes_before, &a)) != GLAYINLINE_OK) {
-    return r;
-  }
-  anchor_out(paragraph, &a, out);
-  return GLAYINLINE_OK;
+  return glayinline_engine_layout_anchors(paragraph->engine, e, anchors, count, anchors_give, &to);
+}
+
+GLAYINLINE_Result glayinline_layout_anchor(const GLAYINLINE_Paragraph * paragraph, const GLAYINLINE_Layout * layout,
+    size_t offset, size_t box, size_t boxes_before, GLAYINLINE_Anchor * out) {
+  const GLAYINLINE_FlowAnchor anchor = {offset, box, boxes_before};
+
+  return glayinline_layout_anchors(paragraph, layout, &anchor, 1, out);
 }
 
 GLAYINLINE_Result glayinline_layout_annotation_anchor(const GLAYINLINE_Paragraph * paragraph,
