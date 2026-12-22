@@ -227,7 +227,7 @@ double glayinline_lay_own_shift(const PRun * run, const PRun * parent) {
     case GLAYINLINE_ALIGNMENT_BASELINE:
       /* Its baseline of the parent's kind on the parent's (css-inline-3 4: corresponding baselines are matched); its
        * own metrics are measured from its dominant one. An object's are measured from its parent's already. */
-      if (!run->object) shift = run->base - (run->kind == parent->kind ? run->base : baseline_of(run, parent->kind));
+      if (!glayinline_lay_atomic(run)) shift = run->base - (run->kind == parent->kind ? run->base : baseline_of(run, parent->kind));
       break;
     /* The top or bottom of the parent's content area (CSS 2 10.8.1), from its dominant baseline: its font's ascent and
      * descent, not its inline box, which its line-height's half-leading widens. */
@@ -297,7 +297,7 @@ static bool em_base(const LI_Paragraph * p, const PAnnotation * annotation) {
  * where they do not, as `line-height` gives a ruby no leading. An atomic inline is its margin box, with none to take.
  */
 static double em_excess(const PRun * m) {
-  const double leading = m->object ? 0 : (double)m->size - m->exact_ascent - m->exact_descent;
+  const double leading = glayinline_lay_atomic(m) ? 0 : (double)m->size - m->exact_ascent - m->exact_descent;
   return leading < 0 ? leading : 0;
 }
 
@@ -322,7 +322,7 @@ static double run_offset(const LI_Paragraph * p, const PRun * run) {
 
   const PBox * box = &p->boxes[run->box - 1];
   /* Text puts its baseline of the box's kind on the box's; its metrics are measured from its own dominant one. */
-  return box->offset + (run->object ? glayinline_lay_own_shift(run, &box->metrics)
+  return box->offset + (glayinline_lay_atomic(run) ? glayinline_lay_own_shift(run, &box->metrics)
       : run->kind == box->metrics.kind ? 0 : run->base - baseline_of(run, box->metrics.kind));
 }
 

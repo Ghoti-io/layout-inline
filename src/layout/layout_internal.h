@@ -796,6 +796,10 @@ void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation 
     uint16_t upem, LI_FaceBaselines * out);
 /** What of a line's @p leading is over its text, in engine units: its half on a whole device pixel, not rounded to a unit. */
 double glayinline_lay_half_leading(const LI_Paragraph * p, double leading);
+/** Whether a run is measured across the line as its margin box: an inline object, unless it stands for text. */
+static inline bool glayinline_lay_atomic(const PRun * run) {
+  return run->object && !run->object->as_text;
+}
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
 
 /*

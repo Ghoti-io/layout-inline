@@ -121,6 +121,7 @@ typedef struct LI_InlineObject {
   bool break_glue;        ///< The opportunities are those of the text with a no-break space for the object.
   bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
   bool leader;            ///< As ::GLAYINLINE_InlineObject::leader.
+  bool as_text;           ///< As ::GLAYINLINE_InlineObject::as_text.
   GLAYINLINE_WrapBreak wrap_before; ///< As ::GLAYINLINE_InlineObject::wrap_before.
   GLAYINLINE_WrapBreak wrap_after;  ///< As ::GLAYINLINE_InlineObject::wrap_after.
   bool break_before; ///< Permit a line break immediately before this object.

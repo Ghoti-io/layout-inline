@@ -511,6 +511,7 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   double height = natural;
   double shift = 0;
   double inline_ascent, inline_descent;
+  const bool atomic = glayinline_lay_atomic(run);
 
   run->alignment = style->alignment;
   run->baseline_shift = style->baseline_shift;
@@ -532,10 +533,10 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
   if (!glayinline_lay_held(half_leading)) return false;
   /* An atomic inline's layout bounds are its margin box (CSS 2 10.8.1, css-inline-3 4.1): its line-height adds no
    * leading, though a percentage shift is still of it. */
-  if (run->object) half_leading = 0;
+  if (atomic) half_leading = 0;
   run->line_height = height;
   inline_ascent = run->exact_ascent + half_leading;
-  inline_descent = run->object ? run->exact_descent : height - inline_ascent;
+  inline_descent = atomic ? run->exact_descent : height - inline_ascent;
   /* css-inline-3 4.1: the metrics are measured from the dominant baseline (in a column of upright or mixed text under
    * `auto`, the central one, halfway between the ascent and descent, where the column centres its glyphs). `middle`
    * takes the x-middle baseline, or the central one under text-orientation: upright. An inline object's ascent and
@@ -544,8 +545,8 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
       && (style->text_orientation == GLAYINLINE_SPAN_ORIENT_PARAGRAPH
           ? p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT
           : style->text_orientation == GLAYINLINE_SPAN_ORIENT_UPRIGHT);
-  run->kind = (uint8_t)(run->object ? GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC : glayinline_lay_style_baseline(p, style));
-  const double base = run->object ? 0 : glayinline_lay_baseline_height(p, run, (GLAYINLINE_DominantBaseline)run->kind);
+  run->kind = (uint8_t)(atomic ? GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC : glayinline_lay_style_baseline(p, style));
+  const double base = atomic ? 0 : glayinline_lay_baseline_height(p, run, (GLAYINLINE_DominantBaseline)run->kind);
   if (!glayinline_lay_held(base)) return false;
   run->base = base;
   inline_ascent -= base;
@@ -2922,6 +2923,12 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   object_style.baseline_shift = object->baseline_shift;
   object_style.baseline_shift_value = object->baseline_shift_value;
   object_style.baseline_shift_exact = object->baseline_shift_exact;
+  if (object->as_text) {
+    if ((r = glayinline_lay_face_size(p, style, 0, style->faces[0], p->cp_byte[start], &run->size, error)) != GLAYINLINE_OK
+        || (r = glayinline_lay_scale_metrics(style->faces[0], style, run, NULL, p->cp_byte[start], error)) != GLAYINLINE_OK) {
+      return r;
+    }
+  }
   if (!glayinline_lay_set_inline_metrics(p, run, &object_style)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, p->cp_byte[start], GFNT_GLYPH_NONE,
         "an inline object has invalid computed line metrics");

@@ -584,7 +584,7 @@ way; Firefox 153 does not overhang. A hidden annotation (`hidden`, `visibility: 
 auto-hidden, which `ruby-merge: merge` turns off, and `own_text` where the caller knows the two to differ by the text of a nested ruby's annotation) is left out before anything is measured: its base is plain text, a ruby beside it may hang over it, and
 merging does not join across it, which is css-ruby-1's "as if ... an intervening inline" (`LayoutRubyHidden`). An empty annotation (a ruby with no text) is nothing along the line and keeps its track
 across it, which is also how an empty annotation container is given (css-ruby-1 sizes either as if it held one empty
-annotation). An empty base is an inline object of no advance with `break_transparent`, since a base range cannot be
+annotation). An empty base is an inline object of no advance with `break_transparent` and `as_text`, which measures it across the line as text of its span, since a base range cannot be
 empty (`LayoutRubyEmpty`). Inter-annotation white space (css-ruby-1 2.2, the space in `<rt>World</rt> <rt>Wide</rt>`)
 is a ruby with `white_space` over the inter-base white space it pairs with, or over an empty base where the bases
 have none. It is never auto-hidden, and it is set as white space in the middle of a line of annotations: where the

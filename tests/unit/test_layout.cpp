@@ -18053,6 +18053,49 @@ TEST(LayoutRubyEmpty, AnEmptyBaseIsAnObjectOfNoAdvanceAndTheAnnotationTakesItsWi
   EXPECT_EQ(line.annotations[0].box.width, 2 * kLetter);
 }
 
+// css-ruby-1, "Block-axis Interlinear Layout": a base container with no content is positioned "as if it contained a single empty
+// ruby base", so an object that stands for one (`as_text`) has the annotation, the baseline and the line height of a letter there.
+TEST(LayoutAnnotation, AnObjectForAnEmptyBaseIsMeasuredAsText) {
+  Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  for (const auto mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    for (const bool em : {false, true}) {
+      for (const double height : {0.0, 0.5, 3.0}) {
+        double at[3], extent[3];
+        for (int which = 0; which < 3; which++) {   // a letter, an empty base as text, an object of no extent
+          SCOPED_TRACE(testing::Message() << mode << em << height << which);
+          GLAYINLINE_InlineObject nothing{};
+          nothing.break_transparent = true;
+          nothing.as_text = which == 1;
+          GLAYINLINE_TextSpan span = plain_span(font, which ? 3 : 1);
+          if (height) {
+            span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_MULTIPLE;
+            span.style.line_height.value = height;
+          }
+          GLAYINLINE_Annotation ruby = ruby_over(span, 0, span.length, "A", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+          ruby.style.size = kSize / 2;
+          if (which) span.style.inline_object = &nothing;
+          GLAYINLINE_ParagraphOptions o{};
+          o.annotations = &ruby;
+          o.annotation_count = 1;
+          o.ruby_em_leading = em;
+          o.writing_mode = mode;
+          Para para(which ? "\xEF\xBF\xBC" : "B", {span}, o);
+          ASSERT_EQ(para.created, GLAYINLINE_OK);
+          ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+          const GLAYINLINE_Line & line = para.layout.lines[0];
+          ASSERT_EQ(line.annotation_count, 1u);
+          const GLAYINLINE_Rect box = line.annotations[0].box;
+          at[which] = mode == GLAYINLINE_WRITING_HORIZONTAL_TB ? box.y - line.baseline : box.x - line.baseline;
+          extent[which] = line.ascent + line.descent;
+        }
+        EXPECT_EQ(at[1], at[0]) << mode << em << height;
+        EXPECT_EQ(extent[1], extent[0]) << mode << em << height;
+        EXPECT_NE(at[2], at[0]) << "the letter's extents are what sets the annotation";
+      }
+    }
+  }
+}
+
 TEST(LayoutRubyHidden, ALoneMergedAnnotationEqualToItsBaseIsShown) {
   // <ruby style="ruby-merge:merge"><rb>X</rb><rt>X</rt></ruby>: a level of one, with hiding disabled.
   Font font({0x4E00, 0x4E8C});

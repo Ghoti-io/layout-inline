@@ -326,6 +326,7 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   n->break_transparent = o->break_transparent;
   n->break_glue = o->break_glue;
   n->leader = o->leader;
+  n->as_text = o->as_text;
   n->no_line_height = o->no_line_height;
   n->wrap_before = o->wrap_before;
   n->wrap_after = o->wrap_after;

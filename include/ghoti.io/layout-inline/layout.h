@@ -294,6 +294,14 @@ typedef struct GLAYINLINE_InlineObject {
    * own metrics: it is text, and takes part in the line's height as such. `break_before` and `break_after` are not read.
    */
   bool leader;
+  /**
+   * The object stands for text of no advance in its span's font, as an empty ruby base does ("as if it contained a single
+   * empty ruby base", css-ruby-1): across the line it is measured as text of its span's first face is, so its baselines are
+   * the face's, the span's `line_height` gives it leading, and ruby and emphasis marks keep clear of its em box where
+   * GLAYINLINE_ParagraphOptions::ruby_em_leading says so. `ascent` and `descent` are not read. Without it an object is its
+   * margin box, which has none of these.
+   */
+  bool as_text;
 } GLAYINLINE_InlineObject;
 
 /** @brief Source-preserving CSS text transformations for a text span. */
