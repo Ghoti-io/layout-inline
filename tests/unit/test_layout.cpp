@@ -18336,6 +18336,36 @@ TEST(LayoutRubyBaseBox, ABaseAlignedToTheLinesTopIsAlignedWithTheAnnotationOnIts
   EXPECT_EQ(l.annotations[0].box.y, l.box.y);
 }
 
+TEST(LayoutRubyBaseBox, ALineAlignedBoxMakesTheRoomItsRubyIsPlacedInOnAMetricsStep) {
+  // A face of 10 px over and 5 under at 10 px is 5 px over its em box, an odd number: on whole pixels 3 of them come off the
+  // top and 2 off the foot. The room a box aligned to the line's top or bottom takes for its ruby is by the same halves as
+  // the ruby is placed by, so the ruby ends exactly where the line does; by 2.5 and 2.5 it is half a pixel inside the top
+  // and half a pixel past the bottom.
+  Font font({'X', 'Y', 'p'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  for (const bool under : {false, true}) {
+    for (const double step : {0.0, 64.0}) {
+      GLAYINLINE_TextSpan one = plain_span(font, 1), two = plain_span(font, 2);
+      one.style.metrics_step = two.style.metrics_step = step;
+      std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two, 0, 1, 3)};
+      boxes[0].style.baseline_shift = under ? GLAYINLINE_BASELINE_SHIFT_BOTTOM : GLAYINLINE_BASELINE_SHIFT_TOP;
+      GLAYINLINE_Annotation ruby = ruby_over(two, 1, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+      ruby.position = under ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
+      GLAYINLINE_ParagraphOptions o = boxed(boxes);
+      o.annotations = &ruby;
+      o.annotation_count = 1;
+      o.ruby_em_leading = true;
+      Para para("YXXY", {one, two, one}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & l = para.layout.lines[0];
+      ASSERT_EQ(l.annotation_count, 1u);
+      const GLAYINLINE_Rect & a = l.annotations[0].box;
+      if (under) EXPECT_EQ(a.y + a.height, l.box.y + l.box.height) << step;
+      else EXPECT_EQ(a.y, l.box.y) << step;
+    }
+  }
+}
+
 TEST(LayoutRubyBaseBox, AMergedAnnotationStandsAgainstEachSiblingsBaseBox) {
   // ruby-merge over two bases whose text is lowered, only the second sibling given its rb: the one track stands
   // against that rb, where the first sibling alone would leave it on the lowered text.
