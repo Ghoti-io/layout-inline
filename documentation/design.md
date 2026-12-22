@@ -1919,14 +1919,21 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   a grid of step 1/*s*, which `glayinline_paragraph_resolution()` returns, at most 1/1024 of the smallest em
   for ems within a factor of 16. A length that came out (a line's width, the max-content width), given back,
   is the same *n*, so it breaks nowhere new. Ratios are held to 1/65536.
-- **An inline object's extents are exact across the line.** Its ascent and descent go in at the step at or below them,
-  and what that leaves out, less than a step, is put back when the lines come out: where an object's edge is its line
-  box's, the line box is that much higher, and what stands on the baseline moves with it. So a line box is exactly as
-  high as the objects that make it so, and each is exactly where its extents put it on the baseline, or at the edge of
-  the line box it is aligned to: a caller that places boxes on a grid of its own (1/64 px) sees none of this one's
-  (`ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`). A line box still begins where the engine placed it, so one
-  may reach less than two steps into the next: a caller that wants no such error stacks the lines by their thickness.
-  Hit tests, carets and range rectangles are on the grid.
+- **Across the line nothing is rounded to the grid.** A baseline is where its line box begins plus the ascent and
+  half-leading over it, less what it is raised by. Browsers have the ascent, the descent and the half-leading on whole
+  device pixels, the line height and the shifts on their own 1/64 px, and round the sum once, when they draw. A device
+  pixel is seldom a whole number of the engine's steps, so rounding each length to one would leave a baseline that
+  belongs on half a device pixel a little under the half, and drawn a whole pixel higher. The engine therefore keeps
+  each of these lengths, and their sums, as it is given (`PRun`, `PBox`, `LayoutLineState`): ascent, descent, half-leading,
+  line height, baseline shifts, an inline object's extents, the edges of boxes and annotations, the strut, what a line
+  box aligns to its edges, and what marks add to it. A line is placed at the nearest steps, for which the
+  coordinates of the engine are made, and what each step leaves out is put back when the lines come out (`block_exact()`
+  in `api.c`). Boxes, baselines, pens, ruby and the pieces of inline boxes come out so; what went in as whole 1/64 of the caller's unit
+  comes out as their sum to the last bit, for what comes out is on a power of two at most 1/65536 of a step
+  (`ABaselineIsTheExactSumOfWhatIsOverIt`, `ARubyStandsOnItsBaseExactly`, `ExtentsBetweenTheStepsOfTheGridAreExactAcrossTheLine`).
+  A line box is exactly as high as what makes it so. It still begins on the grid, where the engine placed it, so one may reach
+  less than two steps into the next: a caller that wants no such error stacks the lines by their thickness. Hit tests, carets,
+  range rectangles, decorations and ink are on the grid.
 - **So is its advance along the line.** The text of a line is on the grid; its objects are as long as they were given, so
   twelve boxes of a third of a pixel more than a whole one take exactly four pixels more. The engine's widths stay whole
   steps: from a line's start to any place in it they add up to the nearest step of the exact sum, an object taking the
@@ -1969,9 +1976,10 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   meaningful (a size, a width, a thickness, a line height, an object's advance), and a size of zero, are
   `GLAYINLINE_ERR_INVALID`.
 - **CSS pixels.** Two things are defined in CSS pixels whatever the unit: half-leading is rounded down
-  to whole pixels, as Chromium does (§2.4), counting one less than half a grid step short of a pixel as that
-  pixel (to whole device pixels where `device_pixel_ratio` says the display's ratio: at 2 a 13 px font in a
-  30 px line keeps 8.5 px above it, as Chromium and Firefox do), and a skip-ink decoration clears ink by at least one
+  to whole pixels, as Chromium does (§2.4) (to whole device pixels where `device_pixel_ratio` says the display's ratio: at 2 a
+  13 px font in a 30 px line keeps 8.5 px above it, as Chromium and Firefox do), once it is cut toward zero to whole 1/64 of
+  a pixel: a line 1/64 px lower than its text does not move it, and one 2/64 px lower does, by a pixel
+  (`HalfLeadingIsCutToWholeSixtyFourthsBeforeItIsRoundedDown`), and a skip-ink decoration clears ink by at least one
   pixel.
   `GLAYINLINE_ParagraphOptions.css_px_per_unit`
   says how many CSS pixels one of the caller's units is (0 means 1). Everything else that depends on the font

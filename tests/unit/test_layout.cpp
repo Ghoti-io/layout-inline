@@ -20934,7 +20934,9 @@ TEST(LayoutLineStep, RoundsALineUpAndSharesWhatIsAddedBetweenItsTwoSides) {
     EXPECT_NEAR(odd.first, 700.5, 0.05) << mode;
     // An object that ends between two steps of the paragraph's grid does not take the line off the multiple.
     object.ascent = 700.003;
-    EXPECT_EQ(at(800), std::make_pair(700.0, 100.0)) << mode;
+    const auto between = at(800);
+    EXPECT_EQ(between.first + between.second, 800) << mode;
+    EXPECT_NEAR(between.first, 700, 0.003) << mode;
     object.ascent = 700;
   }
 }

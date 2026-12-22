@@ -583,12 +583,14 @@ void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOption
   storage->alignment = GLAYINLINE_ALIGNMENT_BASELINE;
   storage->baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
   storage->baseline_shift_value = 0;
+  storage->baseline_shift_exact = 0;
   options->strut = true;
   options->strut_style = storage;
   /* Spans carry their own styles, so the annotation's shift is not in them; without spans the text is in its style. */
   if (a->span_count && shifts_from_strut(&a->style)) {
     options->root_shift = a->style.baseline_shift;
     options->root_shift_value = a->style.baseline_shift_value;
+    options->root_shift_exact = a->style.baseline_shift_exact;
   }
 }
 
@@ -601,8 +603,8 @@ void glayinline_lay_annotation_writing_mode(const LI_Annotation * a, LI_Paragrap
 }
 
 GFNT_F26Dot6 glayinline_lay_inter_character_width(const PAnnotation * a) {
-  const int64_t width = (int64_t)a->ascent + a->descent;
-  return width < 0 ? 0 : width > INT32_MAX / 4 ? INT32_MAX / 4 : (GFNT_F26Dot6)width;
+  const double width = a->ascent + a->descent;
+  return width < 0 ? 0 : width > (double)(INT32_MAX / 4) ? INT32_MAX / 4 : (GFNT_F26Dot6)glayinline_lay_unit(width);
 }
 
 static bool inter_character(const PAnnotation * a) {
@@ -975,6 +977,7 @@ static GLAYINLINE_Result merged_content(const GLAYINLINE_Allocator * allocator, 
       if (shifts_from_strut(&a->style)) {
         s[ns].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
         s[ns].style.baseline_shift_value = 0;
+        s[ns].style.baseline_shift_exact = 0;
       }
       ns++;
     }
@@ -1312,8 +1315,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not measure ruby annotation text");
     }
-    annotation->ascent = (GFNT_F26Dot6)glayinline_lay_annotation_side(annotation_layout.lines[0].ascent, source->edge_over);
-    annotation->descent = (GFNT_F26Dot6)glayinline_lay_annotation_side(annotation_layout.lines[0].descent, source->edge_under);
+    annotation->ascent = glayinline_lay_annotation_side(glayinline_lay_line_over(&annotation_layout.lines[0]), source->edge_over);
+    annotation->descent = glayinline_lay_annotation_side(glayinline_lay_line_under(&annotation_layout.lines[0]), source->edge_under);
     glayinline_engine_layout_free(&annotation_layout);
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS) {
       if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT
@@ -1512,13 +1515,13 @@ static bool ruby_may_hang_over(const LI_Paragraph * p, const PAnnotation * head,
   /* The ruby stands against the base's content area: a neighbor that reaches further would be written over. */
   for (size_t i = head->base_head; i != SIZE_MAX; i = p->annotations[i].base_next) {
     const PAnnotation * a = &p->annotations[i];
-    int64_t of_base, of_neighbor;
+    double of_base, of_neighbor;
     const bool over = glayinline_lay_annotation_over(p, a);
     if (!glayinline_lay_base_edge(p, a, head->unit_start, head->unit_end, over, head->unit_start, head->unit_end,
             0, 0, &of_base)
         || !glayinline_lay_content_edge(p, neighbor, neighbor + 1, over, neighbor, neighbor + 1, 0, 0,
             &of_neighbor)
-        || of_neighbor > of_base) return false;
+        || glayinline_lay_unit(of_neighbor - of_base) > 0) return false;
   }
   return true;
 }

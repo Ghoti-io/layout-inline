@@ -72,6 +72,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     run->size = pr->size;
     run->ascent = pr->ascent;
     run->descent = pr->descent;
+    run->exact_ascent = pr->exact_ascent;
+    run->exact_descent = pr->exact_descent;
     run->glyphs = &state->placed[*state->glyph_used];
     run->edge_before = slice->edge_left;   /* an inline box's edges lie outside the run */
     run->edge_after = slice->edge_right;
@@ -100,7 +102,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         GFNT_F26Dot6 natural = pg->tab && slice->src == p->glyphs ? advance : pg->advance - pg->spacing;
         GFNT_F26Dot6 before = 0, after = 0, origin, l, t, r, b;
         GFNT_F26Dot6 trim_before = 0, trim_here = 0;
-        GFNT_F26Dot6 shift = 0;
+        double raised = 0;
         uint8_t marks = 0;
         if (p->objects && slice->src == p->glyphs && pg->unit < p->unit_count) {
           const int64_t steps = pr->object ? glayinline_lay_unit_steps(p, state->unit_start, pg->unit) : 0;
@@ -178,10 +180,18 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           advance = 0;
         }
         if (!glayinline_lay_inline_shift(p, pr, state->unit_start, state->unit_end,
-                state->line_ascent, state->line_descent, &kept, &shift)) {
+                state->line_ascent, state->line_descent, &kept, &raised)) {
           state->failed = true;
           return;
         }
+        /* From the line's baseline to the one its pen is on: its alphabetic one, as far under the baseline its metrics are
+         * measured from as that is high. An upright glyph is centred on its central baseline, which is the axis where that
+         * is the dominant one; an object is placed by the baseline it is measured from. The grid's nearest step goes in
+         * the pen, and what that leaves out is put back when the lines come out (api.c). */
+        if (state->vertical && pr->orient == GLAYINLINE_ORIENT_RUN_UPRIGHT) raised += pr->object ? 0 : pr->central - pr->base;
+        else raised -= pr->base;
+        const GFNT_F26Dot6 shift = (GFNT_F26Dot6)glayinline_lay_unit(raised);
+        run->raised_rest = raised - (double)shift;
 
         if (line->justified && !slice->hang && slice->src == p->glyphs
             && glyphs == &slice->src[g]) {
@@ -213,18 +223,14 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         placed->space_after = placed->advance - before - natural;
         if (!state->vertical) {
           placed->pen_x = state->cursor;
-          /* Its alphabetic baseline, as far under the baseline its metrics are measured from as that is high. */
-          placed->pen_y = line->baseline - shift + pr->base;
+          placed->pen_y = line->baseline - shift;
           placed->x = origin + pg->dx;
-          placed->y = line->baseline - shift + pr->base - pg->dy;
+          placed->y = line->baseline - shift - pg->dy;
           l = placed->x + pg->ix0; t = placed->y - pg->iy1;
           r = placed->x + pg->ix1; b = placed->y - pg->iy0;
         }
         else if (pr->orient == GLAYINLINE_ORIENT_RUN_UPRIGHT) {
-          /* Centred on its central baseline, which is the axis where that is the dominant baseline. An object is placed
-           * by the baseline it is measured from. */
-          const GFNT_F26Dot6 across = pr->object ? 0 : pr->central - pr->base;
-          placed->pen_x = across + shift;
+          placed->pen_x = shift;
           placed->pen_y = state->cursor;
           placed->x = placed->pen_x + pg->dx;
           placed->y = origin - pg->dy;
@@ -232,9 +238,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           r = placed->x + pg->ix1; b = placed->y - pg->iy0;
         }
         else {
-          /* Its alphabetic baseline: as far from the baseline its metrics are measured from as that is high (none on
-           * an alphabetic one; on a central one, as far as centres its ascent and descent on it). */
-          placed->pen_x = shift - pr->base;
+          placed->pen_x = shift;
           placed->pen_y = state->cursor;
           placed->x = placed->pen_x + pg->dy;
           placed->y = origin + pg->dx;

@@ -1544,11 +1544,11 @@ typedef struct GLAYINLINE_ParagraphOptions {
   /**
    * CSS `line-height-step` (css-rhythm-1, "Adjusting Line Box Heights"), in the caller's units; 0 for none. The height of
    * each line box, its annotations included, is rounded up to the next multiple of it, and what that adds is shared
-   * equally between the line's over and under sides, the odd step of the paragraph's grid under the line. What
-   * `vertical-align` puts at the line's top or bottom goes to the edges of the taller line; everything else keeps its
-   * place. Lines beside one another in one line box are rounded as one. A line without height keeps none. Heights are
-   * multiples of the step as it lies on the paragraph's grid, and an object's extent past that grid (less than one step of
-   * it) does not make its line taller. Finite and not negative.
+   * equally between the line's over and under sides. What `vertical-align` puts at the line's top or bottom goes to the
+   * edges of the taller line; everything else keeps its place. Lines beside one another in one line box are rounded
+   * as one. A line without height keeps none. Heights are exact multiples of the step; a line less than half a step
+   * of the paragraph's grid higher than a multiple is put at that multiple, and not at the next. Finite and not
+   * negative.
    */
   double line_height_step;
   /**

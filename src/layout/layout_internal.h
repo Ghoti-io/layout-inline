@@ -75,20 +75,21 @@ typedef struct {
   uint8_t level;
   uint8_t orient;                      // a GLAYINLINE_Orientation: how its glyphs sit
   GFNT_F26Dot6 ascent, descent, gap;   // positive, 26.6
+  double exact_ascent, exact_descent, exact_gap;   // the same, not rounded: what places a baseline adds these
   /* The layout bounds over and under its dominant baseline (`kind`, `base` above the alphabetic one): under `auto` the
    * alphabetic one, or in a column of central baselines (glayinline_lay_central()) the middle of the content area, on
    * which the column centers the run's glyphs. */
-  GFNT_F26Dot6 inline_ascent, inline_descent, half_leading, shift;
-  GFNT_F26Dot6 x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
-  GFNT_F26Dot6 middle;   // twice the height over the dominant baseline at which `middle` puts a child's midpoint
+  double inline_ascent, inline_descent, shift;
+  double x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
+  double middle;   // twice the height over the dominant baseline at which `middle` puts a child's midpoint
   /* The baselines the face has, above its alphabetic one, with css-inline-3 Appendix A.2's stand-ins. */
-  GFNT_F26Dot6 ideographic, central, hanging, math;
+  double ideographic, central, hanging, math;
   /* The dominant baseline its metrics are measured from (resolved, never auto; alphabetic for an object, whose
    * caller measures it from its parent's), and its height above the alphabetic baseline. */
   uint8_t kind;
   bool middle_central;   // `middle` is its central baseline (text-orientation: upright)
-  GFNT_F26Dot6 base;
-  GFNT_F26Dot6 line_height;
+  double base;
+  double line_height;
   GLAYINLINE_Alignment alignment;
   GLAYINLINE_BaselineShift baseline_shift;
   const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
@@ -184,13 +185,15 @@ typedef struct {
   LI_Paragraph * alternate_shaped;
   size_t cp_start, cp_end;
   size_t unit_start, unit_end;
-  GFNT_F26Dot6 advance, ascent, descent, break_extra;
+  GFNT_F26Dot6 advance, break_extra;
+  double ascent, descent;   // of its line and its edges, not rounded to an engine unit
   size_t base_head, base_next;      // the first ruby over the same base, and the next after it or SIZE_MAX; by index
   size_t track_ruby, track_level;   // the ruby box it is over (0 for none) and its level on its side there
   /** The code points of a block ellipsis mark inside its base, which are not the base; equal for none. */
   size_t mark_cp_lo, mark_cp_hi;
   GFNT_BidiDirection direction;     // its text's base direction: its own, else its container's (css-ruby-1 3.5)
-  GFNT_F26Dot6 alternate_advance, alternate_ascent, alternate_descent;
+  GFNT_F26Dot6 alternate_advance;
+  double alternate_ascent, alternate_descent;
   GFNT_F26Dot6 base_edges; ///< The inline-axis edges inside its bases, on the first of the annotations over one base.
 } PAnnotation;
 
@@ -213,12 +216,12 @@ typedef struct {
   PRun metrics;
   size_t parent;     // 1 + the box that holds it, or 0
   size_t anchor;     // 1 + the nearest box at or above it aligned to the line's top or bottom, or 0
-  int64_t offset;    // its baseline above that box's, or above the paragraph's when there is no anchor
+  double offset;     // its baseline above that box's, or above the paragraph's when there is no anchor
   GFNT_F26Dot6 edge_start, edge_end;
   bool start_edged, end_edged; // whether it has the edge, which may be 0 as a sum of parts that are not
-  GFNT_F26Dot6 edge_over, edge_under;
-  GFNT_F26Dot6 content_over, content_under; // its content area above and below the alphabetic baseline
-  int64_t margins_over, margins_under; // the negative block margins of this box and of those that hold it
+  double edge_over, edge_under;
+  double content_over, content_under; // its content area above and below the alphabetic baseline
+  double margins_over, margins_under; // the negative block margins of this box and of those that hold it
   size_t first, last; // 1 + the first and last unit of its content, or 0 for a box with none
   size_t start_byte, end_byte; // the bytes of its content, as the caller gave them
   size_t frag_lo, frag_hi; // its entries in LI_Paragraph.box_frag_at: the units at which a new fragment of it begins
@@ -231,7 +234,7 @@ typedef struct {
   size_t end;        // 1 + the index of the last box inside it, or of itself: the boxes inside follow it
   size_t divided;    // 1 + the nearest box at or around it that reordering divides, or 0
   size_t free_up;    // 1 + the nearest box at or around it that moves with no line's top or bottom, or 0
-  int64_t strut_ascent, strut_descent; // the furthest the struts reach toward the tops and the feet, its own and those
+  double strut_ascent, strut_descent; // the furthest the struts reach toward the tops and the feet, its own and those
                                        // around it that move as it does, from the line's baseline or the anchor's
   bool centred_around; // whether it, or a box holding it, moves with one centred in the line
   bool strut;        // whether any of those is counted
@@ -346,7 +349,7 @@ struct LI_Paragraph {
   GFNT_F26Dot6 kmin_adv;       // the shortest tatweel among the points
   double metrics_step;         // that style's LI_TextStyle::metrics_step
   PRun fallback_metrics;       // the strut style's (the first span's when none) first face, for an empty text
-  GFNT_F26Dot6 root_offset;     ///< What LI_ParagraphOptions::root_shift raises every baseline by.
+  double root_offset;     ///< What LI_ParagraphOptions::root_shift raises every baseline by.
   LI_TextStyle strut_style;    // the strut's own style, when the options gave one
   bool has_strut_style;
 };
@@ -440,10 +443,10 @@ typedef struct {
   size_t start_hang; /* 1 + the unit whose glyph hangs off the start edge; 0 when none */
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
-  GFNT_F26Dot6 over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
+  double over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
   GFNT_F26Dot6 text_ascent, text_descent; /* ascent and descent before annotations grow them */
-  GFNT_F26Dot6 loose_ascent, loose_descent; /* as LI_Line's */
-  GFNT_F26Dot6 step_over, step_under; /* what LI_ParagraphOptions::line_height_step added, in the ascent and descent */
+  double exact_ascent, exact_descent, exact_gap; /* ascent, descent and gap, not rounded */
+  double step_over, step_under; /* what LI_ParagraphOptions::line_height_step added, in the ascent and descent */
   bool invalid;
 } LayoutLineState;
 
@@ -469,7 +472,7 @@ typedef struct {
   size_t expanded;
   bool vertical, seen_text, ink_set;
   bool failed;
-  GFNT_F26Dot6 line_ascent, line_descent;
+  double line_ascent, line_descent;   /* not rounded */
   bool inline_mode;
   GFNT_F26Dot6 ink_l, ink_t, ink_r, ink_b;
 } PlacementState;
@@ -752,8 +755,8 @@ typedef struct {
 } LI_FaceBaselines;
 void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation * variation, GFNT_Tag script,
     uint16_t upem, LI_FaceBaselines * out);
-/** What of a line's @p leading is over its text, in engine units: its half on a whole device pixel. False out of range. */
-bool glayinline_lay_half_leading(const LI_Paragraph * p, int64_t leading, int64_t * over);
+/** What of a line's @p leading is over its text, in engine units: its half on a whole device pixel, not rounded to a unit. */
+double glayinline_lay_half_leading(const LI_Paragraph * p, double leading);
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style);
 
 /*
@@ -934,7 +937,7 @@ void glayinline_lay_annotation_white_space(const LI_Annotation * a, LI_Paragraph
  * own column if that is longer (css-ruby-1, "Inter-character Ruby Layout").
  */
 bool glayinline_lay_inter_character_span(const LI_Paragraph * p, const PAnnotation * annotation, size_t start,
-    size_t end, GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * top, int64_t * bottom);
+    size_t end, double line_ascent, double line_descent, double * top, double * bottom);
 /** The unit an inter-character annotation is spliced in after: its base's rightmost. */
 size_t glayinline_lay_inter_character_unit(const LI_Paragraph * p, const PAnnotation * a);
 /** The thickness of an inter-character annotation's column: the room it takes along the base's line. */
@@ -1068,7 +1071,7 @@ GLAYINLINE_DominantBaseline glayinline_lay_resolve_baseline(const LI_Paragraph *
 /** @p style's dominant baseline, `auto` resolved by its own text-orientation in a column. */
 GLAYINLINE_DominantBaseline glayinline_lay_style_baseline(const LI_Paragraph * p, const LI_TextStyle * style);
 /** The height of @p run's face's baseline @p kind above its alphabetic baseline. */
-int64_t glayinline_lay_baseline_height(const LI_Paragraph * p, const PRun * run, GLAYINLINE_DominantBaseline kind);
+double glayinline_lay_baseline_height(const LI_Paragraph * p, const PRun * run, GLAYINLINE_DominantBaseline kind);
 /** The characters a line broken at a hyphenation opportunity in span @p span shows: its hyphenate-character. */
 const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span, size_t * count);
 
@@ -1078,7 +1081,7 @@ const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span,
  */
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
     size_t line_lo, size_t line_hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
+    double line_ascent, double line_descent, double * out);
 
 /**
  * As glayinline_lay_content_edge, for the base of @p annotation on units [@p unit_lo, @p unit_hi): its text, and the
@@ -1086,7 +1089,7 @@ bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t 
  */
 bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t unit_lo,
     size_t unit_hi, bool over, size_t line_lo, size_t line_hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
+    double line_ascent, double line_descent, double * out);
 
 /**
  * The distance from the baseline or center to the near edge of annotation @p index over units [@p unit_lo,
@@ -1095,12 +1098,12 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
  * Layout").
  */
 bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
-    size_t line_lo, size_t line_hi, GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, int64_t * out);
+    size_t line_lo, size_t line_hi, double line_ascent, double line_descent, double * out);
 /**
  * The thickness of the marks on the same side that stand between the content and annotation @p index:
  * for an emphasis mark every ruby over its units, and for any annotation the earlier ones of its kind.
  */
-int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
+double glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, size_t unit_lo, size_t unit_hi,
     size_t line_lo, size_t line_hi, bool nested_only);
 
 /**
@@ -1109,22 +1112,22 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
  * of a ruby broken across lines holds its own annotation containers (css-ruby-1 "Block-axis Interlinear Layout").
  */
 void glayinline_lay_annotation_track(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi,
-    GFNT_F26Dot6 * ascent, GFNT_F26Dot6 * descent);
+    double * ascent, double * descent);
 
 /**
  * How far one side of an annotation's track reaches from its baseline: its line's @p reach and the annotation's @p edge there.
  * A negative edge takes no more than the line has, so the track never ends before the baseline.
  */
-static inline int64_t glayinline_lay_annotation_side(GFNT_F26Dot6 reach, GFNT_F26Dot6 edge) {
-  const int64_t side = (int64_t)reach + edge;
+static inline double glayinline_lay_annotation_side(double reach, double edge) {
+  const double side = reach + edge;
   return side >= 0 ? side : edge >= 0 ? side : reach < 0 ? reach : 0;
 }
 
 /** As glayinline_lay_annotation_track(), its ascent and descent added. */
-int64_t glayinline_lay_annotation_thickness(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi);
+double glayinline_lay_annotation_thickness(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi);
 
 /** A run's or box's alignment and shift against @p parent, the strut of what holds it. */
-int64_t glayinline_lay_own_shift(const PRun * run, const PRun * parent);
+double glayinline_lay_own_shift(const PRun * run, const PRun * parent);
 
 /** Whether a run is placed against the line's top or bottom, itself or with a box that holds it. */
 bool glayinline_lay_run_anchored(const LI_Paragraph * p, const PRun * run);
@@ -1135,19 +1138,19 @@ void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, s
 /** What moves with a top- or bottom-aligned box on one line, kept between calls for that line; zero for none. */
 typedef struct {
   size_t anchor;
-  int64_t top, bottom;
+  double top, bottom;
 } AnchorExtent;
 
 /** Gather what lines ask of the inline boxes, when they are made. Returns false when memory runs out. */
 bool glayinline_lay_index_boxes(LI_Paragraph * p);
 
 /** Where box @p index (1 + its place) has its baseline above that of the line [lo, hi). */
-int64_t glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept);
+double glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo, size_t hi,
+    double line_ascent, double line_descent, AnchorExtent * kept);
 
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
-    GFNT_F26Dot6 line_ascent, GFNT_F26Dot6 line_descent, AnchorExtent * kept, GFNT_F26Dot6 * out);
+    double line_ascent, double line_descent, AnchorExtent * kept, double * out);
 /** Round the height of @p line, which has not been, up to the paragraph's step (LI_ParagraphOptions::line_height_step). */
 void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line);
 

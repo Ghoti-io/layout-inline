@@ -432,6 +432,11 @@ TEST(Units, AscentAndDescentAreExactOrOnTheStepGiven) {
   }
 }
 
+/** The over half of @p leading, both in device pixels: whole 1/64 of it toward zero, then whole pixels at or below that. */
+static double over_half(double leading) {
+  return std::floor(std::trunc(leading * 64 / 2 + (leading < 0 ? -1e-4 : 1e-4)) / 64);
+}
+
 TEST(Units, HalfLeadingIsTheWholePixelsAtOrBelowHalfTheRestOfTheLine) {
   // Ascent and descent on whole pixels, then the over half of what the line height leaves rounded down, a negative one
   // away from zero (Chromium 156 and 159).
@@ -442,6 +447,292 @@ TEST(Units, HalfLeadingIsTheWholePixelsAtOrBelowHalfTheRestOfTheLine) {
     OneLine l(row.size, 1 / row.ratio, row.line_height, row.ratio);
     EXPECT_NEAR(l.over(), row.over, 0.01) << row.size << "/" << row.line_height << " at " << row.ratio;
     EXPECT_NEAR(l.line().box.height, row.line_height, 0.01) << "the line keeps its height";
+  }
+}
+
+TEST(Units, ABoxesBaselineIsTheExactSumOfWhatIsOverIt) {
+  // A raised inline box's own baseline, and that of the text in it, stand on the line's baseline less what raises the box.
+  constexpr double px = 1.0 / 64;
+  size_t between = 0;
+  for (int i = 0; i < 20; i++) {
+    const double size = (584 + 67 * i) * px, raise = 37 * px;
+    SCOPED_TRACE(size);
+    Font font(1000);
+    const GFNT_Face * faces[1] = {font.face};
+    GLAYINLINE_TextSpan spans[2]{};
+    GLAYINLINE_TextSpan & span = spans[0];
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    span.style.metrics_step = 1;
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 50};
+    spans[1] = span;
+    GLAYINLINE_InlineBox box{};
+    box.start = 1;
+    box.end = 2;
+    box.style = span.style;
+    box.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+    box.style.baseline_shift_value = raise;
+    GLAYINLINE_ParagraphOptions options{};
+    options.device_pixel_ratio = 1;
+    options.strut = true;
+    options.boxes = &box;
+    options.box_count = 1;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("AB", 2, spans, 2, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    const double steps = raise / glayinline_paragraph_resolution(p);
+    between += std::fabs(steps - std::round(steps)) > 0.01;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    const GLAYINLINE_Line & line = layout.lines[0];
+    ASSERT_EQ(line.box_count, 1u);
+    ASSERT_EQ(line.run_count, 2u);
+    EXPECT_EQ(line.boxes[0].baseline, line.baseline - raise);
+    EXPECT_EQ(line.runs[1].glyphs[0].pen_y, line.baseline - raise);
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  EXPECT_GT(between, 0u) << "a raise that is a whole number of steps shows nothing";
+}
+
+TEST(Units, AMultipleShortByItsPrecisionStillReachesItsWholePixel) {
+  // 1.3 in single precision is 1.29999995: under 200 px text it leaves 29.999995 px on each side, and that is 30.
+  OneLine l(200, 1);
+  GLAYINLINE_TextSpan span{};
+  span.length = 3;
+  span.style = l.style;
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, static_cast<double>(1.3f)};
+  GLAYINLINE_ParagraphOptions options{};
+  options.device_pixel_ratio = 1;
+  options.strut = true;
+  GLAYINLINE_Paragraph * p = nullptr;
+  ASSERT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+  EXPECT_NEAR(layout.lines[0].baseline - layout.lines[0].box.y, 160 + 30, 1e-4);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+}
+
+TEST(Units, ALineHeightThatIsAMultipleIsOfTheSizeAsItIsGiven) {
+  for (int i = 0; i < 40; i++) {
+    const double size = 9.13 + 1.03 * i;
+    SCOPED_TRACE(size);
+    Font font(1000);
+    const GFNT_Face * faces[1] = {font.face};
+    // The largest size of a paragraph is a whole number of its steps, so a larger span puts this one between two.
+    GLAYINLINE_TextSpan spans[2]{};
+    GLAYINLINE_TextSpan & span = spans[1];
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    span.style.metrics_step = 1;
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 40};
+    spans[0] = span;
+    spans[0].style.size = 71.3;
+    spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1};
+    GLAYINLINE_ParagraphOptions options{};
+    options.device_pixel_ratio = 1;
+    options.strut = true;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("AB", 2, spans, 2, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    EXPECT_NEAR(layout.lines[0].box.height, 40 * size, 1e-6);
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(Units, HalfLeadingIsCutToWholeSixtyFourthsBeforeItIsRoundedDown) {
+  // A line 1/64 px lower than its text leaves -1/128 px over it, which a browser holds as nothing; 2/64 px less leave -1/64,
+  // and that is a pixel. The same past every whole pixel below zero, and none of it above (Chromium 159 at ratios 1 and 2;
+  // Firefox 162 puts the first two alike and rounds the rest its own way).
+  for (const double ratio : {1.0, 2.0}) {
+    for (int whole = -3; whole <= 3; whole++) {
+      for (int k = -3; k <= 3; k++) {
+        const double leading = 2 * whole + k / 64.0;   // in device pixels
+        const double over = whole - (whole <= 0 ? k < -1 : k < 0);
+        EXPECT_EQ(over_half(leading), over) << leading;
+        OneLine l(20 / ratio, 1 / ratio, (20 + leading) / ratio, ratio);
+        EXPECT_NEAR(l.over(), (16 + over) / ratio, 1e-9) << leading << " device px of leading at " << ratio;
+      }
+    }
+  }
+}
+
+TEST(Units, ABaselineIsTheExactSumOfWhatIsOverIt) {
+  // A line's text is on whole device pixels (ascent, descent and half-leading) and its line height and the shifts in it on
+  // the caller's 1/64 px, none of which is a whole number of the engine's units at these sizes. Their sum comes out as it
+  // is, to the last bit where 1/64 px holds a device pixel, so a baseline on half a device pixel is on the half: a caller
+  // that rounds it once has the pixel the browsers have, and not the one before it.
+  const double px = 1.0 / 64;
+  size_t between = 0;
+  for (const double ratio : {1.0, 1.5, 2.0}) {
+    for (const GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL,
+             GLAYINLINE_WRITING_VERTICAL_LR, GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+      for (int i = 0; i < 40; i++) {
+        const double size = (584 + 67 * i) * px;
+        const double height = (584 + 90 * i) * px;
+        SCOPED_TRACE(::testing::Message() << size << "/" << height << " at " << ratio << " mode " << mode);
+        const double step = 1 / ratio;
+        const double ascent = glayinline_metric_on_grid(0.8 * size, step), descent = glayinline_metric_on_grid(0.2 * size, step);
+        const double half = over_half((height - ascent - descent) * ratio) / ratio;
+        const double raise = 37 * px;
+        Font font(1000);
+        const GFNT_Face * faces[1] = {font.face};
+        GLAYINLINE_TextSpan spans[2]{};
+        for (GLAYINLINE_TextSpan & span : spans) {
+          span.length = 1;
+          span.style.faces = faces;
+          span.style.face_count = 1;
+          span.style.size = size;
+          span.style.metrics_step = step;
+          span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height};
+          span.style.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+        }
+        spans[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+        spans[1].style.baseline_shift_value = raise;
+        GLAYINLINE_ParagraphOptions options{};
+        options.device_pixel_ratio = ratio;
+        options.writing_mode = mode;
+        options.text_orientation = GLAYINLINE_ORIENT_SIDEWAYS;
+        options.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+        options.strut = true;
+        GLAYINLINE_Paragraph * p = nullptr;
+        ASSERT_EQ(glayinline_paragraph_create("AB", 2, spans, 2, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+        const double steps = ascent / glayinline_paragraph_resolution(p);
+        between += std::fabs(steps - std::round(steps)) > 0.01;
+        GLAYINLINE_Layout layout{};
+        ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(layout.line_count, 1u);
+        const GLAYINLINE_Line & line = layout.lines[0];
+        ASSERT_EQ(line.run_count, 2u);
+        const bool vertical = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+        const bool over_far = vertical && mode != GLAYINLINE_WRITING_SIDEWAYS_LR;
+        const double lo = vertical ? line.box.x : line.box.y, thick = vertical ? line.box.width : line.box.height;
+        const auto over = [&](double at) { return over_far ? lo + thick - at : at - lo; };
+        const double close = ratio == 1.5 ? 1e-6 : 0;   // two thirds of a pixel are no double
+        EXPECT_NEAR(thick, height + raise, close);
+        EXPECT_NEAR(over(line.baseline), ascent + half + raise, close);
+        for (size_t k = 0; k < 2; k++) {
+          const GLAYINLINE_LineRun & run = line.runs[k];
+          ASSERT_EQ(run.glyph_count, 1u);
+          const double up = run.span == 1 ? raise : 0;
+          EXPECT_NEAR(over(vertical ? run.glyphs[0].pen_x : run.glyphs[0].pen_y), ascent + half + raise - up, close) << run.span;
+          EXPECT_NEAR(run.ascent, ascent, close);
+          EXPECT_NEAR(run.descent, descent, close);
+        }
+        glayinline_layout_free(&layout);
+        glayinline_paragraph_free(p);
+      }
+    }
+  }
+  EXPECT_GT(between, 300u) << "sizes at which a device pixel is no whole number of the engine's units";
+}
+
+TEST(Units, ARubyStandsOnItsBaseExactly) {
+  // A ruby annotation of half the size: its box ends where the base's content area begins, wherever that is raised to, and
+  // its text is its own descent over that.
+  const double px = 1.0 / 64;
+  for (const GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL,
+           GLAYINLINE_WRITING_VERTICAL_LR}) {
+    for (int i = 0; i < 40; i++) {
+      const double size = (584 + 67 * i) * px, raise = i % 3 * 37 * px;
+      SCOPED_TRACE(::testing::Message() << size << " raised " << raise << " mode " << mode);
+      const double ascent = glayinline_metric_on_grid(0.8 * size, 1);
+      Font font(1000);
+      const GFNT_Face * faces[1] = {font.face};
+      GLAYINLINE_TextSpan span{};
+      span.length = 1;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = size;
+      span.style.metrics_step = 1;
+      span.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+      span.style.baseline_shift_value = raise;
+      GLAYINLINE_Annotation ruby{};
+      ruby.base_end = 1;
+      ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+      ruby.position = GLAYINLINE_ANNOTATION_OVER;
+      ruby.style = span.style;
+      ruby.style.size = size / 2;
+      ruby.style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
+      ruby.style.baseline_shift_value = 0;
+      ruby.text = "B";
+      ruby.text_length = 1;
+      const double own = glayinline_metric_on_grid(0.4 * size, 1), under = glayinline_metric_on_grid(0.1 * size, 1);
+      GLAYINLINE_ParagraphOptions options{};
+      options.annotations = &ruby;
+      options.annotation_count = 1;
+      options.device_pixel_ratio = 1;
+      options.writing_mode = mode;
+      options.text_orientation = GLAYINLINE_ORIENT_SIDEWAYS;
+      options.strut = true;
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+      const GLAYINLINE_Line & line = layout.lines[0];
+      ASSERT_EQ(line.annotation_count, 1u);
+      const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+      ASSERT_EQ(a.run_count, 1u);
+      const bool vertical = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+      const auto over = [&](double at) { return vertical ? at - line.baseline : line.baseline - at; };
+      EXPECT_EQ(over(vertical ? a.box.x : a.box.y + a.box.height), ascent + raise);
+      EXPECT_EQ(vertical ? a.box.width : a.box.height, own + under);
+      EXPECT_EQ(over(vertical ? a.runs[0].glyphs[0].pen_x : a.runs[0].glyphs[0].pen_y), ascent + raise + under);
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
+  }
+}
+
+TEST(Units, AnInterCharacterRubyStandsBesideItsBaseExactly) {
+  // The column beside its base is as high as the base's content area, and its text, aligned to the start, begins at the top.
+  const double px = 1.0 / 64;
+  for (int i = 0; i < 40; i++) {
+    const double size = (584 + 67 * i) * px;
+    SCOPED_TRACE(size);
+    const double ascent = glayinline_metric_on_grid(0.8 * size, 1), descent = glayinline_metric_on_grid(0.2 * size, 1);
+    Font font(1000);
+    const GFNT_Face * faces[1] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    span.style.metrics_step = 1;
+    GLAYINLINE_Annotation ruby{};
+    ruby.base_end = 1;
+    ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+    ruby.position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+    ruby.align = GLAYINLINE_ANNOTATION_ALIGN_START;
+    ruby.style = span.style;
+    ruby.style.size = size / 4;
+    ruby.text = "B";
+    ruby.text_length = 1;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = &ruby;
+    options.annotation_count = 1;
+    options.device_pixel_ratio = 1;
+    options.strut = true;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = layout.lines[0];
+    ASSERT_EQ(line.annotation_count, 1u);
+    const GLAYINLINE_LineAnnotation & a = line.annotations[0];
+    ASSERT_EQ(a.run_count, 1u);
+    EXPECT_EQ(a.box.y, line.baseline - ascent);
+    EXPECT_EQ(a.box.height, ascent + descent);
+    EXPECT_EQ(a.runs[0].glyphs[0].pen_y, a.box.y);
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
   }
 }
 

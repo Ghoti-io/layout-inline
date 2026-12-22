@@ -55,6 +55,16 @@ static inline int64_t glayinline_lay_i64(double v) {
   return v < 0 ? -t : t;
 }
 
+/** The nearest whole number to @p v, a half away from zero; |v| under 2^62. */
+static inline int64_t glayinline_lay_unit(double v) {
+  return glayinline_lay_i64(v + (v < 0 ? -0.5 : 0.5));
+}
+
+/** Whether @p v rounds to a coordinate the engine can hold. */
+static inline bool glayinline_lay_held(double v) {
+  return v > (double)INT32_MIN - 0.5 && v < (double)INT32_MAX + 0.5;
+}
+
 /** @p v as the nearest double: one rounding, of the sum of two exact halves. */
 static inline double glayinline_lay_f64(int64_t v) {
   const double low = (double)(int32_t)((uint32_t)v ^ 0x80000000u) + 2147483648.0;   // exact
@@ -73,6 +83,7 @@ typedef struct LI_Rect {
 typedef struct LI_LineHeight {
   GLAYINLINE_LineHeightKind kind;
   int32_t value; ///< 16.16 for MULTIPLE; 26.6 pixels for LENGTH; ignored for NORMAL.
+  double exact;  ///< @p value before it was rounded: the multiple, or a length in 26.6 pixels.
   bool at_most;  ///< The line is the content area where that is less: no leading is added to it.
 } LI_LineHeight;
 
@@ -105,6 +116,7 @@ typedef struct LI_InlineObject {
   GLAYINLINE_Alignment alignment;
   GLAYINLINE_BaselineShift baseline_shift;
   int32_t baseline_shift_value;
+  double baseline_shift_exact; ///< @p baseline_shift_value before it was rounded: a length in 26.6 pixels, or a fraction.
   bool break_transparent; ///< The opportunities are those of the text without the object.
   bool break_glue;        ///< The opportunities are those of the text with a no-break space for the object.
   bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
@@ -114,8 +126,7 @@ typedef struct LI_InlineObject {
   bool break_before; ///< Permit a line break immediately before this object.
   bool break_after;  ///< Permit a line break immediately after this object.
   void * user; ///< Caller-owned object identity, returned on its line run.
-  /** What the grid holds too little of @p ascent and @p descent, in the caller's unit: from 0 to a step. The API's alone. */
-  double ascent_rest, descent_rest;
+  double exact_ascent, exact_descent; ///< @p ascent and @p descent in 26.6 pixels, before they were rounded.
 } LI_InlineObject;
 
 /**
@@ -160,6 +171,7 @@ typedef struct LI_TextStyle {
   const GFNT_Face * const * faces; ///< The fallback list, most preferred first.
   size_t face_count;               ///< How many; at least one.
   GFNT_F26Dot6 size;               ///< Pixels per em, 26.6; more than zero.
+  double exact_size;               ///< The same before it was rounded: what a multiple of it is taken of.
   GFNT_Tag language;               ///< The OpenType language system tag, or 0.
   GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
   uint32_t hyphenation_key;        ///< As ::GLAYINLINE_TextStyle::hyphenation_key.
@@ -186,6 +198,7 @@ typedef struct LI_TextStyle {
   GLAYINLINE_Alignment alignment; ///< Zero is BASELINE.
   GLAYINLINE_BaselineShift baseline_shift; ///< Zero is NONE.
   int32_t baseline_shift_value; ///< Signed 26.6 length or signed 16.16 percentage; ignored otherwise.
+  double baseline_shift_exact; ///< @p baseline_shift_value before it was rounded: a length in 26.6 pixels, or a fraction.
   /** Optional object descriptor. Non-NULL only for a span of exactly one U+FFFC. */
   const LI_InlineObject * inline_object;
   /** Extra space after U+0020 word separators, in 26.6 pixels (negative tightens it). */
@@ -285,7 +298,7 @@ typedef struct LI_Annotation {
   size_t index;     ///< Its index in the caller's list, or in its parent's children.
   size_t base_box;  ///< 1 + the index of the inline box that is its base; 0 for none.
   GLAYINLINE_TextEdge content_over, content_under;
-  GFNT_F26Dot6 edge_over, edge_under; ///< As the public struct's.
+  double edge_over, edge_under; ///< As the public struct's, not rounded to a 26.6 pixel.
   const struct LI_TextSpan * spans;   ///< Its own content's spans, or NULL; see the public descriptor.
   size_t span_count;
   const struct LI_InlineBox * boxes;  ///< Inline boxes over its text, or NULL.
@@ -306,7 +319,7 @@ typedef struct LI_InlineBox {
   GFNT_F26Dot6 edge_start, edge_end; ///< 26.6, signed.
   bool edge_start_cancels, edge_end_cancels;
   GLAYINLINE_TextEdge content_over, content_under;
-  GFNT_F26Dot6 edge_over, edge_under, margin_over, margin_under;
+  double edge_over, edge_under, margin_over, margin_under; ///< Not rounded to a 26.6 pixel.
   bool has_text_rules;               ///< Whether the next is the box's own; else its parent's.
   GLAYINLINE_TextRules text_rules;
   bool clone;
@@ -382,12 +395,13 @@ typedef struct LI_ParagraphOptions {
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   bool removed_space_no_height; ///< As ::GLAYINLINE_ParagraphOptions::removed_space_no_height.
-  GFNT_F26Dot6 line_height_step; ///< As ::GLAYINLINE_ParagraphOptions::line_height_step.
+  double line_height_step; ///< As ::GLAYINLINE_ParagraphOptions::line_height_step, in 26.6 pixels, not rounded.
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
   const LI_TextStyle * strut_style;
   /** A shift of all the content from the strut: an annotation's own, over spans that carry their own styles. */
   GLAYINLINE_BaselineShift root_shift;
   int32_t root_shift_value;
+  double root_shift_exact; ///< As LI_TextStyle::baseline_shift_exact.
   const LI_InlineBox * boxes; ///< Copied during creation.
   size_t box_count;
   size_t block_ellipsis_box;        ///< As the public option.
@@ -639,6 +653,8 @@ typedef struct LI_LineRun {
    */
   GFNT_F26Dot6 pos;
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
+  double exact_ascent, exact_descent; ///< What it reaches over and under its baseline, not rounded.
+  double raised_rest;           ///< How much further over its line's baseline it is than its glyphs' pens are placed.
   int64_t part;                 ///< What @p advance leaves out, in LI_PART_ONE to the step.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.
@@ -660,7 +676,9 @@ typedef struct LI_BoxPiece {
   size_t box;
   GFNT_F26Dot6 pos, size;
   bool start_edge, end_edge;
-  GFNT_F26Dot6 baseline, ascent, descent;
+  GFNT_F26Dot6 baseline;
+  double raised_rest;      ///< As ::LI_LineRun::raised_rest.
+  double ascent, descent;  ///< Its content area over and under its baseline, not rounded.
 } LI_BoxPiece;
 
 /** @brief One positioned annotation on a line, with ordinary runs for painting. */
@@ -692,6 +710,9 @@ typedef struct LI_LineAnnotation {
    * that text runs along the line (an x, or a y in a column), and its direction. */
   size_t text_lo, text_hi;
   GFNT_F26Dot6 along, extent;
+  /* Across the line, toward the greater coordinate, what the grid leaves out: of where @p box begins, of its thickness, and
+   * of where the text stands. An inter-character column's are those down its base. */
+  double box_rest, thickness_rest, text_rest;
   /* Under ruby-align: space-around, the room its column has before and after that text along the line. */
   GFNT_F26Dot6 lead, trail;
   bool rtl;
@@ -732,7 +753,11 @@ typedef struct LI_Line {
   GFNT_F26Dot6 descent;   ///< Below it, positive.
   /** The ascent and descent without what annotations add to them: the text's own, for selection. */
   GFNT_F26Dot6 text_ascent, text_descent;
-  GFNT_F26Dot6 loose_ascent, loose_descent; ///< How far what an object at an edge of the line box takes on that side passes all a baseline aligns.
+  /**
+   * What the line box's edges are further from its baseline than the grid has them: @p ascent and @p descent, and with
+   * the line gap's halves the whole box.
+   */
+  double ascent_rest, descent_rest, over_rest, under_rest;
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.
   size_t box_index;       ///< The line box it is in (lines in one box share a block position and thickness).
@@ -759,6 +784,16 @@ typedef struct LI_Line {
   size_t share_count;                 ///< The shares the room was divided into.
 } LI_Line;
 
+/** What @p line reaches over its baseline, not rounded. */
+static inline double glayinline_lay_line_over(const LI_Line * line) {
+  return (double)line->ascent + line->ascent_rest;
+}
+
+/** What it reaches under it. */
+static inline double glayinline_lay_line_under(const LI_Line * line) {
+  return (double)line->descent + line->descent_rest;
+}
+
 /** @brief A paragraph laid out at one width. Free with ::glayinline_engine_layout_free(). */
 typedef struct LI_Layout {
   LI_Line * lines;     ///< The lines in reading order: top to bottom, or by writing mode.
@@ -766,7 +801,7 @@ typedef struct LI_Layout {
   GLAYINLINE_WritingMode writing_mode; ///< What the paragraph was made with.
   GLAYINLINE_TextOrientation text_orientation; ///< What the paragraph was made with.
   GLAYINLINE_DominantBaseline dominant_baseline; ///< The paragraph's, resolved.
-  GFNT_F26Dot6 dominant_baseline_height; ///< Its height above the root's alphabetic baseline.
+  double dominant_baseline_height; ///< Its height above the root's alphabetic baseline.
   /**
    * The typographic box. For a row layout the width is the room laid out to (or the widest line
    * when unbounded) and the height the lines stacked. For a column layout the height is the room

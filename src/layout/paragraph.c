@@ -348,12 +348,15 @@ double glayinline_metric_on_grid(double metric, double step) {
   return step > 0 && metric - metric == 0 && step - step == 0 ? glayinline_lay_metric_below(metric + step / 2, step) : metric;
 }
 
-/* A metric of @p units font units at @p run's size, on @p step's grid. */
-static GFNT_F26Dot6 metric_at(int32_t units, GFNT_F16Dot16 scale, const PRun * run, uint16_t upem, double step) {
-  if (!(step > 0)) return gfnt_units_to_pixels(units, scale);
+/*
+ * A metric of @p units font units at @p run's size, on @p step's grid. A whole number of steps is seldom one of engine
+ * units, and is not rounded to them: a baseline is a sum of these, and rounding each would put one that belongs halfway
+ * between two device pixels under the half (a painter's snap then takes the wrong one).
+ */
+static double metric_at(int32_t units, GFNT_F16Dot16 scale, const PRun * run, uint16_t upem, double step) {
+  if (!(step > 0)) return (double)gfnt_units_to_pixels(units, scale);
   /* From the size itself: the scale is rounded, which could move a metric halfway between two steps. */
-  const double on = glayinline_metric_on_grid((double)units * (double)run->size / upem, step);
-  return (GFNT_F26Dot6)glayinline_lay_i64(on + (on < 0 ? -0.5 : 0.5));
+  return glayinline_metric_on_grid((double)units * (double)run->size / upem, step);
 }
 
 GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
@@ -381,18 +384,21 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     *upem_out = upem;
   }
   scale = (GFNT_F16Dot16)(((int64_t)run->size * 1024 + upem / 2) / upem);
-  run->ascent = metric_at(m.ascent, scale, run, upem, style->metrics_step);
-  run->descent = metric_at(-m.descent, scale, run, upem, style->metrics_step);
-  run->gap = metric_at(m.line_gap, scale, run, upem, style->metrics_step);
+  run->exact_ascent = metric_at(m.ascent, scale, run, upem, style->metrics_step);
+  run->exact_descent = metric_at(-m.descent, scale, run, upem, style->metrics_step);
+  run->exact_gap = metric_at(m.line_gap, scale, run, upem, style->metrics_step);
+  run->ascent = (GFNT_F26Dot6)glayinline_lay_unit(run->exact_ascent);
+  run->descent = (GFNT_F26Dot6)glayinline_lay_unit(run->exact_descent);
+  run->gap = (GFNT_F26Dot6)glayinline_lay_unit(run->exact_gap);
   const GFNT_Os2 * os2 = NULL;
   got = gfnt_face_os2(face, &os2, &font_error);
   if (got == GFNT_OK && os2->x_height > 0) {
-    run->x_height = gfnt_units_to_pixels(os2->x_height, scale);
+    run->x_height = (double)gfnt_units_to_pixels(os2->x_height, scale);
   }
   else if (got == GFNT_OK || got == GFNT_ERR_UNSUPPORTED) {
     /* A face with no OS/2 table, or an x-height of 0 in it (versions before 2 have none), uses half the
      * ascent, a conservative fallback. */
-    run->x_height = run->ascent / 2;
+    run->x_height = run->exact_ascent / 2;
   }
   else {
     return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
@@ -401,14 +407,13 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
     /* css-inline-3 Appendix A.2's stand-ins where the face's BASE table has none. */
     LI_FaceBaselines b;
     glayinline_lay_face_baselines(face, glayinline_lay_face_variation(style, run->face_index), run->script, upem, &b);
-    run->ideographic = b.have_ideographic ? gfnt_units_to_pixels(b.ideographic, scale) : -run->descent;
+    run->ideographic = b.have_ideographic ? (double)gfnt_units_to_pixels(b.ideographic, scale) : -run->exact_descent;
     /* Without them the ascent and descent stand for the ideographic baselines (A.2's third rule). */
-    run->central = b.have_central ? gfnt_units_to_pixels(b.central, scale)
-        : (GFNT_F26Dot6)glayinline_lay_i64(
-              glayinline_lay_metric_below(glayinline_lay_f64((int64_t)run->ascent - run->descent) / 2, style->metrics_step));
-    run->hanging = b.have_hanging ? gfnt_units_to_pixels(b.hanging, scale) : (GFNT_F26Dot6)(((int64_t)run->size * 3) / 5);
+    run->central = b.have_central ? (double)gfnt_units_to_pixels(b.central, scale)
+        : glayinline_lay_metric_below((run->exact_ascent - run->exact_descent) / 2, style->metrics_step);
+    run->hanging = b.have_hanging ? (double)gfnt_units_to_pixels(b.hanging, scale) : (double)run->size * 3 / 5;
     /* No numeric stand-in is suggested for the math baseline: the axis maths is set on is about halfway to the x-height. */
-    run->math = b.have_math ? gfnt_units_to_pixels(b.math, scale) : run->x_height / 2;
+    run->math = b.have_math ? (double)gfnt_units_to_pixels(b.math, scale) : run->x_height / 2;
   }
   return GLAYINLINE_OK;
 }
@@ -433,9 +438,9 @@ static bool line_fit_leading(const LI_TextStyle * s) {
  * less half of any negative leading on each side (a positive one is not added), plus its margin, border and padding.
  */
 static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
-    int64_t over_extra, int64_t under_extra, GLAYINLINE_Error * error) {
+    double over_extra, double under_extra, GLAYINLINE_Error * error) {
   const GFNT_Variation * variation = glayinline_lay_face_variation(style, run->face_index);
-  int64_t over = run->ascent, under = run->descent;
+  double over = run->exact_ascent, under = run->exact_descent;
   GFNT_Error font_error;
   GFNT_Result got;
   uint16_t upem = 0;
@@ -449,7 +454,7 @@ static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
     const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(run->face, variation,
         style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio, error);
     if (r != GLAYINLINE_OK) return r;
-    over = glayinline_lay_i64(ratio * (double)run->size + 0.5);
+    over = ratio * (double)run->size;
   }
   if (style->line_fit_under == GLAYINLINE_TEXT_EDGE_ALPHABETIC) under = 0;
   for (int side = 0; side < 2; side++) {
@@ -458,54 +463,54 @@ static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
     if ((edge != GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC && edge != GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) || !upem
         || !glayinline_lay_ideographic_baseline(run->face, variation, edge, !side, &coordinate)) continue;
     const double at = coordinate * (double)run->size / upem;
-    if (side) under = glayinline_lay_i64(-at + (at < 0 ? 0.5 : -0.5));
-    else over = glayinline_lay_i64(at + (at < 0 ? -0.5 : 0.5));
+    if (side) under = -at;
+    else over = at;
   }
   if (style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL) {
-    const int64_t leading = (int64_t)run->line_height - (over + under);
+    const double leading = run->line_height - (over + under);
     if (leading < 0) {
       over += leading / 2;
-      under += leading - leading / 2;
+      under += leading / 2;
     }
   }
-  const int64_t ascent = over - run->base + over_extra, descent = under + run->base + under_extra;
-  if (ascent < INT32_MIN || ascent > INT32_MAX || descent < INT32_MIN || descent > INT32_MAX) {
+  const double ascent = over - run->base + over_extra;
+  const double descent = under + run->base + under_extra;
+  if (!glayinline_lay_held(ascent) || !glayinline_lay_held(descent)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "line-fit-edge bounds exceed the range held");
   }
-  run->inline_ascent = (GFNT_F26Dot6)ascent;
-  run->inline_descent = (GFNT_F26Dot6)descent;
+  run->inline_ascent = ascent;
+  run->inline_descent = descent;
   return GLAYINLINE_OK;
 }
 
-bool glayinline_lay_half_leading(const LI_Paragraph * p, int64_t leading, int64_t * over) {
+double glayinline_lay_half_leading(const LI_Paragraph * p, double leading) {
   /* The over half is the whole CSS pixels at or below it, a negative one too (Chromium 156 and 159: 10px text of ascent
-   * 10 and descent 2 in an 11.5px line starts 1px above it). The product is the nearest engine unit to that many pixels
-   * (exact at 64 to the pixel). */
+   * 10 and descent 2 in an 11.5px line starts 1px above it). */
   const double css_px = p->options.caller_scale > 0 ? p->options.caller_scale : (double)GFNT_F26DOT6_ONE;
   /* The whole pixel is a device pixel (a browser rounds it there: at a ratio of 2 a half CSS pixel is kept), which is
    * css_px over the device pixel ratio engine units. */
   const double step = p->options.device_pixel_ratio > 0 ? css_px / p->options.device_pixel_ratio : css_px;
-  /* The height and the font's metrics are each rounded to the grid, so a half-leading less than half a step short of a
-   * whole pixel is that pixel: 15 px must not become 14 because the grid holds it as 14.9999. */
-  const double half = glayinline_lay_f64(leading) / 2.0;
-  const double pixels = (half + 0.5) / step;
+  /* A line height that is a multiple of a size, the multiple given in single precision, is short of what it stands for by a
+   * few parts in ten million: 15 px must not become 14 because it came as 14.99999. Nothing here is on the engine's grid.
+   * A browser holds the half in whole 1/64 of a pixel, what is less left out, so a negative half that is 1/128 px past a
+   * whole pixel is that pixel (Chromium 159: 20px text of ascent and descent 20 in a line 1/64 px lower is not moved, and
+   * in one 2/64 px lower it is, by a pixel). */
+  const double half = leading / 2.0;
+  const double given = half / step;
+  const double pixels = given < 0 && given > -0x1p52 ? -glayinline_lay_metric_below(-given * 64 + 0x1p-8, 1) / 64 : given + 0x1p-14;
   /* Very large text is laid out scaled down, where a pixel can be so small a part of a unit that the count of them passes an
    * int64: there the grid is finer than the units and there is nothing to snap. */
-  const double whole = pixels > -9.0e18 && pixels < 9.0e18 ? glayinline_lay_metric_below(pixels, 1) * step : half;
-  if (!(whole > -9.0e18 && whole < 9.0e18)) return false;
-  *over = glayinline_lay_i64(whole + (whole < 0 ? -0.5 : 0.5));
-  return true;
+  return pixels > -9.0e18 && pixels < 9.0e18 ? glayinline_lay_metric_below(pixels, 1) * step : half;
 }
 
-/* Prepare the per-run inline box. Arithmetic is kept in 64 bits until range checked. */
+/* Prepare the per-run inline box. Nothing in it is rounded to an engine unit. */
 bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const LI_TextStyle * style) {
-  int64_t content = (int64_t)run->ascent + run->descent;
-  int64_t natural = content + run->gap;
-  int64_t height = natural;
-  int64_t leading;
-  int64_t shift = 0;
-  int64_t inline_ascent, inline_descent;
+  const double content = run->exact_ascent + run->exact_descent;
+  const double natural = content + run->exact_gap;
+  double height = natural;
+  double shift = 0;
+  double inline_ascent, inline_descent;
 
   run->alignment = style->alignment;
   run->baseline_shift = style->baseline_shift;
@@ -513,27 +518,24 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
     case GLAYINLINE_LINE_HEIGHT_NORMAL:
       break;
     case GLAYINLINE_LINE_HEIGHT_MULTIPLE:
-      height = ((int64_t)style->size * style->line_height.value) / 0x10000;
+      height = style->exact_size * style->line_height.exact;
       break;
     case GLAYINLINE_LINE_HEIGHT_LENGTH:
-      height = style->line_height.value;
+      height = style->line_height.exact;
       break;
     default:
       return false;
   }
   if (style->line_height.at_most && height > content) height = content;
-  if (height < 0 || height > INT32_MAX || natural > INT32_MAX) return false;
-  leading = height - content;
-  int64_t half_leading;
-  if (!glayinline_lay_half_leading(p, leading, &half_leading)) return false;
-  if (half_leading < INT32_MIN || half_leading > INT32_MAX) return false;
+  if (!(height >= 0) || !glayinline_lay_held(height) || !glayinline_lay_held(natural)) return false;
+  double half_leading = glayinline_lay_half_leading(p, height - content);
+  if (!glayinline_lay_held(half_leading)) return false;
   /* An atomic inline's layout bounds are its margin box (CSS 2 10.8.1, css-inline-3 4.1): its line-height adds no
    * leading, though a percentage shift is still of it. */
   if (run->object) half_leading = 0;
-  run->half_leading = (GFNT_F26Dot6)half_leading;
-  run->line_height = (GFNT_F26Dot6)height;
-  inline_ascent = (int64_t)run->ascent + run->half_leading;
-  inline_descent = run->object ? (int64_t)run->descent : height - inline_ascent;
+  run->line_height = height;
+  inline_ascent = run->exact_ascent + half_leading;
+  inline_descent = run->object ? run->exact_descent : height - inline_ascent;
   /* css-inline-3 4.1: the metrics are measured from the dominant baseline (in a column of upright or mixed text under
    * `auto`, the central one, halfway between the ascent and descent, where the column centres its glyphs). `middle`
    * takes the x-middle baseline, or the central one under text-orientation: upright. An inline object's ascent and
@@ -543,20 +545,19 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
           ? p->options.text_orientation == GLAYINLINE_ORIENT_UPRIGHT
           : style->text_orientation == GLAYINLINE_SPAN_ORIENT_UPRIGHT);
   run->kind = (uint8_t)(run->object ? GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC : glayinline_lay_style_baseline(p, style));
-  const int64_t base = run->object ? 0 : glayinline_lay_baseline_height(p, run, (GLAYINLINE_DominantBaseline)run->kind);
-  if (base < INT32_MIN || base > INT32_MAX) return false;
-  run->base = (GFNT_F26Dot6)base;
+  const double base = run->object ? 0 : glayinline_lay_baseline_height(p, run, (GLAYINLINE_DominantBaseline)run->kind);
+  if (!glayinline_lay_held(base)) return false;
+  run->base = base;
   inline_ascent -= base;
   inline_descent += base;
   {
-    const int64_t middle = (run->middle_central ? 2 * (int64_t)run->central : run->x_height) - 2 * base;
-    if (middle < INT32_MIN || middle > INT32_MAX) return false;
-    run->middle = (GFNT_F26Dot6)middle;
+    const double middle = (run->middle_central ? 2 * run->central : run->x_height) - 2 * base;
+    if (!glayinline_lay_held(middle)) return false;
+    run->middle = middle;
   }
-  if (inline_ascent < INT32_MIN || inline_ascent > INT32_MAX
-      || inline_descent < INT32_MIN || inline_descent > INT32_MAX) return false;
-  run->inline_ascent = (GFNT_F26Dot6)inline_ascent;
-  run->inline_descent = (GFNT_F26Dot6)inline_descent;
+  if (!glayinline_lay_held(inline_ascent) || !glayinline_lay_held(inline_descent)) return false;
+  run->inline_ascent = inline_ascent;
+  run->inline_descent = inline_descent;
   switch (style->baseline_shift) {
     case GLAYINLINE_BASELINE_SHIFT_NONE:
     case GLAYINLINE_BASELINE_SHIFT_TOP:
@@ -564,24 +565,23 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
     case GLAYINLINE_BASELINE_SHIFT_CENTER:
       break;
     case GLAYINLINE_BASELINE_SHIFT_SUB:
-      shift = -(int64_t)style->size / 5;
+      shift = -style->exact_size / 5;
       break;
     case GLAYINLINE_BASELINE_SHIFT_SUPER:
-      shift = (int64_t)style->size / 3;
+      shift = style->exact_size / 3;
       break;
     case GLAYINLINE_BASELINE_SHIFT_LENGTH:
-      shift = style->baseline_shift_value;
+      shift = style->baseline_shift_exact;
       break;
     case GLAYINLINE_BASELINE_SHIFT_PERCENTAGE:
-      shift = ((int64_t)height * style->baseline_shift_value) / 0x10000;
+      shift = height * style->baseline_shift_exact;
       break;
     default:
       return false;
   }
-  if (shift < INT32_MIN || shift > INT32_MAX
-      || inline_ascent + shift < INT32_MIN || inline_ascent + shift > INT32_MAX
-      || inline_descent - shift < INT32_MIN || inline_descent - shift > INT32_MAX) return false;
-  run->shift = (GFNT_F26Dot6)shift;
+  if (!glayinline_lay_held(shift) || !glayinline_lay_held(inline_ascent + shift)
+      || !glayinline_lay_held(inline_descent - shift)) return false;
+  run->shift = shift;
   return true;
 }
 
@@ -2912,14 +2912,15 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   run->orient = p->vertical ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_HORIZONTAL;
   run->ascent = object->ascent;
   run->descent = object->descent;
-  run->inline_ascent = object->ascent;
-  run->inline_descent = object->descent;
-  run->line_height = object->ascent + object->descent;
+  run->inline_ascent = run->exact_ascent = object->exact_ascent;
+  run->inline_descent = run->exact_descent = object->exact_descent;
+  run->line_height = object->exact_ascent + object->exact_descent;
   run->object = object;
   run->size = style->size;   /* an object has no face; the span's size, for anything relative to it */
   object_style.alignment = object->alignment;
   object_style.baseline_shift = object->baseline_shift;
   object_style.baseline_shift_value = object->baseline_shift_value;
+  object_style.baseline_shift_exact = object->baseline_shift_exact;
   if (!glayinline_lay_set_inline_metrics(p, run, &object_style)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, p->cp_byte[start], GFNT_GLYPH_NONE,
         "an inline object has invalid computed line metrics");
@@ -4101,6 +4102,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
       PRun raised = p->fallback_metrics;
       root_style.baseline_shift = p->options.root_shift;
       root_style.baseline_shift_value = p->options.root_shift_value;
+      root_style.baseline_shift_exact = p->options.root_shift_exact;
       if (!glayinline_lay_set_inline_metrics(p, &raised, &root_style)) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "an annotation has an invalid vertical alignment");
@@ -4129,13 +4131,13 @@ static GLAYINLINE_Result take_line_fit(CreateState * cs) {
     if (fit) {
       /* Its own margins are in edge_over and edge_under: only its holders' are added. */
       r = fit_run_bounds(&box->metrics, &in->style,
-          (int64_t)in->edge_over + (parent ? parent->margins_over : 0),
-          (int64_t)in->edge_under + (parent ? parent->margins_under : 0), cs->error);
+          in->edge_over + (parent ? parent->margins_over : 0),
+          in->edge_under + (parent ? parent->margins_under : 0), cs->error);
       if (r != GLAYINLINE_OK) return r;
     }
     else if (box->margins_over || box->margins_under) {
-      box->metrics.inline_ascent += (GFNT_F26Dot6)box->margins_over;
-      box->metrics.inline_descent += (GFNT_F26Dot6)box->margins_under;
+      box->metrics.inline_ascent += box->margins_over;
+      box->metrics.inline_descent += box->margins_under;
     }
   }
   for (size_t i = 0; i < p->run_count; i++) {
@@ -4149,8 +4151,8 @@ static GLAYINLINE_Result take_line_fit(CreateState * cs) {
       }
     }
     else {
-      run->inline_ascent += (GFNT_F26Dot6)box->margins_over;
-      run->inline_descent += (GFNT_F26Dot6)box->margins_under;
+      run->inline_ascent += box->margins_over;
+      run->inline_descent += box->margins_under;
     }
   }
   return GLAYINLINE_OK;
@@ -4244,7 +4246,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a face has no units per em");
       }
       const GFNT_Variation * variation = glayinline_lay_face_variation(style, 0);
-      double top = box->metrics.ascent, bottom = box->metrics.descent;
+      double top = box->metrics.exact_ascent, bottom = box->metrics.exact_descent;
       if ((r = glayinline_lay_text_edge(box->metrics.face, variation, over, true, box->metrics.size, upem, &top, error))
               != GLAYINLINE_OK
           || (r = glayinline_lay_text_edge(box->metrics.face, variation, under, false, box->metrics.size, upem, &bottom,
@@ -4255,8 +4257,8 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
         return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
             "an inline box's content edge is past the range held");
       }
-      box->content_over = (GFNT_F26Dot6)(top + (top < 0 ? -0.5 : 0.5));
-      box->content_under = (GFNT_F26Dot6)(bottom + (bottom < 0 ? -0.5 : 0.5));
+      box->content_over = top;
+      box->content_under = bottom;
     }
     if (style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP
         || style->baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM
@@ -4268,7 +4270,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
       box->anchor = parent ? parent->anchor : 0;
       box->offset = (parent ? parent->offset : p->root_offset)
           + glayinline_lay_own_shift(&box->metrics, parent ? &parent->metrics : &p->fallback_metrics);
-      if (box->offset < INT32_MIN || box->offset > INT32_MAX) {
+      if (!glayinline_lay_held(box->offset)) {
         return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE,
             "the inline boxes' baseline shifts add up to more than the range held");
       }

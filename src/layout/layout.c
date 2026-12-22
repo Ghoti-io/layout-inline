@@ -954,16 +954,18 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
       piece->pos = saturate_coordinate(out.extents[k].lo);
       piece->size = saturate_coordinate(out.extents[k].hi - out.extents[k].lo);
     }
-    const int64_t shift = glayinline_lay_box_shift(p, piece->box + 1, state->unit_start, state->unit_end,
-        state->measured->ascent, state->measured->descent, &kept);
+    const double raised = glayinline_lay_box_shift(p, piece->box + 1, state->unit_start, state->unit_end,
+        state->measured->exact_ascent, state->measured->exact_descent, &kept);
+    const int64_t shift = glayinline_lay_held(raised) ? glayinline_lay_unit(raised) : raised < 0 ? INT32_MIN : INT32_MAX;
 
     /* A column's baseline is across from its center, which alignment adds. */
     piece->baseline = saturate_coordinate(state->vertical ? shift : (int64_t)line->baseline - shift);
+    piece->raised_rest = glayinline_lay_held(raised) ? raised - glayinline_lay_f64(shift) : 0;
     /* Its content area about its dominant baseline: standing on an alphabetic one, centred on a central one. In
      * sideways-lr, placed turned half a turn, the feet are on the side a line's ascent is. */
     {
-      const GFNT_F26Dot6 tops = box->content_over - box->metrics.base;
-      const GFNT_F26Dot6 feet = box->content_under + box->metrics.base;
+      const double tops = box->content_over - box->metrics.base;
+      const double feet = box->content_under + box->metrics.base;
       const bool turned = state->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
       piece->ascent = turned ? feet : tops;
       piece->descent = turned ? tops : feet;
@@ -986,9 +988,12 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
 }
 
 /** The part of a line gap over the line's glyphs: half, on the paragraph's metrics grid the step at or below it. */
-static GFNT_F26Dot6 half_gap(const LI_Paragraph * p, GFNT_F26Dot6 gap) {
-  if (!(p->metrics_step > 0)) return gap / 2;
-  return (GFNT_F26Dot6)glayinline_lay_i64(glayinline_lay_metric_below(glayinline_lay_f64(gap) / 2, p->metrics_step) + 0.5);
+static double exact_half_gap(const LI_Paragraph * p, double gap) {
+  return glayinline_lay_metric_below(gap / 2, p->metrics_step);
+}
+
+static GFNT_F26Dot6 half_gap(const LI_Paragraph * p, const LayoutLineState * m) {
+  return m->gap < 0 ? 0 : (GFNT_F26Dot6)glayinline_lay_unit(exact_half_gap(p, m->exact_gap));
 }
 
 /** Assemble logical units into bidi-reordered visual run slices and establish the line box. */
@@ -1154,18 +1159,15 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     }
     else if (!glayinline_lay_central(p)) {
       /* A row's line box turned: the line gap is shared out on both sides as in a row. */
-      const GFNT_F26Dot6 gap_over = half_gap(p, state->measured->gap);
+      const GFNT_F26Dot6 gap_over = half_gap(p, state->measured);
       line->ascent = state->measured->ascent + gap_over;
       line->descent = state->measured->descent + (state->measured->gap - gap_over);
       line->text_ascent = state->measured->text_ascent;
       line->text_descent = state->measured->text_descent;
     }
     else {
-      const GFNT_F26Dot6 half = (state->measured->thickness - state->measured->over_growth
-          - state->measured->under_growth) / 2;
-      line->ascent = half + state->measured->over_growth;
-      line->descent = half + state->measured->under_growth;
-      line->text_ascent = line->text_descent = half;
+      /* (No mark is on a line of this kind: a marked one is measured about its baselines.) */
+      line->ascent = line->descent = line->text_ascent = line->text_descent = state->measured->thickness / 2;
     }
   }
   else {
@@ -1177,11 +1179,30 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     line->descent = state->measured->descent;
     line->text_ascent = state->measured->text_ascent;
     line->text_descent = state->measured->text_descent;
-    line->baseline = state->top_y + (state->measured->gap < 0 ? 0 : half_gap(p, state->measured->gap))
+    line->baseline = state->top_y + half_gap(p, state->measured)
         + state->measured->ascent;
   }
-  line->loose_ascent = state->measured->loose_ascent;
-  line->loose_descent = state->measured->loose_descent;
+  {
+    /* What the engine's steps leave out of the line box on each side of the baseline, the line gap's halves with it. */
+    const LayoutLineState * m = state->measured;
+    const double over = m->gap < 0 ? 0 : exact_half_gap(p, m->exact_gap), under = m->gap < 0 ? 0 : m->exact_gap - over;
+    const GFNT_F26Dot6 gap_over = half_gap(p, m), gap_under = m->gap < 0 ? 0 : m->gap - gap_over;
+
+    line->ascent_rest = m->exact_ascent - (double)m->ascent;
+    line->descent_rest = m->exact_descent - (double)m->descent;
+    line->over_rest = line->ascent_rest + (over - (double)gap_over);
+    line->under_rest = line->descent_rest + (under - (double)gap_under);
+    if (state->vertical && m->gap >= 0) {
+      if (glayinline_lay_central(p)) {
+        /* Half the column is on either side of its axis. */
+        line->ascent_rest = line->descent_rest = line->over_rest = line->under_rest = 0;
+      }
+      else {
+        line->ascent_rest = line->over_rest;
+        line->descent_rest = line->under_rest;
+      }
+    }
+  }
   state->slice_count = ns;
   return GLAYINLINE_OK;
 }
@@ -1271,11 +1292,11 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
   GFNT_F26Dot6 y = 0, widest = 0;
   GLAYINLINE_Result r = GLAYINLINE_OK;
   // Lines of one box share a thickness and a baseline: the tallest of each, as one line would have.
-  GFNT_F26Dot6 * box_ascent = allocator->calloc_fn(allocator->ctx, 5 * (line_count + 1), sizeof *box_ascent);
-  GFNT_F26Dot6 * box_descent = box_ascent ? box_ascent + line_count + 1 : NULL;
-  GFNT_F26Dot6 * box_thickness = box_ascent ? box_ascent + 2 * (line_count + 1) : NULL;
-  GFNT_F26Dot6 * box_over = box_ascent ? box_ascent + 3 * (line_count + 1) : NULL;
-  GFNT_F26Dot6 * box_under = box_ascent ? box_ascent + 4 * (line_count + 1) : NULL;
+  double * box_ascent = allocator->calloc_fn(allocator->ctx, 5 * (line_count + 1), sizeof *box_ascent);
+  double * box_descent = box_ascent ? box_ascent + line_count + 1 : NULL;
+  double * box_thickness = box_ascent ? box_ascent + 2 * (line_count + 1) : NULL;
+  double * box_over = box_ascent ? box_ascent + 3 * (line_count + 1) : NULL;
+  double * box_under = box_ascent ? box_ascent + 4 * (line_count + 1) : NULL;
   bool shared = false;
 
   if (!box_ascent) {
@@ -1291,9 +1312,9 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
     /* The box's height is rounded to the step once, below, and not each line's in it. */
-    if (m.ascent - m.step_over > box_ascent[b]) box_ascent[b] = m.ascent - m.step_over;
-    if (m.descent - m.step_under > box_descent[b]) box_descent[b] = m.descent - m.step_under;
-    const GFNT_F26Dot6 base = m.thickness - m.step_over - m.step_under - m.over_growth - m.under_growth;
+    if (m.exact_ascent - m.step_over > box_ascent[b]) box_ascent[b] = m.exact_ascent - m.step_over;
+    if (m.exact_descent - m.step_under > box_descent[b]) box_descent[b] = m.exact_descent - m.step_under;
+    const double base = (double)m.thickness - m.step_over - m.step_under - m.over_growth - m.under_growth;
     if (base > box_thickness[b]) box_thickness[b] = base;
     if (m.over_growth > box_over[b]) box_over[b] = m.over_growth;
     if (m.under_growth > box_under[b]) box_under[b] = m.under_growth;
@@ -1329,9 +1350,11 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     if (shared) {
       const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
-      line_state.ascent = box_ascent[b];
-      line_state.descent = box_descent[b];
-      line_state.thickness = box_thickness[b] + box_over[b] + box_under[b];
+      line_state.exact_ascent = box_ascent[b];
+      line_state.exact_descent = box_descent[b];
+      line_state.ascent = (GFNT_F26Dot6)glayinline_lay_unit(box_ascent[b]);
+      line_state.descent = (GFNT_F26Dot6)glayinline_lay_unit(box_descent[b]);
+      line_state.thickness = (GFNT_F26Dot6)glayinline_lay_unit(box_thickness[b] + box_over[b] + box_under[b]);
       line_state.over_growth = box_over[b];
       line_state.under_growth = box_under[b];
       glayinline_lay_step_line(p, &line_state);
@@ -1465,8 +1488,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     placement.extra_rem = extra_rem;
     placement.vertical = vertical;
     placement.inline_mode = line_state.gap < 0;
-    placement.line_ascent = line_state.ascent;
-    placement.line_descent = line_state.descent;
+    placement.line_ascent = line_state.exact_ascent;
+    placement.line_descent = line_state.exact_descent;
     glayinline_lay_place_line(&placement, line, ns);
     if (p->box_count && !placement.failed) {
       build.reshape = NULL;
