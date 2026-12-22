@@ -100,6 +100,13 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
   return GLAYINLINE_OK;
 }
 
+/** Tell the caller of an anchor or a line's end; @p event comes back with the answer. */
+static GLAYINLINE_Result tell(const LI_FlowSpec * spec, LI_FlowEvent * event) {
+  event->placed = false;
+  event->next_top = event->top;
+  return spec->event ? spec->event(spec->ctx, event) : GLAYINLINE_OK;
+}
+
 static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b, size_t bn) {
   if (an != bn) {
     return false;
@@ -284,7 +291,122 @@ static GLAYINLINE_Result search_room(const LI_Paragraph * p, LayoutState * state
   return GLAYINLINE_OK;
 }
 
-static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+/** The anchors of the line box at hand. */
+typedef struct {
+  size_t lead;     // the first that did not come before everything on the box's first line
+  size_t next;     // the next to be met
+  size_t wait;     // the first that waits for the line's end, or SIZE_MAX
+  bool own;        // something was placed beside the text of this very box, which then stays where it is
+  size_t limit;    // where the box's text ends at most: the flow's end, or where the line ended that lost an anchor
+} BoxAnchors;
+
+/** Which of a box's lines anchor @p i is on, from line @p k on, or @p filled. */
+static size_t anchor_line(const FlowAnchors * a, size_t i, const BoxLine * lines, size_t filled, size_t k) {
+  while (k < filled && !glayinline_lay_flow_anchor_on(a, i, lines[k].from, lines[k].to)) {
+    k++;
+  }
+  return k;
+}
+
+/**
+ * Report the anchors that the box's lines, just laid at @p top in the segments @p raw, have reached. *again says to lay the
+ * box again: something was placed beside it, or the lines laid again after that no longer reach an anchor that was,
+ * which is dropped; the box then has its room back and still ends where it did.
+ */
+static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * state, Meter * meter, const FlowAnchors * a,
+    BoxAnchors * box, BoxLine * lines, size_t filled, size_t line_base, bool fits, GFNT_F26Dot6 top, GFNT_F26Dot6 height,
+    LI_Segment * raw, size_t * raw_count, LI_Segment * act, size_t capacity, bool * again, GLAYINLINE_Error * error) {
+  const LI_FlowSpec * spec = meter->spec;
+  FlowAnchorSum sum = {0};
+  size_t summed = SIZE_MAX, k = 0;
+  size_t lo = box->lead, hi = box->next;
+  GLAYINLINE_Result r;
+
+  *again = false;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+
+    if (anchor_line(a, mid, lines, filled, 0) < filled) {
+      lo = mid + 1;
+    }
+    else {
+      hi = mid;
+    }
+  }
+  if (lo < box->next) {
+    LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_DROPPED, .anchor = lo};
+    const bool placed = lo < box->wait;
+
+    box->next = lo;
+    if (box->wait >= lo) {
+      box->wait = SIZE_MAX;
+    }
+    if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
+      return r;
+    }
+    if (placed) {
+      box->limit = lines[filled - 1].to;
+      *again = true;
+      return GLAYINLINE_OK;
+    }
+  }
+  while (box->next < a->count) {
+    LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_MET, .anchor = box->next, .top = top, .height = height};
+    size_t act_count = 0;
+    GFNT_F26Dot6 hint;
+
+    k = anchor_line(a, box->next, lines, filled, k);
+    if (k == filled) {
+      break;
+    }
+    if (box->wait != SIZE_MAX) {
+      box->next++;
+      continue;
+    }
+    if (summed != k) {
+      memset(&sum, 0, sizeof sum);
+      sum.from = sum.at = lines[k].from;
+      summed = k;
+    }
+    event.room = lines[k].band.width;
+    event.used = glayinline_lay_flow_anchor_used(a, box->next, &sum, state->ew, lines[k].measured.hang_from, event.room);
+    if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
+      return r;
+    }
+    box->next++;
+    if (!event.placed) {
+      box->wait = event.anchor;
+      continue;
+    }
+    box->own = true;
+    if ((r = ask(meter, top, height, act, capacity, &act_count, &hint, error)) != GLAYINLINE_OK) {
+      return r;
+    }
+    if (same_segments(raw, *raw_count, act, act_count)) {
+      continue;
+    }
+    if (filled == 1 && *raw_count == 1 && act_count == 1) {
+      // Text that still fits, or did not before, breaks where it did: only the line's room is another.
+      LI_Band band = {act[0].start, act[0].width, top};
+
+      if (!glayinline_lay_indent_band(p, line_base, lines[0].from, &band)) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+            "line indentation exceeds the supported coordinate range");
+      }
+      if (!fits || lines[0].measured.natural <= band.width) {
+        raw[0] = act[0];
+        lines[0].band.start = band.start;
+        lines[0].band.width = band.width;
+        continue;
+      }
+    }
+    *again = true;
+    return GLAYINLINE_OK;
+  }
+  return GLAYINLINE_OK;
+}
+
+static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * spec, const FlowAnchors * anchors, LayoutState * state,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
   const size_t capacity = spec->max_segments ? spec->max_segments : 64;
@@ -297,7 +419,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   GFNT_F26Dot6 top = spec->top;
   size_t unit = spec->start_unit;
   const size_t resumed = spec->line_base;   /* the lines the calls before this one placed */
-  size_t box = 0;
+  size_t box = 0, next_anchor = anchors->first;
   bool trailing_empty = false;
   bool finished = false;
 
@@ -317,6 +439,14 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     }
     meter.budget += scan;
   }
+  meter.budget += 8u * (uint64_t)anchors->count;
+  if (anchors->count) {
+    LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_DROPPED, .anchor = anchors->first};
+
+    if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
+      goto out;
+    }
+  }
   state->line_count = 0;
   state->hyphen_run = spec->hyphenated_before;
   if (spec->start_unit >= p->unit_count && spec->start_unit > 0) {
@@ -326,11 +456,23 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     size_t raw_count = 0, act_count = 0, filled = 0;
     GFNT_F26Dot6 raw_hint = top, act_hint = top, height = 0;
     size_t retries = 0;
-    bool stable = false, have = false, fits = false;
+    bool stable = false, have = false, fits = false, again = false;
+    BoxAnchors met;
 
     if (spec->stop && top > spec->block_limit) {
       break;
     }
+    // What comes before everything on the line is placed before the line is asked for.
+    while (next_anchor < anchors->count && glayinline_lay_flow_anchor_leads(anchors, next_anchor, unit)) {
+      LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_MET, .anchor = next_anchor, .top = top, .leading = true};
+
+      if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
+        goto out;
+      }
+      next_anchor++;
+    }
+    met = (BoxAnchors){next_anchor, next_anchor, SIZE_MAX, false, spec->end_unit};
+  lay_again:
     for (;;) {
       // Stabilise the box: fill it at one height, ask again at the height it came to, until the answer is the same.
       stable = false;
@@ -356,12 +498,12 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           }
           room = band.width > 0;
         }
-        if (!room && raw_hint > top) {
+        if (!room && raw_hint > top && !met.own) {
           top = raw_hint;
           have = false;
           continue;
         }
-        r = fill_box(p, state, raw, raw_count, unit, spec->end_unit, state->line_count + resumed, top, lines, &filled, &height,
+        r = fill_box(p, state, raw, raw_count, unit, met.limit, state->line_count + resumed, top, lines, &filled, &height,
             &fits, error);
         if (r != GLAYINLINE_OK) {
           goto out;
@@ -373,6 +515,9 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         if (same_segments(raw, raw_count, act, act_count)) {
           stable = true;
           act_hint = act_hint > top ? act_hint : raw_hint;
+        }
+        else if (act_count == 0 && height > 0 && met.own) {
+          stable = true;   // its text stays, and overflows
         }
         else if (act_count == 0 && height > 0) {
           // A box as tall as the line has no room here, though a box of no height had: nothing fits at this position.
@@ -399,7 +544,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
             "line constraint changed continuously while measuring a line");
         goto out;
       }
-      if (fits) {
+      if (fits || met.own) {
         break;
       }
       // Nothing fits at this position.
@@ -428,6 +573,16 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     if (finished) {
       break;
     }
+    if (met.limit == spec->end_unit && next_anchor < anchors->count && filled) {
+      r = meet_anchors(p, state, &meter, anchors, &met, lines, filled, state->line_count + resumed, fits, top, height, raw,
+          &raw_count, act, capacity, &again, error);
+      if (r != GLAYINLINE_OK) {
+        goto out;
+      }
+      if (again) {
+        goto lay_again;
+      }
+    }
     // The box's lines.
     for (size_t k = 0; k < filled; k++) {
       const size_t li = state->line_count++;
@@ -446,6 +601,12 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       state->seg_of[li] = lines[k].segment;
     }
     box++;
+    if (height > 0 && top > INT32_MAX - height) {
+      r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "line block position exceeds the coordinate range");
+      goto out;
+    }
+    top += height;
     {
       // The text goes on from the furthest unit any line of the box reached (they lie in the text's order).
       bool empty_line = filled && lines[0].from >= p->unit_count;
@@ -455,16 +616,29 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           unit = lines[k].to;
         }
       }
+      for (size_t i = met.wait; i < met.next; i++) {
+        LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_BELOW, .anchor = i, .top = top};
+
+        if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
+          goto out;
+        }
+      }
+      next_anchor = met.next;
+      if (spec->event) {
+        LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_LINE_END, .top = top,
+            .end = p->cp_byte[unit < p->unit_count ? p->units[unit].cp_start : p->length]};
+
+        if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
+          goto out;
+        }
+        if (event.next_top > top) {
+          top = event.next_top;
+        }
+      }
       if (empty_line) {
         break;   // the empty line the text ends in: nothing follows it
       }
     }
-    if (height > 0 && top > INT32_MAX - height) {
-      r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-          "line block position exceeds the coordinate range");
-      goto out;
-    }
-    top += height;
     if (unit == p->unit_count && p->unit_count && p->units[p->unit_count - 1].hard && !trailing_empty) {
       trailing_empty = true;
     }
@@ -526,12 +700,12 @@ size_t glayinline_lay_flow_last_hyphen(const LI_Paragraph * p, const LI_FlowSpec
   return last && state->hyphened[last - 1] ? last - 1 : SIZE_MAX;
 }
 
-GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+static GLAYINLINE_Result flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, const FlowAnchors * anchors, LayoutState * state,
     GLAYINLINE_Error * error) {
   GLAYINLINE_Result r;
 
   state->hyphen_run_before = spec->hyphenated_before;
-  r = flow_once(p, spec, state, error);
+  r = flow_once(p, spec, anchors, state, error);
   state->fragment_last = false;
   /* css-text-4 hyphenate-limit-last: a last line that ends at a hyphenation point is laid again without it, and the
    * flow from it again. Each time the line is a later one (what comes before it is laid as it was), so this ends. */
@@ -546,8 +720,20 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
       }
     }
     state->no_hyphen[line] = true;
-    r = flow_once(p, spec, state, error);
+    r = flow_once(p, spec, anchors, state, error);
   }
   if (r == GLAYINLINE_OK) state->fragment_last = fragment_last_applies(p, spec, state);
+  return r;
+}
+
+GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+    GLAYINLINE_Error * error) {
+  FlowAnchors anchors;
+  GLAYINLINE_Result r = glayinline_lay_flow_anchors_init(&anchors, p, spec, error);
+
+  if (r != GLAYINLINE_OK) return r;
+  state->keep_lines = !glayinline_lay_flow_anchors_lead(&anchors);
+  r = flow_boxes(p, spec, &anchors, state, error);
+  glayinline_lay_flow_anchors_free(&anchors);
   return r;
 }

@@ -242,8 +242,8 @@ and is not put in the text, so nothing a paragraph does to its text sees it. An 
 spaces around one stay two, and its U+FFFC takes part in bidirectional resolution and cuts shaping. The rules are
 what Chromium 156 does, and what its inline box of no width and Firefox 158's do. Firefox 158 differs in one case:
 it moves an out-of-flow box that follows a space down with a next word that does not fit, though not its own empty
-inline box. A float's line is found the same way; the room it takes is then given by the line's band and the
-paragraph laid out again, which leaves the lines before it as they were.
+inline box. Floats, which take room on the line they are met on, are placed in one pass while the lines are laid (2.11,
+"Anchors").
 
 An empty inline box is no text's, so a byte offset does not say whether its edges come before the box or after it:
 the caller also says how many of the paragraph's boxes begin before the box in the document. In a ruby annotation's
@@ -1517,6 +1517,27 @@ case of it. The full contract is in the header; what is decided here:
   indent (or the hanging one, which is every line but the first) goes by it. A resume with no line placed is line 0, a first
   line. **Stopping** ends where no box has room below the block limit: the lines placed are the result
   (possibly none), `next_byte` is where the text goes on.
+- **Anchors** (`GLAYINLINE_FlowOptions::anchors`) are places in the text where the caller puts something that lines go
+  beside: floats (CSS 2 9.5.1). A paragraph knows nothing of floats, so the flow reports events and the caller answers: an
+  anchor is *met* on a line, or, having waited, is *below* it; a *line's end* may move the next one down (`clear` on a
+  `br`). `src/layout/flow_anchors.c` says which line an anchor is on and what is before it.
+  - *One pass.* A line that something is put beside is asked for again; if it then ends before an anchor that was met,
+    that one is *dropped*, the line gets its room back and still ends where it did, and the anchor is met again on the next.
+    What the caller held is undone by one event that says "this one and all after it", which begins every flow too, so a
+    flow that lays its text more than once needs nothing else. The cost is a line laid again for each float beside it.
+  - *A line with a float of its own stays where it is.* A line that nothing fits on goes down past the floats that were
+    there before it, but the word that a float was met in overflows beside that float. Chromium 159 and Firefox 162
+    both do so.
+  - *What is before an anchor* is the text without the collapsible space at its end, and the edges of the boxes that begin or
+    end before it. Two edges are where the browsers differ, and both follow Chromium: the start edge of a box that
+    begins on this line and holds the anchor counts, and the end edge of a box that holds it does not. A preserved space
+    counts as far as there is room and hangs beyond it (CSS Text 3 4.1.2), as in Firefox; Chromium 159 counts it whole.
+  - *Which line* is that of the text before it, a preserved space included, unless a forced break is there, a box that holds
+    the anchor begins there, or an empty box before it goes to the next line. An absolutely positioned box after a preserved
+    space is on the next line; a float is not, in both browsers.
+  - *`text-wrap: balance` and `pretty`* keep the greedy lines where an anchor has something before it. Lines moved by the
+    optimiser would move the floats, which move the lines. Chromium does the same; Firefox balances them. Floats before
+    all the text are around the lines, whose room is known, and those are balanced.
 - **A first line in another style** (CSS `::first-line`) is two calls on two paragraphs of the same text: one made with the
   first-line styles and options (its strut style, line height and sizes included), laid out one line with a stopping flow;
   and the ordinary one, resumed at that line's `next_byte` with `line_base` 1. There is no merged layout: hit tests,

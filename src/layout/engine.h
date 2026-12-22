@@ -474,6 +474,19 @@ typedef struct LI_Segment {
 typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6 height, LI_Segment * segments,
     size_t capacity, size_t * count, GFNT_F26Dot6 * next_top);
 
+/** The engine's form of ::GLAYINLINE_FlowEvent, and of its answer. */
+typedef struct LI_FlowEvent {
+  GLAYINLINE_FlowEventKind kind;
+  size_t anchor;
+  GFNT_F26Dot6 top, height, used, room;
+  bool leading;
+  size_t end;
+  bool placed;           ///< Answer.
+  GFNT_F26Dot6 next_top; ///< Answer; comes in as `top`.
+} LI_FlowEvent;
+
+typedef GLAYINLINE_Result (*LI_FlowEventFn)(void * ctx, LI_FlowEvent * event);
+
 /** Where the text flows: the engine's form of ::GLAYINLINE_FlowOptions. */
 typedef struct LI_FlowSpec {
   LI_BoxFn boxes;
@@ -493,6 +506,9 @@ typedef struct LI_FlowSpec {
   size_t max_segments;            ///< How many segments a box may have, at most LI_SEGMENTS_MAX.
   GLAYINLINE_FragmentBreak fragment; ///< The break after the region; ::GLAYINLINE_FlowOptions::fragment.
   size_t hyphenated_before;       ///< ::GLAYINLINE_FlowOptions::hyphenated_lines_before.
+  const GLAYINLINE_FlowAnchor * anchors; ///< In document order.
+  size_t anchor_count;
+  LI_FlowEventFn event;           ///< Or NULL; its context is `ctx`.
 } LI_FlowSpec;
 
 /** @brief A point in paragraph coordinates, 26.6 pixels, y down. */
@@ -879,6 +895,10 @@ GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_layout_flo
 /** @brief Lay a paragraph out into line boxes of segments, from a unit, stopping where the text does not fit. */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_paragraph_layout_boxes(const LI_Paragraph * paragraph,
     const LI_FlowSpec * spec, LI_Layout * out, GLAYINLINE_Error * error);
+
+/** @brief Whether nothing is before any of the anchors on the paragraph's first line. */
+GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_flow_anchors_lead(const LI_Paragraph * paragraph,
+    const GLAYINLINE_FlowAnchor * anchors, size_t count, bool * lead, GLAYINLINE_Error * error);
 
 /** @brief Callback for a ::LI_Exclusions value, usable in a line constraint. */
 GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_engine_exclusions_band(void * ctx, GFNT_F26Dot6 top,

@@ -1551,7 +1551,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, GFNT_
     glayinline_lay_flow_wrap_optimize(p, constraint, &state);
     glayinline_lay_flow_avoid_short_last_line(p, constraint, &state);
   }
-  else if (spec && !state.allowed && !state.more && !state.stopped_by_budget) {
+  else if (spec && !state.allowed && !state.keep_lines && !state.more && !state.stopped_by_budget) {
     glayinline_lay_boxes_wrap_optimize(p, &state);
   }
   if (!flow) {

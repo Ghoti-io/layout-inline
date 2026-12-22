@@ -394,8 +394,8 @@ static size_t box_at_byte(const LI_Paragraph * p, size_t byte) {
   return lo ? p->runs[p->units[lo - 1].run].box : 0;
 }
 
-/** Whether what is just before byte @p offset ends a line for whatever follows it: a forced break, or kept space. */
-static bool sends_on(const LI_Paragraph * p, size_t offset) {
+/** Whether what is just before byte @p offset is a forced break. */
+static bool after_break(const LI_Paragraph * p, size_t offset) {
   size_t c = cp_of_byte(p, offset);
   uint32_t cp;
   GLAYINLINE_WhiteSpaceCollapse ws;
@@ -409,9 +409,20 @@ static bool sends_on(const LI_Paragraph * p, size_t offset) {
     return ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS
         || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
   }
-  if (is_newline(cp)) {
-    return true;
+  return is_newline(cp);
+}
+
+/** Whether what is just before byte @p offset ends a line for whatever follows it: a forced break, or kept space. */
+static bool sends_on(const LI_Paragraph * p, size_t offset) {
+  size_t c = cp_of_byte(p, offset);
+  uint32_t cp;
+  GLAYINLINE_WhiteSpaceCollapse ws;
+
+  if (!c || after_break(p, offset)) {
+    return c != 0;
   }
+  cp = p->cps[c - 1];
+  ws = glayinline_lay_ws_collapse(p->cp_ws[c - 1]);
   return (cp == 0x20 || cp == 0x09) && (ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
       || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_SPACES || ws == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES);
 }
@@ -451,6 +462,18 @@ static bool opens_box(const LI_Paragraph * p, const Place * place) {
     }
   }
   return false;
+}
+
+bool glayinline_lay_anchor_valid(const LI_Paragraph * p, const GLAYINLINE_FlowAnchor * anchor) {
+  const Place place = {anchor->offset, anchor->box, anchor->boxes_before};
+
+  return valid_place(p, &place);
+}
+
+bool glayinline_lay_anchor_goes_on(const LI_Paragraph * p, const GLAYINLINE_FlowAnchor * anchor) {
+  const Place place = {anchor->offset, anchor->box, anchor->boxes_before};
+
+  return opens_box(p, &place) || after_break(p, place.offset);
 }
 
 /**

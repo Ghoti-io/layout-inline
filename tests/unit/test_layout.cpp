@@ -26,7 +26,9 @@
 #include <cstring>
 #include <memory>
 #include <map>
+#include <random>
 #include <set>
+#include <sstream>
 #include <tuple>
 #include <string>
 #include <utility>
@@ -20831,4 +20833,565 @@ TEST(LayoutCollapsedShaping, EveryAllocationMayFail) {
     EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
   }
   EXPECT_GT(requests, 1u);
+}
+
+// ---- anchors in a flow (FlowOptions::anchors): floats inside text. A unit is half a letter, a space's advance.
+
+namespace {
+
+constexpr double kHalf = kSpace;
+
+struct Float {
+  double width = 0, height = 2;
+  bool right = false, clears = false;
+  bool placed = false;
+  double x = 0, y = 0;
+};
+
+/** Floats by the rules of CSS 2 9.5.1, as a block container would keep them: the test's caller of a flow. */
+struct Floats {
+  std::vector<Float> items;
+  double width = 20;                  ///< Of the container, in halves.
+  double line = 0;                    ///< A line's height, in the paragraph's units.
+  std::map<size_t, double> skip;      ///< After the line that ends at a byte: lines to leave free.
+  size_t events = 0, asked = 0, dropped = 0;
+  GLAYINLINE_Result fail = GLAYINLINE_OK;
+  GLAYINLINE_FlowEventKind fail_at = GLAYINLINE_FLOW_EVENT_MET;
+
+  std::pair<double, double> room(double top, double height, double * change = nullptr) const {
+    double lo = 0, hi = width, next = 1e9;
+    for (const Float & f : items) {
+      if (!f.placed || f.y >= top + std::max(height, 1e-6) || f.y + f.height <= top || f.height == 0) continue;
+      if (f.right) hi = std::min(hi, f.x);
+      else lo = std::max(lo, f.x + f.width);
+      next = std::min(next, f.y + f.height);
+    }
+    if (change) *change = next;
+    return {lo, hi};
+  }
+  /** Where float @p i goes at or below @p top. */
+  void find(size_t i, double top) {
+    Float & f = items[i];
+    for (const Float & e : items) {
+      if (e.placed) top = std::max(top, f.clears ? e.y + e.height : e.y);
+    }
+    for (;;) {
+      double next = 0;
+      const auto r = room(top, f.height, &next);
+      if (r.second - r.first >= f.width || next > 1e8) {
+        f.x = f.right ? r.second - f.width : r.first;
+        f.y = top;
+        return;
+      }
+      top = next;
+    }
+  }
+};
+
+GLAYINLINE_Result floats_room(void * ctx, double top, double height, GLAYINLINE_Segment * segments, size_t,
+    size_t * count, double * next_top) {
+  Floats * fl = static_cast<Floats *>(ctx);
+  double change = 0;
+  const auto r = fl->room(top / fl->line, height / fl->line, &change);
+  ++fl->asked;
+  segments[0].start = r.first * kHalf;
+  segments[0].width = std::max(0.0, r.second - r.first) * kHalf;
+  *count = 1;
+  if (change < 1e8) *next_top = change * fl->line;
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result floats_event(void * ctx, const GLAYINLINE_FlowEvent * e, GLAYINLINE_FlowAnswer * answer) {
+  Floats * fl = static_cast<Floats *>(ctx);
+  const double top = e->top / fl->line;
+  ++fl->events;
+  if (fl->fail != GLAYINLINE_OK && fl->fail_at == e->kind) return fl->fail;
+  switch (e->kind) {
+    case GLAYINLINE_FLOW_EVENT_DROPPED:
+      for (size_t i = e->anchor; i < fl->items.size(); ++i) {
+        fl->dropped += fl->items[i].placed;
+        fl->items[i].placed = false;
+      }
+      break;
+    case GLAYINLINE_FLOW_EVENT_MET: {
+      Float & f = fl->items[e->anchor];
+      EXPECT_FALSE(f.placed);
+      fl->find(e->anchor, top);
+      f.placed = e->leading || (f.y == top && e->used <= e->room && e->used + f.width * kHalf <= e->room);
+      answer->placed = f.placed;
+      break;
+    }
+    case GLAYINLINE_FLOW_EVENT_BELOW:
+      EXPECT_FALSE(fl->items[e->anchor].placed);
+      fl->find(e->anchor, top);
+      fl->items[e->anchor].placed = true;
+      break;
+    case GLAYINLINE_FLOW_EVENT_LINE_END:
+      if (fl->skip.count(e->end)) answer->next_top = (top + fl->skip[e->end]) * fl->line;
+      break;
+  }
+  return GLAYINLINE_OK;
+}
+
+/**
+ * Text with floats and boxes in it: `[6]` a float of six halves, `[>6]` a right one, `[!6]` one that clears, `[6*1]` one a line high;
+ * `<4,2>` opens a box with those edges, `</>` closes the last.
+ */
+struct Flowed {
+  std::string text;
+  std::vector<GLAYINLINE_InlineBox> boxes;
+  std::vector<GLAYINLINE_FlowAnchor> anchors;
+  Floats floats;
+  std::unique_ptr<Para> para;
+  GLAYINLINE_Layout layout{};
+  std::vector<size_t> lengths;
+
+  Flowed(const Font & font, const std::string & source, GLAYINLINE_ParagraphOptions options = collapsing()) {
+    std::vector<size_t> open, cuts;
+    for (size_t i = 0; i < source.size(); ++i) {
+      if (source[i] == '[') {
+        Float f;
+        ++i;
+        if (source[i] == '>') { f.right = true; ++i; }
+        if (source[i] == '!') { f.clears = true; ++i; }
+        const size_t end = source.find(']', i);
+        const std::string body = source.substr(i, end - i);
+        f.width = std::stod(body);
+        if (body.find('*') != std::string::npos) f.height = std::stod(body.substr(body.find('*') + 1));
+        floats.items.push_back(f);
+        anchors.push_back({text.size(), open.empty() ? 0 : open.back(), boxes.size()});
+        i = end;
+      }
+      else if (source[i] == '<') {
+        const size_t end = source.find('>', i);
+        const std::string body = source.substr(i + 1, end - i - 1);
+        cuts.push_back(text.size());
+        if (body == "/") {
+          boxes[open.back() - 1].end = text.size();
+          open.pop_back();
+        }
+        else {
+          const size_t comma = body.find(',');
+          boxes.push_back(box_of(plain_span(font, 1), open.empty() ? 0 : open.back(), text.size(), text.size(),
+              std::stod(body) * kHalf, std::stod(body.substr(comma + 1)) * kHalf));
+          open.push_back(boxes.size());
+        }
+        i = end;
+      }
+      else {
+        text += source[i];
+      }
+    }
+    std::vector<GLAYINLINE_TextSpan> spans;
+    size_t at = 0;
+    cuts.push_back(text.size());
+    for (const size_t cut : cuts) {
+      if (cut > at) spans.push_back(plain_span(font, cut - at));
+      at = cut;
+    }
+    if (spans.empty()) spans.push_back(plain_span(font, 0));
+    options.strut = true;
+    static GLAYINLINE_TextStyle strut;
+    strut = plain_span(font, 0).style;
+    options.strut_style = &strut;
+    para = std::make_unique<Para>(text, spans, boxed(boxes, options));
+    EXPECT_EQ(para->created, GLAYINLINE_OK) << source;
+    EXPECT_EQ(para->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    floats.line = para->layout.lines[0].box.height;
+    if (floats.line <= 0) floats.line = 448;
+  }
+  ~Flowed() { glayinline_layout_free(&layout); }
+
+  GLAYINLINE_FlowOptions options() {
+    GLAYINLINE_FlowOptions o{};
+    o.boxes = floats_room;
+    o.ctx = &floats;
+    o.anchors = anchors.data();
+    o.anchor_count = anchors.size();
+    o.on_event = floats_event;
+    return o;
+  }
+  GLAYINLINE_Result lay(double width = 20) {
+    glayinline_layout_free(&layout);
+    layout = {};
+    floats.width = width;
+    const GLAYINLINE_FlowOptions o = options();
+    return glayinline_paragraph_layout_boxes(para->p, &o, &layout, nullptr);
+  }
+  /** The lines as `text@start,top` and the floats as `x,y`, in halves and lines. */
+  std::string said() const {
+    std::ostringstream out;
+    for (size_t i = 0; i < layout.line_count; ++i) {
+      const GLAYINLINE_Line & l = layout.lines[i];
+      std::string words = text.substr(l.start, l.end - l.start);
+      while (!words.empty() && (words.back() == ' ' || words.back() == '\n')) words.pop_back();
+      out << (i ? " " : "") << words << "@" << l.offset / kHalf << "," << l.box.y / floats.line;
+    }
+    out << " |";
+    for (const Float & f : floats.items) {
+      if (f.placed) out << " " << f.x << "," << f.y;
+      else out << " none";
+    }
+    return out.str();
+  }
+};
+
+}  // namespace
+
+TEST(LayoutFloats, AFloatIsBesideTheLineThatMeetsItOrBelowIt) {
+  // What Chromium and Firefox do with each of these, in letters twice as wide as their spaces.
+  Font font(latin());
+  const struct {
+    const char * source, * said;
+    double width = 20;
+  } cases[] = {
+      {"[6]AA AA", "AA AA@6,0 | 0,0"},
+      {"AA[6]AA", "AAAA@6,0 | 0,0"},
+      {"AA[>6]AA", "AAAA@0,0 | 14,0"},
+      {"AAAAAAAAA[6] AA", "AAAAAAAAA@0,0 AA@6,1 | 0,1"},
+      {"AA[6]AAAAAAAA", "AAAAAAAAAA@6,0 | 0,0"},                      // its own float does not move a word below it
+      {"[6]AAAAAAAA", "AAAAAAAA@0,2 | 0,0"},                          // one before the line does
+      {"[10*3][6]AAAAA", "AAAAA@10,2 | 0,0 10,0"},
+      {"AAAA AA[6]AAA", "AAAA@0,0 AAAAA@6,1 | 0,1"},                  // the line laid again does not reach it
+      {"AAAA AAA[6] AA", "AAAA AAA AA@0,0 | 0,1"},                     // 15 and 6 are 21
+      {"AAAA AA[6] AA", "AAAA AA@6,0 AA@6,1 | 0,0"},
+      {"AA AAA[2]AA[3]AA", "AA@0,0 AAAAAAA@5,1 | 0,1 2,1"},           // both taken back
+      {"AA[2] AAA[3]AA AA", "AA AAAAA@5,0 AA@5,1 | 0,0 2,0"},
+      {"AA[2] AAAA AA[2]AA", "AA AAAA@2,0 AAAA@4,1 | 0,0 2,1"},       // the first stays
+      {"AA[6][!6][2] AA", "AA AA@6,0 | 0,0 0,2 6,2"},                 // none goes higher than the one before it
+      {"AAAAAAAAA[6][>2] AA", "AAAAAAAAA@0,0 AA@6,1 | 0,1 18,1"},     // though it would have fit
+      {"AAAAAAAAA[6][16] AA AAAA", "AAAAAAAAA@0,0 AA AAAA@6,1 | 0,1 0,3"},
+      {"AA [4] AA", "AA  AA@4,0 | 0,0"},
+      {" [4] AA", "  AA@4,0 | 0,0"},
+      {"AAAAAAAA [4] AA", "AAAAAAAA@4,0  AA@4,1 | 0,0"},              // the space at the end of what is before it is no room
+      {"AAAAAAAAAA[0] AA", "AAAAAAAAAA@0,0 AA@0,1 | 0,0"},
+      {"AAAAAAAAAAA[0]AA", "AAAAAAAAAAAAA@0,0 | 0,1"},                // a line that overflows has no room for one of no width
+      {"AAAAAAAAAAA[-2]AA", "AAAAAAAAAAAAA@0,0 | 0,1"},
+      {"AA[6*0]AA", "AAAA@0,0 | 0,0"},
+      {"[6]", "@6,0 | 0,0"},
+      {" [6] ", "@6,0 | 0,0"},
+      {"", "@0,0 |"},
+  };
+  for (const auto & c : cases) {
+    Flowed flowed(font, c.source);
+    ASSERT_EQ(flowed.lay(c.width), GLAYINLINE_OK) << c.source;
+    EXPECT_EQ(flowed.said(), c.said) << c.source;
+  }
+}
+
+TEST(LayoutFloats, BoxEdgesBeforeAnAnchorCountAndThoseAfterItDoNot) {
+  Font font(latin());
+  const struct {
+    const char * source, * said;
+  } cases[] = {
+      {"<6,0>[15]AA</>", "AA@0,0 | 0,1"},                    // the start edge is before it
+      {"<6,0>[12]AA</>", "AA@12,0 | 0,0"},
+      {"<0,8>AA[10]</>AA", "AAAA@10,0 | 0,0"},               // the end edge of the box it is in is not
+      {"<0,8>AA</>[10]AA", "AAAA@0,0 | 0,1"},                // that of one before it is
+      {"<5,5></>[12]AA", "AA@0,0 | 0,1"},                    // an empty box before it
+      {"[12]<5,5></>AA", "AA@0,2 | 0,0"},                    // and after it
+      {"AA<3,0></>[14]AA", "AAAA@0,0 | 0,1"},
+      {"AA[14]<3,0></>AA", "AAAA@14,0 | 0,0"},
+      {"AAAAAAAAA <0,0>[2]AA</>", "AAAAAAAAA@0,0 AA@2,1 | 0,1"},   // a box that begins on the next line holds it
+      {"AAAAAAAAA <0,0></>[2]AA", "AAAAAAAAA@2,0 AA@2,1 | 0,0"},   // an empty one stays on this
+      {"AAAA [11]<3,0></>AA", "AAAA@11,0 AA@11,1 | 0,0"},           // whose edges come after the anchor
+      {"<-2,0>[20]AA</>", "AA@20,0 | 0,0"},                  // no room at all beside its own float
+      {"<0,0>[6]</>", "@6,0 | 0,0"},
+      {"<2,2>[6]</>", "@6,0 | 0,0"},
+  };
+  for (const auto & c : cases) {
+    Flowed flowed(font, c.source);
+    ASSERT_EQ(flowed.lay(), GLAYINLINE_OK) << c.source;
+    EXPECT_EQ(flowed.said(), c.said) << c.source;
+  }
+}
+
+TEST(LayoutFloats, WhiteSpaceForcedBreaksAndIndents) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions wrap{}, lines{}, indent = collapsing(), nowrap = collapsing(), all = collapsing();
+  wrap.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  lines.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  indent.text_indent = 6 * kHalf;
+  nowrap.no_wrap = true;
+  all.word_break = GLAYINLINE_WORD_BREAK_BREAK_ALL;
+  const struct {
+    const char * source, * said;
+    const GLAYINLINE_ParagraphOptions & options;
+  } cases[] = {
+      {"AAAAAAAA [4]AA", "AAAAAAAA@0,0 AA@4,1 | 0,1", wrap},        // a preserved space takes room
+      {"AAAAAAAA [3]AA", "AAAAAAAA@3,0 AA@3,1 | 0,0", wrap},
+      {"AAAAAAAAAA [0]AA", "AAAAAAAAAA@0,0 AA@0,1 | 0,0", wrap},    // and hangs where there is none
+      {"AA\n[6]AA", "AA@0,0 AA@6,1 | 0,1", wrap},
+      {"AA\n[6]", "AA@0,0 @6,1 | 0,1", wrap},
+      {"AAAAAAAAA[6]\nAA", "AAAAAAAAA@0,0 AA@6,1 | 0,1", lines},
+      {"AA\n [6]AA", "AA@0,0  AA@6,1 | 0,1", lines},                // white space collapses after the break, not the break
+      {"AA\n [6] [2] AA", "AA@0,0    AA@8,1 | 0,1 6,1", lines},
+      {"AA\n [6]", "AA@0,0 @6,1 | 0,1", lines},
+      {"AA\n [6] ", "AA@0,0 @6,1 | 0,1", lines},
+      {"AA[2]\n [6]", "AA@2,0 @8,1 | 0,0 2,1", lines},
+      {"AA[12]A", "AAA@6,0 | 0,1", indent},                         // the indent is taken off the line's room
+      {"AA[10]A", "AAA@16,0 | 0,0", indent},
+      {"[16]A", "A@6,2 | 0,0", indent},
+      {"AAAAA[6]AAAA AAAA", "AAAAAAAAA AAAA@6,0 | 0,0", nowrap},
+      {"AAAAA[6]AAAAA", "AAAAAAA@6,0 AAA@6,1 | 0,0", all},
+      {"AAAAAAAAAA[2]A", "AAAAAAAAAA@0,0 A@2,1 | 0,1", all},
+  };
+  for (const auto & c : cases) {
+    Flowed flowed(font, c.source, c.options);
+    ASSERT_EQ(flowed.lay(), GLAYINLINE_OK) << c.source;
+    EXPECT_EQ(flowed.said(), c.said) << c.source;
+  }
+}
+
+TEST(LayoutFloats, TheEndOfALineMayMoveTheNextOneDown) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  Flowed flowed(font, "AAAAAAAAA[6]\nAA\nA", o);
+  flowed.floats.skip[10] = 2.5;
+  ASSERT_EQ(flowed.lay(), GLAYINLINE_OK);
+  EXPECT_EQ(flowed.said(), "AAAAAAAAA@0,0 AA@0,3.5 A@0,4.5 | 0,1");
+  // Without anchors too.
+  Flowed plain(font, "AA\nA", o);
+  plain.floats.skip[3] = 1;
+  ASSERT_EQ(plain.lay(), GLAYINLINE_OK);
+  EXPECT_EQ(plain.said(), "AA@0,0 A@0,2 |");
+}
+
+TEST(LayoutFloats, BalancedLinesStayGreedyWhereAnAnchorIsInTheText) {
+  // As Chromium has it: floats before all the text are around the lines, one after some of it is not balanced with.
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o = collapsing();
+  o.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  Flowed none(font, "AAA AAA AA AA", o), lead(font, "[2*1]AAA AAA AA AA", o), mid(font, "AAA[2*1] AAA AA AA", o);
+  ASSERT_EQ(none.lay(), GLAYINLINE_OK);
+  EXPECT_EQ(none.said(), "AAA AAA@0,0 AA AA@0,1 |");
+  ASSERT_EQ(lead.lay(), GLAYINLINE_OK);
+  EXPECT_EQ(lead.said(), "AAA AAA@2,0 AA AA@0,1 | 0,0");
+  ASSERT_EQ(mid.lay(), GLAYINLINE_OK);
+  EXPECT_EQ(mid.said(), "AAA AAA AA@2,0 AA@0,1 | 0,0");
+}
+
+TEST(LayoutFloats, AResumedFlowHasTheAnchorsThatTheLinesBeforeItDidNot) {
+  Font font(latin());
+  const char * sources[] = {"AAAAAAAAA[6] AA", "AAAAAAAAA <0,0>[2]AA</>", "AA[2] AAAA AA[2]AA AA[4] AA", "AAAA AA[6]AAA[>3] AA AA"};
+  for (const char * source : sources) {
+    Flowed whole(font, source), parts(font, source);
+    ASSERT_EQ(whole.lay(), GLAYINLINE_OK);
+    size_t start = 0;
+    double top = 0;
+    std::string joined;
+    for (size_t li = 0; li < whole.layout.line_count; ++li) {
+      GLAYINLINE_FlowOptions o = parts.options();
+      GLAYINLINE_Layout l{};
+      o.start_byte = start;
+      o.end_byte = li + 1 < whole.layout.line_count ? whole.layout.lines[li].end : 0;
+      o.line_base = li;
+      o.top = top;
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(parts.para->p, &o, &l, nullptr), GLAYINLINE_OK) << source;
+      ASSERT_EQ(l.line_count, 1u) << source;
+      EXPECT_EQ(l.lines[0].offset, whole.layout.lines[li].offset) << source << " line " << li;
+      EXPECT_EQ(l.lines[0].box.y, whole.layout.lines[li].box.y) << source << " line " << li;
+      start = l.lines[0].end;
+      top = l.lines[0].box.y + l.lines[0].box.height;
+      glayinline_layout_free(&l);
+    }
+    for (size_t i = 0; i < whole.floats.items.size(); ++i) {
+      EXPECT_TRUE(parts.floats.items[i].placed) << source;
+      EXPECT_EQ(parts.floats.items[i].x, whole.floats.items[i].x) << source;
+      EXPECT_EQ(parts.floats.items[i].y, whole.floats.items[i].y) << source;
+    }
+  }
+}
+
+TEST(LayoutFloats, RandomTextAgreesWithLinesFoundOneAtATime) {
+  // The same rules by another road: each line laid by a flow without anchors, its anchors found by glayinline_layout_anchor().
+  Font font(latin());
+  std::mt19937 random(7);
+  auto pick = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+  size_t below = 0, beside = 0, taken = 0;
+  for (int round = 0; round < 6000; ++round) {
+    std::string source;
+    const int pieces = 3 + pick(24);
+    bool open = false;
+    for (int k = 0; k < pieces; ++k) {
+      switch (pick(6)) {
+        case 0: source += " "; break;
+        case 1: source += "[" + std::string(pick(3) ? "" : ">") + std::to_string(1 + pick(9)) + "*" + std::to_string(1 + pick(3)) + "]"; break;
+        case 2:
+          if (open) { source += "A</>"; open = false; }
+          else { source += "<" + std::to_string(pick(4)) + "," + std::to_string(pick(4)) + ">A"; open = true; }
+          break;
+        default: source += std::string(1 + static_cast<size_t>(pick(5)), 'A') + (pick(2) ? " " : ""); break;
+      }
+    }
+    source += open ? "A</>" : "A";
+    Flowed flowed(font, source), model(font, source);
+    ASSERT_EQ(flowed.lay(), GLAYINLINE_OK) << source;
+    Floats & fl = model.floats;
+    fl.width = 20;
+    size_t start = 0, next = 0, line = 0;
+    double top = 0;
+    std::ostringstream lines;
+    while (start < model.text.size()) {
+      const size_t first = next;
+      size_t limit = 0, wait = SIZE_MAX;
+      bool own = false;
+      // Before all text of the line.
+      auto between = [&](size_t a, size_t b) { return model.text.substr(a, b - a).find_first_not_of(' ') == std::string::npos; };
+      auto edges = [&](size_t i) {
+        for (size_t b = model.anchors[i].box; b; b = model.boxes[b - 1].parent) {
+          if (between(start, model.boxes[b - 1].start) && model.boxes[b - 1].start >= start && model.boxes[b - 1].edge_start > 0) return true;
+        }
+        return false;
+      };
+      while (next < model.anchors.size() && between(start, model.anchors[next].offset) && !edges(next)) {
+        fl.find(next, top);
+        fl.items[next++].placed = true;
+      }
+      const size_t lead = next;
+      GLAYINLINE_Layout l{};
+      for (;;) {
+        glayinline_layout_free(&l);
+        l = {};
+        struct Fixed { Floats * fl; double top; bool own; } fixed{&fl, top, own};
+        GLAYINLINE_FlowOptions o{};
+        o.boxes = [](void * ctx, double t, double h, GLAYINLINE_Segment * s, size_t c, size_t * n, double * nt) {
+          Fixed * f = static_cast<Fixed *>(ctx);
+          const GLAYINLINE_Result r = floats_room(f->fl, t, h, s, c, n, nt);
+          if (f->own && t == f->top) *nt = t;
+          return r;
+        };
+        o.ctx = &fixed;
+        o.top = top;
+        o.start_byte = start;
+        o.end_byte = limit >= model.text.size() ? 0 : limit;
+        o.line_base = line;
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(model.para->p, &o, &l, nullptr), GLAYINLINE_OK);
+        top = l.lines[0].box.y;
+        if (limit) break;
+        const size_t end = l.lines[0].end;
+        const bool last = end >= model.text.size();
+        auto here = [&](size_t i) {
+          const GLAYINLINE_FlowAnchor & a = model.anchors[i];
+          if (a.offset < end || last) return true;
+          if (!between(end, a.offset)) return false;
+          return !(a.box && model.boxes[a.box - 1].start == a.offset);
+        };
+        size_t lost = lead;
+        while (lost < next && here(lost)) ++lost;
+        if (lost < next) {
+          const bool placed = lost < wait;
+          for (size_t i = lost; i < next; ++i) fl.items[i].placed = false;
+          next = lost;
+          if (wait >= lost) wait = SIZE_MAX;
+          if (!placed) break;
+          ++taken;
+          limit = end;
+          if (last) break;
+          continue;
+        }
+        bool again = false;
+        while (next < model.anchors.size() && here(next) && !again) {
+          const GLAYINLINE_FlowAnchor & a = model.anchors[next];
+          if (wait != SIZE_MAX) { ++next; continue; }
+          GLAYINLINE_Anchor at{};
+          ASSERT_EQ(glayinline_layout_anchor(model.para->p, &l, std::min(a.offset, end), a.box, a.boxes_before, &at), GLAYINLINE_OK);
+          const auto r = fl.room(top / fl.line, 1);
+          double used = at.position - l.lines[0].offset;
+          size_t c = a.offset;
+          while (c > start && model.text[c - 1] == ' ') --c;
+          if (c < a.offset && c > start && a.offset < end) used -= kSpace;   // the space before it, which could end the line
+          Float & f = fl.items[next];
+          fl.find(next, top / fl.line);
+          if (f.y == top / fl.line && used <= (r.second - r.first) * kHalf && used + f.width * kHalf <= (r.second - r.first) * kHalf) {
+            f.placed = true;
+            own = again = true;
+            ++beside;
+          }
+          else {
+            wait = next;
+            ++below;
+          }
+          ++next;
+        }
+        if (!again) break;
+      }
+      lines << l.lines[0].start << "-" << l.lines[0].end << "@" << l.lines[0].offset << "," << l.lines[0].box.y << " ";
+      top = l.lines[0].box.y + l.lines[0].box.height;
+      for (size_t i = wait; i < next; ++i) {
+        fl.find(i, top / fl.line);
+        fl.items[i].placed = true;
+      }
+      start = l.lines[0].end;
+      ++line;
+      glayinline_layout_free(&l);
+      ASSERT_LE(first, next);
+    }
+    std::ostringstream got;
+    for (size_t i = 0; i < flowed.layout.line_count; ++i) {
+      const GLAYINLINE_Line & l = flowed.layout.lines[i];
+      got << l.start << "-" << l.end << "@" << l.offset << "," << l.box.y << " ";
+    }
+    ASSERT_EQ(got.str(), lines.str()) << round << ": " << source;
+    model.layout = {};
+    ASSERT_EQ(flowed.said().substr(flowed.said().rfind('|')), model.said().substr(model.said().rfind('|'))) << round << ": " << source << "\n" << got.str() << flowed.said();
+    for (size_t i = 0; i < fl.items.size(); ++i) {
+      ASSERT_EQ(flowed.floats.items[i].placed, fl.items[i].placed) << round << ": " << source << " float " << i;
+      ASSERT_EQ(flowed.floats.items[i].x, fl.items[i].x) << round << ": " << source << " float " << i;
+      ASSERT_EQ(flowed.floats.items[i].y, fl.items[i].y) << round << ": " << source << " float " << i;
+    }
+  }
+  EXPECT_GT(below, 300u);
+  EXPECT_GT(beside, 1000u);
+  EXPECT_GT(taken, 100u);
+}
+
+TEST(LayoutFloats, ManyAnchorsCostInProportion) {
+  Font font(latin());
+  auto cost = [&](size_t n, const char * piece) {
+    std::string source;
+    for (size_t i = 0; i < n; ++i) source += piece;
+    Flowed flowed(font, source);
+    EXPECT_EQ(flowed.lay(), GLAYINLINE_OK);
+    return std::pair<size_t, size_t>{flowed.floats.events, flowed.floats.asked};
+  };
+  for (const char * piece : {"AA[1*1]AA AAA ", "[0*0]", "AAAA AA[6*1]AAA "}) {
+    const auto small = cost(200, piece), big = cost(800, piece);
+    EXPECT_LE(big.first, 4 * small.first + 16) << piece;
+    EXPECT_LE(big.second, 4 * small.second + 16) << piece;
+  }
+}
+
+TEST(LayoutFloats, BadAnchorsAndFailuresAreReported) {
+  Font font(latin());
+  Flowed flowed(font, "AA[2]AA <1,1>A[3]A</> AAAAAAAAA[9] A");
+  const auto good = flowed.anchors;
+  auto expect = [&](GLAYINLINE_Result r) {
+    GLAYINLINE_Layout l{};
+    const GLAYINLINE_FlowOptions o = flowed.options();
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(flowed.para->p, &o, &l, nullptr), r);
+    glayinline_layout_free(&l);
+  };
+  expect(GLAYINLINE_OK);
+  flowed.anchors[0].offset = 1000;
+  expect(GLAYINLINE_ERR_INVALID);
+  flowed.anchors = good;
+  std::swap(flowed.anchors[0], flowed.anchors[1]);
+  expect(GLAYINLINE_ERR_INVALID);
+  flowed.anchors = good;
+  flowed.anchors[0].box = 1;
+  expect(GLAYINLINE_ERR_INVALID);
+  flowed.anchors = good;
+  GLAYINLINE_FlowOptions o = flowed.options();
+  GLAYINLINE_Layout l{};
+  o.on_event = nullptr;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(flowed.para->p, &o, &l, nullptr), GLAYINLINE_ERR_INVALID);
+  for (const GLAYINLINE_FlowEventKind kind : {GLAYINLINE_FLOW_EVENT_MET, GLAYINLINE_FLOW_EVENT_BELOW,
+           GLAYINLINE_FLOW_EVENT_DROPPED, GLAYINLINE_FLOW_EVENT_LINE_END}) {
+    flowed.floats.fail = GLAYINLINE_ERR_OOM;
+    flowed.floats.fail_at = kind;
+    for (Float & f : flowed.floats.items) f.placed = false;
+    expect(GLAYINLINE_ERR_OOM);
+  }
 }

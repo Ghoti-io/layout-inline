@@ -1939,6 +1939,34 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, GFNT_F26Dot6 top, GFNT_F26Dot6
   return GLAYINLINE_OK;
 }
 
+/** The engine's event as the caller's, and the answer back. */
+static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
+  BoxBridge * b = ctx;
+  GLAYINLINE_FlowEvent e;
+  GLAYINLINE_FlowAnswer answer;
+  GLAYINLINE_Result r;
+
+  memset(&e, 0, sizeof e);
+  e.kind = event->kind;
+  e.anchor = event->anchor;
+  e.top = from26(event->top, b->scale);
+  e.height = from26(event->height, b->scale);
+  e.used = from26(event->used, b->scale);
+  e.room = from26(event->room, b->scale);
+  e.leading = event->leading;
+  e.end = event->end;
+  answer.placed = false;
+  answer.next_top = e.top;
+  if ((r = b->options->on_event(b->options->ctx, &e, &answer)) != GLAYINLINE_OK) {
+    return r;
+  }
+  event->placed = answer.placed;
+  if (answer.next_top > e.top) {
+    return to26(answer.next_top, b->scale, true, &event->next_top);
+  }
+  return answer.next_top != answer.next_top ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
+}
+
 static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph * paragraph,
     const GLAYINLINE_FlowOptions * options, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
   BoxBridge b;
@@ -1955,7 +1983,8 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
       || not_finite(options->top) || !(options->search_step >= 0) || not_finite(options->search_step)
       || options->block_limit != options->block_limit
       || (unsigned)options->fragment > GLAYINLINE_FRAGMENT_SPREAD
-      || (options->policy == GLAYINLINE_FLOW_STOP && !(options->block_limit > -INFINITY) )) {
+      || (options->policy == GLAYINLINE_FLOW_STOP && !(options->block_limit > -INFINITY) )
+      || (options->anchor_count && (!options->anchors || !options->on_event))) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the flow options are not valid");
   }
@@ -1983,6 +2012,9 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   spec.hyphenated_before = options->hyphenated_lines_before;
   spec.max_queries = options->max_queries;
   spec.max_segments = max_segments;
+  spec.anchors = options->anchors;
+  spec.anchor_count = options->anchor_count;
+  spec.event = options->on_event ? bridge_event : NULL;
   spec.block_limit = INT32_MAX;
   r = to26(options->top, b.scale, true, &spec.top);
   if (r == GLAYINLINE_OK && options->search_step > 0) {
@@ -2084,6 +2116,16 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
   }
   greedy_stop = greedy_first.lines[0].end;
   best = greedy_stop;
+  if (o.anchor_count) {
+    /* An anchor with something before it keeps the greedy lines, here as in one paragraph. */
+    r = glayinline_engine_flow_anchors_lead(glayinline_engine_of(first, &scale), o.anchors, o.anchor_count, &decided, error);
+    if (r != GLAYINLINE_OK || !decided) {
+      glayinline_layout_free(&greedy_first);
+      if (r == GLAYINLINE_OK) *stop_byte = greedy_stop;
+      return r;
+    }
+    decided = false;
+  }
   r = glayinline_engine_first_line_candidates(glayinline_engine_of(first, &scale),
       glayinline_engine_of(ordinary, &scale), greedy_stop, candidates, FIRST_LINE_CANDIDATES, &count, &decided, error);
   if (r != GLAYINLINE_OK || decided) {

@@ -2309,6 +2309,66 @@ typedef enum GLAYINLINE_FragmentBreak {
   GLAYINLINE_FRAGMENT_SPREAD    ///< A spread break (which is a page and a column break too).
 } GLAYINLINE_FragmentBreak;
 
+/** @brief A place in the text that takes part in a flow, such as a float's: named as ::glayinline_layout_anchor() names one. */
+typedef struct GLAYINLINE_FlowAnchor {
+  size_t offset;       ///< A byte offset on a character boundary.
+  size_t box;          ///< 1 + the index of the innermost box that holds it, or 0.
+  size_t boxes_before; ///< How many of the paragraph's boxes begin before it in the document, those that hold it among them.
+} GLAYINLINE_FlowAnchor;
+
+/** @brief What a flow tells its caller of its anchors (::GLAYINLINE_FlowOptions::on_event). */
+typedef enum GLAYINLINE_FlowEventKind {
+  /**
+   * The line box at `top` has reached the anchor. The caller says in ::GLAYINLINE_FlowAnswer::placed whether it put
+   * something there that belongs beside this line: the box is then asked for again, and the line laid again in the room
+   * that is left. If not, the anchor and every later one on the line wait for ::GLAYINLINE_FLOW_EVENT_BELOW.
+   */
+  GLAYINLINE_FLOW_EVENT_MET = 0,
+  /** The line is done, and this anchor waited: `top` is the block position below the line. */
+  GLAYINLINE_FLOW_EVENT_BELOW,
+  /**
+   * This anchor and all after it have no place: the line laid again no longer reaches them, or the flow begins, which it
+   * does more than once where it lays the text again (`hyphenate-limit-last`). The boxes are from here on to be answered as if they
+   * had never been met. They will be met again.
+   */
+  GLAYINLINE_FLOW_EVENT_DROPPED,
+  /**
+   * The line box is done, with everything that waited for its end. `top` is the block position below it and `end` the
+   * byte its text ends at. ::GLAYINLINE_FlowAnswer::next_top may move the next one down.
+   */
+  GLAYINLINE_FLOW_EVENT_LINE_END
+} GLAYINLINE_FlowEventKind;
+
+/** @brief One such event. A member the kind does not name is zero. */
+typedef struct GLAYINLINE_FlowEvent {
+  GLAYINLINE_FlowEventKind kind;
+  size_t anchor;  ///< Its index among ::GLAYINLINE_FlowOptions::anchors; for DROPPED it may be their number.
+  double top;
+  double height;  ///< MET: the line box's height so far; 0 for a leading one.
+  /**
+   * MET: the room along the line that what is before the anchor takes: its text without the collapsible white space at
+   * its end, and the edges of the inline boxes that begin or end before the anchor. The end edge of a box that holds the
+   * anchor comes after it. White space that hangs takes no room beyond `room`.
+   */
+  double used;
+  double room;    ///< MET: the line's room, less its indent; 0 for a leading one.
+  bool leading;   ///< MET: nothing is before it on the line, which has not been asked for yet: it is always placed.
+  size_t end;     ///< LINE_END.
+} GLAYINLINE_FlowEvent;
+
+/** @brief The caller's answer, which comes in as "not placed, no lower". */
+typedef struct GLAYINLINE_FlowAnswer {
+  bool placed;     ///< MET.
+  double next_top; ///< LINE_END: where the next line box is asked for; one above `top` is `top`.
+} GLAYINLINE_FlowAnswer;
+
+/**
+ * @brief Told of the anchors of a flow in the order they are met. What it places changes the answers of
+ * ::GLAYINLINE_FlowOptions::boxes, which is otherwise repeat-safe. Any result but ::GLAYINLINE_OK ends the layout with it.
+ */
+typedef GLAYINLINE_Result (*GLAYINLINE_FlowEventFn)(void * ctx, const GLAYINLINE_FlowEvent * event,
+    GLAYINLINE_FlowAnswer * answer);
+
 typedef struct GLAYINLINE_FlowOptions {
   GLAYINLINE_LineBoxFn boxes; ///< Required.
   void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
@@ -2371,6 +2431,19 @@ typedef struct GLAYINLINE_FlowOptions {
    * call. (::GLAYINLINE_Line::hyphen says which lines did.)
    */
   size_t hyphenated_lines_before;
+  /**
+   * The anchors of the text, in document order, or NULL: places that make no line break opportunity and take none away,
+   * at which the caller puts something that lines go beside (a float). The flow reports them through @p on_event, in one
+   * pass: a line that something is put beside is laid again, and where it then ends before an anchor, that anchor is dropped
+   * and met on a later line. Such a line does not move down to where there is more room: the piece of text the anchor is
+   * in overflows. A flow that resumes the text considers the anchors after @p start_byte that the lines before it
+   * did not have. An anchor is on the line of the text and the white space before it, except after a forced break, inside a box
+   * that begins there, and after an empty box that is on the next line. A paragraph with an anchor that something is before
+   * keeps its greedy lines under `text-wrap: balance` and `pretty`.
+   */
+  const GLAYINLINE_FlowAnchor * anchors;
+  size_t anchor_count;
+  GLAYINLINE_FlowEventFn on_event; ///< Required with anchors; without them it receives the ends of lines. Its context is @p ctx.
 } GLAYINLINE_FlowOptions;
 
 /**
@@ -2850,7 +2923,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragr
 
 /**
  * @brief Where an out-of-flow box stands: the CSS static position of an absolutely positioned box that was inline-level,
- * and the place a float is met.
+ * and of anything else that takes no room on its line.
  *
  * The box is named by where it is in the text and is no part of the paragraph: it has no effect on white-space
  * collapsing, line breaking, bidirectional reordering, shaping, justification or any line's height. The answer is what
@@ -2863,8 +2936,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragr
  * - at an inline box's edge it is inside the edge for a box that holds it, and outside for one that does not;
  * - an empty inline box's edges lie before it or after it as the box does in the document.
  *
- * A float takes room on a line: lay the paragraph out, find the float's line here, give the line's band the room the
- * float leaves, and lay out again; the lines before it do not change.
+ * A float takes room on the line it is met on: give the flow its anchor (::GLAYINLINE_FlowOptions::anchors) instead.
  *
  * @param paragraph The paragraph @p layout was made from.
  * @param layout The layout.

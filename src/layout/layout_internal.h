@@ -515,6 +515,7 @@ typedef struct {
   size_t hyphen_run_before;           // a flow's: ::GLAYINLINE_FlowOptions::hyphenated_lines_before
   bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
+  bool keep_lines;               // the flow has an anchor after some text: `text-wrap` does not move its breaks
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
   Slice * slices;
   uint8_t * slice_levels, * gjf;
@@ -1074,6 +1075,51 @@ void glayinline_lay_flow_wrap_optimize(const LI_Paragraph * p,
 void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state);
 void glayinline_lay_flow_avoid_short_last_line(const LI_Paragraph * p,
     const LI_LineConstraint * constraint, LayoutState * state);
+
+/* flow_anchors.c */
+/** Where a flow's anchor stands among the units. */
+typedef struct {
+  size_t unit;     // the first unit at or after it
+  size_t live;     // 1 + the last unit before it that did not collapse away, or 0
+  size_t empty_lo, empty_split, empty_hi; // the empty boxes between those two units: [empty_lo, empty_split) are before it
+  bool stays;      // it goes with the text before it where a line ends between the two
+} FlowAnchorAt;
+
+/** The anchors of one flow. */
+typedef struct {
+  const LI_Paragraph * paragraph;
+  const GLAYINLINE_FlowAnchor * anchors;
+  FlowAnchorAt * at;
+  size_t count;
+  size_t first;          // the first that the lines before the flow did not have
+  int64_t * empty_sum;   // the edges of the empty boxes before each
+} FlowAnchors;
+
+/** The room of a line's units, added up from anchor to anchor. */
+typedef struct {
+  size_t from, at;          // the line's first unit, and the one the sums stop before
+  int64_t width;            // of [from, at)
+  int64_t hangs, removed;   // of that, white space at its end that would hang there, and the collapsible of it
+} FlowAnchorSum;
+
+GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_Paragraph * p, const LI_FlowSpec * spec,
+    GLAYINLINE_Error * error);
+void glayinline_lay_flow_anchors_free(FlowAnchors * a);
+/** Whether anchor @p i, on no line before it, is on the line of units [from, to). True of all before one it is true of. */
+bool glayinline_lay_flow_anchor_on(const FlowAnchors * a, size_t i, size_t from, size_t to);
+/** Whether nothing is before anchor @p i on a line that begins at unit @p from. */
+bool glayinline_lay_flow_anchor_leads(const FlowAnchors * a, size_t i, size_t from);
+/** Whether that is so of every anchor, on the paragraph's first line. */
+bool glayinline_lay_flow_anchors_lead(const FlowAnchors * a);
+/** ::GLAYINLINE_FlowEvent::used for anchor @p i: @p ew are the line's measured widths, @p sum goes on from the anchor before. */
+GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, FlowAnchorSum * sum, const GFNT_F26Dot6 * ew,
+    size_t hang_from, GFNT_F26Dot6 room);
+
+/* hit.c */
+/** Whether an anchor is a place in the text. */
+bool glayinline_lay_anchor_valid(const LI_Paragraph * p, const GLAYINLINE_FlowAnchor * anchor);
+/** Whether an anchor where a line ends goes with what follows: after a forced break, or in a box that begins there. */
+bool glayinline_lay_anchor_goes_on(const LI_Paragraph * p, const GLAYINLINE_FlowAnchor * anchor);
 
 /* boxes.c */
 /** The line `hyphenate-limit-last` forbids the hyphenation point the flow ended it at, or SIZE_MAX. */
