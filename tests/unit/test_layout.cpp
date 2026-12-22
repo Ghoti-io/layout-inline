@@ -18746,12 +18746,12 @@ double mark_pos(const GLAYINLINE_Line & line, size_t at) {
 }  // namespace
 
 TEST(LayoutBlockEllipsis, EveryCharacterDisplacedLeavesTheMarkAloneWithTheStrut) {
-  // Layout's case (a), at this font's scale (a letter 320, a space 160): "XXXX XX" in 1600, clamped at its first
-  // line, with a two-letter mark. "XXXX" cannot break before the mark, so all of it is displaced: line 1 is the
-  // mark alone, and the text follows on lines 2 and 3, reported.
+  // At this font's scale (a letter 320, a space 160): "XXXX XX" in 900, clamped at its first line, with a two-letter
+  // mark. Not one X fits beside the mark, so all of them are displaced: line 1 is the mark alone, and the text follows
+  // on lines 2 and 3, reported.
   Font font({'X', 'M', ' '});
   std::unique_ptr<Para> para;
-  const size_t cut = clamp_with_mark(font, "XXXX XX", kSize, kSize, 1600, 0, {}, para);
+  const size_t cut = clamp_with_mark(font, "XXXX XX", kSize, kSize, 900, 0, {}, para);
   EXPECT_EQ(cut, 0u);
   const GLAYINLINE_Layout & l = para->layout;
   ASSERT_EQ(l.line_count, 3u);
@@ -18843,18 +18843,106 @@ TEST(LayoutBlockEllipsis, ABadBoxOrLineStartIsRefused) {
 
 TEST(LayoutBlockEllipsis, ALineBeforeWithRoomForTheMarkDoesNotTakeIt) {
   // "XX XXXXXXX XX" in 2400, clamped at line 2 ("XXXXXXX "), with "…" (320) as the mark: seven letters and the mark
-  // are too wide, so the whole line is displaced and the mark goes at its start. A break is allowed after "…", and
-  // line 1 ("XX ", 800) has room for it, but line 1 still ends where it did.
+  // are too wide, so the seventh is displaced. Line 1 ("XX ", 800) has room for the mark, but still ends where it did.
   Font font({'X', ' ', 0x2026});
   std::unique_ptr<Para> para;
   const size_t cut = clamp_with_mark(font, "XX XXXXXXX XX", kSize, kSize, 2400, 1, {}, para, "\xE2\x80\xA6", 1);
-  EXPECT_EQ(cut, 3u);
+  EXPECT_EQ(cut, 9u);
   const GLAYINLINE_Layout & l = para->layout;
-  ASSERT_EQ(l.line_count, 4u);
+  ASSERT_EQ(l.line_count, 3u);
   EXPECT_EQ(l.lines[0].end, 3u);
   EXPECT_EQ(l.lines[1].start, 3u);
-  EXPECT_EQ(l.lines[1].end, 6u);
-  EXPECT_EQ(l.lines[2].start, 6u);
+  EXPECT_EQ(l.lines[1].end, 12u);
+  EXPECT_EQ(l.lines[1].extent, 7 * kLetter);
+  EXPECT_EQ(l.lines[2].start, 12u);
+}
+
+TEST(LayoutBlockEllipsis, WhereNoOpportunityLeavesRoomAnyTwoCharactersArePartedWhateverForbidsIt) {
+  // Room for three letters, or two and the space after them, and a two-letter mark.
+  struct Case { const char * what; std::string text; size_t cut; void (*set)(GLAYINLINE_ParagraphOptions &); };
+  const auto none = [](GLAYINLINE_ParagraphOptions &) {};
+  const std::string nbsp = "\xC2\xA0", wj = "\xE2\x81\xA0", shy = "\xC2\xAD", acute = "\xCC\x81", zwj = "\xE2\x80\x8D";
+  const std::string woman = "\xF0\x9F\x91\xA9";
+  const std::string sign = "\xF0\x91\x82\xBD";   // U+110BD, which a grapheme cluster goes on after
+  for (const Case & c : {
+           Case{"a word", "XXXXXXXX XX", 3, none},
+           Case{"nowrap: its spaces are no opportunities", "XX XX XX XX", 3, [](GLAYINLINE_ParagraphOptions & o) { o.no_wrap = true; }},
+           Case{"keep-all", "XXXXXXXX XX", 3, [](GLAYINLINE_ParagraphOptions & o) { o.word_break = GLAYINLINE_WORD_BREAK_KEEP_ALL; }},
+           Case{"anywhere is no soft wrap opportunity for it", "X XXXXXXX XX", 1, [](GLAYINLINE_ParagraphOptions & o) { o.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE; }},
+           Case{"after a no-break space", "XX" + nbsp + "XXXXX", 4, none},
+           Case{"beside a word joiner", "XXX" + wj + "XXXXX", 6, none},
+           Case{"a soft hyphen gives no hyphen", "XXX" + shy + "XXXXX", 5, none},
+           Case{"a character with its accent", "XXX" + acute + "XXXXX", 5, none},
+           Case{"an accent does not part from the letter that does not fit", "XXXX" + acute + "XXXXX", 3, none},
+           Case{"nor the members of an emoji sequence", "X" + woman + zwj + woman + zwj + woman + "XX", 1, none},
+           Case{"nor a number sign from the character it is before", "XX" + sign + "XXXX", 2, none},
+           Case{"but where an opportunity leaves room it is the last that does", "X XXX XX", 1, none}}) {
+    SCOPED_TRACE(c.what);
+    Font font({'X', 'M', ' ', 0xA0, 0x2060, 0xAD, 0x301, 0x200D, 0x1F469, 0x110BD});
+    GLAYINLINE_ParagraphOptions o{};
+    c.set(o);
+    std::unique_ptr<Para> para;
+    EXPECT_EQ(clamp_with_mark(font, c.text, kSize, kSize, 5 * kLetter, 0, o, para), c.cut);
+    const GLAYINLINE_Line & line = para->layout.lines[0];
+    EXPECT_EQ(line.end, c.cut + 2 + (c.text[c.cut] == ' ' && c.cut == 1 ? 1 : 0));
+    EXPECT_LE(line.extent, 5 * kLetter);
+    for (size_t r = 0; r < line.run_count; r++) EXPECT_FALSE(line.runs[r].hyphen);
+  }
+}
+
+TEST(LayoutBlockEllipsis, ALetterBeforeTheMarkKeepsTheFormItHadInTheWord) {
+  // Beh seen meem beh: the mark goes after seen, which keeps its medial form; it would be final at the end of a text.
+  const std::string beh = "\xD8\xA8", seen = "\xD8\xB3", meem = "\xD9\x85";
+  ArabicFixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  /* Seen's glyph in @p text, with a mark of @p mark bytes in it at byte 4. */
+  const auto seen_in = [&](const std::string & text, size_t mark) {
+    std::vector<GLAYINLINE_TextSpan> spans;
+    GLAYINLINE_TextSpan span{};
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    GLAYINLINE_ParagraphOptions o{};
+    o.direction = GFNT_BIDI_RTL;
+    GLAYINLINE_InlineBox box{};
+    if (mark) {
+      span.length = 4;
+      spans.push_back(span);
+      span.length = mark;
+      span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE;
+      box = box_of(span, 0, 4, 4 + mark);
+      spans.push_back(span);
+      span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_NORMAL;
+      o.boxes = &box;
+      o.box_count = 1;
+      o.block_ellipsis_box = 1;
+    }
+    span.length = text.size() - (mark ? 4 + mark : 0);
+    spans.push_back(span);
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    uint32_t glyph = GFNT_GLYPH_NONE;
+    size_t of_seen = 0;
+    EXPECT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(), spans.size(), &o, nullptr, &p, nullptr),
+        GLAYINLINE_OK);
+    EXPECT_EQ(glayinline_paragraph_layout(p, px(500), &l, nullptr), GLAYINLINE_OK);
+    for (size_t r = 0; r < l.lines[0].run_count; r++) {
+      for (size_t g = 0; g < l.lines[0].runs[r].glyph_count; g++) {
+        if (l.lines[0].runs[r].glyphs[g].cluster == 2) {
+          glyph = l.lines[0].runs[r].glyphs[g].glyph;
+          of_seen++;
+        }
+      }
+    }
+    EXPECT_EQ(of_seen, 1u) << "no glyph for what holds the form";
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+    return glyph;
+  };
+  const uint32_t medial = seen_in(beh + seen + meem + beh, 0), last = seen_in(beh + seen, 0);
+  ASSERT_NE(medial, last);
+  EXPECT_EQ(seen_in(beh + seen + "MM" + meem + beh, 2), medial);
+  EXPECT_EQ(seen_in(beh + seen + "MM " + meem + beh, 2), last) << "its word ends at the mark";
 }
 
 TEST(InitialLetterAlign, TheAlignmentPointsAreTheOnesTheLetterIsSizedBetween) {

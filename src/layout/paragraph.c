@@ -3079,6 +3079,90 @@ static GLAYINLINE_Result cut_emoji_presentation(CreateState * cs) {
 }
 
 /** Shape every item into runs, glyphs and units. */
+/** The most characters after a block ellipsis mark that the text before it is shaped with. */
+#define MARK_CONTEXT_MAX 32
+
+/**
+ * The characters a block ellipsis mark displaced that the item [@p start, @p end), which stops at the mark, was shaped with
+ * before the mark went in, to its word's end or MARK_CONTEXT_MAX: "shaping characters are still shaped as if the word
+ * were not broken" (css-overflow-4, `block-ellipsis`), which is also what ::glayinline_layout_block_ellipsis_cut()
+ * measured. 0 where the mark is not inside a word, or what follows it was another item. @p at receives where they begin.
+ */
+static size_t past_mark(const CreateState * cs, size_t span, size_t start, size_t end, size_t * at) {
+  const LI_Paragraph * p = cs->p;
+  const LI_ParagraphOptions * o = cs->options;
+  size_t from = end, to;
+
+  if (!o->block_ellipsis_box || end >= cs->n || p->cp_byte[end] != o->boxes[o->block_ellipsis_box - 1].start) return 0;
+  while (from < cs->n && p->cp_byte[from] < o->boxes[o->block_ellipsis_box - 1].end) from++;
+  if (from >= cs->n || cs->levels[from] != cs->levels[start] || (p->vertical && cs->ori[from] != cs->ori[start])) return 0;
+  while (span + 1 < cs->span_count && cs->span_cp[span + 1] < end) span++;
+  size_t after = span;
+  while (after + 1 < cs->span_count && cs->span_cp[after + 1] <= from) after++;
+  if (!shaping_inputs_equal(&cs->spans[span].style, &cs->spans[after].style)) return 0;
+  const GFNT_Tag kept = gfnt_shape_script_of(cs->cps + start, end - start);
+  for (to = from; to < cs->n && to - from < MARK_CONTEXT_MAX && (to == from || !cs->edge[to]); to++) {
+    if (cs->cps[to] == 0x20 || (cs->cps[to] >= 0x09 && cs->cps[to] <= 0x0D)) break;
+  }
+  if (to == from || gfnt_shape_script_of(cs->cps + from, to - from) != kept) return 0;
+  *at = from;
+  return to - from;
+}
+
+/**
+ * glayinline_lay_shape_collapsed() of @p n characters with @p more after them, which have no glyph in @p out. False
+ * where the font joined some of the two in one cluster: then @p out is empty.
+ */
+static bool shape_before(const GFNT_Face * const * faces, size_t face_count, const uint32_t * cps, const bool * removed,
+    size_t n, const uint32_t * after, const bool * after_removed, size_t more, const GFNT_ShapeOptions * so, GLAYINLINE_FontVariantEmoji value,
+    uint32_t prefer, const GLAYINLINE_Allocator * allocator, GFNT_FaceRuns * out, GFNT_Result * result, GFNT_Error * error) {
+  uint32_t * text = allocator->malloc_fn(allocator->ctx, (n + more) * sizeof *text);
+  bool * gone = removed ? allocator->malloc_fn(allocator->ctx, (n + more) * sizeof *gone) : NULL;
+  bool parted = false;
+
+  if (!text || (removed && !gone)) {
+    *result = gfnt_error_set(error, GFNT_ERR_OOM, 0, 0, GFNT_GLYPH_NONE, "no memory for the text round a mark");
+  }
+  else {
+    memcpy(text, cps, n * sizeof *text);
+    memcpy(text + n, after, more * sizeof *text);
+    if (gone) {
+      memcpy(gone, removed, n * sizeof *gone);
+      memcpy(gone + n, after_removed, more * sizeof *gone);
+    }
+    *result = glayinline_lay_shape_collapsed(faces, face_count, text, gone, n + more, so, value, prefer, allocator, out, error);
+  }
+  allocator->free_fn(allocator->ctx, text);
+  allocator->free_fn(allocator->ctx, gone);
+  if (*result != GFNT_OK) return true;
+  for (size_t k = 0; k < out->count && !parted; k++) {
+    parted = out->runs[k].start == n;
+    for (size_t g = 0; g < out->runs[k].run.count && !parted; g++) parted = out->runs[k].run.glyphs[g].cluster == n;
+  }
+  if (!parted) {
+    gfnt_face_runs_free(out);
+    memset(out, 0, sizeof *out);
+    return false;
+  }
+  size_t runs = 0;
+  for (size_t k = 0; k < out->count; k++) {
+    GFNT_FaceRun f = out->runs[k];
+    size_t kept = 0;
+    if (f.start >= n) {
+      gfnt_shaped_run_free(&f.run);
+      continue;
+    }
+    for (size_t g = 0; g < f.run.count; g++) {
+      if (f.run.glyphs[g].cluster < n) f.run.glyphs[kept++] = f.run.glyphs[g];
+    }
+    f.run.count = kept;
+    if (f.length > n - f.start) f.length = n - f.start;
+    out->runs[runs++] = f;
+  }
+  out->count = runs;
+  return true;
+}
+
 static GLAYINLINE_Result create_shape(CreateState * cs) {
   const LI_TextSpan * spans = cs->spans;
   const size_t span_count = cs->span_count;
@@ -3269,9 +3353,16 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           const uint32_t prefer = glayinline_lay_emoji_selector(cs->cps, cs->n, start, style->font_variant_emoji,
               &in_text);
 
-          shaped = glayinline_lay_shape_collapsed(flist, fcount, cs->cps + start,
-              cs->collapsed ? cs->collapsed + start : NULL, end - start, &so,
-              style->font_variant_emoji, prefer, allocator, &fr, &font_error);
+          const bool * removed = cs->collapsed ? cs->collapsed + start : NULL;
+          size_t past = 0;
+          const size_t more = upright || combined ? 0 : past_mark(cs, span, start, end, &past);
+
+          if (!more || !shape_before(flist, fcount, cs->cps + start, removed, end - start, cs->cps + past,
+                           cs->collapsed ? cs->collapsed + past : NULL, more, &so, style->font_variant_emoji, prefer, allocator, &fr,
+                           &shaped, &font_error)) {
+            shaped = glayinline_lay_shape_collapsed(flist, fcount, cs->cps + start, removed, end - start, &so,
+                style->font_variant_emoji, prefer, allocator, &fr, &font_error);
+          }
           r = shaped == GFNT_OK ? GLAYINLINE_OK
                                 : glayinline_lay_error_font(error, shaped, &font_error,
                                       p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");

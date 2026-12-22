@@ -1582,8 +1582,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * after it that hang (those the cut put after the mark, which hanging removes) (a break that is not a forced one: the line is still justified, and is not the last for `text-align-last`), and
    * the text after the box (what the mark displaced, then the rest) is wrapped on the lines after it and reported, as
    * `continue: collapse` needs. Lines are broken as `stable`; with `balance` the kept lines are rebalanced after the
-   * mark goes in, as css-overflow-4 says. With the box at the line's start (no soft wrap
-   * opportunity left room for the mark), the line holds the mark and the strut alone.
+   * mark goes in, as css-overflow-4 says. With the box at the line's start (not one
+   * character fits beside the mark), the line holds the mark and the strut alone.
    */
   size_t block_ellipsis_box;
   /** With @p block_ellipsis_box: the first byte of the line the mark is on, as the layout without the mark gave it. */
@@ -3270,7 +3270,10 @@ typedef struct GLAYINLINE_HiddenCluster {
  * at which the line's text from its start and a mark of @p mark_advance together fit the line's room. The spaces
  * before the opportunity that would hang at a line's end are removed before the mark goes in (css-overflow-4), so they
  * are not measured and the byte is before them; in the layout with the mark they hang after it at the line's end.
- * Opportunities that `overflow-wrap` adds and those `nowrap` takes away are not used, nor hyphenation points, and no glyph is cut. With no such opportunity it is the line's start: the
+ * Opportunities that `overflow-wrap` adds and those `nowrap` takes away are not used, nor hyphenation points, and no glyph is cut.
+ * When no such opportunity leaves room, what is before the first may be cut between any two typographic character units,
+ * whatever forbids a break there (`nowrap`, `word-break`, no-break spaces and joiners), and no hyphen is added; a ligature is one unit.
+ * When not one of them fits beside the mark it is the line's start: the
  * mark then stands alone with the strut and every character of the line is displaced. The width is the one the
  * layout with the mark gives that text (the same measure), so its line ends at the same place.
  *

@@ -946,28 +946,50 @@ size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t star
   return end;
 }
 
+/** Where the content that ends before unit @p x ends without the spaces that would hang there. */
+static size_t without_hanging_spaces(const LI_Paragraph * p, size_t start, size_t x) {
+  while (x > start && p->units[x - 1].space && (p->units[x - 1].hard || glayinline_lay_spaces_hang(p, &p->units[x - 1]))) x--;
+  return x;
+}
+
 /**
  * The block ellipsis cut on the line [start, end): at the last soft wrap opportunity (not an overflow-wrap one, not a
  * hyphenation point), or before the forced break that ends the line, at which the units from @p start and @p reserve
  * fit @p room: the unit the mark goes before. The spaces before the opportunity that would hang at a line's end are
  * not measured: css-overflow-4 removes them before the mark goes in, so the mark goes before them, and the line that
- * holds it ends past them (they hang after it). @p start when no opportunity leaves room.
+ * holds it ends past them (they hang after it). When no opportunity leaves room, the line is cut between any two
+ * typographic character units of what is before the first, whatever forbids a break there: `nowrap`, `word-break`, a
+ * no-break space or a joiner. @p start when not one of them fits beside the mark.
  */
 size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
     LI_Room room, int64_t reserve) {
-  size_t best = start;
+  const GUNI_BreakOptions graphemes = {.kind = GUNI_BREAK_GRAPHEME};
+  size_t best = start, last = end < p->unit_count ? end : p->unit_count;
+  bool found = false;
 
   for (size_t x = start + 1; x <= end && x <= p->unit_count; x++) {
     const Unit * u = &p->units[x - 1];
     /* A forced break is an opportunity too: the line's content ends before it, and the mark can follow that. */
     if (!u->hard && !u->opportunity && x < p->unit_count) continue;
-    size_t content_end = x;
-    while (content_end > start && p->units[content_end - 1].space
-        && (p->units[content_end - 1].hard || glayinline_lay_spaces_hang(p, &p->units[content_end - 1]))) content_end--;
+    const size_t content_end = without_hanging_spaces(p, start, x);
     if (units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, room.part) + reserve
-        <= room.width) best = content_end;
-    else break;
+        <= room.width) {
+      best = content_end;
+      found = true;
+    }
+    else {
+      last = x;
+      break;
+    }
     if (glayinline_lay_ends_line(u)) break;
   }
-  return best;
+  if (found) return best;
+  for (size_t x = last; x > start; x--) {
+    /* (A cluster of the font's may be part of a grapheme cluster, as a number sign is of the one it begins.) */
+    if (x < p->unit_count && !guni_break_at_codepoints(&graphemes, p->cps, p->length, p->units[x].cp_start)) continue;
+    const size_t content_end = without_hanging_spaces(p, start, x);
+    if (units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, room.part) + reserve
+        <= room.width) return content_end;
+  }
+  return start;
 }

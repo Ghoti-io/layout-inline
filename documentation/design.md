@@ -360,7 +360,11 @@ parent is the block container's root inline box", so it is laid out as content i
 paragraph out without it, as `stable`; `glayinline_layout_block_ellipsis_cut()` gives the byte on the clamp line where
 the mark goes: at the last soft wrap opportunity (not one `overflow-wrap` adds or `nowrap` removes, not a hyphenation
 point), or before the forced break that ends the line (the end of its content), at which the text from the line's
-start and the mark fit the line's room, or the line's start when none does.
+start and the mark fit the line's room. When none leaves room, what is before the first is cut between any two
+grapheme clusters, whatever forbids a break there (`nowrap`, `word-break`, no-break spaces, word joiners), with no
+hyphen; a ligature is not divided. The line's start is the cut only when not one character fits beside the mark. The text before a mark inside a word is shaped with the letters
+the mark displaced after it, up to 32 of them, whose glyphs are then left out ("shaping characters are still shaped as if the word were
+not broken"): a letter keeps its joined form and its kerning, and so the width the cut measured. The displaced letters are shaped on their own.
 The spaces before the opportunity that would hang are removed before insertion (the specification applies white space
 phase II first, and removes the spaces "at the end of the line that would hang"), so they are not measured and the mark
 goes before them; laid out again they follow the mark and hang at the line's end, which is how they are removed (a
