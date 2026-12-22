@@ -107,12 +107,49 @@ static GLAYINLINE_Result character_advance(const GLAYINLINE_Allocator * allocato
   return GLAYINLINE_OK;
 }
 
-/**
- * A face's x-height (@p ex) or cap height over its em, at its location: OS/2's value, varied by MVAR; without one, 0.5
- * for the x-height and the ascent for the cap height.
+/*
+ * The height a face's letters show where its OS/2 table does not give it, in 1/64 of a font unit; 0: none can be measured.
+ * CSS Values 4, `ex` and `cap`: "UAs may determine the x-height from the height of a lowercase glyph". The glyph is the
+ * "x" the height is named for, and the "H" for the cap height, as in both browsers (measured: Chromium 159, Firefox 162);
+ * a face without an "x" is measured by that section's own heuristic, the "o" less how far it goes below the baseline.
  */
-GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const GFNT_Variation * variation, bool ex,
-    size_t offset, double * out, GLAYINLINE_Error * error) {
+static GLAYINLINE_Result letter_height(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
+    const GFNT_Variation * variation, bool ex, size_t offset, int64_t * out, GLAYINLINE_Error * error) {
+  GFNT_Outline * outline = NULL;
+  GFNT_Box box;
+  GFNT_Error font_error;
+  GFNT_Result got;
+  uint32_t glyph = 0;
+  const bool flat = gfnt_face_glyph_for_codepoint(face, ex ? 0x78 : 0x48, &glyph, NULL) == GFNT_OK && glyph;
+
+  *out = 0;
+  if (!flat && (!ex || gfnt_face_glyph_for_codepoint(face, 0x6F, &glyph, NULL) != GFNT_OK || !glyph)) {
+    return GLAYINLINE_OK;
+  }
+  gfnt_error_clear(&font_error);
+  got = gfnt_face_glyph_outline(face, glyph, variation, allocator, &outline, &font_error);
+  if (got == GFNT_ERR_OOM) {
+    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a glyph to measure a face's height");
+  }
+  if (got != GFNT_OK) {
+    return GLAYINLINE_OK;   /* an outline that cannot be read measures nothing */
+  }
+  if (gfnt_outline_bounds(outline, &box) == GFNT_OK && !gfnt_box_is_empty(&box)) {
+    *out = (int64_t)box.y_max + (!flat && box.y_min < 0 ? box.y_min : 0);
+    if (*out < 0) *out = 0;
+  }
+  gfnt_outline_destroy(outline);
+  return GLAYINLINE_OK;
+}
+
+/**
+ * A face's x-height (@p ex) or cap height over its em, at its location: OS/2's value, varied by MVAR, or its letters' where
+ * that has none. @p found false: neither says, and it is 0.5 for the x-height and the ascent for the cap height.
+ */
+GLAYINLINE_Result glayinline_lay_face_height_ratio(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
+    const GFNT_Variation * variation, bool ex, size_t offset, double * out, bool * found, GLAYINLINE_Error * error) {
+  GLAYINLINE_Result r;
+  int64_t letter = 0;
   GFNT_Error font_error;
   GFNT_Result got;
   uint16_t upem = 0;
@@ -137,7 +174,16 @@ GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const
     if (got != GFNT_OK) {
       return glayinline_lay_error_font(error, got, &font_error, offset, "could not vary a face's OS/2 metric");
     }
+  }
+  if (value <= 0 && (r = letter_height(allocator, face, variation, ex, offset, &letter, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *found = value > 0 || letter > 0;
+  if (value > 0) {
     *out = (double)value / upem;
+  }
+  else if (letter > 0) {
+    *out = (double)letter / 64.0 / upem;
   }
   else if (ex) {
     *out = 0.5;
@@ -155,7 +201,7 @@ GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const
 }
 
 /*
- * A face's aspect for font-size-adjust: its metric over its em, at its location. Where the face does not have
+ * A face's aspect for font-size-adjust: its metric over its em, at its location. Where the face does not show
  * the metric, CSS Values 4's fallback for the matching unit: 0.5 for ex and ch, the ascent for cap, 1 for ic.
  */
 static GLAYINLINE_Result face_aspect(const GLAYINLINE_Allocator * allocator, GLAYINLINE_SizeAdjustMetric metric,
@@ -175,8 +221,8 @@ static GLAYINLINE_Result face_aspect(const GLAYINLINE_Allocator * allocator, GLA
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, offset, GFNT_GLYPH_NONE, "a face has no units per em");
   }
   if (metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT || metric == GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT) {
-    if ((r = glayinline_lay_face_height_ratio(face, variation, metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, offset, out,
-        error)) != GLAYINLINE_OK) {
+    if ((r = glayinline_lay_face_height_ratio(allocator, face, variation, metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT,
+        offset, out, &found, error)) != GLAYINLINE_OK) {
       return r;
     }
   }
@@ -400,8 +446,8 @@ static double metric_at(int32_t units, GFNT_F16Dot16 scale, const PRun * run, ui
   return glayinline_metric_on_grid((double)units * (double)run->size / upem, step);
 }
 
-GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
-    PRun * run, uint16_t * upem_out, size_t offset, GLAYINLINE_Error * error) {
+GLAYINLINE_Result glayinline_lay_scale_metrics(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
+    const LI_TextStyle * style, PRun * run, uint16_t * upem_out, size_t offset, GLAYINLINE_Error * error) {
   GFNT_LineMetrics m;
   uint16_t upem = 0;
   GFNT_F16Dot16 scale;
@@ -431,18 +477,17 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_
   run->ascent = (GFNT_F26Dot6)glayinline_lay_unit(run->exact_ascent);
   run->descent = (GFNT_F26Dot6)glayinline_lay_unit(run->exact_descent);
   run->gap = (GFNT_F26Dot6)glayinline_lay_unit(run->exact_gap);
-  const GFNT_Os2 * os2 = NULL;
-  got = gfnt_face_os2(face, &os2, &font_error);
-  if (got == GFNT_OK && os2->x_height > 0) {
-    run->x_height = (double)gfnt_units_to_pixels(os2->x_height, scale);
-  }
-  else if (got == GFNT_OK || got == GFNT_ERR_UNSUPPORTED) {
-    /* A face with no OS/2 table, or an x-height of 0 in it (versions before 2 have none), uses half the
-     * ascent, a conservative fallback. */
-    run->x_height = run->exact_ascent / 2;
-  }
-  else {
-    return glayinline_lay_error_font(error, got, &font_error, offset, "could not read a face's OS/2 table");
+  {
+    /* The one font-size-adjust and a caller's `ex` have: `vertical-align: middle` is half an `ex` in both browsers. */
+    double ratio = 0;
+    bool found = false;
+    GLAYINLINE_Result r;
+
+    if ((r = glayinline_lay_face_height_ratio(allocator, face, glayinline_lay_face_variation(style, run->face_index), true,
+             offset, &ratio, &found, error)) != GLAYINLINE_OK) {
+      return r;
+    }
+    run->x_height = glayinline_lay_f64(glayinline_lay_i64(ratio * (double)run->size + 0.5));
   }
   {
     /* css-inline-3 Appendix A.2's stand-ins where the face's BASE table has none. */
@@ -478,7 +523,7 @@ static bool line_fit_leading(const LI_TextStyle * s) {
  * css-inline-3 4.1 for an inline box whose `line-fit-edge` is not `leading`: its layout bounds are the edges' metrics,
  * less half of any negative leading on each side (a positive one is not added), plus its margin, border and padding.
  */
-static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
+static GLAYINLINE_Result fit_run_bounds(const GLAYINLINE_Allocator * allocator, PRun * run, const LI_TextStyle * style,
     double over_extra, double under_extra, GLAYINLINE_Error * error) {
   const GFNT_Variation * variation = glayinline_lay_face_variation(style, run->face_index);
   double over = run->exact_ascent, under = run->exact_descent;
@@ -492,8 +537,9 @@ static GLAYINLINE_Result fit_run_bounds(PRun * run, const LI_TextStyle * style,
   }
   if (style->line_fit_over == GLAYINLINE_TEXT_EDGE_CAP || style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX) {
     double ratio;
-    const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(run->face, variation,
-        style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio, error);
+    bool found;
+    const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(allocator, run->face, variation,
+        style->line_fit_over == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio, &found, error);
     if (r != GLAYINLINE_OK) return r;
     over = ratio * (double)run->size;
   }
@@ -642,7 +688,7 @@ static GLAYINLINE_Result in_first_font(const LI_Paragraph * p, const PRun * run,
   out->face_index = (uint32_t)glayinline_lay_first_face(style);
   out->face = style->faces[out->face_index];
   if ((r = glayinline_lay_face_size(p, style, out->face_index, out->face, offset, &out->size, error)) != GLAYINLINE_OK
-      || (r = glayinline_lay_scale_metrics(out->face, style, out, NULL, offset, error)) != GLAYINLINE_OK) {
+      || (r = glayinline_lay_scale_metrics(p->allocator, out->face, style, out, NULL, offset, error)) != GLAYINLINE_OK) {
     return r;
   }
   return glayinline_lay_set_inline_metrics(p, out, style) ? GLAYINLINE_OK
@@ -3081,7 +3127,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
 
     run->face_index = (uint32_t)first;
     if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], p->cp_byte[start], &run->size, error)) != GLAYINLINE_OK
-        || (r = glayinline_lay_scale_metrics(style->faces[first], style, run, NULL, p->cp_byte[start], error)) != GLAYINLINE_OK) {
+        || (r = glayinline_lay_scale_metrics(p->allocator, style->faces[first], style, run, NULL, p->cp_byte[start], error)) != GLAYINLINE_OK) {
       return r;
     }
   }
@@ -3616,7 +3662,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           upem = 0;
           if ((r = glayinline_lay_face_size(p, pstyle, f->face, pr->face, p->cp_byte[start], &pr->size, error))
                   != GLAYINLINE_OK
-              || (r = glayinline_lay_scale_metrics(pr->face, pstyle, pr, &upem, p->cp_byte[start], error))
+              || (r = glayinline_lay_scale_metrics(p->allocator, pr->face, pstyle, pr, &upem, p->cp_byte[start], error))
               != GLAYINLINE_OK) {
             break;
           }
@@ -4395,7 +4441,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
              error)) != GLAYINLINE_OK) {
       return r;
     }
-    if ((r = glayinline_lay_scale_metrics(p->fallback_metrics.face, root, &p->fallback_metrics,
+    if ((r = glayinline_lay_scale_metrics(p->allocator, p->fallback_metrics.face, root, &p->fallback_metrics,
              NULL, 0, error)) != GLAYINLINE_OK) {
       return r;
     }
@@ -4437,7 +4483,7 @@ static GLAYINLINE_Result take_line_fit(CreateState * cs) {
     box->margins_under = (parent ? parent->margins_under : 0) + (fit && in->margin_under < 0 ? in->margin_under : 0);
     if (fit) {
       /* Its own margins are in edge_over and edge_under: only its holders' are added. */
-      r = fit_run_bounds(&box->metrics, &in->style,
+      r = fit_run_bounds(p->allocator, &box->metrics, &in->style,
           in->edge_over + (parent ? parent->margins_over : 0),
           in->edge_under + (parent ? parent->margins_under : 0), cs->error);
       if (r != GLAYINLINE_OK) return r;
@@ -4456,7 +4502,7 @@ static GLAYINLINE_Result take_line_fit(CreateState * cs) {
       PRun first = *run;
       if (bounds_of_first_font(run, style)
           && (r = in_first_font(p, run, style, &first, 0, cs->error)) != GLAYINLINE_OK) return r;
-      if ((r = fit_run_bounds(&first, style, box->margins_over, box->margins_under, cs->error)) != GLAYINLINE_OK) {
+      if ((r = fit_run_bounds(p->allocator, &first, style, box->margins_over, box->margins_under, cs->error)) != GLAYINLINE_OK) {
         return r;
       }
       run->inline_ascent = first.inline_ascent;
@@ -4531,7 +4577,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->depth = box->parent ? p->boxes[box->parent - 1].depth + 1 : 0;
     box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
     if ((r = glayinline_lay_face_size(p, style, box->metrics.face_index, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
-        || (r = glayinline_lay_scale_metrics(box->metrics.face, style, &box->metrics, NULL, 0, error))
+        || (r = glayinline_lay_scale_metrics(p->allocator, box->metrics.face, style, &box->metrics, NULL, 0, error))
             != GLAYINLINE_OK) {
       return r;
     }

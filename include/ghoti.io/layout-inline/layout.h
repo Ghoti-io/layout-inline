@@ -492,8 +492,8 @@ typedef enum GLAYINLINE_TextCombine {
 /** @brief The metric CSS `font-size-adjust` holds constant across a span's faces. */
 typedef enum GLAYINLINE_SizeAdjustMetric {
   GLAYINLINE_SIZE_ADJUST_NONE = 0,   ///< `none`: every face at the span's size.
-  GLAYINLINE_SIZE_ADJUST_EX_HEIGHT,  ///< `ex-height`: OS/2's x-height, at the face's location (0.5 em without one).
-  GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT, ///< `cap-height`: OS/2's cap height (the ascent without one).
+  GLAYINLINE_SIZE_ADJUST_EX_HEIGHT,  ///< `ex-height`: the x-height, at the face's location (glayinline_face_height()).
+  GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT, ///< `cap-height`: the cap height (glayinline_face_height()).
   GLAYINLINE_SIZE_ADJUST_CH_WIDTH,   ///< `ch-width`: the advance of "0" (0.5 em when the face has no "0").
   GLAYINLINE_SIZE_ADJUST_IC_WIDTH,   ///< `ic-width`: the advance of U+6C34 (1 em when the face has none).
   GLAYINLINE_SIZE_ADJUST_IC_HEIGHT   ///< `ic-height`: its vertical advance (1 em when the face has none).
@@ -2773,8 +2773,7 @@ GLAYINLINE_API double glayinline_metric_on_grid(double metric, double step);
  * bottom of its box, less the under edge's. It is the root's font, not the line's tallest: taller content on the line
  * trims more, as in the browsers (measured: Chromium 156). A trim is negative where the line height is smaller than the font's
  * own, and the block then grows (as there). The caller moves its box by `trim_start` and shortens it by both. The edges
- * are measured from the face's OS/2 cap height and x-height, with the fallbacks of ::GLAYINLINE_SizeAdjust (the ascent for
- * the cap height, half an em for the x-height).
+ * are measured from the face's cap height and x-height (glayinline_face_height()).
  *
  * In vertical text the layout's lines are columns and the trim is the width taken from the first and the last, on the side
  * of the block the first column is on: the over side (the right) for `vertical-rl` and the two `sideways` modes, with the
@@ -2791,6 +2790,25 @@ GLAYINLINE_API double glayinline_metric_on_grid(double metric, double step);
 GLAYINLINE_API GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layout * layout,
     const GLAYINLINE_TextStyle * root, GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start,
     double * trim_end, GLAYINLINE_Error * error);
+
+/**
+ * @brief A face's x-height or cap height over its em, at its location: the one number that `font-size-adjust`,
+ *   `vertical-align: middle`, `text-box-edge`, `line-fit-edge` and an initial letter read here, for a caller's `ex` and `cap` to agree with.
+ *
+ * It is the OS/2 table's, varied by `MVAR`. For a face whose table has none, or zero or less, it is the top of the "x", or
+ * the "H" for the cap height; without an "x", the top of the "o" less how far it goes below the baseline. For a face that
+ * has none of these it is what CSS Values 4 has: half an em for the x-height, the ascent for the cap height. It is the
+ * face's own, before the multiple a face was described with (CSS Fonts 5, `size-adjust`), which is in the size it is set at.
+ *
+ * @param face The face. @param variation Its location, or NULL. @param cap The cap height, else the x-height.
+ * @param allocator For the glyph it may have to read; NULL for the default.
+ * @param em Receives the height, in ems. @param found Whether the face shows it, false where `em` is what stands in for it;
+ *   may be NULL. Both written only on success.
+ * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, or a face with no units per em),
+ *   ::GLAYINLINE_ERR_OOM, or the font's error.
+ */
+GLAYINLINE_API GLAYINLINE_Result glayinline_face_height(const GFNT_Face * face, const GFNT_Variation * variation, bool cap,
+    const GLAYINLINE_Allocator * allocator, double * em, bool * found, GLAYINLINE_Error * error);
 
 /**
  * @brief The size one face of a style is set at: the style's `size`, by the factor its `size_adjust` gives that face at its

@@ -784,11 +784,11 @@ bool glayinline_lay_face_maps(const GFNT_Face * face, uint32_t cp);
 /*
  * A run's ascent, descent, line gap and x-height from its face at the style's size, and the face's units
  * per em in @p upem (NULL when not wanted). A face whose metrics cannot be read (a table missing or
- * corrupt) is font's error, reported at @p offset; only a missing OS/2 x-height has a fallback (half the
- * ascent), because OS/2 is optional.
+ * corrupt) is font's error, reported at @p offset; only the x-height has a fallback
+ * (glayinline_lay_face_height_ratio()), because OS/2 is optional.
  */
-GLAYINLINE_Result glayinline_lay_scale_metrics(const GFNT_Face * face, const LI_TextStyle * style,
-    PRun * run, uint16_t * upem, size_t offset, GLAYINLINE_Error * error);
+GLAYINLINE_Result glayinline_lay_scale_metrics(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
+    const LI_TextStyle * style, PRun * run, uint16_t * upem, size_t offset, GLAYINLINE_Error * error);
 /*
  * Fill a run's inline box from its style. @p p supplies the size of a CSS pixel in the engine's units
  * (LI_ParagraphOptions.caller_scale): half-leading is rounded down to whole CSS pixels, as
@@ -867,9 +867,12 @@ GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Va
 bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Variation * variation, GLAYINLINE_TextEdge edge,
     bool over, double * out);
 
-/** A face's x-height (@p ex) or cap height over its em, at its location (documentation/design.md section 2.8). */
-GLAYINLINE_Result glayinline_lay_face_height_ratio(const GFNT_Face * face, const GFNT_Variation * variation, bool ex,
-    size_t offset, double * out, GLAYINLINE_Error * error);
+/**
+ * A face's x-height (@p ex) or cap height over its em, at its location (documentation/design.md section 2.8), the one
+ * number for everything that reads either. @p found: the face shows it; false: @p out is what stands in for it.
+ */
+GLAYINLINE_Result glayinline_lay_face_height_ratio(const GLAYINLINE_Allocator * allocator, const GFNT_Face * face,
+    const GFNT_Variation * variation, bool ex, size_t offset, double * out, bool * found, GLAYINLINE_Error * error);
 
 /*
  * A shaped glyph into @p pg: glyph, advance and offsets at @p scale (16.16 pixels per font unit), its synthetic

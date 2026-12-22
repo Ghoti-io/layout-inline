@@ -115,7 +115,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
   run->level = p->para_level;
   run->orient = orient;
   if ((r = glayinline_lay_face_size(p, style, face, run->face, 0, &run->size, error)) != GLAYINLINE_OK
-      || (r = glayinline_lay_scale_metrics(run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
+      || (r = glayinline_lay_scale_metrics(p->allocator, run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
     gfnt_face_runs_free(&fr);
     return r;
   }

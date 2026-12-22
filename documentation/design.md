@@ -1336,11 +1336,16 @@ oracle images (Chromium 154 and Firefox 153.4):
   alone). This library follows the specification and Firefox; with one face the
   three agree, and the CSS differential holds the six one-face cases to Chromium.
 - *A metric the face does not have.* The specification leaves it open (its issue
-  6384). This library takes CSS Values 4's fallbacks for the matching units: 0.5 em
-  for ex and ch, the ascent for cap, 1 em for ic. Both browsers take 1 em for a
-  missing U+6C34. For a face with no x-height or cap height, Chromium takes the
-  ascent for ex and 0.5 em for cap, the reverse; Firefox would not load the test
-  face, so it says nothing there.
+  6384). This library takes what CSS Values 4 has for the matching units. An x-height
+  or cap height the OS/2 table does not give is the top of the "x" or the "H", as in
+  both browsers (Chromium 159, Firefox 162); without an "x" it is the "o" less its
+  overshoot, the heuristic of that section. Where no letter shows it either, it is
+  0.5 em for ex and ch, the ascent for cap, 1 em for ic. Both browsers take the
+  ascent for cap and 1 em for ic; for ex Firefox has 0.5 em, and Chromium the ascent.
+- *One x-height.* `glayinline_face_height()` is the number for `font-size-adjust`,
+  `vertical-align: middle` (half of it above the baseline), `text-box-edge`,
+  `line-fit-edge` and an initial letter, and the one a caller's `ex` should have: in both browsers `middle`
+  is half an `ex` for every face measured, whatever stands in for the metric.
 
 **`size-adjust`.** A face that a style sheet describes may have a multiplier of its own
 (`gfnt_face_size_adjust()`): it is applied where the face's size is decided, so everything that comes of the size

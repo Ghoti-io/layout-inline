@@ -65,8 +65,9 @@ GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Va
     GLAYINLINE_TextEdge edge, bool over, double size, uint16_t upem, double * height, GLAYINLINE_Error * error) {
   if (edge == GLAYINLINE_TEXT_EDGE_CAP || edge == GLAYINLINE_TEXT_EDGE_EX) {
     double ratio;
-    const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(face, variation, edge == GLAYINLINE_TEXT_EDGE_EX, 0,
-        &ratio, error);
+    bool found;
+    const GLAYINLINE_Result r = glayinline_lay_face_height_ratio(glayinline_allocator_default(), face, variation,
+        edge == GLAYINLINE_TEXT_EDGE_EX, 0, &ratio, &found, error);
     if (r != GLAYINLINE_OK) return r;
     *height = ratio * size;
   }
@@ -79,6 +80,25 @@ GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Va
       *height = (over ? coordinate : -coordinate) * size / upem;
     }
   }
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_face_height(const GFNT_Face * face, const GFNT_Variation * variation, bool cap,
+    const GLAYINLINE_Allocator * allocator, double * em, bool * found, GLAYINLINE_Error * error) {
+  double ratio = 0;
+  bool shown = false;
+  GLAYINLINE_Result r;
+
+  glayinline_error_clear(error);
+  if (!face || !em) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a height needs a face and somewhere to go");
+  }
+  if ((r = glayinline_lay_face_height_ratio(allocator ? allocator : glayinline_allocator_default(), face, variation, !cap, 0,
+           &ratio, &shown, error)) != GLAYINLINE_OK) {
+    return r;
+  }
+  *em = ratio;
+  if (found) *found = shown;
   return GLAYINLINE_OK;
 }
 

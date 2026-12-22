@@ -36,12 +36,14 @@ static GLAYINLINE_Result cap_ratio(const GLAYINLINE_TextStyle * style, const cha
   const GFNT_Variation * variation;
   const GFNT_Face * face = glayinline_lay_first_font(style, &variation);
   double ratio = 0;
+  bool found;
   GLAYINLINE_Result r;
 
   if (!face) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, what);
   }
-  if ((r = glayinline_lay_face_height_ratio(face, variation, false, 0, &ratio, error)) != GLAYINLINE_OK) {
+  if ((r = glayinline_lay_face_height_ratio(glayinline_allocator_default(), face, variation, false, 0, &ratio, &found, error))
+      != GLAYINLINE_OK) {
     return r;
   }
   *out = ratio;
@@ -231,6 +233,7 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
   GLAYINLINE_Result r;
   uint16_t upem = 0;
   double ascent, descent, ex;
+  bool found;
   LI_FaceBaselines table;
 
   *out = 0;
@@ -270,7 +273,8 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
           : halfway_ratio(ascent, descent, size, style->metrics_step);
         break;
       }
-      if ((r = glayinline_lay_face_height_ratio(face, variation, true, 0, &ex, error)) != GLAYINLINE_OK) return r;
+      if ((r = glayinline_lay_face_height_ratio(glayinline_allocator_default(), face, variation, true, 0, &ex, &found, error))
+          != GLAYINLINE_OK) return r;
       *out = ex / 2;
       break;
     default: break;

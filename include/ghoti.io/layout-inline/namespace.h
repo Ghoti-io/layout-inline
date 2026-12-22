@@ -131,6 +131,7 @@
 /* Public functions. */
 #define glayinline_allocator_default                                           \
   GHOTIIO_LAYOUT_INLINE(glayinline_allocator_default)
+#define glayinline_face_height GHOTIIO_LAYOUT_INLINE(glayinline_face_height)
 #define glayinline_face_size GHOTIIO_LAYOUT_INLINE(glayinline_face_size)
 #define glayinline_first_font_size GHOTIIO_LAYOUT_INLINE(glayinline_first_font_size)
 #define glayinline_result_string GHOTIIO_LAYOUT_INLINE(glayinline_result_string)

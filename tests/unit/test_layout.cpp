@@ -110,7 +110,8 @@ struct Font {
       const std::map<uint32_t, uint16_t> & widths = {},
       const std::vector<glayinlinetest::Table> & more = {},
       const std::vector<uint8_t> & variation_sequences = {},
-      int16_t ascender = 800, int16_t descender = -200, bool inked_space = false) {
+      int16_t ascender = 800, int16_t descender = -200, bool inked_space = false,
+      const std::map<uint32_t, std::pair<int16_t, int16_t>> & letters = {}) { // the bottom and top of a letter's outline
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -160,9 +161,11 @@ struct Font {
       std::vector<std::vector<uint8_t>> shapes;
       shapes.push_back({});
       for (uint32_t c : chars) {
-        shapes.push_back(c == ' ' && !inked_space ? std::vector<uint8_t>{}
-            : glayinlinetest::build_glyf_glyph({{{50, 0, true}, {50, 700, true},
-                                           {450, 700, true}, {450, 0, true}}}));
+        const auto l = letters.find(c);
+        const int16_t bottom = l == letters.end() ? 0 : l->second.first, top = l == letters.end() ? 700 : l->second.second;
+        shapes.push_back((c == ' ' && !inked_space) || bottom == top ? std::vector<uint8_t>{}
+            : glayinlinetest::build_glyf_glyph({{{50, bottom, true}, {50, top, true},
+                                           {450, top, true}, {450, bottom, true}}}));
       }
       std::vector<uint8_t> glyf, loca;
       bool long_form = false;
@@ -7088,6 +7091,70 @@ TEST(LayoutSizeAdjust, AMissingMetricTakesCssValuesFallback) {
   }
 }
 
+/* One x-height for whatever reads it: font-size-adjust, `vertical-align: middle` (half of it above the baseline), the `middle` baseline of an initial letter, the `ex` edge of text-box-trim, and a caller's
+   own `ex`; and one cap height. */
+TEST(LayoutSizeAdjust, EveryReaderOfAHeightHasTheSameNumber) {
+  using Letters = std::map<uint32_t, std::pair<int16_t, int16_t>>;
+  const struct {
+    const char * name;
+    std::vector<uint32_t> chars;
+    int16_t x_height; // of the OS/2 table; 0: no table
+    Letters letters;
+    double ex, cap;
+    bool ex_found, cap_found;
+  } cases[] = {
+      {"the table's, whatever the letters are", {'A', 'x', 'H'}, 480, {{'x', {0, 410}}, {'H', {0, 690}}}, 0.48, 0.7, true, true},
+      {"the letters'", {'A', 'x', 'H', 'o', 'O'}, 0, {{'x', {0, 410}}, {'H', {0, 690}}, {'o', {-12, 452}}, {'O', {-14, 714}}}, 0.41, 0.69, true, true},
+      {"an x below the baseline: its top", {'A', 'x', 'H'}, 0, {{'x', {-25, 410}}, {'H', {-20, 690}}}, 0.41, 0.69, true, true},
+      {"no x: the o less its overshoot; an O is no H", {'A', 'o', 'O'}, 0, {{'o', {-12, 452}}, {'O', {-14, 714}}}, 0.44, 0.8, true, false},
+      {"letters without outlines", {'A', 'x', 'H', 'o'}, 0, {{'x', {0, 0}}, {'H', {0, 0}}, {'o', {-12, 452}}}, 0.5, 0.8, false, false},
+      {"letters under the baseline", {'A', 'x', 'H'}, 0, {{'x', {-300, -100}}, {'H', {-300, -100}}}, 0.5, 0.8, false, false},
+      {"no letters", {'A'}, 0, {}, 0.5, 0.8, false, false},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.name);
+    Font font(c.chars, true, c.x_height, 0, {}, {}, {}, 800, -200, false, c.letters);
+    double ex = 0, cap = 0;
+    bool ex_found = !c.ex_found, cap_found = !c.cap_found;
+    ASSERT_EQ(glayinline_face_height(font.face, nullptr, false, nullptr, &ex, &ex_found, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_face_height(font.face, nullptr, true, nullptr, &cap, &cap_found, nullptr), GLAYINLINE_OK);
+    EXPECT_DOUBLE_EQ(ex, c.ex);
+    EXPECT_DOUBLE_EQ(cap, c.cap);
+    EXPECT_EQ(ex_found, c.ex_found);
+    EXPECT_EQ(cap_found, c.cap_found);
+    for (const auto metric : {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, GLAYINLINE_SIZE_ADJUST_CAP_HEIGHT}) {
+      GLAYINLINE_TextSpan span = plain_span(font, 1);
+      span.style.size_adjust = {metric, 0.6, false};
+      Para para("A", {span});
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      EXPECT_ON_GRID(para.layout.lines[0].runs[0].size, kSize * 0.6 / (metric == GLAYINLINE_SIZE_ADJUST_EX_HEIGHT ? c.ex : c.cap), para.p) << metric;
+    }
+    // The box of the face's text, 0.8 em above and 0.2 below, has its middle 0.3 em up; `middle` puts it at half the x-height.
+    GLAYINLINE_TextSpan first = plain_span(font, 1), middle = plain_span(font, 1);
+    middle.style.alignment = GLAYINLINE_ALIGNMENT_MIDDLE;
+    Para para("AA", {first, middle});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].run_count, 2u);
+    EXPECT_ON_GRID(para.layout.lines[0].runs[1].glyphs[0].y - para.layout.lines[0].runs[0].glyphs[0].y, (0.3 - c.ex / 2) * kSize, para.p);
+    // The first line's box is the ascent and descent, so the `ex` edge takes the ascent less the x-height, the `cap` edge less the cap height.
+    double start = 0, end = 0;
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &first.style, GLAYINLINE_TEXT_EDGE_EX, GLAYINLINE_TEXT_EDGE_ALPHABETIC, &start, &end, nullptr), GLAYINLINE_OK);
+    const double above = start + c.ex * kSize;
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &first.style, GLAYINLINE_TEXT_EDGE_CAP, GLAYINLINE_TEXT_EDGE_ALPHABETIC, &start, &end, nullptr), GLAYINLINE_OK);
+    EXPECT_NEAR(start + c.cap * kSize, above, 1e-6 * kSize);
+  }
+  double em = 7;
+  EXPECT_EQ(glayinline_face_height(nullptr, nullptr, false, nullptr, &em, nullptr, nullptr), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(em, 7);
+  Font measured({'A', 'x'}, true, 0, 0, {}, {}, {}, 800, -200, false, {{'x', {0, 410}}});
+  EXPECT_EQ(glayinline_face_height(measured.face, nullptr, false, nullptr, nullptr, nullptr, nullptr), GLAYINLINE_ERR_INVALID);
+  glayinlinetest::FailingAllocator failing(0);
+  EXPECT_EQ(glayinline_face_height(measured.face, nullptr, false, failing.get(), &em, nullptr, nullptr), GLAYINLINE_ERR_OOM);
+  EXPECT_EQ(em, 7) << "written only on success";
+}
+
 TEST(LayoutSizeAdjust, AVariableFacesXHeightIsReadAtItsLocation) {
   // variable-hvar.ttf's x-height is 520 at its default and moves with the weight (MVAR xhgt): at wght=900
   // the face is sized by the x-height there, which font reports for the location.
@@ -7114,6 +7181,21 @@ TEST(LayoutSizeAdjust, AVariableFacesXHeightIsReadAtItsLocation) {
     ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     const double own = (at ? x_height : 520) / 1000.0;
     EXPECT_ON_GRID(para.layout.lines[0].runs[0].size, kSize * 0.26 / own, para.p) << (at ? "heavy" : "default");
+    // `vertical-align: middle` reads the same: what the x-height adds to it is half of it. (No leading, which goes to the
+    // two sides in whole pixels.)
+    span.style.size_adjust = {};
+    Para own_height("B", {span});
+    ASSERT_EQ(own_height.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    span.style.line_height.value = own_height.layout.lines[0].runs[0].ascent + own_height.layout.lines[0].runs[0].descent;
+    GLAYINLINE_TextSpan middle = span;
+    middle.style.alignment = GLAYINLINE_ALIGNMENT_MIDDLE;
+    Para two("BB", {span, middle});
+    ASSERT_EQ(two.created, GLAYINLINE_OK);
+    ASSERT_EQ(two.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(two.layout.lines[0].run_count, 2u);
+    const auto & runs = two.layout.lines[0].runs;
+    EXPECT_NEAR(runs[1].glyphs[0].y - runs[0].glyphs[0].y, (runs[1].ascent - runs[1].descent) / 2 - own * kSize / 2, 1.0 / 32) << (at ? "heavy" : "default");
   }
 }
 
