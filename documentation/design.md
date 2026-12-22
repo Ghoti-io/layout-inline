@@ -1966,6 +1966,10 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   says: each of its three lengths to 2^30 steps, and those over 2^20 steps, of all the paragraph's objects together, to
   3/4 of 2^30 along the lines and 7/4 of it across them, the earlier ones first, so that no sum of a line or of the lines
   passes what the engine holds. `glayinline_paragraph_clamped()` says that one was.
+- **So is `text_indent`**, to 2^29 steps either way: `text-indent: -1000000em` is how a style sheet hides text, and past
+  that every such length puts the line in the same place, far outside its box. Half the range is left to the line's text,
+  so that its extent with the indent, its max-content width and the search for its ellipsis are in the range.
+  `glayinline_paragraph_text_indent()` gives the one used.
 - **Range.** Any other length given must be within 2^30 grid steps (about half a million to a million of the smallest
   em, for ems within a factor of 16); beyond it is `GLAYINLINE_ERR_LIMIT`, and so is a result the layout cannot
   hold in 31 bits, never a wrapped value. **One exception, the width of `glayinline_paragraph_layout()`:** a finite width

@@ -375,6 +375,8 @@
 #define glayinline_engine_paragraph_min_content \
   GHOTIIO_LAYOUT_INLINE(glayinline_engine_paragraph_min_content)
 #define glayinline_paragraph_clamped GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_clamped)
+#define glayinline_paragraph_text_indent \
+  GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_text_indent)
 #define glayinline_paragraph_resolution \
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_resolution)
 #define glayinline_engine_of GHOTIIO_LAYOUT_INLINE(glayinline_engine_of)

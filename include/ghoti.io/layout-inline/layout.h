@@ -1598,7 +1598,8 @@ typedef struct GLAYINLINE_ParagraphOptions {
   size_t clamp_end;
   /**
    * Indent the first line from its start edge (CSS `text-indent`: the right edge in a right-to-left
-   * paragraph); negative outdents. With hanging_indent, indent every later line instead.
+   * paragraph); negative outdents. With hanging_indent, indent every later line instead. One too long is clamped
+   * (::glayinline_paragraph_clamped()).
    */
   double text_indent;
   bool hanging_indent;
@@ -2210,16 +2211,29 @@ GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
 GLAYINLINE_API double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph);
 
 /**
- * @brief Whether an inline object of the paragraph was longer than the paragraph's grid holds, and was made shorter.
+ * @brief Whether an inline object of the paragraph, or its `text_indent`, was longer than the paragraph's grid holds, and
+ * was made shorter.
  *
  * An object's advance, ascent or descent is held to 2^30 grid steps (::glayinline_paragraph_resolution()), and those of
  * the objects over 2^20 steps together to three quarters of that along the lines and seven quarters across them, the
- * earlier ones first. The runs and lines that come out have the lengths used.
+ * earlier ones first. ::GLAYINLINE_ParagraphOptions::text_indent is held to 2^29 steps either way. The runs and lines
+ * that come out have the lengths used.
  *
  * @param paragraph The paragraph, or NULL.
  * @return True if one was; false for NULL.
  */
 GLAYINLINE_API bool glayinline_paragraph_clamped(const GLAYINLINE_Paragraph * paragraph);
+
+/**
+ * @brief The paragraph's used first-line indent: ::GLAYINLINE_ParagraphOptions::text_indent as it was given, or as much
+ * of it as a paragraph is indented by (::glayinline_paragraph_clamped()).
+ *
+ * A caller that adds the indent to a line's extent, or takes it from a line's box, does it with this one.
+ *
+ * @param paragraph The paragraph, or NULL.
+ * @return The indent; 0 for NULL.
+ */
+GLAYINLINE_API double glayinline_paragraph_text_indent(const GLAYINLINE_Paragraph * paragraph);
 
 /**
  * @brief Break the paragraph into lines no wider than a width, and place them.

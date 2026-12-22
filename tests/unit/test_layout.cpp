@@ -2542,6 +2542,59 @@ TEST(LayoutFlow, EachLineIndentsTheLinesAfterForcedBreaksUnderAConstraintToo) {
   }
 }
 
+TEST(LayoutFlow, AnIndentPastHalfTheRangeIsHeldToIt) {
+  // `text-indent: -1000000em` hides a line, and past half the range every such length puts it in the same place. The other
+  // half is the text's, so that nothing that adds the indent to it leaves the range.
+  Font font(latin());
+  for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+    for (double size : {7.0, 20.0, 33.3}) {
+      for (double sign : {1.0, -1.0}) {
+        GLAYINLINE_ParagraphOptions options{};
+        options.direction = direction;
+        std::vector<GLAYINLINE_TextSpan> spans(1);
+        const GFNT_Face * faces[1] = {font.face};
+        spans[0].length = 9;
+        spans[0].style.faces = faces;
+        spans[0].style.face_count = 1;
+        spans[0].style.size = size;
+        Para plain("A B C D E", spans, options);
+        ASSERT_EQ(plain.created, GLAYINLINE_OK);
+        const double most = 536870912.0 * glayinline_paragraph_resolution(plain.p);
+
+        options.text_indent = sign * most;   // the longest there is: used as it is
+        Para longest("A B C D E", spans, options);
+        ASSERT_EQ(longest.created, GLAYINLINE_OK);
+        EXPECT_FALSE(glayinline_paragraph_clamped(longest.p));
+        EXPECT_EQ(glayinline_paragraph_text_indent(longest.p), sign * most);
+        ASSERT_EQ(longest.lay(800), GLAYINLINE_OK);
+        for (double past : {1.001, 2.5, 1e12}) {
+          SCOPED_TRACE(::testing::Message() << "size " << size << " indent " << sign * past << " of the most");
+          options.text_indent = sign * past * most;
+          Para para("A B C D E", spans, options);
+          ASSERT_EQ(para.created, GLAYINLINE_OK);
+          EXPECT_TRUE(glayinline_paragraph_clamped(para.p));
+          EXPECT_EQ(glayinline_paragraph_text_indent(para.p), sign * most);
+          ASSERT_EQ(para.lay(800), GLAYINLINE_OK);
+          ASSERT_EQ(para.layout.line_count, longest.layout.line_count);
+          for (size_t i = 0; i < para.layout.line_count; i++) {
+            EXPECT_EQ(para.layout.lines[i].offset, longest.layout.lines[i].offset) << i;
+            EXPECT_EQ(para.layout.lines[i].box.x, longest.layout.lines[i].box.x) << i;
+            EXPECT_EQ(para.layout.lines[i].box.width, longest.layout.lines[i].box.width) << i;
+            EXPECT_EQ(para.layout.lines[i].end, longest.layout.lines[i].end) << i;
+          }
+          double width = 0;
+          EXPECT_EQ(glayinline_paragraph_max_content(para.p, &width), GLAYINLINE_OK);
+          EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+        }
+      }
+    }
+  }
+  EXPECT_EQ(glayinline_paragraph_text_indent(nullptr), 0);
+  GLAYINLINE_ParagraphOptions bad{};
+  bad.text_indent = -INFINITY;
+  EXPECT_EQ(Para("A", {font.face}, bad).created, GLAYINLINE_ERR_INVALID);
+}
+
 TEST(LayoutFlow, TheIndentOfARightToLeftParagraphIsFromItsRightEdge) {
   // text-indent is from the start edge, which in a right-to-left paragraph is the right one: the first
   // line's band keeps its left edge and loses the indent at its right, and a start-aligned line ends

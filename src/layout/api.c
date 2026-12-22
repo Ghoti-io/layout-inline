@@ -59,6 +59,8 @@
  * sum stays in 31 bits. */
 #define API_LARGE (API_LIMIT / 1024)
 #define API_ALONG (API_LIMIT * 0.75)
+/* An indent longer than this is held to it: half the range, which leaves the line's text the other half. */
+#define API_INDENT 536870912.0
 #define API_ACROSS (API_LIMIT * 1.75)
 
 /* ------------------------------------------------------------------- exact arithmetic, without libm */
@@ -104,7 +106,8 @@ struct GLAYINLINE_Paragraph {
   double scale;                   ///< 26.6 units per caller unit.
   const GLAYINLINE_Allocator * allocator;
   LI_InlineObject * objects;      ///< The inline-object descriptors the engine keeps pointers to.
-  bool clamped;                   ///< One of them is shorter than it was given.
+  bool clamped;                   ///< One of them, or the indent, is shorter than it was given.
+  double text_indent;             ///< The option, as much of it as is used.
 };
 
 /* ------------------------------------------------------------------------------------------ the scale */
@@ -293,6 +296,18 @@ static double clamped_length(Convert * c, double v, double all, double * taken) 
   }
   *taken += v * c->scale;
   return v;
+}
+
+/**
+ * The first-line indent, no longer than API_INDENT: a style sheet hides text with one of any length (`text-indent:
+ * -1000000em`), and past that every one puts the line in the same place, far outside its box.
+ */
+static double clamped_indent(Convert * c, double v) {
+  if (not_finite(v) || !(magnitude(v) * c->scale > API_INDENT)) {
+    return v;
+  }
+  c->clamped = true;
+  return (v < 0 ? -API_INDENT : API_INDENT) / c->scale;
 }
 
 static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * o, const LI_InlineObject ** out) {
@@ -959,7 +974,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     }
     if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
         && (r = exact_in(options->line_height_step, c.scale, false, &o.line_height_step)) == GLAYINLINE_OK
-        && (r = along_in(options->text_indent, c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK
+        && (r = along_in(clamped_indent(&c, options->text_indent), c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK
         && (r = to26(options->text_group_space, c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
         && (r = to26(options->hyphenate_limit_zone, c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
         && (r = to16(options->hyphenate_limit_zone_fraction, false, &o.hyphenate_limit_zone_fraction))
@@ -1012,6 +1027,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   p->allocator = allocator;
   p->objects = c.objects;
   p->clamped = c.clamped;
+  p->text_indent = clamped_indent(&c, options ? options->text_indent : 0);
   *out = p;
   return GLAYINLINE_OK;
 }
@@ -1047,6 +1063,10 @@ double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph) {
 
 bool glayinline_paragraph_clamped(const GLAYINLINE_Paragraph * paragraph) {
   return paragraph && paragraph->clamped;
+}
+
+double glayinline_paragraph_text_indent(const GLAYINLINE_Paragraph * paragraph) {
+  return paragraph ? paragraph->text_indent : 0;
 }
 
 bool glayinline_emphasis_marks_unit(const uint32_t * codepoints, size_t count) {
