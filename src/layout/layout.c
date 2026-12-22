@@ -724,7 +724,7 @@ static void add_overhangs(Pieces * out, const Slice * slice, size_t inner, int64
   size_t noted = 0;
 
   if (!p->annotation_count || slice->u_lo == SIZE_MAX || slice->hang || out->failed) return;
-  for (size_t i = 0; i < p->annotation_count; i++) {
+  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, slice->u_lo, slice->u_hi + 1, &i)) != 0;) {
     const PAnnotation * a = &p->annotations[i];
     GFNT_F26Dot6 before, after;
 

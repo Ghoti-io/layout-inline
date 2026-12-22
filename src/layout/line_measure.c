@@ -396,11 +396,13 @@ static void ruby_units(const LI_Paragraph * p, const PAnnotation * annotation, s
     size_t * to) {
   if (!annotation->track_ruby) return;
   const PBox * ruby = &p->boxes[annotation->track_ruby - 1];
-  size_t first = lo, end = hi < p->unit_count ? hi : p->unit_count;
-  while (first < end && p->cp_byte[p->units[first].cp_end] <= ruby->start_byte) first++;
-  while (end > first && p->cp_byte[p->units[end - 1].cp_start] >= ruby->end_byte) end--;
-  *from = first;
-  *to = end;
+  size_t first, end;
+  glayinline_lay_units_of(p, ruby->start_byte, ruby->end_byte, &first, &end);
+  if (hi > p->unit_count) hi = p->unit_count;
+  if (first < lo) first = lo;
+  if (end > hi) end = hi;
+  *from = first < hi ? first : hi;
+  *to = end > *from ? end : *from;
 }
 
 /**
@@ -410,7 +412,7 @@ static void ruby_units(const LI_Paragraph * p, const PAnnotation * annotation, s
  */
 static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi, int64_t * top,
     int64_t * bottom) {
-  for (size_t i = 0; i < p->annotation_count; i++) {
+  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, lo, hi, &i)) != 0;) {
     const PAnnotation * annotation = &p->annotations[i];
     size_t from = annotation->unit_start > lo ? annotation->unit_start : lo;
     size_t to = annotation->unit_end < hi ? annotation->unit_end : hi;
@@ -795,7 +797,9 @@ void glayinline_lay_annotation_track(const LI_Paragraph * p, size_t index, size_
   *descent = a->descent;
   if (!a->track_ruby) return;
   const bool over = glayinline_lay_annotation_over(p, a);
-  for (size_t j = 0; j < p->annotation_count; j++) {
+  size_t lo = line_lo, hi = line_hi;
+  ruby_units(p, a, line_lo, line_hi, &lo, &hi);   /* the others of the track are over the same ruby */
+  for (size_t k = 0, j = 0; (k = glayinline_lay_next_annotation(p, k, lo, hi, &j)) != 0;) {
     const PAnnotation * b = &p->annotations[j];
     if (b->track_ruby != a->track_ruby || b->track_level != a->track_level
         || b->unit_end <= line_lo || b->unit_start >= line_hi || glayinline_lay_annotation_over(p, b) != over) continue;
@@ -826,7 +830,7 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
   /* What stands inside stacks where it is over one character: side by side it does not add up. */
   for (size_t j = unit_lo; j < unit_hi; j++) {
     int64_t here = 0;
-    for (size_t i = 0; i < p->annotation_count; i++) {
+    for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, j, j, &i)) != 0;) {
       const PAnnotation * other = &p->annotations[i];
       const bool other_ruby = other->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
       if (i == index || other->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
@@ -863,7 +867,7 @@ bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t
       return false;
     }
     const size_t from = p->cp_byte[p->units[lo].cp_start], to = p->cp_byte[p->units[hi - 1].cp_end];
-    for (size_t b = a->track_ruby + 1; b <= p->box_count; b++) {
+    for (size_t b = a->track_ruby + 1; b <= p->boxes[a->track_ruby - 1].end; b++) {
       const PBox * box = &p->boxes[b - 1];
       if (box->parent != a->track_ruby || box->start_byte >= to || box->end_byte <= from) continue;
       const int64_t edge = box_edge(p, b, over,
@@ -871,7 +875,7 @@ bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t
       if (edge > base) base = edge;
     }
   }
-  for (size_t j = 0; j < p->annotation_count; j++) {
+  for (size_t k = 0, j = 0; (k = glayinline_lay_next_annotation(p, k, lo, hi, &j)) != 0;) {
     const PAnnotation * other = &p->annotations[j];
     const size_t from = other->unit_start > line_lo ? other->unit_start : line_lo;
     const size_t to = other->unit_end < line_hi ? other->unit_end : line_hi;
@@ -920,7 +924,7 @@ static bool opposite_spare(const LI_Paragraph * p, bool over, size_t start, size
   const size_t lo = start, hi = end;
   if (!glayinline_lay_content_edge(p, lo, hi, over, start, end, line_ascent, line_descent, &furthest)) return false;
   content = furthest;
-  for (size_t i = 0; i < p->annotation_count; i++) {
+  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, lo, hi, &i)) != 0;) {
     const PAnnotation * other = &p->annotations[i];
     const size_t from = other->unit_start > lo ? other->unit_start : lo;
     const size_t to = other->unit_end < hi ? other->unit_end : hi;
@@ -955,7 +959,7 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
   int64_t spare_over, spare_under;
   if (!opposite_spare(p, true, start, end, line_ascent, line_descent, room_over, &spare_over)
       || !opposite_spare(p, false, start, end, line_ascent, line_descent, room_under, &spare_under)) return false;
-  for (size_t i = 0; i < p->annotation_count; i++) {
+  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, start, end, &i)) != 0;) {
     const PAnnotation * annotation = &p->annotations[i];
     const bool ruby = annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY;
     size_t lo = annotation->unit_start > start ? annotation->unit_start : start;
@@ -1018,7 +1022,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         || run->alignment != GLAYINLINE_ALIGNMENT_BASELINE
         || run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE) inline_mode = true;
   }
-  for (size_t i = 0; i < p->annotation_count; i++) {
+  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, start, end, &i)) != 0;) {
     if (p->annotations[i].unit_end > start && p->annotations[i].unit_start < end) {
       inline_mode = true;
       annotation_on_line = true;
@@ -1202,7 +1206,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     }
     /* An inter-character annotation is an inline block beside its base, as tall as the base's content box or its own
      * column if that is longer, from the base's top or about its center (css-ruby-1): the line holds it. */
-    for (size_t i = 0; i < p->annotation_count; i++) {
+    for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, start, end, &i)) != 0;) {
       const PAnnotation * annotation = &p->annotations[i];
       int64_t top, bottom;
       if (annotation->descriptor.position != GLAYINLINE_ANNOTATION_INTER_CHARACTER

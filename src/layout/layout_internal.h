@@ -185,6 +185,7 @@ typedef struct {
   size_t cp_start, cp_end;
   size_t unit_start, unit_end;
   GFNT_F26Dot6 advance, ascent, descent, break_extra;
+  size_t base_head, base_next;      // the first ruby over the same base, and the next after it or SIZE_MAX; by index
   size_t track_ruby, track_level;   // the ruby box it is over (0 for none) and its level on its side there
   /** The code points of a block ellipsis mark inside its base, which are not the base; equal for none. */
   size_t mark_cp_lo, mark_cp_hi;
@@ -329,6 +330,10 @@ struct LI_Paragraph {
   size_t clamp_unit;  // ParagraphOptions.clamp_end's unit, the start of the first line not kept; 0 for none
   PAnnotation * annotations;
   size_t annotation_count;
+  /* What glayinline_lay_next_annotation() looks in: their indices by where they begin, and over those a binary tree of
+   * the furthest end (and 1) below each node, whose leaves begin at annotation_leaves. */
+  size_t * annotation_order, * annotation_ends;
+  size_t annotation_leaves;
   size_t * hidden_ruby; ///< The indices of the rubies that are not shown.
   size_t hidden_ruby_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span
@@ -957,6 +962,19 @@ bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLIN
 
 /** The ruby-align a base takes: its own where it was given one, else its annotation's. */
 GLAYINLINE_AnnotationAlign glayinline_lay_base_align(const PAnnotation * annotation);
+/** The units that hold any of bytes [@p start, @p end) of the paragraph's text, into [@p lo, @p hi). */
+void glayinline_lay_units_of(const LI_Paragraph * p, size_t start, size_t end, size_t * lo, size_t * hi);
+
+/** Make the index of the paragraph's annotations, whose units are known: PAnnotation::base_head and base_next too. */
+GLAYINLINE_Result glayinline_lay_index_annotations(LI_Paragraph * p);
+/**
+ * The next annotation that begins at or before unit @p hi and ends at or after unit @p lo, those that only touch the
+ * range included, in the order they begin. @p at is 0 for the first and then what the call before returned.
+ *
+ * @return 0 when there is none, and then @p index is not set.
+ */
+size_t glayinline_lay_next_annotation(const LI_Paragraph * p, size_t at, size_t lo, size_t hi, size_t * index);
+
 /** The first ruby on the same base as @p annotation, which sets how the base is spaced. */
 const PAnnotation * glayinline_lay_ruby_head(const LI_Paragraph * p, const PAnnotation * annotation);
 /**
