@@ -84,6 +84,7 @@ typedef struct LI_LineHeight {
   GLAYINLINE_LineHeightKind kind;
   int32_t value; ///< 16.16 for MULTIPLE; 26.6 pixels for LENGTH; ignored for NORMAL.
   double exact;  ///< @p value before it was rounded: the multiple, or a length in 26.6 pixels.
+  double step;   ///< As ::GLAYINLINE_LineHeight::step, in the engine's unit.
   bool at_most;  ///< The line is the content area where that is less: no leading is added to it.
 } LI_LineHeight;
 

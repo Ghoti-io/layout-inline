@@ -1136,7 +1136,8 @@ TEST(LayoutAnnotation, RubyThatDiffersInAnyStyleFieldIsNotMerged) {
       {"metrics_step", [](GLAYINLINE_TextStyle & s) { s.metrics_step = 64; }},
       {"letter_spacing", [](GLAYINLINE_TextStyle & s) { s.letter_spacing = 64; }},
       {"word_spacing", [](GLAYINLINE_TextStyle & s) { s.word_spacing = 64; }},
-      {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 2}; }},
+      {"line_height", [](GLAYINLINE_TextStyle & s) { s.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 2, 0}; }},
+      {"line_height.step", [](GLAYINLINE_TextStyle & s) { s.line_height.step = 1; }},
       {"alignment", [](GLAYINLINE_TextStyle & s) { s.alignment = GLAYINLINE_ALIGNMENT_MIDDLE; }},
       {"baseline_shift", [](GLAYINLINE_TextStyle & s) { s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_SUPER; }},
       {"text_transform", [](GLAYINLINE_TextStyle & s) { s.text_transform = GLAYINLINE_TEXT_TRANSFORM_UPPERCASE; }},
@@ -2158,7 +2159,7 @@ static GLAYINLINE_Line markedLine(const Font & font, const std::vector<std::pair
   span.style.faces = faces;
   span.style.face_count = 1;
   span.style.size = kSize;
-  if (line_height) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, line_height};
+  if (line_height) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, line_height, 0};
   GLAYINLINE_ParagraphOptions options{};
   options.annotations = tracks.data();
   options.annotation_count = tracks.size();
@@ -3284,7 +3285,7 @@ TEST(LayoutLineBox, ExplicitLengthLineHeightCentersLeadingAroundTheBaseline) {
   span.style.faces = faces;
   span.style.face_count = 1;
   span.style.size = 20 * 64;
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 20 * 64 + 3};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 20 * 64 + 3, 0};
   Para para("A", {span});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
@@ -3309,7 +3310,7 @@ TEST(LayoutLineBox, MultipleLineHeightUsesFontSizeDespiteLineGap) {
   span.style.face_count = 1;
   span.style.size = 20 * 64;
   span.style.line_metrics = GFNT_LINE_METRICS_FONT;
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1.5};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1.5, 0};
   Para para("A", {span});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   ASSERT_EQ(glayinline_paragraph_layout(para.p, GLAYINLINE_UNBOUNDED, &para.layout, nullptr), GLAYINLINE_OK);
@@ -3324,11 +3325,11 @@ TEST(LayoutLineBox, StrutContributesToSmallAndEmptyLines) {
   large.style.faces = faces;
   large.style.face_count = 1;
   large.style.size = 20 * 64;
-  large.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 60 * 64};
+  large.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 60 * 64, 0};
   small = large;
   small.length = 4;
   small.style.size = 10 * 64;
-  small.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 10 * 64};
+  small.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 10 * 64, 0};
   GLAYINLINE_ParagraphOptions options{};
   options.strut = true;
   Para para("A\n\nB\n", {large, small}, options);
@@ -3520,11 +3521,11 @@ TEST(LayoutLineBox, InvalidSelectorsAreRejectedAtParagraphCreation) {
   EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, -1};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, -1, 0};
   EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(paragraph, nullptr);
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0, 0};
   span.style.baseline_shift = static_cast<GLAYINLINE_BaselineShift>(99);
   EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, nullptr, nullptr, &paragraph, nullptr),
       GLAYINLINE_ERR_INVALID);
@@ -3540,7 +3541,7 @@ TEST(LayoutLineBox, AMultipleOutsideTheRangeIsRefusedAndASizeThatIsNothingBeside
   spans[0].style.face_count = spans[1].style.face_count = 1;
   spans[0].style.size = spans[1].style.size = kSize;
   // A multiple is no length, and one past what the engine holds is a limit.
-  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1e9};
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1e9, 0};
   spans[1].style.size = 65537;
   GLAYINLINE_Paragraph * paragraph = nullptr;
   EXPECT_EQ(glayinlinetest::create_in_64ths("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr),
@@ -3548,7 +3549,7 @@ TEST(LayoutLineBox, AMultipleOutsideTheRangeIsRefusedAndASizeThatIsNothingBeside
   EXPECT_EQ(paragraph, nullptr);
 
   paragraph = nullptr;
-  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0};
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0, 0};
   spans[1].style.size = 1e300;   // the other span is nothing on the paragraph's grid
   ASSERT_EQ(glayinlinetest::create_in_64ths("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr), GLAYINLINE_OK);
   EXPECT_TRUE(glayinline_paragraph_clamped(paragraph));
@@ -3640,7 +3641,7 @@ TEST(LayoutInlineObject, ItsLineHeightAddsNoLeadingButAPercentageShiftIsOfIt) {
   span.style.faces = faces;
   span.style.face_count = 1;
   span.style.size = kSize;
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2000};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2000, 0};
   span.style.inline_object = &object;
   const std::string text = "\xEF\xBF\xBC";
   for (bool shifted : {false, true}) {
@@ -11320,7 +11321,7 @@ TEST(LayoutBoxes, TheLinesOfABoxShareWhatOneLineOfThemWouldHave) {
     // (Without it what stands at an edge of a line with nothing else gives the line its baseline.)
     GLAYINLINE_TextStyle strut = spans[0].style;
     strut.inline_object = nullptr;
-    strut.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, (double)std::max(0, pick(-15, 30))};
+    strut.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, (double)std::max(0, pick(-15, 30)), 0};
     po.strut = true;
     po.strut_style = &strut;
     GLAYINLINE_Paragraph * p = nullptr;
@@ -13301,7 +13302,7 @@ TEST(LayoutEmptyBoxes, ItsStrutCountsOnItsLineAndOnNoOther) {
   Font font(latin());
   GLAYINLINE_TextSpan word = plain_span(font, 3), rest = plain_span(font, 2);
   std::vector<GLAYINLINE_InlineBox> boxes = {box_of(word, 0, 3, 3)};
-  boxes[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2000};
+  boxes[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2000, 0};
   Para para("AB CD", {word, rest}, boxed(boxes));
   ASSERT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);
   ASSERT_EQ(para.layout.line_count, 2u);
@@ -13803,7 +13804,7 @@ TEST(LayoutBoxesWrap, ABoxKeepsItsHeightSoNoBoxIsAskedForAgain) {
     spans[i].style.face_count = 1;
     spans[i].style.size = kSize;
   }
-  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize};   // the third word makes its line tall
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize, 0};   // the third word makes its line tall
   Para para("AB AB AB AB", spans, options);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
@@ -13839,7 +13840,7 @@ TEST(LayoutBoxesWrap, ABoxThatCouldShrinkKeepsItsHeight) {
     spans[i].style.face_count = 1;
     spans[i].style.size = kSize;
   }
-  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize};
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize, 0};
   Para para("AB AB AB AB", spans, options);
   GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
   ASSERT_EQ(layout.line_count, 2u);
@@ -13868,7 +13869,7 @@ TEST(LayoutBoxesWrap, EachBoxIsAsTallAsItsOwnLinesAndNotTheTallestOfTheGroup) {
     spans[i].style.face_count = 1;
     spans[i].style.size = kSize;
   }
-  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize};
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize, 0};
   Para para("AB AB AB AB AB AB AB", spans, options);
   GLAYINLINE_Layout layout = lay_boxes(para, {{0, 6 * kLetter + 2 * kSpace}});
   ASSERT_EQ(layout.line_count, 3u);
@@ -14077,7 +14078,7 @@ struct BasePara {
     span.style.faces = faces;
     span.style.face_count = 1;
     span.style.size = kSize;
-    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1408};
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1408, 0};
     para = std::make_unique<Para>("A", std::vector<GLAYINLINE_TextSpan>{span});
     EXPECT_EQ(para->created, GLAYINLINE_OK);
     EXPECT_EQ(para->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
@@ -14358,7 +14359,7 @@ TEST(TextBoxTrim, ARootWithFontSizeAdjustIsMeasuredAtItsAdjustedSize) {
   span.style.faces = faces;
   span.style.face_count = 1;
   span.style.size = kSize;
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1344};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1344, 0};
   span.style.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25, false};
   Para para("A", {span});
   ASSERT_EQ(para.created, GLAYINLINE_OK);
@@ -14371,7 +14372,7 @@ TEST(TextBoxTrim, ARootWithFontSizeAdjustIsMeasuredAtItsAdjustedSize) {
   EXPECT_NEAR(e, 512 + 64, 1e-9);
   // `from-font` takes the first face's own aspect, which is the span's size.
   span.style.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, true};
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1408};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1408, 0};
   Para own("A", {span});
   ASSERT_EQ(own.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(glayinline_text_box_trim(&own.layout, &span.style, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_TEXT,
@@ -14391,7 +14392,7 @@ TEST(TextBoxTrim, InVerticalTextTheFirstColumnsOverSideIsTheRightAndTheLeftForVe
     span.style.faces = faces;
     span.style.face_count = 1;
     span.style.size = kSize;
-    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2 * kSize};
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2 * kSize, 0};
     GLAYINLINE_ParagraphOptions options{};
     options.writing_mode = mode;
     Para para("A\nB", {span}, options);
@@ -14426,7 +14427,7 @@ TEST(TextBoxTrim, EachEndOfAVerticalBlockIsMeasuredFromItsOwnColumn) {
     spans[i].style.faces = faces;
     spans[i].style.face_count = 1;
     spans[i].style.size = kSize;
-    spans[i].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, heights[i]};
+    spans[i].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, heights[i], 0};
   }
   GLAYINLINE_ParagraphOptions options{};
   options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
@@ -16039,9 +16040,10 @@ TEST(LayoutRubyShift, AnnotationsMergeOverWhiteSpaceBetweenBases) {
 }
 
 // Inter-annotation white space set as the annotations beside it is one text with them where they merge, whatever
-// ruby_em_leading does to their line height and not to its own.
+// ruby_em_leading does to their line height and not to its own, and with a step for the height.
 TEST(LayoutRubyShift, AnnotationsMergeWithTheWhiteSpaceBetweenThem) {
-  for (const bool em : {false, true}) {
+  for (const auto & [em, step] : {std::pair{false, 0.0}, std::pair{true, 0.0}, std::pair{false, 1.0 / 64}, std::pair{true, 1.0 / 64}}) {
+    SCOPED_TRACE(step);
     RubyRows rows;
     rows.add(0, 1, "xx", GLAYINLINE_ANNOTATION_OVER);
     rows.add(1, 2, " ", GLAYINLINE_ANNOTATION_OVER);
@@ -16051,6 +16053,7 @@ TEST(LayoutRubyShift, AnnotationsMergeWithTheWhiteSpaceBetweenThem) {
       rows.items[i].group_break = false;
       rows.items[i].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
       rows.items[i].style.line_height.value = rows.items[i].style.size;
+      rows.items[i].style.line_height.step = step;
     }
     rows.items[1].white_space = true;
     GLAYINLINE_ParagraphOptions options{};
@@ -16454,7 +16457,7 @@ TEST(LayoutInlineSizing, StretchMakesTheBoxFillItsLineBoxLessTheExtentsOnEachSid
   spans[0].style.faces = faces;
   spans[0].style.face_count = 1;
   spans[0].style.size = kSize;
-  spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 3 * kSize};   // taller than the text: the line box is the larger
+  spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 3 * kSize, 0};   // taller than the text: the line box is the larger
   Para para("ab ab", spans);
   GLAYINLINE_Rect r[4], normal;
   size_t count = 0;
@@ -17048,7 +17051,7 @@ TEST(LayoutLineBox, TextTopAndTextBottomAlignToTheParentsContentAreaNotItsLeadin
       text.style.face_count = held.style.face_count = 1;
       text.style.size = held.style.size = 40 * 64;
       if (leading) {
-        text.style.line_height = held.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 50 * 64};
+        text.style.line_height = held.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 50 * 64, 0};
       }
       held.style.inline_object = &object;
       std::vector<GLAYINLINE_InlineBox> boxes = {box_of(text, 0, 0, 4)};
@@ -17554,7 +17557,7 @@ TEST(LayoutLineFitEdge, AnInlineBoxsBoundsAreItsEdgesMetricsAndItsBlockEdges) {
     GLAYINLINE_TextSpan span = plain_span(font, 2);
     span.style.line_fit_over = over;
     span.style.line_fit_under = under;
-    if (line_height > 0) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, line_height};
+    if (line_height > 0) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, line_height, 0};
     std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 2)};
     boxes[0].edge_over = edge_over;
     boxes[0].edge_under = edge_under;
@@ -18011,7 +18014,7 @@ TEST(LayoutBoxes, ABoxsShiftIsCarriedByWhatIsInsideItAndItsStrutCounts) {
 
   // A taller strut on a box counts though no text is set in that size.
   GLAYINLINE_InlineBox tall = box_of(a, 0, 1, 2);
-  tall.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height + 500};
+  tall.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height + 500, 0};
   o.boxes = &tall;
   o.box_count = 1;
   Para strut("ABC", {a, b, c}, o);
@@ -18781,7 +18784,7 @@ TEST(LayoutHalfLeading, AWholeNumberOfPixelsStaysWholeAtEverySize) {
     span.style.faces = faces;
     span.style.face_count = 1;
     span.style.size = size;
-    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2.0 * size};
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 2.0 * size, 0};
     GLAYINLINE_Paragraph * p = nullptr;
     GLAYINLINE_Layout l{};
     ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK) << size;
@@ -22381,7 +22384,7 @@ TEST(LayoutRubySelection, ARangeRectangleIsTheTextsOwnHeightWhateverTheAnnotatio
   Font font({'A', 'B', 'C', 'D', 'r'});
   for (double line_height : {0.0, 3.0}) {
     GLAYINLINE_TextSpan span = plain_span(font, 4);
-    if (line_height) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, line_height};
+    if (line_height) span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, line_height, 0};
     Para plain("ABCD", {span}, GLAYINLINE_ParagraphOptions{});
     ASSERT_EQ(plain.created, GLAYINLINE_OK);
     ASSERT_EQ(plain.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);

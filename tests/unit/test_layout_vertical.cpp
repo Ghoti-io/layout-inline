@@ -1867,7 +1867,7 @@ struct Columns {
       spans[i].style.faces = faces;
       spans[i].style.face_count = 1;
       spans[i].style.size = i ? second_size : kSize;
-      spans[i].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, px(100)};
+      spans[i].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, px(100), 0};
     }
     spans[1].style.alignment = alignment;
     spans[1].style.baseline_shift = shift;
@@ -1967,7 +1967,7 @@ TEST(LayoutVerticalBaselines, AnObjectIsAlignedByTheBaselineItsMetricsAreMeasure
     spans[i].style.face_count = 1;
     spans[i].style.size = kSize;
   }
-  spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, px(100)};
+  spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, px(100), 0};
   spans[1].style.inline_object = &object;
   GLAYINLINE_ParagraphOptions o{};
   o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;

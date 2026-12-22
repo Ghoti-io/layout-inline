@@ -153,6 +153,13 @@ typedef enum GLAYINLINE_LineHeightKind {
 typedef struct GLAYINLINE_LineHeight {
   GLAYINLINE_LineHeightKind kind;
   double value; ///< A multiple for MULTIPLE; a length for LENGTH; ignored for NORMAL.
+  /**
+   * The grid the used height is on, in the caller's unit (glayinline_line_height_used()): a length is put on its nearest step, and a
+   * multiple is of the size on its nearest step, rounded down to a step. A caller whose own lengths are whole steps gives that
+   * step, so that its boxes are as high as their lines. 0 leaves the height exact, and it is ignored for NORMAL, whose metrics
+   * have ::GLAYINLINE_TextStyle::metrics_step. Finite and not negative.
+   */
+  double step;
 } GLAYINLINE_LineHeight;
 
 /**
@@ -2771,6 +2778,16 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLI
  * @return The metric on the grid; @p metric itself where the step is not more than zero or either is not finite.
  */
 GLAYINLINE_API double glayinline_metric_on_grid(double metric, double step);
+
+/**
+ * @brief The height a line height of kind MULTIPLE or LENGTH comes to at a font size, on its grid (::GLAYINLINE_LineHeight::step).
+ *
+ * For a caller that needs the height itself and must agree with a paragraph set in it.
+ *
+ * @param line_height The line height. @param size The font size, in the same unit.
+ * @return The height, in the caller's unit; 0 for NORMAL, whose height is a face's. Not finite where a value given is not.
+ */
+GLAYINLINE_API double glayinline_line_height_used(GLAYINLINE_LineHeight line_height, double size);
 
 /**
  * @brief How much `text-box-trim` takes from the first line box's over side and the last line box's under side, in the

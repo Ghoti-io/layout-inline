@@ -681,6 +681,10 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     o->exact_size = 0;
     c->clamped = true;
   }
+  if (not_finite(s->line_height.step) || !(s->line_height.step >= 0)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->line_height.step = s->line_height.step * c->scale;
   if (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE) {
     r = to16(s->line_height.value, false, &o->line_height.value);
     o->line_height.exact = s->line_height.value;
@@ -772,6 +776,11 @@ static void annotation_height(LI_TextStyle * style, bool white_space) {
     style->line_height.value = style->size;
     style->line_height.exact = style->exact_size;
   }
+  else if (style->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH) {
+    const GLAYINLINE_LineHeight own = {style->line_height.kind, style->line_height.exact, style->line_height.step};
+    style->line_height.exact = glayinline_line_height_used(own, style->exact_size);
+  }
+  style->line_height.step = 0; /* the height is what is used */
   style->line_height.at_most = true;
 }
 

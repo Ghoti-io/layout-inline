@@ -435,6 +435,20 @@ double glayinline_metric_on_grid(double metric, double step) {
   return step > 0 && metric - metric == 0 && step - step == 0 ? glayinline_lay_metric_below(metric + step / 2, step) : metric;
 }
 
+double glayinline_line_height_used(GLAYINLINE_LineHeight line_height, double size) {
+  const double step = line_height.step;
+
+  switch (line_height.kind) {
+    case GLAYINLINE_LINE_HEIGHT_MULTIPLE:
+      return glayinline_lay_metric_below(glayinline_metric_on_grid(size, step) * line_height.value, step);
+    case GLAYINLINE_LINE_HEIGHT_LENGTH:
+      return glayinline_metric_on_grid(line_height.value, step);
+    case GLAYINLINE_LINE_HEIGHT_NORMAL:
+      break;
+  }
+  return 0;
+}
+
 /*
  * A metric of @p units font units at @p run's size, on @p step's grid. A whole number of steps is seldom one of engine
  * units, and is not rounded to them: a baseline is a sum of these, and rounding each would put one that belongs halfway
@@ -606,11 +620,11 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
     case GLAYINLINE_LINE_HEIGHT_NORMAL:
       break;
     case GLAYINLINE_LINE_HEIGHT_MULTIPLE:
-      height = style->exact_size * style->line_height.exact;
+    case GLAYINLINE_LINE_HEIGHT_LENGTH: {
+      const GLAYINLINE_LineHeight own = {style->line_height.kind, style->line_height.exact, style->line_height.step};
+      height = glayinline_line_height_used(own, style->exact_size);
       break;
-    case GLAYINLINE_LINE_HEIGHT_LENGTH:
-      height = style->line_height.exact;
-      break;
+    }
     default:
       return false;
   }

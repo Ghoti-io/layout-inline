@@ -213,7 +213,10 @@ agree.
 
 **Line-height and baseline alignment (L1).** `GLAYINLINE_TextStyle.line_height` is
 zero-default `normal` (the legacy metrics path), a nonnegative multiple
-of the style's font size, or a nonnegative length. Explicit
+of the style's font size, or a nonnegative length. The used height is exact, or on
+the grid of `GLAYINLINE_LineHeight.step`: a length at its nearest step, and a
+multiple of the size at its nearest step, rounded down to one
+(`glayinline_line_height_used()`; Chromium's, in steps of 1/64 device px). Explicit
 values form a per-run inline box centered around its baseline; half-leading is
 split above and below, including negative half-leading when the requested
 height is below the face metrics. The over half is the whole CSS pixels at or

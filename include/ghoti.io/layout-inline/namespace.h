@@ -332,6 +332,7 @@
 #define glayinline_shape_extent GHOTIIO_LAYOUT_INLINE(glayinline_shape_extent)
 #define glayinline_shape_boxes GHOTIIO_LAYOUT_INLINE(glayinline_shape_boxes)
 #define GLAYINLINE_RubyColumn GHOTIIO_LAYOUT_INLINE(GLAYINLINE_RubyColumn)
+#define glayinline_line_height_used GHOTIIO_LAYOUT_INLINE(glayinline_line_height_used)
 #define glayinline_metric_on_grid GHOTIIO_LAYOUT_INLINE(glayinline_metric_on_grid)
 #define glayinline_lay_half_leading GHOTIIO_LAYOUT_INLINE(glayinline_lay_half_leading)
 #define glayinline_lay_metric_below GHOTIIO_LAYOUT_INLINE(glayinline_lay_metric_below)

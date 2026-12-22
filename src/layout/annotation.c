@@ -54,6 +54,7 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->word_spacing == b->word_spacing
       && a->line_height.kind == b->line_height.kind
       && a->line_height.value == b->line_height.value && a->line_height.at_most == b->line_height.at_most
+      && a->line_height.step == b->line_height.step
       && a->alignment == b->alignment
       && a->baseline_shift == b->baseline_shift
       && a->baseline_shift_value == b->baseline_shift_value

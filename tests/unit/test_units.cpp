@@ -385,7 +385,7 @@ struct OneLine {
     style.size = size;
     style.metrics_step = step;
     if (line_height >= 0) {
-      style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, line_height};
+      style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, line_height, 0};
     }
     GLAYINLINE_TextSpan span{};
     span.length = 3;
@@ -467,7 +467,7 @@ TEST(Units, ABoxesBaselineIsTheExactSumOfWhatIsOverIt) {
     span.style.face_count = 1;
     span.style.size = size;
     span.style.metrics_step = 1;
-    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 50};
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 50, 0};
     spans[1] = span;
     GLAYINLINE_InlineBox box{};
     box.start = 1;
@@ -504,7 +504,7 @@ TEST(Units, AMultipleShortByItsPrecisionStillReachesItsWholePixel) {
   GLAYINLINE_TextSpan span{};
   span.length = 3;
   span.style = l.style;
-  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, static_cast<double>(1.3f)};
+  span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, static_cast<double>(1.3f), 0};
   GLAYINLINE_ParagraphOptions options{};
   options.device_pixel_ratio = 1;
   options.strut = true;
@@ -531,10 +531,10 @@ TEST(Units, ALineHeightThatIsAMultipleIsOfTheSizeAsItIsGiven) {
     span.style.face_count = 1;
     span.style.size = size;
     span.style.metrics_step = 1;
-    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 40};
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 40, 0};
     spans[0] = span;
     spans[0].style.size = 71.3;
-    spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1};
+    spans[0].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 1, 0};
     GLAYINLINE_ParagraphOptions options{};
     options.device_pixel_ratio = 1;
     options.strut = true;
@@ -592,7 +592,7 @@ TEST(Units, ABaselineIsTheExactSumOfWhatIsOverIt) {
           span.style.face_count = 1;
           span.style.size = size;
           span.style.metrics_step = step;
-          span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height};
+          span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height, 0};
           span.style.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
         }
         spans[1].style.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
@@ -658,7 +658,7 @@ TEST(Units, APlaceFarDownAFlowIsStillTheExactSum) {
     span.style.face_count = 1;
     span.style.size = size;
     span.style.metrics_step = 1;
-    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, told.height};
+    span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, told.height, 0};
     GLAYINLINE_ParagraphOptions options{};
     options.device_pixel_ratio = 1;
     GLAYINLINE_Paragraph * p = nullptr;
@@ -704,7 +704,7 @@ TEST(Units, ALengthThatIsNoWholeSixtyFourthComesOutAsItWentIn) {
       span.style.faces = faces;
       span.style.face_count = 1;
       span.style.size = size;
-      span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height};
+      span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, height, 0};
       GLAYINLINE_Paragraph * p = nullptr;
       ASSERT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
       GLAYINLINE_Layout layout{};
@@ -739,7 +739,7 @@ TEST(Units, AFlowTellsItsCallerExactPlaces) {
       span.style.face_count = 1;
       span.style.size = 16;
       span.style.metrics_step = 1;
-      span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, told.height};
+      span.style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, told.height, 0};
       GLAYINLINE_ParagraphOptions options{};
       options.device_pixel_ratio = 1;
       options.writing_mode = mode;
@@ -1090,6 +1090,7 @@ void shift(GLAYINLINE_TextStyle & s, double v) {
 void height(GLAYINLINE_TextStyle & s, double v) {
   s.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
   s.line_height.value = v;
+  s.line_height.step = 1.0 / 64;
 }
 
 const LengthField length_fields[] = {
@@ -1142,6 +1143,67 @@ GLAYINLINE_Result room_of_800(void *, double, double, GLAYINLINE_Segment * segme
   *count = 1;
   segments[0] = {0, 800};
   return GLAYINLINE_OK;
+}
+
+TEST(Units, ALineHeightIsOnItsStep) {
+  // Chromium's heights, in 1/64 px: 13.3px is 851.2 of them and 19.98281px 1278.9, so that a size goes to the nearest before it is
+  // multiplied, and the product goes down.
+  const struct {
+    GLAYINLINE_LineHeightKind kind;
+    double size, value, steps;
+  } rows[] = {
+      {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 13.3, 1.37, 1165}, {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 19.98281, 1, 1279},
+      {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 19.98281, 2, 2558}, {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 19.98281, 1.5, 1918},
+      {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 13.3, 0.99999, 850}, {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 20, 1.15, 1472},
+      {GLAYINLINE_LINE_HEIGHT_LENGTH, 20, 17.3, 1107}, {GLAYINLINE_LINE_HEIGHT_LENGTH, 20, 17.0078125, 1089},
+      {GLAYINLINE_LINE_HEIGHT_LENGTH, 20, 17.0068359375, 1088},
+  };
+  Font font(1000);
+  for (const auto & row : rows) {
+    SCOPED_TRACE(::testing::Message() << row.value << " at " << row.size);
+    const GLAYINLINE_LineHeight exact = {row.kind, row.value, 0}, on = {row.kind, row.value, 1.0 / 64};
+    const double height = row.kind == GLAYINLINE_LINE_HEIGHT_LENGTH ? row.value : row.value * row.size;
+    EXPECT_DOUBLE_EQ(glayinline_line_height_used(exact, row.size), height);
+    EXPECT_EQ(glayinline_line_height_used(on, row.size), row.steps / 64);
+    for (const GLAYINLINE_LineHeight & lh : {exact, on}) {
+      const GFNT_Face * faces[1] = {font.face};
+      GLAYINLINE_TextSpan span{};
+      GLAYINLINE_Paragraph * p = nullptr;
+      GLAYINLINE_Layout layout{};
+      span.length = 3;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = row.size;
+      span.style.line_height = lh;
+      ASSERT_EQ(glayinline_paragraph_create("A\nA", 3, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+      GLAYINLINE_FlowOptions flow{};
+      double second = 0;   // where the second line is asked for: below the first
+      flow.boxes = [](void * at, double top, double, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+        *(double *)at = top;
+        *count = 1;
+        segments[0] = {0, 800};
+        return GLAYINLINE_OK;
+      };
+      flow.ctx = &second;
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(p, &flow, &layout, nullptr), GLAYINLINE_OK);
+      EXPECT_EQ(layout.line_count, 2u);
+      EXPECT_NEAR(second, lh.step > 0 ? row.steps / 64 : height, 1e-6);
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
+  }
+  EXPECT_EQ(glayinline_line_height_used({GLAYINLINE_LINE_HEIGHT_NORMAL, 3, 1}, 20), 0);
+  for (double step : {-1.0, (double)NAN, (double)INFINITY}) {
+    const GFNT_Face * faces[1] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    GLAYINLINE_Paragraph * p = nullptr;
+    span.length = 1;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = 16;
+    span.style.line_height.step = step;
+    EXPECT_EQ(glayinline_paragraph_create("A", 1, &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID) << step;
+  }
 }
 
 TEST(Units, NoLengthIsTooLongForAParagraph) {
