@@ -41,8 +41,8 @@
 #define RESHAPE_MAX 512
 
 /**
- * Whether the units [s, e] of a line can be shaped again and put back. What they must be is plain text of one
- * run: nothing the line adds to a unit afterwards (a tab's stop, a space's hanging or collapse, an inline
+ * Whether the units [s, e] of a line can be shaped again and put back. What they must be is plain text that was shaped
+ * together, of one run or of several (the text of two inline boxes): nothing the line adds to a unit afterwards (a tab's stop, a space's hanging or collapse, an inline
  * object, a composition, ruby or `text-spacing-trim` room, a justification opportunity; the spaces that hang at a
  * line's end are spaces, so excluded with the rest) would survive being
  * replaced by new glyphs. White space that collapsing removed is no part of the text, and stands in the window's way
@@ -65,12 +65,17 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
   for (size_t j = s; j <= e; j++) {
     const Unit * u = &p->units[j];
 
-    if (u->collapsed_away && u->run == p->units[s].run && !u->ruby_added && !(j > s && u->edge_before)
+    const PRun * own = &p->runs[u->run];
+
+    if (own->shape_id != pr->shape_id) {
+      return false;
+    }
+    if (u->collapsed_away && !u->ruby_added && !(j > s && u->edge_before)
         && !(j < e && u->edge_after)) {
       continue;
     }
     any = true;
-    if (u->run != p->units[s].run || u->space || u->tab || u->object || u->hard || u->combined
+    if (u->space || u->tab || u->object || u->hard || u->combined
         || u->g_hi <= u->g_lo || u->autospace_after || u->ruby_added || spacing_trim[j]
         || (j > s && u->edge_before) || (j < e && u->edge_after)
         || (may_justify && glayinline_lay_is_ideographic(p->cps[u->cp_start]))) {
@@ -105,8 +110,85 @@ static bool window_unchanged(const LI_Paragraph * p, size_t s, size_t e, const P
   return true;
 }
 
-/** Shape the units [s, e] as one string of their own and keep the glyphs in @p out; @p width is their advance. */
-static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e, ReshapeWindow * out,
+/** The unit of [s, e] that holds code point @p cp. */
+static size_t unit_at(const LI_Paragraph * p, size_t s, size_t e, size_t cp) {
+  while (s < e) {
+    const size_t mid = s + (e - s) / 2;
+
+    if (p->units[mid].cp_end <= cp) {
+      s = mid + 1;
+    }
+    else {
+      e = mid;
+    }
+  }
+  return s;
+}
+
+/**
+ * Add the @p count @p glyphs that the units [s, e] are now to @p out, a window for each run the units are of: a run is drawn in
+ * its own style. @p of is the unit each glyph is of. @p ok is false, and nothing is added, where a run has no glyph of its own
+ * (a ligature over the edge of two inline boxes) or its glyphs do not stand together: the paragraph's glyphs stand then.
+ */
+static GLAYINLINE_Result add_windows(const LI_Paragraph * p, size_t s, size_t e, const PGlyph * glyphs, const size_t * of,
+    size_t count, LineReshape * out, bool * ok, GLAYINLINE_Error * error) {
+  const GLAYINLINE_Allocator * allocator = p->allocator;
+  const bool rtl = (p->runs[p->units[s].run].level & 1) != 0;
+  const size_t before = out->count;
+  size_t taken = 0;   // glyphs given to a run, in the text's order
+
+  *ok = false;
+  for (size_t first = s; first <= e;) {
+    const size_t run = p->units[first].run;
+    size_t last = first, n = 0, lo;
+    ReshapeWindow * w;
+
+    while (last < e && p->units[last + 1].run == run) {
+      last++;
+    }
+    while (taken + n < count) {
+      const size_t unit = of[rtl ? count - 1 - taken - n : taken + n];
+
+      if (unit < first || unit > last) {
+        break;
+      }
+      n++;
+    }
+    if (!n) {
+      break;
+    }
+    if (out->count == out->capacity) {
+      const size_t cap = out->capacity ? out->capacity * 2 : 2;
+      ReshapeWindow * bigger = allocator->realloc_fn(allocator->ctx, out->w, cap * sizeof *bigger);
+
+      if (!bigger) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for a reshaped stretch");
+      }
+      out->w = bigger;
+      out->capacity = cap;
+    }
+    w = &out->w[out->count];
+    w->first = first;
+    w->last = last;
+    w->count = n;
+    if (!(w->glyphs = allocator->calloc_fn(allocator->ctx, n, sizeof *w->glyphs))) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the glyphs");
+    }
+    lo = rtl ? count - taken - n : taken;
+    memcpy(w->glyphs, glyphs + lo, n * sizeof *glyphs);
+    out->count++;
+    taken += n;
+    first = last + 1;
+    *ok = first > e && taken == count;
+  }
+  while (!*ok && out->count > before) {
+    allocator->free_fn(allocator->ctx, out->w[--out->count].glyphs);
+  }
+  return GLAYINLINE_OK;
+}
+
+/** Shape the units [s, e] as one string of their own and add their glyphs to @p out; @p width is their advance. */
+static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e, LineReshape * out,
     GFNT_F26Dot6 * width, bool * ok, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   const PRun * pr = &p->runs[p->units[s].run];
@@ -122,8 +204,9 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   GFNT_Result shaped;
   uint16_t upem = 0;
   GLAYINLINE_Result r = GLAYINLINE_OK;
-  PRun run;
   PGlyph * glyphs;
+  size_t * of;
+  size_t made;
   int64_t sum = 0;
 
   *ok = false;
@@ -164,23 +247,30 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
     gfnt_face_runs_free(&fr);
     return GLAYINLINE_OK;
   }
-  run = *pr;
-  run.small_caps_scale = fr.runs[0].run.small_caps_scale;
-  run.position_scale = fr.runs[0].run.position_scale;
-  glyphs = allocator->calloc_fn(allocator->ctx, fr.runs[0].run.count, sizeof *glyphs);
-  if (!glyphs) {
+  made = fr.runs[0].run.count;
+  glyphs = allocator->calloc_fn(allocator->ctx, made, sizeof *glyphs);
+  of = allocator->calloc_fn(allocator->ctx, made, sizeof *of);
+  if (!glyphs || !of) {
+    allocator->free_fn(allocator->ctx, of);
+    allocator->free_fn(allocator->ctx, glyphs);
     gfnt_face_runs_free(&fr);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the glyphs");
   }
   {
     const GFNT_F16Dot16 scale = (GFNT_F16Dot16)(((int64_t)pr->size * 1024 + upem / 2) / upem);
-    const size_t count = fr.runs[0].run.count;
+    const size_t count = made;
 
     for (size_t g = 0; g < count && r == GLAYINLINE_OK; g++) {
       const GFNT_ShapedGlyph * sg = &fr.runs[0].run.glyphs[g];
+      const size_t cp = cp_lo + (sg->cluster < cp_hi - cp_lo ? sg->cluster : 0);
+      PRun run;
 
-      r = glayinline_lay_take_glyph(&glyphs[g], sg, &run, style, scale, false, allocator);
-      glyphs[g].cluster = (uint32_t)p->cp_byte[cp_lo + (sg->cluster < cp_hi - cp_lo ? sg->cluster : 0)];
+      of[g] = unit_at(p, s, e, cp);
+      run = p->runs[p->units[of[g]].run];
+      run.small_caps_scale = fr.runs[0].run.small_caps_scale;
+      run.position_scale = fr.runs[0].run.position_scale;
+      r = glayinline_lay_take_glyph(&glyphs[g], sg, &run, &p->styles[run.span], scale, false, allocator);
+      glyphs[g].cluster = (uint32_t)p->cp_byte[cp];
       glyphs[g].unit = p->unit_count;
     }
     // Letter-spacing, once to each cluster, on the glyph that ends it in reading order (as for the paragraph's own).
@@ -195,7 +285,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
             ? fr.runs[0].run.glyphs[g].cluster : 0);
         PGlyph * last = &glyphs[rtl ? g : h - 1];
         const int64_t extra = p->collapsed && p->collapsed[cp] ? 0
-            : glayinline_lay_letter_spacing_for(p->cps[cp], style->letter_spacing);
+            : glayinline_lay_letter_spacing_for(p->cps[cp], p->styles[p->runs[p->units[of[g]].run].span].letter_spacing);
         const int64_t advance = (int64_t)last->advance + extra;
 
         if (advance < INT32_MIN || advance > INT32_MAX) {
@@ -212,35 +302,27 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
     for (size_t g = 0; g < count; g++) {
       sum += glyphs[g].advance;
     }
-    out->count = count;
   }
   gfnt_face_runs_free(&fr);
-  if (r != GLAYINLINE_OK) {
-    allocator->free_fn(allocator->ctx, glyphs);
-    return r;
-  }
-  if (sum < INT32_MIN || sum > INT32_MAX) {
-    allocator->free_fn(allocator->ctx, glyphs);
-    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+  if (r == GLAYINLINE_OK && (sum < INT32_MIN || sum > INT32_MAX)) {
+    r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a reshaped stretch is longer than the layout can hold");
   }
-  if (window_unchanged(p, s, e, glyphs, out->count)) {
-    // The cut changes nothing here after all (the flag only says it may): the paragraph's glyphs stand.
-    allocator->free_fn(allocator->ctx, glyphs);
-    return GLAYINLINE_OK;
+  // Where the cut changes nothing after all (the flag only says it may), the paragraph's glyphs stand.
+  if (r == GLAYINLINE_OK && !window_unchanged(p, s, e, glyphs, made)) {
+    r = add_windows(p, s, e, glyphs, of, made, out, ok, error);
+    *width = (GFNT_F26Dot6)sum;
   }
-  out->first = s;
-  out->last = e;
-  out->glyphs = glyphs;
-  *width = (GFNT_F26Dot6)sum;
-  *ok = true;
-  return GLAYINLINE_OK;
+  allocator->free_fn(allocator->ctx, of);
+  allocator->free_fn(allocator->ctx, glyphs);
+  return r;
 }
 
 void glayinline_lay_reshape_free(const LI_Paragraph * p, LineReshape * reshape) {
   for (size_t i = 0; i < reshape->count; i++) {
     p->allocator->free_fn(p->allocator->ctx, reshape->w[i].glyphs);
   }
+  p->allocator->free_fn(p->allocator->ctx, reshape->w);
   memset(reshape, 0, sizeof *reshape);
 }
 
@@ -289,7 +371,7 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
     if (!window_ok(p, first[i], last[i], spacing_trim, ruby_reclaim)) {
       continue;
     }
-    r = shape_window(p, first[i], last[i], &out->w[out->count], &width, &ok, error);
+    r = shape_window(p, first[i], last[i], out, &width, &ok, error);
     if (r != GLAYINLINE_OK || !ok) {
       continue;
     }
@@ -297,7 +379,6 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
       was += p->units[j].width;
     }
     out->delta += width - was;
-    out->count++;
   }
   if (r != GLAYINLINE_OK) {
     glayinline_lay_reshape_free(p, out);

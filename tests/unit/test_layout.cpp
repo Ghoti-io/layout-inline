@@ -9873,6 +9873,76 @@ TEST(LayoutReshape, ALineBrokenInsideAContextTakesTheGlyphsItsTextShapesToAlone)
 }
 
 
+/** Lay @p text out in two spans that differ in nothing the font sees, cut at byte @p cut; each line's glyphs with the span each is in. */
+static std::vector<std::vector<std::pair<uint32_t, size_t>>> lines_of_two_spans(const GFNT_Face * face, const std::string & text, size_t cut,
+    double width, const std::vector<GFNT_ShapeFeature> & features, GFNT_BidiDirection direction, const GLAYINLINE_Allocator * a, GLAYINLINE_Result * r) {
+  const GFNT_Face * faces[1] = {face};
+  GLAYINLINE_TextSpan spans[2]{};
+  GLAYINLINE_ParagraphOptions o{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+  std::vector<std::vector<std::pair<uint32_t, size_t>>> out;
+
+  spans[0].length = cut;
+  spans[1].length = text.size() - cut;
+  for (GLAYINLINE_TextSpan & s : spans) {
+    s.style.faces = faces;
+    s.style.face_count = 1;
+    s.style.size = kSize;
+    s.style.features = features.data();
+    s.style.feature_count = features.size();
+  }
+  o.direction = direction;
+  o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+  *r = glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 2, &o, a, &p, nullptr);
+  if (*r == GLAYINLINE_OK) *r = glayinline_paragraph_layout(p, width, &layout, nullptr);
+  for (size_t l = 0; l < layout.line_count; l++) {
+    out.emplace_back();
+    for (size_t k = 0; k < layout.lines[l].run_count; k++) {
+      const GLAYINLINE_LineRun & run = layout.lines[l].runs[k];
+      for (size_t g = 0; g < run.glyph_count; g++) {
+        EXPECT_EQ(run.glyphs[g].cluster >= cut, run.span == 1) << "line " << l << ": a glyph in the other span's run";
+        out.back().emplace_back(run.glyphs[g].glyph, run.span);
+      }
+    }
+  }
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(p);
+  return out;
+}
+
+// Text that two inline boxes share is shaped together, and so is what is left of it on a line; each box draws its own glyphs.
+TEST(LayoutReshape, ALineBrokenInsideAContextOfTwoSpansTakesTheGlyphsItsTextShapesToAlone) {
+  Fixture font;
+  const std::vector<GFNT_ShapeFeature> features{feature_on("ss03")};
+  using Line = std::vector<std::pair<uint32_t, size_t>>;
+  GLAYINLINE_Result r;
+
+  auto lines = lines_of_two_spans(font.face, "abc", 1, GLAYINLINE_UNBOUNDED, features, GFNT_BIDI_AUTO, nullptr, &r);
+  ASSERT_EQ(r, GLAYINLINE_OK);
+  ASSERT_EQ(lines.size(), 1u);
+  EXPECT_GT(lines[0].size(), 3u) << "whole, the context rewrites the run, over the edge of the spans";
+  ASSERT_EQ(direct_glyphs(font, "ab", features), (std::vector<uint32_t>{kGlyphA, kGlyphB}));
+  double width = 0;
+  for (width = px(6); width < px(80); width += px(1)) {
+    lines = lines_of_two_spans(font.face, "abc", 1, width, features, GFNT_BIDI_AUTO, nullptr, &r);
+    ASSERT_EQ(r, GLAYINLINE_OK);
+    if (lines.size() == 2 && lines[1].size() == 1) break;
+  }
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(lines[0], (Line{{kGlyphA, 0}, {kGlyphB, 1}}));
+  EXPECT_EQ(lines[1], (Line{{kGlyphC, 1}}));
+
+  size_t requests = SIZE_MAX;
+  for (size_t fail = SIZE_MAX; fail == SIZE_MAX || fail < requests; ++fail) {
+    glayinlinetest::FailingAllocator failing(fail);
+    lines_of_two_spans(font.face, "abc", 1, width, features, GFNT_BIDI_AUTO, failing.get(), &r);
+    if (fail == SIZE_MAX) requests = failing.requests();
+    EXPECT_TRUE(r == GLAYINLINE_OK || r == GLAYINLINE_ERR_OOM) << "request " << fail << ": " << r;
+    EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+  }
+}
+
 TEST(LayoutReshape, AFailedAllocationWhileALineIsShapedAgainLeaksNothing) {
   // Each line cuts a context, so each is shaped again, and the requests that does are failed in turn with the rest.
   ContextParagraph para("abc");
@@ -9983,6 +10053,31 @@ static void expect_lines_shape_alone(const std::vector<uint32_t> & letters, doub
 }
 
 constexpr uint32_t kBeh = 0x628, kSeen = 0x633, kMeem = 0x645, kAlef = 0x627;
+
+TEST(LayoutReshape, AnArabicWordOfTwoSpansTakesTheFormsItsLinesHave) {
+  ArabicFixture font;
+  const std::string word = "\xD8\xA8\xD8\xB3\xD9\x85\xD8\xB3";   // beh seen meem seen
+  size_t seen = 0;
+  for (size_t cut = 2; cut < word.size(); cut += 2) {
+    for (int width = 6; width < 40; width++) {
+      GLAYINLINE_Result r;
+      const auto lines = lines_of_two_spans(font.face, word, cut, px(width), {}, GFNT_BIDI_RTL, nullptr, &r);
+      const std::vector<uint32_t> letters{kBeh, kSeen, kMeem, kSeen};
+      size_t at = 0;
+      ASSERT_EQ(r, GLAYINLINE_OK);
+      for (const auto & line : lines) {
+        std::vector<uint32_t> glyphs;
+        for (const auto & g : line) glyphs.push_back(g.first);
+        ASSERT_LE(at + glyphs.size(), letters.size());
+        EXPECT_EQ(glyphs, arabic_direct(font, {letters.begin() + at, letters.begin() + at + glyphs.size()})) << cut << " in " << width;
+        seen += lines.size() > 1 && line.size() > 1 && at * 2 < cut && (at + glyphs.size()) * 2 > cut;
+        at += glyphs.size();
+      }
+      EXPECT_EQ(at, letters.size());
+    }
+  }
+  EXPECT_GT(seen, 0u) << "no line of a broken word held both spans";
+}
 
 TEST(LayoutReshape, AnArabicWordBrokenBetweenItsLettersTakesTheFormsTheLinesHave) {
   // Beh seen meem is joined, initial, medial, final; one to a line, each is isolated.

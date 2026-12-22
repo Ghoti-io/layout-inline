@@ -1477,23 +1477,24 @@ A line [a, b) is reshaped at its first unit if that is marked, and at its end if
 units that follow the first (or precede b) that are marked in turn, to the line's other edge, and the two meet in one
 stretch when they touch. Each is shaped again with the item's script, its direction, the one face of its run at its
 own location, and the span's features cut to the stretch; the glyphs replace those units in a slice of their own
-(`ReshapeWindow`), letter-spacing is added once to each cluster, and the line's natural width changes by the
+(`ReshapeWindow`), or in one for each run where the stretch is text that several spans were shaped together for (each draws its
+own, as in the paragraph), letter-spacing is added once to each cluster, and the line's natural width changes by the
 difference, so that alignment, justification and truncation see it. Hit testing, ink and the output's clusters come
 from the new glyphs.
 
 A stretch is left as the paragraph shaped it when it holds anything the line adds to a unit afterwards that the new
 glyphs would lose: a space (it hangs, collapses or takes justification), a tab, an inline object, a composition, ruby
-or `text-spacing-trim` room, a unit of an upright vertical run, text of more than one run (a span edge inside the word)
+or `text-spacing-trim` room, a unit of an upright vertical run, text that was not shaped together
 or more than 512 code points; and in a justified paragraph, when the justification is between every character, there
 are kashida points, or the stretch holds an ideograph. That is today's behaviour for those lines, never worse.
 
 Held to by `LayoutReshape` in the unit tests, against the font shaping the line's own text directly: a context
 that the cut breaks (`ss03` of the ligature fixture), the joining forms of an Arabic word broken between its letters
 (one letter to a line, three to a line, a stretch at the start with units after it), a stretch of Common characters,
-a truncated line, letter-spacing, and a justified line whose reshaped edge changes the width. Not exercised by any
+a truncated line, letter-spacing, a word of two spans in both directions, and a justified line whose reshaped edge changes the width. Not exercised by any
 fixture, so the code is there without a test that fails without it: the span's features reaching the stretch (every
 feature of the fixtures that alters a glyph also stops the context that flags the cut), a stretch with a hanging
-space, a tab, or an upright run, a stretch of two kinds of run, and right-to-left letter-spacing (Arabic takes none).
+space, a tab, or an upright run, a ligature made over the edge of two spans, and right-to-left letter-spacing (Arabic takes none).
 
 ### 2.10 Breaking and spacing decisions, from the browsers
 

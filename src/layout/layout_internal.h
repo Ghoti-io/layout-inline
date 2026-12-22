@@ -399,7 +399,7 @@ typedef struct {
 #define ORI_SIDEWAYS 2
 
 /**
- * A stretch of a line's units shaped again as text of its own, because a line break beside it changes what the
+ * A stretch of a line's units, of one run, shaped again as text of its own, because a line break beside it changes what the
  * font makes of it (a joining form, a kern pair, a contextual alternate).
  */
 typedef struct {
@@ -408,10 +408,10 @@ typedef struct {
   size_t count;
 } ReshapeWindow;
 
-/** What reshaping the edges of one line made: at most a window at its start and one at its end. */
+/** What reshaping the edges of one line made: a stretch at its start and one at its end, each a window for every run it is of. */
 typedef struct {
-  ReshapeWindow w[2];
-  size_t count;
+  ReshapeWindow * w;
+  size_t count, capacity;
   GFNT_F26Dot6 delta;          // the line's width now, less what it was
 } LineReshape;
 
