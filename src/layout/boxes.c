@@ -125,8 +125,43 @@ static GLAYINLINE_Result go_lower(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 
 /** Tell the caller of an anchor or a line's end; @p event comes back with the answer. */
 static GLAYINLINE_Result tell(const LI_FlowSpec * spec, LI_FlowEvent * event) {
   event->placed = false;
+  event->stop = false;
   event->next_top = event->top;
   return spec->event ? spec->event(spec->ctx, event) : GLAYINLINE_OK;
+}
+
+size_t glayinline_lay_unit_at(const LI_Paragraph * p, size_t byte) {
+  size_t lo = 0, hi = p->unit_count;
+
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+
+    if (p->cp_byte[p->units[mid].cp_start] < byte) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The byte unit @p u begins at, or the text's end. */
+static size_t unit_byte(const LI_Paragraph * p, size_t u) {
+  return p->cp_byte[u < p->unit_count ? p->units[u].cp_start : p->length];
+}
+
+/** The unit that line @p i of the flow, which begins at @p cursor, stops before: by the caller's list, or @p limit where that says nothing. */
+static GLAYINLINE_Result listed_end(const LI_Paragraph * p, const LI_FlowSpec * spec, size_t i, size_t cursor, size_t limit,
+    size_t * end, GLAYINLINE_Error * error) {
+  size_t u = cursor;
+
+  *end = limit;
+  if (i >= spec->line_end_count || cursor >= limit) return GLAYINLINE_OK;
+  /* From the line's start: a search that costs what the line does, not what the text does. */
+  while (u < p->unit_count && unit_byte(p, u) < spec->line_ends[i]) u++;
+  if (u <= cursor || unit_byte(p, u) != spec->line_ends[i]) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, spec->line_ends[i], GFNT_GLYPH_NONE,
+        "a line end is not the start of a character after the line's start");
+  }
+  if (u < limit) *end = u;
+  return GLAYINLINE_OK;
 }
 
 /** A segment as the band of a line at @p top. */
@@ -163,7 +198,7 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
  * What fits is put in @p lines; when nothing does, the widest candidate that did not is the one line, which may be
  * taken to make progress. @p fits says whether anything did. Lines are broken @p narrow short of their room (FlowGroup).
  */
-static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, const LI_Segment * segments,
+static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state, const LI_Segment * segments,
     size_t count, size_t unit, size_t limit, GFNT_F26Dot6 narrow, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
     GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
   // The segment the text begins in: the last where its line reads leftward, or upward (sideways-lr turns the line).
@@ -182,14 +217,20 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
     BoxLine line;
     BreakResult br;
     GFNT_F26Dot6 tab_origin;
+    size_t end = limit;
     bool ok;
 
+    if (!state->list_left) {
+      const GLAYINLINE_Result r = listed_end(p, spec, state->line_count + n, cursor, limit, &end, error);
+
+      if (r != GLAYINLINE_OK) return r;
+    }
     if (!glayinline_lay_indent_band(p, line_base + n, cursor, &band)) {
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "line indentation exceeds the supported coordinate range");
     }
     tab_origin = p->options.tabs_from_container ? band.start : 0;
-    br = glayinline_lay_break_one_line_to(p, cursor, limit, state->allowed,
+    br = glayinline_lay_break_one_line_to(p, cursor, end, state->allowed,
         (LI_Room){band.width > narrow ? band.width - narrow : 0, band.width_part}, tab_origin, glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
         state->cand_at, state->cand_fit);
     line.segment = i;
@@ -497,6 +538,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     }
   }
   state->line_count = 0;
+  state->stopped_by_caller = state->list_left = false;
   state->hyphen_run = spec->hyphenated_before;
   for (size_t i = 0; i < state->group_count; i++) {
     group[i].lines = 0;
@@ -566,7 +608,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           have = false;
           continue;
         }
-        r = fill_box(p, state, raw, raw_count, unit, met.limit, group ? group->narrow : 0, state->line_count + resumed, top, lines, &filled, &height,
+        r = fill_box(p, spec, state, raw, raw_count, unit, met.limit, group ? group->narrow : 0, state->line_count + resumed, top, lines, &filled, &height,
             &fits, error);
         if (r != GLAYINLINE_OK) {
           goto out;
@@ -681,6 +723,9 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         r = glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE, "too many lines");
         goto out;
       }
+      if (li < spec->line_end_count && lines[k].from < p->unit_count && unit_byte(p, lines[k].to) != spec->line_ends[li]) {
+        state->list_left = true;
+      }
       state->starts[li] = lines[k].from;
       state->hyphened[li] = lines[k].hyphen;
       state->hyphen_run = lines[k].hyphen ? state->hyphen_run + 1 : 0;
@@ -728,7 +773,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         group++;
       }
       if (spec->event) {
-        LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_LINE_END, .top = top,
+        LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_LINE_END, .top = top, .box = box,
             .end = p->cp_byte[unit < p->unit_count ? p->units[unit].cp_start : p->length]};
 
         if ((r = tell(spec, &event)) != GLAYINLINE_OK) {
@@ -736,6 +781,10 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         }
         if (event.next_top > top) {
           top = event.next_top;
+        }
+        if (event.stop) {
+          state->stopped_by_caller = true;
+          break;
         }
       }
       if (empty_line) {
@@ -781,7 +830,7 @@ static bool fragment_last_applies(const LI_Paragraph * p, const LI_FlowSpec * sp
     case GLAYINLINE_HYPHENATE_LIMIT_LAST_SPREAD: least = GLAYINLINE_FRAGMENT_SPREAD; break;
     default: return false;
   }
-  return spec->stop && !state->stopped_by_budget && state->next_unit < spec->end_unit && spec->fragment >= least;
+  return (spec->stop || state->stopped_by_caller) && !state->stopped_by_budget && state->next_unit < spec->end_unit && spec->fragment >= least;
 }
 
 size_t glayinline_lay_flow_last_hyphen(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state) {
@@ -835,8 +884,8 @@ static uint64_t group_spread(const FlowGroup * g) {
 }
 
 /** Whether the lines of a flow are to be balanced as they are laid: glayinline_lay_boxes_wrap_optimize() cannot move them. */
-static bool balances_laid(const LI_Paragraph * p, const LayoutState * state) {
-  return state->keep_lines && !state->allowed && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
+static bool balances_laid(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state) {
+  return state->keep_lines && !state->allowed && !spec->line_end_count && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
       && !p->options.max_lines && !p->clamp_unit && !p->ell_box_hi;
 }
 
@@ -920,7 +969,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
   if (r != GLAYINLINE_OK) return r;
   state->line_base = spec->line_base;
   state->keep_lines = !glayinline_lay_flow_anchors_lead(&anchors);
-  if (balances_laid(p, state)) r = groups_init(p, spec, state, error);
+  if (balances_laid(p, spec, state)) r = groups_init(p, spec, state, error);
   if (r == GLAYINLINE_OK) r = flow_boxes(p, spec, &anchors, state, error);
   if (r == GLAYINLINE_OK && state->groups && !state->stopped_by_budget && state->next_unit >= spec->end_unit) {
     r = balance_laid(p, spec, &anchors, state, error);

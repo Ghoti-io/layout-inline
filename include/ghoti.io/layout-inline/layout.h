@@ -2370,8 +2370,10 @@ typedef enum GLAYINLINE_FlowEventKind {
    */
   GLAYINLINE_FLOW_EVENT_DROPPED,
   /**
-   * The line box is done, with everything that waited for its end. `top` is the block position below it and `end` the
-   * byte its text ends at. ::GLAYINLINE_FlowAnswer::next_top may move the next one down.
+   * The line box is done, with everything that waited for its end. `top` is the block position below it, `end` the
+   * byte its text ends at and `box` its number in this flow. ::GLAYINLINE_FlowAnswer::next_top may move the next one
+   * down, and ::GLAYINLINE_FlowAnswer::stop may end the flow here. A flow that is laid again says its boxes again, from
+   * the first.
    */
   GLAYINLINE_FLOW_EVENT_LINE_END
 } GLAYINLINE_FlowEventKind;
@@ -2391,12 +2393,20 @@ typedef struct GLAYINLINE_FlowEvent {
   double room;    ///< MET: the line's room, less its indent; 0 for a leading one.
   bool leading;   ///< MET: nothing is before it on the line, which has not been asked for yet: it is always placed.
   size_t end;     ///< LINE_END.
+  size_t box;     ///< LINE_END: how many line boxes the flow has laid, this one with them.
 } GLAYINLINE_FlowEvent;
 
 /** @brief The caller's answer, which comes in as "not placed, no lower". */
 typedef struct GLAYINLINE_FlowAnswer {
   bool placed;     ///< MET.
   double next_top; ///< LINE_END: where the next line box is asked for; one above `top` is `top`.
+  /**
+   * LINE_END: the flow ends after this line box, wherever its text is: ::GLAYINLINE_Layout::next_byte says where the text
+   * goes on. It is how a caller fills a column, page or other fragmentainer: it counts the boxes that fit, and as many
+   * after them as a rule of its own reads (`widows`). Under ::GLAYINLINE_FlowOptions::fragment the box is the last before
+   * that break, under either policy.
+   */
+  bool stop;
 } GLAYINLINE_FlowAnswer;
 
 /**
@@ -2468,8 +2478,8 @@ typedef struct GLAYINLINE_FlowOptions {
   uint64_t max_queries;
   size_t max_segments;        ///< Segments a box may have: 0 is 64, at most ::GLAYINLINE_SEGMENTS_MAX, else ::GLAYINLINE_ERR_INVALID.
   /**
-   * The break that follows the region, for `hyphenate-limit-last`: with ::GLAYINLINE_FLOW_STOP, a flow that stops with
-   * text left over (not for a spent budget) ends its region with this break, and its last line does not end at a
+   * The break that follows the region, for `hyphenate-limit-last`: with ::GLAYINLINE_FLOW_STOP or
+   * ::GLAYINLINE_FlowAnswer::stop, a flow that stops with text left over (not for a spent budget) ends its region with this break, and its last line does not end at a
    * hyphenation point where ::GLAYINLINE_ParagraphOptions::hyphenate_limit_last says so. ::GLAYINLINE_FRAGMENT_NONE (the
    * default: a shape that is not a column, page or spread) restricts nothing.
    */
@@ -2477,7 +2487,7 @@ typedef struct GLAYINLINE_FlowOptions {
   /**
    * How many successive lines, the last that the calls this one continues placed and those before it, ended at
    * hyphenation points: where ::GLAYINLINE_ParagraphOptions::hyphenate_limit_lines starts counting from. 0 for the first
-   * call. (::GLAYINLINE_Line::hyphen says which lines did.)
+   * call. (::GLAYINLINE_LineRun::hyphen says which lines did.)
    */
   size_t hyphenated_lines_before;
   /**
@@ -2494,6 +2504,17 @@ typedef struct GLAYINLINE_FlowOptions {
   const GLAYINLINE_FlowAnchor * anchors;
   size_t anchor_count;
   GLAYINLINE_FlowEventFn on_event; ///< Required with anchors; without them it receives the ends of lines. Its context is @p ctx.
+  /**
+   * Or NULL: where the lines from @p start_byte on end, each the first byte of a unit after the one before it, as an
+   * earlier flow of the same paragraph found them. `text-wrap: balance` and `pretty` choose the lines of a stretch of
+   * text together, so what is left of it by itself is broken in another way; a flow that continues one is given the
+   * lines that one chose. Each line ends where it is said to while that much text fits its room (or as much overflows as
+   * did); the first that does not reach its byte is broken as any line is, and so is every line after it, which the
+   * caller finds by comparing ::GLAYINLINE_Line::end. Such a flow is not optimised again: a caller whose room has
+   * changed gives no list, and `text-wrap` applies to what is left.
+   */
+  const size_t * line_ends;
+  size_t line_end_count;
 } GLAYINLINE_FlowOptions;
 
 /**

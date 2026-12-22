@@ -1559,6 +1559,11 @@ case of it. The full contract is in the header; what is decided here:
   - *Which line* is that of the text before it, a preserved space included, unless a forced break is there, a box that holds
     the anchor begins there, or an empty box before it goes to the next line. An absolutely positioned box after a preserved
     space is on the next line; a float is not, in both browsers.
+    A box begins at the first of its text that did not collapse away. Where white space collapses across its start, `A <b> B`,
+    the space in it "retains its soft wrap opportunity" (CSS Text 3 4.1.1) beside that of the one before it, and nothing
+    ranks the two (5.1), so a line may end before the box or in it. It ends before it here, as in Chromium 159, and
+    then "at its margin edge" (5.1): the box's start edge and every anchor in it are on the next line, which is the
+    "current line" of CSS 2 9.5. Firefox 162 ends the line in the box, and leaves both on it.
   - *`text-wrap: balance`* where an anchor has something before it: lines moved by the optimiser would move the floats, which
     move the lines. CSS Text 4 balances the space that "remains after placing floats", so each forced-break group of two to ten
     lines is broken short of its room by the most that leaves it as many lines, found by laying the whole flow for each
@@ -1685,6 +1690,20 @@ case of it. The full contract is in the header; what is decided here:
   justification rule changed with it: the last line a flow laid was always treated as the paragraph's last, and is now
   only where the text ended, so a flow that ran out of room justifies its last line too. It is the stop that composes a
   paragraph from parts in different styles.
+- **A paragraph laid in pieces**, one for each column or page. A piece is a flow that starts at `next_byte` of the one
+  before, and all of them together have the lines of one flow over the whole text, where every line has the room it had
+  there. What the bytes alone cannot say:
+  - *Where to stop* is asked at the end of each line box: a `LINE_END` event says how many boxes the flow has laid
+    (`FlowEvent::box`), and an answer with `stop` ends the flow after that box. How many lines a column holds, and
+    `orphans` and `widows`, are the caller's. With `FlowOptions::fragment` the box is the last before that break, and
+    `hyphenate-limit-last` applies to it as to one the room ran out after.
+  - *Where a box, a float or an empty box at the break is* needs no more than the byte: which side of a break each is on
+    is decided by the text (`flow_anchors.c`), so what is on the line before is never laid again, and what is not is
+    laid once. A test cuts random text everywhere and compares.
+  - *`text-wrap: balance` and `pretty`* choose the lines of the whole, which a piece cannot find again. The caller lays
+    the whole once and gives its line ends to each piece (`FlowOptions::line_ends`). They are followed while they fit;
+    from the first that does not, the text is broken as it comes, and the flow is not optimised again. A caller whose
+    next column has another width gives none, and what is left is optimised anew from its first line.
 - **A flow that respects another paragraph's units** (`FlowOptions::stop_compatible`): a paragraph of the same source text,
   set in other styles, whose unit starts the lines of this one may end at, and only those. It is what lets a `::first-line`
   style that changes how the text divides (ligatures off, another font) stop where the ordinary paragraph can be resumed:

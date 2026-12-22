@@ -22258,6 +22258,8 @@ struct Floats {
   double width = 20;                  ///< Of the container, in halves.
   double line = 0;                    ///< A line's height, in the paragraph's units.
   std::map<size_t, double> skip;      ///< After the line that ends at a byte: lines to leave free.
+  size_t stop = 0;                    ///< The flow ends after so many line boxes; 0 for the text's end.
+  size_t box = 0;                     ///< The last one that ended.
   size_t events = 0, asked = 0, dropped = 0;
   GLAYINLINE_Result fail = GLAYINLINE_OK;
   GLAYINLINE_FlowEventKind fail_at = GLAYINLINE_FLOW_EVENT_MET;
@@ -22332,6 +22334,9 @@ GLAYINLINE_Result floats_event(void * ctx, const GLAYINLINE_FlowEvent * e, GLAYI
       break;
     case GLAYINLINE_FLOW_EVENT_LINE_END:
       if (fl->skip.count(e->end)) answer->next_top = (top + fl->skip[e->end]) * fl->line;
+      EXPECT_TRUE(e->box == 1 || e->box == fl->box + 1) << e->box << " after " << fl->box; // from the first where they are laid again
+      fl->box = e->box;
+      answer->stop = fl->stop && e->box >= fl->stop;
       break;
   }
   return GLAYINLINE_OK;
@@ -22584,7 +22589,7 @@ TEST(LayoutFloats, BoxEdgesBeforeAnAnchorCountAndThoseAfterItDoNot) {
 
 TEST(LayoutFloats, WhiteSpaceForcedBreaksAndIndents) {
   Font font(latin());
-  GLAYINLINE_ParagraphOptions wrap{}, lines{}, indent = collapsing(), nowrap = collapsing(), all = collapsing();
+  GLAYINLINE_ParagraphOptions wrap{}, lines{}, collapse = collapsing(), indent = collapsing(), nowrap = collapsing(), all = collapsing();
   wrap.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
   lines.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   indent.text_indent = 6 * kHalf;
@@ -22605,6 +22610,8 @@ TEST(LayoutFloats, WhiteSpaceForcedBreaksAndIndents) {
       {"AA\n [6]", "AA@0,0 @6,1 | 0,1", lines},
       {"AA\n [6] ", "AA@0,0 @6,1 | 0,1", lines},
       {"AA[2]\n [6]", "AA@2,0 @8,1 | 0,0 2,1", lines},
+      {"AAAAAAAA <1,1> [1]AA</>", "AAAAAAAA@0,0  AA@1,1 | 0,1", collapse},  // the line ends before the box, and so before the float
+      {"AAAAAAAA <1,1> [1]AA</>", "AAAAAAAA@1,0 AA@1,1 | 0,0", wrap},       // a preserved space is text of the box
       {"AA[12]A", "AAA@6,0 | 0,1", indent},                         // the indent is taken off the line's room
       {"AA[10]A", "AAA@16,0 | 0,0", indent},
       {"[16]A", "A@6,2 | 0,0", indent},
@@ -22691,6 +22698,202 @@ TEST(LayoutFloats, AResumedFlowHasTheAnchorsThatTheLinesBeforeItDidNot) {
       EXPECT_TRUE(parts.floats.items[i].placed) << source;
       EXPECT_EQ(parts.floats.items[i].x, whole.floats.items[i].x) << source;
       EXPECT_EQ(parts.floats.items[i].y, whole.floats.items[i].y) << source;
+    }
+  }
+}
+
+namespace {
+
+bool hyphenated(const GLAYINLINE_Line & l) {
+  return std::any_of(l.runs, l.runs + l.run_count, [](const GLAYINLINE_LineRun & run) { return run.hyphen; });
+}
+
+/** A line and what is on it, each edge of an inline box with it, along a block axis that begins at @p top. */
+std::string line_said(const GLAYINLINE_Line & l, double top = 0) {
+  std::ostringstream out;
+  out << l.start << "-" << l.end << (hyphenated(l) ? "-" : "") << "@" << l.offset << "," << l.box.y - top << "+" << l.extent;
+  for (size_t b = 0; b < l.box_count; ++b) {
+    const GLAYINLINE_BoxPiece & piece = l.boxes[b];
+    out << " " << piece.box << (piece.start_edge ? "[" : "(") << piece.pos << "," << piece.size << (piece.end_edge ? "]" : ")");
+  }
+  return out.str();
+}
+
+/** The lines of @p source with the flow cut after @p cut line boxes and gone on with, or whole for 0. */
+std::string cut_said(const Font & font, const std::string & source, const GLAYINLINE_ParagraphOptions & options, size_t cut,
+    const std::vector<size_t> & ends, size_t * count = nullptr) {
+  Flowed flowed(font, source, options);
+  std::string out;
+  size_t line = 0, run = 0, boxes = 0, start = 0;
+  double top = 0;
+  for (flowed.floats.stop = cut;; flowed.floats.stop = 0) {
+    GLAYINLINE_FlowOptions o = flowed.options();
+    GLAYINLINE_Layout l{};
+    o.start_byte = start;
+    o.line_base = line;
+    o.hyphenated_lines_before = run;
+    o.top = top;
+    o.line_ends = ends.data() + std::min(line, ends.size());
+    o.line_end_count = ends.size() - std::min(line, ends.size());
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(flowed.para->p, &o, &l, nullptr), GLAYINLINE_OK) << source;
+    EXPECT_TRUE(!flowed.floats.stop || l.line_count <= cut) << source;
+    for (size_t i = 0; i < l.line_count; ++i) {
+      out += line_said(l.lines[i]) + "\n";
+      run = hyphenated(l.lines[i]) ? run + 1 : 0;
+      top = l.lines[i].box.y + l.lines[i].box.height;
+    }
+    line += l.line_count;
+    boxes += l.line_count;
+    start = l.next_byte;
+    glayinline_layout_free(&l);
+    if (!flowed.floats.stop || start >= flowed.text.size()) break;
+  }
+  for (const Float & f : flowed.floats.items) {
+    out += f.placed ? std::to_string(f.x) + "," + std::to_string(f.y) + " " : "none ";
+  }
+  if (count) *count = boxes;
+  return out;
+}
+
+}  // namespace
+
+TEST(LayoutFloats, WhatStandsAtACutIsLaidOnceOnOneSideOfIt) {
+  // An empty box, a float and an out-of-flow box have no byte of their own: which line has one that stands where a line
+  // ends is a rule of the text alone, so a flow that goes on from the byte needs to be told no more than it.
+  Font font(latin());
+  const char * const edges[] = {"<2,2></>", "[2*1]", "<2,2></>[2*1]", "[2*1]<2,2></>", "<0,0></>", "<1,1><1,1></></>"};
+  for (const char * edge : edges) {
+    const std::string e = edge;
+    for (const std::string & source : {"AAAAAAAAAA " + e + "AAAAAAAAAA AA", "AAAAAAAAAA" + e + " AAAAAAAAAA AA",
+             "AAAAAAAAA " + e + " AAAAAAAAAA", "AAAAAAAAAA <1,0>" + e + "AAAAA</> AAAAA", "<1,1>AAAAAAAA " + e + "</> AAAAAAAAA",
+             "AAAAAAAAA <1,1> " + e + " " + e + "AAAAAA</> A"}) {
+      size_t count = 0;
+      const std::string whole = cut_said(font, source, collapsing(), 0, {}, &count);
+      size_t starts = 0, finishes = 0, boxes = 0;
+      ASSERT_GE(count, 2u) << source;
+      for (const char c : source) boxes += c == '<';
+      for (const char c : whole) {
+        starts += c == '[';
+        finishes += c == ']';
+      }
+      EXPECT_EQ(starts, boxes / 2) << source << "\n" << whole;
+      EXPECT_EQ(finishes, boxes / 2) << source << "\n" << whole;
+      for (size_t cut = 1; cut < count; ++cut) {
+        EXPECT_EQ(cut_said(font, source, collapsing(), cut, {}), whole) << source << " cut after " << cut;
+      }
+    }
+  }
+}
+
+TEST(LayoutFloats, RandomTextCutAnywhereIsLaidAsTheWhole) {
+  Font font(latin_hyphen_ascii_only());
+  std::mt19937 random(11);
+  auto pick = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+  size_t cuts = 0, hyphens = 0, chosen = 0, without = 0;
+  for (int round = 0; round < 1500; ++round) {
+    GLAYINLINE_ParagraphOptions o = collapsing(pick(4) ? GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE
+                                                       : GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS);
+    const int style = pick(3);
+    o.text_wrap_style = style == 0 ? GLAYINLINE_TEXT_WRAP_AUTO : style == 1 ? GLAYINLINE_TEXT_WRAP_BALANCE : GLAYINLINE_TEXT_WRAP_PRETTY;
+    if (pick(4) == 0) {
+      o.hyphenate_limit_lines_given = true;
+      o.hyphenate_limit_lines = static_cast<size_t>(pick(3));
+    }
+    if (pick(5) == 0) o.text_indent = kHalf * pick(6);
+    if (pick(5) == 0) o.hanging_indent = true;
+    std::string source;
+    std::vector<int> open;
+    const bool floats = pick(2) == 0;
+    for (int k = 4 + pick(30); k > 0; --k) {
+      switch (pick(9)) {
+        case 0: source += " "; break;
+        case 1:
+          if (floats) source += "[" + std::string(pick(3) ? "" : ">") + std::to_string(1 + pick(9)) + "*" + std::to_string(1 + pick(3)) + "]";
+          break;
+        case 2: source += "<" + std::to_string(pick(4)) + "," + std::to_string(pick(4)) + ">"; open.push_back(1); break;
+        case 3:
+          if (!open.empty()) { source += "</>"; open.pop_back(); }
+          break;
+        case 4: source += "AA\xC2\xAD" "AAA"; break;
+        case 5: source += pick(4) ? " " : "\n"; break;
+        default: source += std::string(1 + static_cast<size_t>(pick(5)), 'A') + (pick(2) ? " " : ""); break;
+      }
+    }
+    source += "A";
+    while (!open.empty()) { source += "</>"; open.pop_back(); }
+    size_t count = 0;
+    const std::string whole = cut_said(font, source, o, 0, {}, &count);
+    std::vector<size_t> ends;
+    if (style) {
+      std::istringstream lines(whole);
+      std::string l;
+      for (size_t i = 0; i < count && std::getline(lines, l); ++i) ends.push_back(std::stoul(l.substr(l.find('-') + 1)));
+    }
+    hyphens += whole.find("-@") != std::string::npos;
+    if (style) {
+      ASSERT_EQ(cut_said(font, source, o, 0, ends), whole) << round << ": the lines given again, " << source;
+    }
+    for (size_t cut = 1; cut < count; ++cut, ++cuts) {
+      ASSERT_EQ(cut_said(font, source, o, cut, ends), whole) << round << ": " << source << " cut after " << cut << ", style " << style;
+      if (style) {
+        ++chosen;
+        without += cut_said(font, source, o, cut, {}) != whole;
+      }
+    }
+  }
+  EXPECT_GT(cuts, 4500u);
+  EXPECT_GT(hyphens, 150u);
+  EXPECT_GT(chosen, 2500u);
+  EXPECT_GT(without, 50u) << "what is left of a balanced text is not broken as it was without being told";
+}
+
+TEST(LayoutFloats, LineEndsThatDoNotFitAreLeft) {
+  Font font(latin());
+  Flowed flowed(font, "AAA AAA AA AA AAA");
+  const auto said = [&](const std::vector<size_t> & ends, double width, GLAYINLINE_Result expected = GLAYINLINE_OK) {
+    GLAYINLINE_FlowOptions o = flowed.options();
+    GLAYINLINE_Layout l{};
+    std::string out;
+    flowed.floats.width = width;
+    o.line_ends = ends.data();
+    o.line_end_count = ends.size();
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(flowed.para->p, &o, &l, nullptr), expected);
+    for (size_t i = 0; i < l.line_count; ++i) out += std::to_string(l.lines[i].end) + " ";
+    glayinline_layout_free(&l);
+    return out;
+  };
+  EXPECT_EQ(said({}, 20), "11 17 ");
+  EXPECT_EQ(said({4, 8, 17}, 20), "4 8 17 ");
+  EXPECT_EQ(said({4}, 20), "4 14 17 ");       // the rest as any text
+  EXPECT_EQ(said({4, 17, 17}, 20), "4 14 17 ");
+  EXPECT_EQ(said({14, 15, 17}, 20), "11 17 ");  // the first does not fit: nor is the second tried
+  EXPECT_EQ(said({4, 4}, 20, GLAYINLINE_ERR_INVALID), "");
+  EXPECT_EQ(said({40}, 20, GLAYINLINE_ERR_INVALID), "");
+  GLAYINLINE_FlowOptions o = flowed.options();
+  GLAYINLINE_Layout l{};
+  o.line_end_count = 1;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(flowed.para->p, &o, &l, nullptr), GLAYINLINE_ERR_INVALID);
+}
+
+TEST(LayoutFloats, TheLastLineBeforeABreakTheCallerMakesKeepsNoHyphen) {
+  Font font(latin_hyphen_ascii_only());
+  const std::string source = "AAAA AA\xC2\xAD" "AAA AA AA";
+  for (const auto last : {GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE, GLAYINLINE_HYPHENATE_LIMIT_LAST_COLUMN}) {
+    for (const auto fragment : {GLAYINLINE_FRAGMENT_NONE, GLAYINLINE_FRAGMENT_COLUMN}) {
+      GLAYINLINE_ParagraphOptions options = collapsing();
+      options.hyphenate_limit_last = last;
+      Flowed flowed(font, source, options);
+      flowed.floats.width = 15;
+      flowed.floats.stop = 1;
+      GLAYINLINE_FlowOptions o = flowed.options();
+      o.fragment = fragment;
+      GLAYINLINE_Layout l{};
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(flowed.para->p, &o, &l, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(l.line_count, 1u);
+      const bool whole = last != GLAYINLINE_HYPHENATE_LIMIT_LAST_NONE && fragment != GLAYINLINE_FRAGMENT_NONE;
+      EXPECT_EQ(l.lines[0].end, whole ? 5u : 9u);
+      EXPECT_EQ(l.next_byte, l.lines[0].end);
+      glayinline_layout_free(&l);
     }
   }
 }

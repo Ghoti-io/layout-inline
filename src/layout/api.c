@@ -2213,12 +2213,15 @@ static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   e.room = along_out(event->room, event->room_part, b->scale);
   e.leading = event->leading;
   e.end = event->end;
+  e.box = event->box;
   answer.placed = false;
   answer.next_top = e.top;
+  answer.stop = false;
   if ((r = b->options->on_event(b->options->ctx, &e, &answer)) != GLAYINLINE_OK) {
     return r;
   }
   event->placed = answer.placed;
+  event->stop = answer.stop;
   if (answer.next_top > e.top) {
     return to26(answer.next_top, b->scale, true, &event->next_top);
   }
@@ -2242,7 +2245,8 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
       || options->block_limit != options->block_limit
       || (unsigned)options->fragment > GLAYINLINE_FRAGMENT_SPREAD
       || (options->policy == GLAYINLINE_FLOW_STOP && !(options->block_limit > -INFINITY) )
-      || (options->anchor_count && (!options->anchors || !options->on_event))) {
+      || (options->anchor_count && (!options->anchors || !options->on_event))
+      || (options->line_end_count && !options->line_ends)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the flow options are not valid");
   }
@@ -2274,6 +2278,8 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   spec.anchors = options->anchors;
   spec.anchor_count = options->anchor_count;
   spec.event = options->on_event ? bridge_event : NULL;
+  spec.line_ends = options->line_ends;
+  spec.line_end_count = options->line_end_count;
   spec.block_limit = INT32_MAX;
   r = to26(options->top, b.scale, true, &spec.top);
   if (r == GLAYINLINE_OK && options->search_step > 0) {

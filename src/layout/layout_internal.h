@@ -541,6 +541,8 @@ typedef struct {
   size_t hyphen_run_before;           // a flow's: ::GLAYINLINE_FlowOptions::hyphenated_lines_before
   bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
+  bool list_left;                // a flow's: a line did not end where ::GLAYINLINE_FlowOptions::line_ends says; the rest of it is not followed
+  bool stopped_by_caller;        // a flow's: ::GLAYINLINE_FlowAnswer::stop
   size_t line_base;              // a flow's: the lines that calls before this one placed
   bool keep_lines;               // the flow has an anchor after some text: `text-wrap` does not move its breaks afterwards
   FlowGroup * groups;            // a flow's that is balanced as it is laid: its forced-break groups in order; or NULL
@@ -1194,6 +1196,9 @@ bool glayinline_lay_anchor_goes_on(const LI_Paragraph * p, const GLAYINLINE_Flow
 /* boxes.c */
 /** The line `hyphenate-limit-last` forbids the hyphenation point the flow ended it at, or SIZE_MAX. */
 size_t glayinline_lay_flow_last_hyphen(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state);
+/** The first unit that begins at or after @p byte, or the unit count. */
+size_t glayinline_lay_unit_at(const LI_Paragraph * p, size_t byte);
+
 GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
     GLAYINLINE_Error * error);
 

@@ -89,6 +89,20 @@ static size_t empties_split(const LI_Paragraph * p, size_t lo, size_t hi, const 
   return lo;
 }
 
+/**
+ * Whether a box that holds the anchor begins after the text before it, whose last unit is @p live - 1. Collapsed white
+ * space may be between, in the box too: the box begins at its first text that did not collapse (set_box_edges()), and a
+ * line that ends before it ends "at its margin edge" (CSS Text 3 5.1), so the anchor, which is in the box, is after that.
+ */
+static bool begins_after(const LI_Paragraph * p, size_t live, const GLAYINLINE_FlowAnchor * anchor) {
+  const size_t text = live < p->unit_count ? p->cp_byte[p->units[live].cp_start] : p->cp_byte[p->length];
+
+  for (size_t b = anchor->box; b && p->boxes[b - 1].end_byte > anchor->offset; b = p->boxes[b - 1].parent) {
+    if (p->boxes[b - 1].start_byte >= text) return true;
+  }
+  return false;
+}
+
 GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_Paragraph * p, const LI_FlowSpec * spec,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
@@ -134,6 +148,7 @@ GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_P
     at->empty_split = empties_split(p, at->empty_lo, at->empty_hi, anchor);
     // Past a forced break, whatever white space collapsed after it, is the next line.
     at->stays = !(live && p->units[live - 1].hard) && !glayinline_lay_anchor_goes_on(p, anchor)
+        && !begins_after(p, live, anchor)
         && (at->empty_split == at->empty_lo || p->empties[at->empty_split - 1].after);
   }
   // The anchors that lines laid before this flow had are theirs.

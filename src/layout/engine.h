@@ -508,6 +508,8 @@ typedef struct LI_FlowEvent {
   LI_Part used_part, room_part; ///< What they leave out.
   bool leading;
   size_t end;
+  size_t box;            ///< LINE_END: how many line boxes the flow has laid.
+  bool stop;             ///< Answer: the flow ends after this box.
   bool placed;           ///< Answer.
   GFNT_F26Dot6 next_top; ///< Answer; comes in as `top`.
 } LI_FlowEvent;
@@ -537,6 +539,8 @@ typedef struct LI_FlowSpec {
   const GLAYINLINE_FlowAnchor * anchors; ///< In document order.
   size_t anchor_count;
   LI_FlowEventFn event;           ///< Or NULL; its context is `ctx`.
+  const size_t * line_ends;       ///< Or NULL: ::GLAYINLINE_FlowOptions::line_ends.
+  size_t line_end_count;
 } LI_FlowSpec;
 
 /** @brief A point in paragraph coordinates, 26.6 pixels, y down. */

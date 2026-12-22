@@ -1548,11 +1548,8 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Ro
     local = *spec;
     local.start_unit = 0;
     if (spec->start_byte) {
-      size_t u = 0;
+      const size_t u = glayinline_lay_unit_at(p, spec->start_byte);
 
-      while (u < p->unit_count && p->cp_byte[p->units[u].cp_start] < spec->start_byte) {
-        u++;
-      }
       if (u < p->unit_count ? p->cp_byte[p->units[u].cp_start] != spec->start_byte
                             : spec->start_byte != p->cp_byte[p->length]) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, spec->start_byte, GFNT_GLYPH_NONE,
@@ -1562,11 +1559,8 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Ro
     }
     local.end_unit = p->unit_count;
     if (spec->end_byte && spec->end_byte != p->cp_byte[p->length]) {
-      size_t u = 0;
+      const size_t u = glayinline_lay_unit_at(p, spec->end_byte);
 
-      while (u < p->unit_count && p->cp_byte[p->units[u].cp_start] < spec->end_byte) {
-        u++;
-      }
       if (u >= p->unit_count || p->cp_byte[p->units[u].cp_start] != spec->end_byte) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, spec->end_byte, GFNT_GLYPH_NONE,
             "the end byte is not the start of a character");
@@ -1587,7 +1581,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Ro
     glayinline_lay_flow_wrap_optimize(p, constraint, &state);
     glayinline_lay_flow_avoid_short_last_line(p, constraint, &state);
   }
-  else if (spec && !state.allowed && !state.keep_lines && !state.more && !state.stopped_by_budget) {
+  else if (spec && !state.allowed && !state.keep_lines && !spec->line_end_count && !state.more && !state.stopped_by_budget) {
     glayinline_lay_boxes_wrap_optimize(p, &state);
   }
   if (!flow) {
