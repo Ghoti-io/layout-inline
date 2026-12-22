@@ -1277,8 +1277,8 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     if (r != GLAYINLINE_OK) {
       return glayinline_lay_error_nested(error, r, &child_error, source->base_start, "could not measure ruby annotation text");
     }
-    annotation->ascent = annotation_layout.lines[0].ascent + source->edge_over;
-    annotation->descent = annotation_layout.lines[0].descent + source->edge_under;
+    annotation->ascent = (GFNT_F26Dot6)glayinline_lay_annotation_side(annotation_layout.lines[0].ascent, source->edge_over);
+    annotation->descent = (GFNT_F26Dot6)glayinline_lay_annotation_side(annotation_layout.lines[0].descent, source->edge_under);
     glayinline_engine_layout_free(&annotation_layout);
     if (source->kind == GLAYINLINE_ANNOTATION_EMPHASIS) {
       if (source->mark_kind == GLAYINLINE_EMPHASIS_MARK_DEFAULT

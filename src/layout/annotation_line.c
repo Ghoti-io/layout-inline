@@ -523,7 +523,8 @@ static GLAYINLINE_Result annotation_same_side_extent(const LI_Paragraph * p, con
         if (track > extent) extent = track;
       }
       if (other->descriptor.position != source->descriptor.position) continue;
-      if (extent < 0 || same_side_total > INT32_MAX - extent) {
+      if (extent < 0) extent = 0;   // a line whose own shifts leave it no height
+      if (same_side_total > INT32_MAX - extent) {
         return GLAYINLINE_ERR_LIMIT;
       }
       same_side_total += extent;
@@ -933,8 +934,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   }
   source_line = &shaped.lines[0];
   glayinline_lay_units_of(p, base_line->start, base_line->end, &line_lo, &line_hi);
-  track_ascent = (int64_t)source_line->ascent + source->descriptor.edge_over;
-  track_descent = (int64_t)source_line->descent + source->descriptor.edge_under;
+  track_ascent = glayinline_lay_annotation_side(source_line->ascent, source->descriptor.edge_over);
+  track_descent = glayinline_lay_annotation_side(source_line->descent, source->descriptor.edge_under);
   if (source->track_ruby) {
     /* Its level's track of its ruby on this line (Issue 4987 (b)). */
     GFNT_F26Dot6 a, d;
@@ -1173,8 +1174,8 @@ GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, 
   if (r == GLAYINLINE_OK) r = glayinline_engine_paragraph_layout(shaped->shaped, LI_LAYOUT_UNBOUNDED, 0,
       &layout, error);
   if (r == GLAYINLINE_OK && layout.line_count) {
-    shaped->ascent = layout.lines[0].ascent + shaped->descriptor.edge_over;
-    shaped->descent = layout.lines[0].descent + shaped->descriptor.edge_under;
+    shaped->ascent = (GFNT_F26Dot6)glayinline_lay_annotation_side(layout.lines[0].ascent, shaped->descriptor.edge_over);
+    shaped->descent = (GFNT_F26Dot6)glayinline_lay_annotation_side(layout.lines[0].descent, shaped->descriptor.edge_under);
   }
   glayinline_engine_layout_free(&layout);
   if (r != GLAYINLINE_OK) glayinline_engine_paragraph_free(shaped->shaped);

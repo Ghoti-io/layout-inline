@@ -1110,6 +1110,15 @@ int64_t glayinline_lay_annotation_inside(const LI_Paragraph * p, size_t index, s
 void glayinline_lay_annotation_track(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi,
     GFNT_F26Dot6 * ascent, GFNT_F26Dot6 * descent);
 
+/**
+ * How far one side of an annotation's track reaches from its baseline: its line's @p reach and the annotation's @p edge there.
+ * A negative edge takes no more than the line has, so the track never ends before the baseline.
+ */
+static inline int64_t glayinline_lay_annotation_side(GFNT_F26Dot6 reach, GFNT_F26Dot6 edge) {
+  const int64_t side = (int64_t)reach + edge;
+  return side >= 0 ? side : edge >= 0 ? side : reach < 0 ? reach : 0;
+}
+
 /** As glayinline_lay_annotation_track(), its ascent and descent added. */
 int64_t glayinline_lay_annotation_thickness(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi);
 

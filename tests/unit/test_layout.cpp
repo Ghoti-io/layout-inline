@@ -19233,6 +19233,35 @@ TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesThickenItsTrack) {
   EXPECT_EQ(padded.gap, plain.gap + 40) << "the under edge stands between the base and the annotation's text";
 }
 
+// A negative margin larger than its side of the annotation's line was an error, and one of half the line moved the text into the base.
+TEST(LayoutRubyBaseBox, ANegativeEdgeTakesNoMoreThanTheAnnotationsLineHas) {
+  Font font({'X', 'p'});
+  const GLAYINLINE_TextSpan one = plain_span(font, 2);
+  struct Out { double track, gap; };
+  auto lay = [&](double over, double under) {
+    GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    ruby.style.size = kSize / 2;
+    ruby.edge_over = over;
+    ruby.edge_under = under;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    Para para("XX", {one}, o);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << over << " " << under;
+    if (!para.layout.line_count) return Out{-1, -1};
+    const GLAYINLINE_Line & l = para.layout.lines[0];
+    return Out{l.annotations[0].box.height, l.runs[0].glyphs[0].y - l.annotations[0].runs[0].glyphs[0].pen_y};
+  };
+  const Out plain = lay(0, 0), under = lay(0, -1e4), over = lay(-1e4, 0), both = lay(-1e4, -1e4);
+  EXPECT_LT(under.track, plain.track);
+  EXPECT_LT(over.track, plain.track);
+  EXPECT_EQ(under.track + over.track, plain.track) << "each takes its own side and no more";
+  EXPECT_EQ(over.gap, plain.gap);
+  EXPECT_EQ(under.gap, plain.gap - over.track) << "the baseline is on the base's edge";
+  EXPECT_EQ(both.track, 0);
+  EXPECT_EQ(both.gap, under.gap);
+}
+
 TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesPastTheGridAreALimit) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);

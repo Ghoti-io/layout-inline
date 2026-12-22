@@ -1167,7 +1167,8 @@ typedef struct GLAYINLINE_Annotation {
   /**
    * The annotation's margin, border and padding on its over and under sides, each summed, signed, in the caller's
    * unit; 0 for none. Its annotation container holds its margin box (css-ruby-1 "Block-axis Interlinear Layout"), so
-   * its track is that much thicker on each side. An inter-character annotation's column has `edge_under` on its left
+   * its track is that much thicker on each side. A negative one takes no more from a side than the annotation's line has
+   * there, as in browsers. An inter-character annotation's column has `edge_under` on its left
    * and `edge_over` on its right. Ruby only.
    */
   double edge_over;

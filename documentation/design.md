@@ -599,7 +599,8 @@ one ruby (the bases' `base_box`es have one parent; a level is an annotation's pl
 base) are one row, past the tallest of the ruby's bases and of what is nested in any of them, and share one track as
 thick as the union of theirs, each on the track's baseline and moved by its own shift
 (`LayoutRubyTrack`): the annotation container holds its annotations' margin boxes and stands against the base
-container (css-ruby-1 "Block-axis Interlinear Layout"). The union is each line's: a ruby broken across lines has
+container (css-ruby-1 "Block-axis Interlinear Layout"). A negative edge takes no more from a side than the line has
+there, so a track never ends before its baseline, as in browsers. The union is each line's: a ruby broken across lines has
 annotation containers on each line, as thick as the annotations on that line, so a tall annotation on one line
 neither thickens the track nor grows the line of another. An annotation's own content may be more than text in one style
 (`<rt>a<b>b</b><img></rt>`): `spans` over its text, with their styles and inline objects, and `boxes` over it, as a
