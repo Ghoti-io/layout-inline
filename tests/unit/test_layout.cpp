@@ -21147,7 +21147,8 @@ struct Flowed {
     options.strut_style = &strut;
     para = std::make_unique<Para>(text, spans, boxed(boxes, options));
     EXPECT_EQ(para->created, GLAYINLINE_OK) << source;
-    EXPECT_EQ(para->lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    // Only to learn the height of a line, so not by Para::lay(), whose layouts are the snapshot's cases.
+    EXPECT_EQ(glayinline_paragraph_layout(para->p, GLAYINLINE_UNBOUNDED, &para->layout, nullptr), GLAYINLINE_OK);
     floats.line = para->layout.lines[0].box.height;
     if (floats.line <= 0) floats.line = 448;
   }
