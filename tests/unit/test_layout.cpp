@@ -12199,6 +12199,26 @@ TEST(LayoutInlineObject, ABreakThatWasThereBeforeATransparentObjectIsStillTaken)
   EXPECT_NE(para.layout.lines[1].runs[0].object, nullptr);
 }
 
+TEST(LayoutBreak, NoLineBreaksBeforeAForcedBreak) {
+  // UAX #14 LB6. What overflows its line ends at the forced break after it, and there is no line of the break alone.
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
+  for (const std::string text : {"AA \nA", "AAA\u00ad\nA", "A\nA"}) {
+    SCOPED_TRACE(text);
+    options.overflow_wrap = text[1] == '\n' ? GLAYINLINE_OVERFLOW_WRAP_ANYWHERE : GLAYINLINE_OVERFLOW_WRAP_NORMAL;
+    Para para(text, {font.face}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(text[1] == '\n' ? kLetter / 2 : text[2] == ' ' ? 2 * kLetter : 3 * kLetter), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.line_count, 2u);
+  }
+  BoxText box("", "\nA", false);
+  Para para(box.text, box.spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(80), GLAYINLINE_OK) << "the object is 160 wide";
+  EXPECT_EQ(para.layout.line_count, 2u);
+}
+
 TEST(LayoutInlineObject, ATransparentObjectBeforeASpaceBreaksAfterTheSpace) {
   BoxText box("AB", " CD", true);
   Para para(box.text, box.spans);

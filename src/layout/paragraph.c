@@ -4007,6 +4007,12 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   if (r != GLAYINLINE_OK) {
     return r;
   }
+  /* "Do not break before hard line breaks" (UAX #14, LB6), whatever made the opportunity: an object, a preserved space of
+   * `break-spaces` or a soft hyphen that does not fit has the forced break after it on its own line, not alone on the next. */
+  for (size_t i = 0; i + 1 < p->unit_count; i++) {
+    Unit * u = &p->units[i];
+    if (p->units[i + 1].hard && !u->hard && !u->forced) u->opportunity = u->emergency = u->hyphen = false;
+  }
   r = glayinline_lay_create_annotations(p, text, options->annotations, options->annotation_count, error);
   if (r != GLAYINLINE_OK) {
     return r;

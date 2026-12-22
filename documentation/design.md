@@ -203,6 +203,10 @@ its synthetic scales, so the box a decoration or a cell of the run stands in is 
 line's. Each run records
 which face of the span's list shaped it, and flags a fallback face (M8).
 
+No line breaks before a forced break (UAX #14, LB6), whatever `white-space: break-spaces`, `overflow-wrap`, a soft hyphen or an
+object before it would allow: the break ends the line of what is before it, also where that overflows. Chromium 159 and Firefox 162
+agree.
+
 **Line-height and baseline alignment (L1).** `GLAYINLINE_TextStyle.line_height` is
 zero-default `normal` (the legacy metrics path), a nonnegative multiple
 of the style's font size, or a nonnegative length. Explicit
