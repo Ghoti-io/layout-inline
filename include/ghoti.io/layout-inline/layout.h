@@ -2295,9 +2295,10 @@ typedef struct GLAYINLINE_Segment {
  * @brief Callback that says where a line box can lie: the free segments of the block-axis interval [top, top + height).
  *
  * The segments go in @p segments, at most @p capacity of them (::GLAYINLINE_FlowOptions::max_segments), in increasing
- * @p start, not overlapping, each with a width that is finite and not negative; a stretch of no width is not a segment and
- * need not be returned. A callback with more than @p capacity returns ::GLAYINLINE_ERR_LIMIT, never a part of them: a
- * box silently shorter than its shape would draw less text than was written. @p count says how many.
+ * @p start, not overlapping, each with a width that is finite and not negative. One of no width holds only what takes
+ * none, as a forced break alone; where no segment is returned not even that fits. A callback with more than @p capacity
+ * returns ::GLAYINLINE_ERR_LIMIT, never a part of them: a box silently shorter than its shape would draw less text than
+ * was written. @p count says how many.
  *
  * @p next_top is a hint about this height: the answer is the same for every top in [top, *next_top) at this height,
  * so nothing between is worth asking about. A hint that is not greater than @p top, is not a number, or lies past the

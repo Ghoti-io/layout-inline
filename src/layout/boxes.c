@@ -59,6 +59,7 @@ typedef struct {
   const LI_FlowSpec * spec;
   uint64_t calls, budget;
   bool spent;              // the budget ran out
+  bool none;               // the last answer was no segment at all, and what stands for one holds nothing
 } Meter;
 
 static GLAYINLINE_Result limit_error(GLAYINLINE_Error * error) {
@@ -88,6 +89,7 @@ static GLAYINLINE_Result ask(Meter * meter, GFNT_F26Dot6 top, GFNT_F26Dot6 heigh
           "line constraint returned an invalid band");
     }
   }
+  meter->none = *count == 0;
   if (*count == 0 && !meter->spec->stop) {
     // No room anywhere, and text that must make progress: a stretch of no width, at the start, takes one piece.
     segments[0].start = 0;
@@ -457,7 +459,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   const GLAYINLINE_Allocator * allocator = state->allocator;
   const size_t capacity = spec->max_segments ? spec->max_segments : 64;
   const uint64_t default_budget = 16u * ((uint64_t)p->unit_count + 1) + 4096;
-  Meter meter = {spec, 0, 0, false};
+  Meter meter = {spec, 0, 0, false, false};
   LI_Segment * raw = allocator->calloc_fn(allocator->ctx, 3 * capacity, sizeof *raw);
   LI_Segment * act = raw ? raw + capacity : NULL, * scratch = raw ? raw + 2 * capacity : NULL;
   BoxLine * lines = allocator->calloc_fn(allocator->ctx, capacity, sizeof *lines);
@@ -553,11 +555,11 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
                 "line indentation exceeds the supported coordinate range");
             goto out;
           }
-          if (band.width == 0 && !asked_width) {
+          if (band.width == 0 && !meter.none && !asked_width) {
             asked_width = true;   // once a line, however many bands are full
             no_width = takes_no_width(p, state, unit, spec->end_unit, top);
           }
-          room = band.width > 0 || (band.width == 0 && no_width);
+          room = band.width > 0 || (band.width == 0 && !meter.none && no_width);
         }
         if (!room && raw_hint > top && !met.own) {
           top = raw_hint;

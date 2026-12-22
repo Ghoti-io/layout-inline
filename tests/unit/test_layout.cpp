@@ -9969,6 +9969,28 @@ static GLAYINLINE_Result slope_lower(void * ctx, double top, double height, doub
   return s->fail;
 }
 
+// Down to 40 there is a segment of no width, or none; below it there is room.
+TEST(LayoutBoxes, AForcedBreakFitsInASegmentOfNoWidthAndNotWhereThereIsNone) {
+  Font font(latin());
+  Para para("\nA", {font.face}, GLAYINLINE_ParagraphOptions{});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  for (const bool segment : {true, false}) {
+    Room room;
+    room.answer = [segment](double top, double, double * next) {
+      *next = top < 40 ? 40 : top;
+      return top >= 40 ? std::vector<GLAYINLINE_Segment>{{0, 1950}}
+          : segment ? std::vector<GLAYINLINE_Segment>{{0, 0}} : std::vector<GLAYINLINE_Segment>{};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(l.line_count, 2u);
+    EXPECT_EQ(l.lines[0].box.y, segment ? 0 : 40);
+    EXPECT_GE(l.lines[1].box.y, 40);
+    glayinline_layout_free(&l);
+  }
+}
+
 TEST(LayoutBoxes, ALineThatDoesNotFitGoesWhereTheCallerPutsAPieceOfItsWidth) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
