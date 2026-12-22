@@ -2321,6 +2321,15 @@ static double first_line_block_end(const GLAYINLINE_Layout * l) {
   return line->box.x + line->box.width;
 }
 
+/* A line beside others is in one box with them, and the first formatted line is that box. */
+static size_t first_box_lines(const GLAYINLINE_Layout * l) {
+  size_t n = 1;
+  while (n < l->line_count && l->lines[n].box_index == l->lines[0].box_index) {
+    n++;
+  }
+  return n;
+}
+
 static bool first_line_better(FirstLineScore a, FirstLineScore b) {
   return a.spread < b.spread;
 }
@@ -2352,7 +2361,7 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
     *stop_byte = 0;
     return GLAYINLINE_OK;
   }
-  greedy_stop = greedy_first.lines[0].end;
+  greedy_stop = greedy_first.lines[first_box_lines(&greedy_first) - 1].end;
   best = greedy_stop;
   if (o.anchor_count) {
     /* With something before an anchor this line is the greedy one; what is after it is balanced as it is laid. */
@@ -2399,7 +2408,7 @@ static GLAYINLINE_Result first_line_stop_inner(const GLAYINLINE_Paragraph * firs
     r = glayinline_paragraph_layout_boxes(first, &h, &head, error);
     if (r == GLAYINLINE_ERR_LIMIT) { r = GLAYINLINE_OK; glayinline_layout_free(&head); break; }
     if (r != GLAYINLINE_OK) break;
-    if (head.line_count == 1 && head.lines[0].end == c) {
+    if (first_box_lines(&head) == head.line_count && head.lines[head.line_count - 1].end == c) {
       t.start_byte = c;
       t.line_base = 1;
       t.end_byte = 0;

@@ -1219,7 +1219,9 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   line->end = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end] : line->start;
   if (state->vertical) {
     line->box.x = state->measured->top_y;
-    line->box.width = state->measured->thickness;
+    /* (A column measured by its runs' heights, about their centers, is as wide as the greatest of them.) */
+    line->box.width = state->measured->gap >= 0 && glayinline_lay_central(p) ? state->measured->thickness
+        : state->measured->ascent + state->measured->descent + (state->measured->gap > 0 ? state->measured->gap : 0);
     if (state->measured->gap < 0) {
       /* Measured about the central baselines, or the alphabetic ones: the axis is where they meet. */
       line->ascent = state->measured->ascent;
@@ -1361,19 +1363,15 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
   bool more = state->more, any_truncated = false;
   GFNT_F26Dot6 y = 0, widest = 0;
   GLAYINLINE_Result r = GLAYINLINE_OK;
-  // Lines of one box share a thickness and a baseline: the tallest of each, as one line would have.
-  double * box_ascent = allocator->calloc_fn(allocator->ctx, 5 * (line_count + 1), sizeof *box_ascent);
-  double * box_descent = box_ascent ? box_ascent + line_count + 1 : NULL;
-  double * box_thickness = box_ascent ? box_ascent + 2 * (line_count + 1) : NULL;
-  double * box_over = box_ascent ? box_ascent + 3 * (line_count + 1) : NULL;
-  double * box_under = box_ascent ? box_ascent + 4 * (line_count + 1) : NULL;
+  // Lines of one box share a thickness and a baseline, those one line of all their text would have.
+  LI_SharedBox * boxes = NULL;
   bool shared = false;
 
-  if (!box_ascent) {
-    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
-  }
   for (size_t li = 1; li < line_count; li++) {
     shared = shared || state->box_of[li] == state->box_of[li - 1];
+  }
+  if (shared && !(boxes = allocator->calloc_fn(allocator->ctx, line_count + 1, sizeof *boxes))) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
   }
   for (size_t li = 0; shared && li < line_count; li++) {
     LayoutLineState m = glayinline_lay_measure_line(p, starts[li], starts[li + 1],
@@ -1382,12 +1380,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
     /* The box's height is rounded to the step once, below, and not each line's in it. */
-    if (m.exact_ascent - m.step_over > box_ascent[b]) box_ascent[b] = m.exact_ascent - m.step_over;
-    if (m.exact_descent - m.step_under > box_descent[b]) box_descent[b] = m.exact_descent - m.step_under;
-    const double base = (double)m.thickness - m.step_over - m.step_under - m.over_growth - m.under_growth;
-    if (base > box_thickness[b]) box_thickness[b] = base;
-    if (m.over_growth > box_over[b]) box_over[b] = m.over_growth;
-    if (m.under_growth > box_under[b]) box_under[b] = m.under_growth;
+    glayinline_lay_share_box(&boxes[b], &m);
   }
 
   for (size_t li = 0; li < line_count; li++) {
@@ -1422,14 +1415,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     if (shared) {
       const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
-      line_state.exact_ascent = box_ascent[b];
-      line_state.exact_descent = box_descent[b];
-      line_state.ascent = (GFNT_F26Dot6)glayinline_lay_unit(box_ascent[b]);
-      line_state.descent = (GFNT_F26Dot6)glayinline_lay_unit(box_descent[b]);
-      line_state.thickness = (GFNT_F26Dot6)glayinline_lay_unit(box_thickness[b] + box_over[b] + box_under[b]);
-      line_state.over_growth = box_over[b];
-      line_state.under_growth = box_under[b];
-      glayinline_lay_step_line(p, &line_state);
+      glayinline_lay_shared_box(p, &boxes[b], &line_state);
     }
 
     if (line_state.invalid) {
@@ -1610,7 +1596,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       }
     }
   }
-  allocator->free_fn(allocator->ctx, box_ascent);
+  allocator->free_fn(allocator->ctx, boxes);
   layout_process_finish(state, p, width, vertical, spool, spool_len,
       spool_cap, run_used, glyph_used, any_truncated, y, widest);
   return r;
@@ -1620,7 +1606,7 @@ fail:
   state->spool = spool;
   state->spool_len = spool_len;
   state->spool_cap = spool_cap;
-  allocator->free_fn(allocator->ctx, box_ascent);
+  allocator->free_fn(allocator->ctx, boxes);
   return r;
 }
 

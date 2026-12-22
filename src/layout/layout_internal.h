@@ -460,6 +460,9 @@ typedef struct {
   double over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
   GFNT_F26Dot6 text_ascent, text_descent; /* ascent and descent before annotations grow them */
   double exact_ascent, exact_descent, exact_gap; /* ascent, descent and gap, not rounded */
+  double exact_thickness; /* thickness, not rounded */
+  GFNT_F26Dot6 plain_thickness; /* thickness before line_height_step */
+  double loose_ascent, loose_descent; /* how far what stands at an edge of the line box reaches past all a baseline aligns */
   double step_over, step_under; /* what LI_ParagraphOptions::line_height_step added, in the ascent and descent */
   bool invalid;
 } LayoutLineState;
@@ -1194,11 +1197,23 @@ double glayinline_lay_box_shift(const LI_Paragraph * p, size_t index, size_t lo,
 /** How far a run's baseline is above the line's, for the line of units [@p line_lo, @p line_hi). */
 bool glayinline_lay_inline_shift(const LI_Paragraph * p, const PRun * run, size_t line_lo, size_t line_hi,
     double line_ascent, double line_descent, AnchorExtent * kept, double * out);
-/** The height of the line box of a measured line, with what the grid leaves out of its parts. */
-double glayinline_lay_exact_thickness(const LayoutLineState * line);
-
 /** Round the height of @p line, which has not been, up to the paragraph's step (LI_ParagraphOptions::line_height_step). */
 void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line);
+
+/** What the lines beside one another in a line box need of it. It begins as zeros. */
+typedef struct {
+  double ascent, descent;                   // the greatest about the baseline, steps left out, not rounded
+  double level_ascent, level_descent;       // the same without what stands at an edge of the line box
+  double loose_ascent, loose_descent;       // whether anything does, and grows a line there
+  double tallest, gap, over_growth, under_growth;
+  GFNT_F26Dot6 plain_thickness;             // the greatest height of a run
+  bool any, inline_mode, invalid;
+} LI_SharedBox;
+
+void glayinline_lay_share_box(LI_SharedBox * box, const LayoutLineState * line);
+
+/** Give @p line the ascent, descent, growths and thickness of @p box: what one line of all the text in it would have, rounded to a step. */
+void glayinline_lay_shared_box(const LI_Paragraph * p, const LI_SharedBox * box, LayoutLineState * line);
 
 LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start, size_t end,
     LI_Room room, GFNT_F26Dot6 top_y, GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 * ew,

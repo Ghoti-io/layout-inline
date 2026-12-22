@@ -2552,8 +2552,8 @@ typedef struct GLAYINLINE_FlowOptions {
  * `text-indent` is the first line's of the paragraph, when the text starts at byte 0, and after a forced break with
  * `each-line`. A segment the next piece of text does not fit in (even broken, where `overflow-wrap` or `break-all` lets
  * it be) takes nothing and the text tries the next one; a forced break ends the box and its later segments stay empty.
- * The box is as tall as its tallest line, its lines share a baseline, and it is asked for again at that height until
- * it gives the same segments. Where a tall piece of text makes the box too narrow for
+ * The lines of a box share a baseline and a height, which are those one line of all their text would have, and the box is
+ * asked for again at that height until it gives the same segments. Where a tall piece of text makes the box too narrow for
  * that piece, the piece goes on, and the box is asked for at the height of what stays; where nothing stays,
  * the layout goes on below as for any box nothing fits in. If the piece would fit again in the room
  * it has at that height, no height gives the same segments: the line then keeps the room the box had at the greatest
@@ -2587,7 +2587,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINL
  *
  * A `::first-line` is two paragraphs of the same text: @p first, in the first line's style, laid for one line, and
  * @p ordinary, resumed where the first stopped (::GLAYINLINE_FlowOptions::start_byte and ::GLAYINLINE_FlowOptions::line_base
- * of 1). The first stops where its greedy line does, and that is right until `text-wrap` is `balance` or `pretty`
+ * of 1). The first stops where its greedy line does (where its line box does, one of several segments), and that is right until `text-wrap` is `balance` or `pretty`
  * on @p ordinary: the lines are then to be even across both. This function chooses the stop.
  *
  * It lays @p first with @p boxes (with ::GLAYINLINE_FlowOptions::stop_compatible set to @p ordinary) for the greedy stop,

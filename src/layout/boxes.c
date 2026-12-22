@@ -23,7 +23,7 @@
  *
  * Laying a paragraph into line boxes of segments: the one loop that fills a flow. A box is asked for at a block
  * position; its free segments are filled with text in the paragraph's direction, each as a line of its own; the box's
- * height is that of its tallest line, and the box is asked for again at that height until it answers the same. A box
+ * height is what one line of all their text would have, and the box is asked for again at that height until it answers the same. A box
  * where nothing fits moves to the callback's next position, or (stopping) is searched for below it, or (making
  * progress) takes one overflowing piece.
  */
@@ -175,7 +175,7 @@ static GFNT_F26Dot6 on_step(double top) {
  */
 static double line_height(const LI_FlowSpec * spec, const LayoutLineState * line) {
   return spec->band ? (double)line->thickness
-      : glayinline_lay_f64(glayinline_lay_unit(glayinline_lay_exact_thickness(line) * 65536)) / 65536;
+      : glayinline_lay_f64(glayinline_lay_unit(line->exact_thickness * 65536)) / 65536;
 }
 
 /** A segment as the band of a line at @p top. */
@@ -221,6 +221,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
   size_t n = 0, run = state->hyphen_run;
   BoxLine fallback;
   bool have_fallback = false;
+  LI_SharedBox box = {0};
 
   *height = 0;
   *fits = false;
@@ -273,9 +274,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
     lines[n++] = line;
     run = line.hyphen ? run + 1 : 0;
     *fits = true;
-    if (line_height(spec, &line.measured) > *height) {
-      *height = line_height(spec, &line.measured);
-    }
+    glayinline_lay_share_box(&box, &line.measured);
     cursor = br.end;
     if (cursor >= limit || (br.end > 0 && glayinline_lay_ends_line(&p->units[br.end - 1]))) {
       break;
@@ -284,6 +283,19 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
   if (!*fits && have_fallback) {
     lines[n++] = fallback;
     *height = line_height(spec, &fallback.measured);
+  }
+  else if (n == 1) {
+    *height = line_height(spec, &lines[0].measured);
+  }
+  else if (n) {
+    LayoutLineState whole = lines[0].measured;
+
+    glayinline_lay_shared_box(p, &box, &whole);
+    if (whole.invalid) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "line metrics exceed the supported layout range");
+    }
+    *height = line_height(spec, &whole);
   }
   *line_count = n;
   return GLAYINLINE_OK;

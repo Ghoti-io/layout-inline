@@ -10778,6 +10778,163 @@ TEST(LayoutBoxes, TheSegmentsOfABoxAreEachALineAndTheBoxIsAsTallAsItsTallestLine
   glayinline_layout_free(&layout);
 }
 
+// Whatever is on them and however it is aligned, the lines of a box have the baseline and the height of one line that holds it all.
+TEST(LayoutBoxes, TheLinesOfABoxShareWhatOneLineOfThemWouldHave) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  const GLAYINLINE_BaselineShift shifts[] = {GLAYINLINE_BASELINE_SHIFT_LENGTH, GLAYINLINE_BASELINE_SHIFT_TOP, GLAYINLINE_BASELINE_SHIFT_BOTTOM};
+  std::mt19937 rng(20261222);
+  const double px = 1.0 / 64;   // seldom a whole number of the engine's steps
+  size_t taller = 0, summed = 0;
+  for (int round = 0; round < 600; round++) {
+    const auto pick = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
+    const size_t n = (size_t)pick(2, 4);
+    std::vector<GLAYINLINE_InlineObject> objects(n);
+    std::vector<GLAYINLINE_TextSpan> spans(n);
+    std::string text;
+    double tallest = 0, above = 0, below = 0;
+    bool top = false, bottom = false;
+    const bool parts = round % 2;
+    for (size_t i = 0; i < n; i++) {
+      objects[i].advance = 10;
+      objects[i].ascent = pick(0, 40) + (parts ? pick(0, 63) * px : 0);
+      objects[i].descent = pick(1, 30) + (parts ? pick(0, 63) * px : 0);
+      objects[i].baseline_shift = shifts[std::max(0, pick(-3, 2))];
+      above = std::max(above, objects[i].ascent);
+      below = std::max(below, objects[i].descent);
+      top = top || objects[i].baseline_shift == GLAYINLINE_BASELINE_SHIFT_TOP;
+      bottom = bottom || objects[i].baseline_shift == GLAYINLINE_BASELINE_SHIFT_BOTTOM;
+      tallest = std::max(tallest, objects[i].ascent + objects[i].descent);
+      spans[i].length = 3;
+      spans[i].style.faces = faces;
+      spans[i].style.face_count = 1;
+      spans[i].style.size = 16;
+      spans[i].style.inline_object = &objects[i];
+      text += "\xEF\xBF\xBC";
+    }
+    if (top && bottom) {
+      continue;   // (where the baseline is between the two is the choice of whoever lays the line)
+    }
+    GLAYINLINE_ParagraphOptions po{};
+    po.writing_mode = pick(0, 2) ? GLAYINLINE_WRITING_HORIZONTAL_TB : GLAYINLINE_WRITING_VERTICAL_RL;
+    po.line_height_step = pick(0, 2) ? 0 : 24;
+    // (Without it what stands at an edge of a line with nothing else gives the line its baseline.)
+    GLAYINLINE_TextStyle strut = spans[0].style;
+    strut.inline_object = nullptr;
+    strut.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, (double)std::max(0, pick(-15, 30))};
+    po.strut = true;
+    po.strut_style = &strut;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans.data(), n, &po, nullptr, &p, nullptr), GLAYINLINE_OK);
+    GLAYINLINE_Layout one{}, apart{};
+    std::vector<double> asked;
+    Room room;
+    room.answer = [&](double, double height, double *) {
+      asked.push_back(height);
+      std::vector<GLAYINLINE_Segment> s;
+      for (size_t i = 0; i < n; i++) s.push_back({20.0 * i, 15});
+      return s;
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &one, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(p, &o, &apart, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(one.line_count, 1u);
+    ASSERT_EQ(apart.line_count, n);
+    const bool row = po.writing_mode == GLAYINLINE_WRITING_HORIZONTAL_TB;
+    const auto across = [&](const GLAYINLINE_Line & l) {   // the height, and the baseline from the line-over edge
+      return row ? std::pair{l.box.height, l.baseline - l.box.y} : std::pair{l.box.width, l.box.x + l.box.width - l.baseline};
+    };
+    for (size_t i = 0; i < n; i++) {
+      EXPECT_EQ(apart.lines[i].box_index, 0u);
+      EXPECT_EQ(across(apart.lines[i]), across(one.lines[0])) << "round " << round << " line " << i;
+    }
+    EXPECT_EQ(asked.back(), across(one.lines[0]).first) << "the room is that of the box's height";
+    const double height = across(one.lines[0]).first;
+    if (po.line_height_step) {
+      EXPECT_EQ(height, 24 * std::round(height / 24)) << "round " << round;
+    }
+    else if (!top && !bottom && above > 16 && strut.line_height.value <= 1) {   // (the strut is within the objects)
+      EXPECT_EQ(across(apart.lines[0]), (std::pair{above + below, above})) << "round " << round;
+      summed += parts;
+    }
+    taller += height > tallest && !po.line_height_step;
+    glayinline_layout_free(&one);
+    glayinline_layout_free(&apart);
+    glayinline_paragraph_free(p);
+  }
+  EXPECT_GT(taller, 100u) << "boxes taller than any line in them would be alone";
+  EXPECT_GT(summed, 2u);
+}
+
+// Where every height is `normal` too: of sizes whose metrics are no whole number of steps, in rows and in columns.
+TEST(LayoutBoxes, TheLinesOfABoxOfSeveralSizesShareWhatOneLineOfThemWouldHave) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  size_t between = 0;
+  for (const GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    for (const double step : {0.0, 7.0}) {
+      for (int i = 0; i < 24; i++) {
+        SCOPED_TRACE(::testing::Message() << "mode " << mode << " step " << step << " size " << i);
+        GLAYINLINE_TextSpan spans[2]{};
+        for (int k = 0; k < 2; k++) {
+          spans[k].length = 2;
+          spans[k].style.faces = faces;
+          spans[k].style.face_count = 1;
+          spans[k].style.size = k ? 16 + i * 0.37 : 24.5 - i * 0.61;
+        }
+        // (An object without a strut is measured as a run of text is, and has exact extents.)
+        GLAYINLINE_InlineObject object{};
+        const bool with = i % 3 == 2;
+        object.advance = 10;
+        object.ascent = 24 + (2 * i + 1) / 64.0;
+        object.descent = 6 + (2 * i + 1) / 64.0;
+        if (with) {
+          spans[1].length = 3;
+          spans[1].style.inline_object = &object;
+        }
+        const std::string text = with ? "A \xEF\xBF\xBC" : "A B ";
+        GLAYINLINE_ParagraphOptions po{};
+        po.writing_mode = mode;
+        po.text_orientation = GLAYINLINE_ORIENT_SIDEWAYS;
+        po.dominant_baseline = GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC;
+        po.line_height_step = step;
+        GLAYINLINE_Paragraph * p = nullptr;
+        ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans, 2, &po, nullptr, &p, nullptr), GLAYINLINE_OK);
+        GLAYINLINE_Layout one{}, apart{};
+        double asked = 0, piece = 0;
+        Room room;
+        room.answer = [&](double, double height, double *) {
+          asked = height;
+          return std::vector<GLAYINLINE_Segment>{{0, piece}, {100, piece}};
+        };
+        GLAYINLINE_FlowOptions o = flow_of(room);
+        ASSERT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &one, nullptr), GLAYINLINE_OK);
+        piece = one.lines[0].extent * 0.75;   // more than either letter, less than both
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(p, &o, &apart, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(one.line_count, 1u);
+        ASSERT_EQ(apart.line_count, 2u);
+        const bool row = mode == GLAYINLINE_WRITING_HORIZONTAL_TB;
+        const auto size = [&](const GLAYINLINE_Line & l) { return row ? l.box.height : l.box.width; };
+        const auto down = [&](const GLAYINLINE_Line & l) { return row ? l.baseline - l.box.y : l.baseline - l.box.x; };
+        for (size_t k = 0; k < 2; k++) {
+          EXPECT_EQ(size(apart.lines[k]), size(one.lines[0]));
+          EXPECT_EQ(down(apart.lines[k]), down(one.lines[0]));
+        }
+        EXPECT_NEAR(asked, size(one.lines[0]), 1.0 / 32768);
+        if (step) {
+          EXPECT_EQ(size(one.lines[0]), step * std::round(size(one.lines[0]) / step));
+        }
+        const double parts = size(one.lines[0]) / glayinline_paragraph_resolution(p);
+        between += std::fabs(parts - std::round(parts)) > 0.01;
+        glayinline_layout_free(&one);
+        glayinline_layout_free(&apart);
+        glayinline_paragraph_free(p);
+      }
+    }
+  }
+  EXPECT_GT(between, 20u);
+}
+
 TEST(LayoutBoxes, ARightToLeftParagraphFillsTheLastSegmentFirst) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions po{};
@@ -14062,6 +14219,24 @@ TEST(LayoutBoxesCompatible, AHyphenationPointInsideAClusterOfTheOtherParagraphIs
 }
 
 // ---- where a ::first-line stops when the paragraph is balanced (glayinline_first_line_stop) ----
+
+// The first line is the first line box: all of its segments.
+TEST(LayoutFirstLineStop, OfABoxOfTwoSegmentsIsAfterTheSecond) {
+  Font font(latin());
+  for (const bool balance : {false, true}) {
+    GLAYINLINE_ParagraphOptions po{};
+    if (balance) po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+    Para first("ABC DEF ABC DEF", {font.face}, po), ordinary("ABC DEF ABC DEF", {font.face}, po);
+    Room room;
+    room.answer = [](double, double, double *) {
+      return std::vector<GLAYINLINE_Segment>{{0, 3 * kLetter}, {5 * kLetter, 3 * kLetter}};
+    };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    size_t stop = 0;
+    ASSERT_EQ(glayinline_first_line_stop(first.p, ordinary.p, &o, &stop, nullptr), GLAYINLINE_OK);
+    EXPECT_EQ(stop, 8u) << balance;
+  }
+}
 
 /** The words on each line of a ::first-line (2x) paragraph of `n` four-letter words, `wch` letters wide, composed as the pinned
  *  browsers do it with `text-wrap: balance` (or `wrap` for @p balance false). */

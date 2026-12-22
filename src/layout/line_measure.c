@@ -990,15 +990,17 @@ static bool annotation_growth(const LI_Paragraph * p, size_t start, size_t end,
   return true;
 }
 
-double glayinline_lay_exact_thickness(const LayoutLineState * line) {
+static double exact_thickness(const LayoutLineState * line) {
   return (double)line->thickness + (line->exact_ascent - (double)line->ascent)
       + (line->exact_descent - (double)line->descent) + (line->gap > 0 ? line->exact_gap - (double)line->gap : 0);
 }
 
 void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line) {
   const double step = p->options.line_height_step;
-  const double height = glayinline_lay_exact_thickness(line);
+  const double height = exact_thickness(line);
 
+  line->exact_thickness = height;
+  line->plain_thickness = line->thickness;
   line->step_over = line->step_under = 0;
   if (!(step > 0) || line->invalid || line->thickness <= 0) return;
   /* The multiple at or above it. A size is rounded to the grid, and a height that is a multiple of one is off with it: what
@@ -1020,6 +1022,67 @@ void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line) {
   line->ascent = ascent;
   line->descent = descent;
   line->thickness = (GFNT_F26Dot6)glayinline_lay_unit(whole);
+  line->exact_thickness = whole;
+}
+
+static void raise_to(double * most, double v) {
+  if (v > *most) *most = v;
+}
+
+void glayinline_lay_share_box(LI_SharedBox * box, const LayoutLineState * line) {
+  const double over = line->exact_ascent - line->step_over, under = line->exact_descent - line->step_under;
+
+  if (!box->any) {
+    /* (A line shorter than its glyphs can end above the baseline: less than none.) */
+    box->any = true;
+    box->ascent = box->descent = box->level_ascent = box->level_descent = INT32_MIN;
+  }
+  box->invalid = box->invalid || line->invalid;
+  box->inline_mode = box->inline_mode || line->gap < 0;
+  raise_to(&box->ascent, over);
+  raise_to(&box->descent, under);
+  raise_to(&box->level_ascent, over - line->loose_ascent);
+  raise_to(&box->level_descent, under - line->loose_descent);
+  raise_to(&box->loose_ascent, line->loose_ascent);
+  raise_to(&box->loose_descent, line->loose_descent);
+  if (line->gap >= 0) raise_to(&box->gap, line->exact_gap);
+  raise_to(&box->over_growth, line->over_growth);
+  raise_to(&box->under_growth, line->under_growth);
+  raise_to(&box->tallest, line->exact_thickness - line->step_over - line->step_under - line->over_growth - line->under_growth);
+  if (line->plain_thickness > box->plain_thickness) box->plain_thickness = line->plain_thickness;
+}
+
+void glayinline_lay_shared_box(const LI_Paragraph * p, const LI_SharedBox * box, LayoutLineState * line) {
+  double over = box->ascent, under = box->descent;
+  int64_t whole;
+
+  if (box->inline_mode) {
+    /* What stands at an edge of the line box has no place about the baseline: it takes what the rest leaves it, and only the box as a
+     * whole must be as tall. */
+    over = box->level_ascent;
+    under = box->level_descent;
+    const double more = box->tallest + box->over_growth + box->under_growth - (over + under);
+    if (more > 0) *(box->loose_descent > 0 ? &under : &over) += more;
+  }
+  line->over_growth = box->over_growth;
+  line->under_growth = box->under_growth;
+  if (box->invalid || !glayinline_lay_held(over) || !glayinline_lay_held(under) || !glayinline_lay_held(box->gap)) {
+    line->invalid = true;
+    return;
+  }
+  line->exact_ascent = over;
+  line->exact_descent = under;
+  line->exact_gap = box->inline_mode ? 0 : box->gap;
+  line->gap = box->inline_mode ? -1 : 0;
+  settle(line);
+  whole = (int64_t)line->ascent + line->descent;
+  if (!box->inline_mode) whole = p->vertical && !glayinline_lay_central(p) ? whole + line->gap : box->plain_thickness;
+  if (whole < INT32_MIN || whole > INT32_MAX) {
+    line->invalid = true;
+    return;
+  }
+  line->thickness = (GFNT_F26Dot6)whole;
+  glayinline_lay_step_line(p, line);
 }
 
 /** Measure the shaped units that will be placed on one line. */
@@ -1176,6 +1239,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.exact_ascent = state.exact_descent = 0;
     }
   }
+  const double level_ascent = state.exact_ascent, level_descent = state.exact_descent;
   for (int centered = 0; inline_mode && start < end && centered < 2; centered++) {
     AnchorExtent kept = {0, 0, 0};
     for (size_t j = start; j < end; j++) {
@@ -1207,6 +1271,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   settle(&state);
   state.text_ascent = state.ascent;
   state.text_descent = state.descent;
+  if (inline_mode && inline_has_box) {
+    state.loose_ascent = state.exact_ascent - level_ascent;
+    state.loose_descent = state.exact_descent - level_descent;
+  }
   /* The greatest growth on each side, not the sum over the marked ranges. */
   if (annotation_on_line) {
     double grow_over = 0, grow_under = 0;
@@ -1354,6 +1422,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   if (!annotation_on_line && phantom_line(p, start, end)) {
     state.ascent = state.descent = state.gap = state.thickness = 0;
     state.exact_ascent = state.exact_descent = state.exact_gap = 0;
+    state.loose_ascent = state.loose_descent = 0;
   }
   if (inline_mode) {
     int64_t thickness = (int64_t)state.ascent + state.descent;
