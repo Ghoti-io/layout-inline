@@ -73,6 +73,7 @@ typedef struct LI_Rect {
 typedef struct LI_LineHeight {
   GLAYINLINE_LineHeightKind kind;
   int32_t value; ///< 16.16 for MULTIPLE; 26.6 pixels for LENGTH; ignored for NORMAL.
+  bool at_most;  ///< The line is the content area where that is less: no leading is added to it.
 } LI_LineHeight;
 
 /**

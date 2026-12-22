@@ -283,10 +283,20 @@ static bool feet_over(const LI_Paragraph * p) {
 }
 
 /** Take @p over and @p under, measured toward the tops and the feet, into the line's ascent and descent. */
-/** Whether the base of @p annotation is measured by its em box rather than its content area. */
+/** Whether the base of @p annotation is measured by its content area held to its em box (em_excess()). */
 static bool em_base(const LI_Paragraph * p, const PAnnotation * annotation) {
   return p->options.ruby_em_leading && (annotation->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY
       || annotation->descriptor.kind == GLAYINLINE_ANNOTATION_EMPHASIS);
+}
+
+/**
+ * What is added to the ascent and descent of @p m, together, to hold its content area to its em box
+ * (GLAYINLINE_ParagraphOptions::ruby_em_leading): less than zero where the two add up to more than the font size, and zero
+ * where they do not, as `line-height` gives a ruby no leading. An atomic inline is its margin box, with none to take.
+ */
+static int64_t em_excess(const PRun * m) {
+  const int64_t leading = m->object ? 0 : (int64_t)m->size - m->ascent - m->descent;
+  return leading < 0 ? leading : 0;
 }
 
 static void take_extents(const LI_Paragraph * p, int64_t over, int64_t under, int64_t * ascent, int64_t * descent) {
@@ -411,7 +421,7 @@ static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, siz
       const PRun * run = &p->runs[p->units[j].run];
       if (line_relative(run) || (!annotation->track_ruby && !mark_on_unit(p, annotation, j))) continue;
       const int64_t at = run_offset(p, run);
-      const int64_t lead = em_base(p, annotation) && !run->object ? (int64_t)run->size - run->ascent - run->descent : 0;
+      const int64_t lead = em_base(p, annotation) ? em_excess(run) : 0;
       const int64_t edge = (at_top ? (int64_t)run->ascent - run->base + at + lead / 2
               : (int64_t)run->descent + run->base - at + lead - lead / 2)
           + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false) + glayinline_lay_annotation_thickness(p, i, lo, hi);
@@ -696,10 +706,7 @@ static int64_t content_reach(const LI_Paragraph * p, const PRun * m, bool over, 
   int64_t tops = (int64_t)m->ascent - m->base + shift;
   int64_t feet = (int64_t)m->descent + m->base - shift;
   if (em) {
-    /* The em box in place of the content area (GLAYINLINE_ParagraphOptions::ruby_em_leading): what `line-height: 1`
-     * leaves of the face, its ascent and descent half-leaded to the font size, which is less than the content area
-     * where they add up to more than the em. An atomic inline is its margin box and has no leading to give. */
-    const int64_t leading = m->object ? 0 : (int64_t)m->size - m->ascent - m->descent;
+    const int64_t leading = em_excess(m);
     tops += leading / 2;
     feet += leading - leading / 2;
   }

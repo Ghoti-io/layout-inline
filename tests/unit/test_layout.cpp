@@ -1464,9 +1464,9 @@ TEST(LayoutAnnotation, TheOpenDefaultEmphasisIsTheOpenShapeOfTheScriptsDefault) 
   EXPECT_EQ(past.created, GLAYINLINE_ERR_INVALID);
 }
 
-// css-ruby-1's sample style sheet gives an annotation `line-height: 1`. Both browsers then stand an annotation of the same face
-// and size one em from its base's baseline, whatever the face's ascent and descent add up to; a face whose two exceed the em
-// (here 1.5 em: Lato's are 1.2) put it further out, at the content area's edge, before ruby_em_leading.
+// css-inline-3 leaves how high a font makes the content area to the implementation, and both browsers hold a ruby's to the em
+// box: an annotation of the same face and size stands one em from its base's baseline where the face's ascent and descent add up
+// to the em or more (here 1.5 em: Lato's are 1.2). Without ruby_em_leading it stands further out, at the content area's edge.
 TEST(LayoutAnnotation, RubyEmLeadingSetsTheAnnotationAndItsBaseByTheEmBox) {
   Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
   const GFNT_Face * faces[] = {font.face};
@@ -1499,10 +1499,113 @@ TEST(LayoutAnnotation, RubyEmLeadingSetsTheAnnotationAndItsBaseByTheEmBox) {
     }
     EXPECT_NEAR(height[0], 1.5 * kSize, 1) << "the content area: 1.5 em, as the face's ascent and descent add up";
     EXPECT_NEAR(gap[0], under ? 0.5 * kSize : kSize, 1) << "to the face's descent below, its ascent above";
-    EXPECT_NEAR(height[1], kSize, 1) << "line-height: 1, the em box";
+    EXPECT_NEAR(height[1], kSize, 1) << "the em box";
     EXPECT_NEAR(gap[1], under ? 0.25 * kSize : 0.75 * kSize, 1)
         << "the base's em box: its ascent and descent half-leaded by minus a quarter em each";
   }
+}
+
+// css-ruby-1, "Styling Ruby Boxes": `line-height` "does not apply" to ruby annotations, and the containers are stacked "without
+// any intervening space". So where a face's ascent and descent add up to less than the em (here a quarter em each) nothing is
+// added to reach it: the annotation stands on the content area, over and under, whatever its line-height, whether its text is
+// in a box of its own or not, and in a box aligned to the line's top, which is measured apart. Ruby and marks alike.
+TEST(LayoutAnnotation, RubyEmLeadingAddsNothingToAFaceShorterThanTheEm) {
+  Font font({'A', 'B'}, false, 0, 0, {}, {}, {}, 250, -250);
+  const GFNT_Face * faces[] = {font.face};
+  for (const bool under : {false, true})
+    for (const bool marks : {false, true})
+      for (const bool boxed_text : {false, true})
+        for (const bool top : {false, true}) {
+          if (marks && boxed_text) continue;
+          SCOPED_TRACE(testing::Message() << "under " << under << " marks " << marks << " boxed " << boxed_text << " top " << top);
+          double line_height[2] = {0, 0};
+          for (const bool em : {false, true}) {
+            GLAYINLINE_TextStyle style{};
+            style.faces = faces;
+            style.face_count = 1;
+            style.size = kSize;
+            GLAYINLINE_InlineBox outer{};
+            outer.start = 1;
+            outer.end = 2;
+            outer.style = style;
+            outer.style.baseline_shift = top ? GLAYINLINE_BASELINE_SHIFT_TOP : GLAYINLINE_BASELINE_SHIFT_NONE;
+            GLAYINLINE_InlineBox inner{};
+            inner.start = 0;
+            inner.end = 1;
+            inner.style = style;
+            GLAYINLINE_Annotation ruby{};
+            ruby.base_start = 1;
+            ruby.base_end = 2;
+            ruby.kind = marks ? GLAYINLINE_ANNOTATION_EMPHASIS : GLAYINLINE_ANNOTATION_RUBY;
+            if (marks) ruby.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+            ruby.position = under ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
+            ruby.style = style;
+            ruby.text = "B";
+            ruby.text_length = 1;
+            if (boxed_text) {
+              ruby.boxes = &inner;
+              ruby.box_count = 1;
+            }
+            if (em) {
+              /* Not applied; without the option the caller's own is, so the plain run has none. */
+              ruby.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_MULTIPLE;
+              ruby.style.line_height.value = 3;
+              inner.style.line_height = ruby.style.line_height;
+            }
+            GLAYINLINE_ParagraphOptions options{};
+            options.boxes = &outer;
+            options.box_count = 1;
+            options.annotations = &ruby;
+            options.annotation_count = 1;
+            options.ruby_em_leading = em;
+            GLAYINLINE_TextSpan before{}, base{};
+            before.length = base.length = 1;
+            before.style = base.style = style;
+            Para para("BA", {before, base}, options);
+            ASSERT_EQ(para.created, GLAYINLINE_OK);
+            ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+            const GLAYINLINE_Line & line = para.layout.lines[0];
+            ASSERT_EQ(line.annotation_count, 1u);
+            const GLAYINLINE_Rect box = line.annotations[0].box;
+            EXPECT_NEAR(box.height, 0.5 * kSize, 1) << em << ": the content area";
+            if (!top) {
+              EXPECT_NEAR(under ? box.y - line.baseline : line.baseline - (box.y + box.height), 0.25 * kSize, 1)
+                  << em << ": at the base's content area";
+            }
+            line_height[em] = line.box.height;
+          }
+          EXPECT_NEAR(line_height[1], line_height[0], 1) << "the line has room for the same";
+        }
+}
+
+// Each box is held to its own em: over a base whose face is short, an annotation of a tall one is the em box, and stands on
+// the base's content area.
+TEST(LayoutAnnotation, RubyEmLeadingMeasuresTheBaseAndTheAnnotationEachByItsFace) {
+  Font low({'A', 'B'}, false, 0, 0, {}, {}, {}, 250, -250);
+  Font tall({'A', 'B'}, false, 0, 0, {}, {}, {}, 1000, -500);
+  const GFNT_Face * faces[] = {tall.face};
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 2;
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style.faces = faces;
+  ruby.style.face_count = 1;
+  ruby.style.size = kSize;
+  ruby.text = "BA";
+  ruby.text_length = 2;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+  options.ruby_em_leading = true;
+  Para para("AB", {low.face}, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_EQ(line.annotation_count, 1u);
+  const GLAYINLINE_Rect box = line.annotations[0].box;
+  EXPECT_NEAR(box.height, kSize, 1);
+  EXPECT_NEAR(line.baseline - (box.y + box.height), 0.25 * kSize, 1);
 }
 
 // CSS Text Decoration 4 sets emphasis marks "as if they were ruby", so a mark stands where one-character ruby would.
@@ -13285,6 +13388,33 @@ TEST(LayoutRubyShift, AnnotationsMergeOverWhiteSpaceBetweenBases) {
     ASSERT_EQ(broken.layout.lines[l].annotation_count, 1u) << l;
     ASSERT_EQ(broken.layout.lines[l].annotations[0].run_count, 1u) << l;
     EXPECT_EQ(broken.layout.lines[l].annotations[0].runs[0].glyph_count, 2u) << l;
+  }
+}
+
+// Inter-annotation white space set as the annotations beside it is one text with them where they merge, whatever
+// ruby_em_leading does to their line height and not to its own.
+TEST(LayoutRubyShift, AnnotationsMergeWithTheWhiteSpaceBetweenThem) {
+  for (const bool em : {false, true}) {
+    RubyRows rows;
+    rows.add(0, 1, "xx", GLAYINLINE_ANNOTATION_OVER);
+    rows.add(1, 2, " ", GLAYINLINE_ANNOTATION_OVER);
+    rows.add(2, 3, "xx", GLAYINLINE_ANNOTATION_OVER);
+    for (size_t i = 0; i < rows.items.size(); i++) {
+      rows.items[i].merge = true;
+      rows.items[i].group_break = false;
+      rows.items[i].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+      rows.items[i].style.line_height.value = rows.items[i].style.size;
+    }
+    rows.items[1].white_space = true;
+    GLAYINLINE_ParagraphOptions options{};
+    options.annotations = rows.items.data();
+    options.annotation_count = rows.items.size();
+    options.ruby_em_leading = em;
+    const GLAYINLINE_TextSpan one = plain_span(rows.font, 1);
+    Para para("a b", {one, one, one}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << em;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << em;
+    EXPECT_EQ(para.layout.lines[0].annotation_count, 1u) << em;
   }
 }
 

@@ -506,6 +506,19 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   return r;
 }
 
+/**
+ * Set the line height of an annotation's text under ruby_em_leading: its content area, at most the em box. css-ruby-1,
+ * "Styling Ruby Boxes": `line-height` "does not apply" to an annotation. @p white_space, inter-annotation white space, is
+ * not one, and keeps its own as the most it is, which leaves it alike in style to the annotations it may be merged with.
+ */
+static void annotation_height(LI_TextStyle * style, bool white_space) {
+  if (!white_space) {
+    style->line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+    style->line_height.value = style->size;
+  }
+  style->line_height.at_most = true;
+}
+
 /** An annotation's own spans and boxes, into @p out; what is made is freed with it even on failure. */
 static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Annotation * in, LI_Annotation * out) {
   GLAYINLINE_Result r = GLAYINLINE_OK;
@@ -520,10 +533,7 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     for (size_t k = 0; r == GLAYINLINE_OK && k < in->span_count; k++) {
       spans[k].length = in->spans[k].length;
       r = style_in(c, &in->spans[k].style, &spans[k].style);
-      if (r == GLAYINLINE_OK && c->ruby_em_leading && !in->white_space) {
-        spans[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
-        spans[k].style.line_height.value = spans[k].style.size;
-      }
+      if (r == GLAYINLINE_OK && c->ruby_em_leading) annotation_height(&spans[k].style, in->white_space);
     }
   }
   if (r == GLAYINLINE_OK && in->box_count) {
@@ -534,10 +544,9 @@ static GLAYINLINE_Result annotation_content_in(Convert * c, const GLAYINLINE_Ann
     out->box_count = in->box_count;
     for (size_t k = 0; r == GLAYINLINE_OK && k < in->box_count; k++) {
       r = box_in(c, &in->boxes[k], &boxes[k]);
-      if (r == GLAYINLINE_OK && c->ruby_em_leading && !in->white_space) {
-        /* A box of the annotation (the `rt` itself, where the caller gives it as one) has the same line-height. */
-        boxes[k].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
-        boxes[k].style.line_height.value = boxes[k].style.size;
+      if (r == GLAYINLINE_OK && c->ruby_em_leading) {
+        /* A box of the annotation (the `rt` itself, where the caller gives it as one) is as high. */
+        annotation_height(&boxes[k].style, in->white_space);
       }
     }
   }
@@ -625,12 +634,9 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
       return r;
     }
     items[i].children = children;
-    if (c->ruby_em_leading && !in[i].white_space) {
-      /* css-ruby-1's sample style sheet: `rt { line-height: 1 }`, which the engine's own line then half-leads to.
-         Inter-annotation white space is not an `rt`, and keeps its own. An emphasis mark is set as ruby text is (css-text-decor-4:
-         "as if they were ruby"). */
-      const LI_LineHeight one = {GLAYINLINE_LINE_HEIGHT_LENGTH, items[i].style.size};
-      items[i].style.line_height = one;
+    if (c->ruby_em_leading) {
+      /* An emphasis mark is set as ruby text is (css-text-decor-4: "as if they were ruby"). */
+      annotation_height(&items[i].style, in[i].white_space);
     }
     if (vertical && items[i].kind == GLAYINLINE_ANNOTATION_RUBY
         && items[i].position == GLAYINLINE_ANNOTATION_INTER_CHARACTER) {

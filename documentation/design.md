@@ -452,19 +452,20 @@ emit `GLAYINLINE_LineAnnotation` runs and boxes in the paragraph coordinate fram
 
 How far a ruby stands from its base depends on which box each is measured by. By default the base reaches the edge of its
 face's content area (its ascent and descent) and the annotation's line is that content area plus the leading of its own
-`line-height`. CSS Ruby 1's sample style sheet gives `rt` and `rtc` `line-height: 1`, and the annotation container's
-`line-height` does not apply, so an annotation's line is exactly its font size high, with the face's ascent and descent
-half-leaded to it. `GLAYINLINE_ParagraphOptions::ruby_em_leading` sets rubies that way and measures the base the same way:
-its reach on each side is the face's ascent or descent plus half of what the font size leaves of the two, which is negative
-where they add up to more than the em. An annotation of one face and size then stands one em from its base's baseline,
-over or under, whatever a face's ascent and descent add up to; with Lato, whose hhea ascent and descent are 1.2 em, the
-default puts it about a sixth of an em further out. Firefox 158 does exactly this on every face measured (Lato, three
-Liberation faces, DejaVu Sans and three test faces whose typographic and hhea metrics differ widely, at sizes from 30 to 120
-and with the base's and the annotation's sizes unlike), the face's metrics being its typographic ones where it sets
-USE_TYPO_METRICS and its hhea ones where it does not. Chromium 156 agrees on faces whose ascent and descent add up to the em
-and on some others, and elsewhere sets the annotation at between the content area and the em box by a rule that fits no
-formula of the face's metrics tried (its distances vary by up to a pixel from one size to another); where they split the
-option follows the specification text and Firefox.
+`line-height`. In CSS Ruby 1 `line-height` "does not apply" to ruby annotations or their containers (so the `line-height: 1`
+its sample style sheet gives `rt` and `rtc` does nothing), and the containers hold their contents' margin boxes and are stacked
+"without any intervening space". How high a font makes those boxes is left open (CSS Inline 3, `inline-sizing: normal`: "this
+specification does not specify how"), and both browsers hold a ruby's to the em box.
+`GLAYINLINE_ParagraphOptions::ruby_em_leading` does the same, for the annotation and for its base: where a face's ascent and
+descent add up to more than the font size, what is over is taken half from each; where they add up to less, nothing is
+added. An annotation of one face and size then stands one em from its base's baseline, over or under, or nearer where the
+face is shorter than the em; with Lato, whose hhea ascent and descent are 1.2 em, the default puts it about a sixth of an em
+further out. Firefox 162 does exactly this on every face measured (Lato, Liberation Sans and Mono, and three test faces, one
+half an em high and one with no descent, at sizes from 30 to 120 and with the base's and the annotation's sizes unlike),
+the face's metrics being its typographic ones where it sets USE_TYPO_METRICS and its hhea ones where it does not. (Firefox 158
+raised a shorter face to the em as well.) Chromium 159 agrees on the faces that add up to the em or less, and on a taller one
+its two distances, over and under, add up to the em too, but it divides what is over in another way (at 120 px Lato's
+annotation of a quarter the size stands 103 over, where Firefox's stands 110); there the option follows Firefox.
 Nested descriptors are copied and emitted recursively, including on breakable
 ruby. A forced break inside a base breaks the ruby there whether or not the base is otherwise kept
 whole (`group_break`): css-ruby-1 lets ruby break within a base wherever the base text allows, with its annotations in

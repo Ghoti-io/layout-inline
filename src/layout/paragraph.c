@@ -478,6 +478,7 @@ bool glayinline_lay_set_inline_metrics(const LI_Paragraph * p, PRun * run, const
     default:
       return false;
   }
+  if (style->line_height.at_most && height > content) height = content;
   if (height < 0 || height > INT32_MAX || natural > INT32_MAX) return false;
   leading = height - content;
   /* Toward zero to whole CSS pixels. The quotient is truncated by the cast; the product is the

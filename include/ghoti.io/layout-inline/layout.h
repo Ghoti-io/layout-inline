@@ -1616,13 +1616,14 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   double device_pixel_ratio;
   /**
-   * Set ruby annotations as css-ruby-1's sample style sheet has them, with `line-height: 1`, and measure the base they
-   * stand over the same way. The annotation's own line is then the em box with the face's ascent and descent
-   * half-leaded to it, not the face's content area, and the base reaches as far as its own em box does: an annotation
-   * of the same face and size stands one em from its base's baseline, over or under, whatever the face's ascent and
-   * descent add up to. Without it the two reach the face's whole content area, which for a face whose ascent and
-   * descent exceed the em box (Lato's are 1.2 em) puts the annotation about a sixth of an em further out. Emphasis
-   * marks are set the same way (CSS Text Decoration 4 sets them as if they were ruby). Off by default.
+   * Set ruby annotations as browsers do: an annotation's `line-height` does not apply (css-ruby-1, "Styling Ruby
+   * Boxes"), and its line, and the base it stands over, are each the face's content area held to the em box. Where the
+   * face's ascent and descent add up to more than the font size, what is over is taken half from each, so an annotation
+   * of the same face and size stands one em from its base's baseline, over or under; where they add up to less, nothing is
+   * added. Without it the two reach the face's whole content area, which for a face whose ascent and
+   * descent exceed the em box (Lato's are 1.2 em) puts the annotation about a sixth of an em further out, and the
+   * annotation's own `line_height` is used. Emphasis marks are set the same way (CSS Text Decoration 4 sets them as if
+   * they were ruby). Off by default.
    */
   bool ruby_em_leading;
   /**
