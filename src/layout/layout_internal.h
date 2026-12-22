@@ -458,6 +458,7 @@ typedef struct {
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
   double over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */
+  double marks_over, marks_under; /* what ruby and emphasis marks add to exact_ascent and exact_descent, in every mode */
   GFNT_F26Dot6 text_ascent, text_descent; /* ascent and descent before annotations grow them */
   double exact_ascent, exact_descent, exact_gap; /* ascent, descent and gap, not rounded */
   double exact_thickness; /* thickness, not rounded */
@@ -1204,6 +1205,8 @@ void glayinline_lay_step_line(const LI_Paragraph * p, LayoutLineState * line);
 typedef struct {
   double ascent, descent;                   // the greatest about the baseline, steps left out, not rounded
   double level_ascent, level_descent;       // the same without what stands at an edge of the line box
+  double bare_ascent, bare_descent;         // the first two without what ruby and emphasis marks add
+  double level_bare_ascent, level_bare_descent; // and the next two without it
   double loose_ascent, loose_descent;       // whether anything does, and grows a line there
   double tallest, gap, over_growth, under_growth;
   GFNT_F26Dot6 plain_thickness;             // the greatest height of a run

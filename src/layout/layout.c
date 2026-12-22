@@ -1262,6 +1262,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
 
     line->ascent_rest = m->exact_ascent - (double)m->ascent;
     line->descent_rest = m->exact_descent - (double)m->descent;
+    line->annotation_over = m->marks_over;
+    line->annotation_under = m->marks_under;
     line->over_rest = line->ascent_rest + (over - (double)gap_over);
     line->under_rest = line->descent_rest + (under - (double)gap_under);
     if (state->vertical && m->gap >= 0) {

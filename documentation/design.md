@@ -473,7 +473,8 @@ that it is as tall as the base and its marks together (a mark of height R over a
 R - 2h, h negative included). The leading is added on the marks' side, which the text leaves as "the appropriate
 side(s)"; on both sides when there are marks on both. A ruby can therefore stand outside its own line box, in
 the spare half-leading of the line before or after, and above the first line of a
-paragraph. With ruby on one side this agrees with Firefox 153; with ruby on both sides
+paragraph. What the marks added to a line is reported (`GLAYINLINE_Line::annotation_over`, `annotation_under`), for a caller
+that places something by the line as it is without them, as CSS Inline 3 places an initial letter (`LayoutRubyLine`). With ruby on one side this agrees with Firefox 153; with ruby on both sides
 Firefox lets each use the whole of the leading, so that equal lines overlap, and Chromium
 154 grows the line earlier than either. Over/under tracks contribute to line metrics and
 emit `GLAYINLINE_LineAnnotation` runs and boxes in the paragraph coordinate frame.

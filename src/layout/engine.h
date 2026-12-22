@@ -776,6 +776,7 @@ typedef struct LI_Line {
    * the line gap's halves the whole box.
    */
   double ascent_rest, descent_rest, over_rest, under_rest;
+  double annotation_over, annotation_under; ///< As ::GLAYINLINE_Line::annotation_over, not rounded.
   double top_rest;        ///< How much further than the grid has it the line box begins.
   bool truncated;         ///< True when text was cut from its end and a mark may follow.
   bool justified;         ///< True when its spaces were widened to fill the room.

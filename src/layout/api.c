@@ -1400,6 +1400,8 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
     l->baseline = from26(s->baseline, p->scale);
     l->ascent = from26(s->ascent, p->scale);
     l->descent = from26(s->descent, p->scale);
+    l->annotation_over = on_grain(s->annotation_over / p->scale, c.grain);
+    l->annotation_under = on_grain(s->annotation_under / p->scale, c.grain);
     l->truncated = s->truncated;
     l->justified = s->justified;
     l->box_index = s->box_index;

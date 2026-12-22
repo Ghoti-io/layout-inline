@@ -15411,6 +15411,95 @@ struct RubyRows {
 };
 }  // namespace
 
+// The part of a line's ascent and descent that is its ruby's: what is placed by the line without its ruby is placed from there.
+TEST(LayoutRubyLine, TheRoomTheRubyMadeIsReported) {
+  Font font{latin()};
+  int none = 0, some = 0;
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL}) {
+    for (GLAYINLINE_AnnotationPosition position : {GLAYINLINE_ANNOTATION_OVER, GLAYINLINE_ANNOTATION_UNDER}) {
+      // Beside an object that is taller than the text: 0 for one that is not, then one the ruby stands above, then one it does not.
+      for (double tall : {0.0, 1.25 * kSize, 6.0 * kSize}) {
+        SCOPED_TRACE(::testing::Message() << mode << " " << position << " " << tall);
+        double ascent[2], descent[2], over[2], under[2];
+        for (int with = 0; with < 2; with++) {
+          RubyRows rows;
+          rows.add(0, 1, "x", position);
+          GLAYINLINE_InlineObject object{};
+          object.advance = kLetter;
+          object.ascent = object.descent = tall;
+          GLAYINLINE_TextSpan letter = plain_span(font, 1), placeholder = plain_span(font, 3);
+          placeholder.style.inline_object = &object;
+          GLAYINLINE_ParagraphOptions options{};
+          options.writing_mode = mode;
+          options.annotations = rows.items.data();
+          options.annotation_count = with ? 1 : 0;
+          options.strut = true;
+          Para para("a\xEF\xBF\xBC", {letter, placeholder}, options);
+          ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+          const GLAYINLINE_Line & line = para.layout.lines[0];
+          ascent[with] = line.ascent;
+          descent[with] = line.descent;
+          over[with] = line.annotation_over;
+          under[with] = line.annotation_under;
+        }
+        EXPECT_EQ(over[0], 0);
+        EXPECT_EQ(under[0], 0);
+        EXPECT_NEAR(over[1], ascent[1] - ascent[0], 1.0 / 32);
+        EXPECT_NEAR(under[1], descent[1] - descent[0], 1.0 / 32);
+        EXPECT_EQ((position == GLAYINLINE_ANNOTATION_OVER ? under : over)[1], 0);
+        (over[1] + under[1] > 0 ? some : none)++;
+      }
+    }
+  }
+  EXPECT_GT(some, 3);
+  EXPECT_GT(none, 3);
+}
+
+// Lines in one line box have one height: the ruby's part of it is what the box has over the tallest of them without its ruby.
+TEST(LayoutRubyLine, TheRoomTheRubyMadeInABoxOfTwoLines) {
+  Font font{latin()};
+  for (GLAYINLINE_AnnotationPosition position : {GLAYINLINE_ANNOTATION_OVER, GLAYINLINE_ANNOTATION_UNDER}) {
+    for (double tall : {0.0, 1.25 * kSize, 6.0 * kSize}) {
+      SCOPED_TRACE(::testing::Message() << position << " " << tall);
+      double ascent[2], descent[2];
+      for (int with = 0; with < 2; with++) {
+        RubyRows rows;
+        rows.add(0, 1, "x", position);
+        GLAYINLINE_InlineObject object{};
+        object.advance = kLetter;
+        object.ascent = object.descent = tall;
+        GLAYINLINE_TextSpan letter = plain_span(font, 2), placeholder = plain_span(font, 3);
+        placeholder.style.inline_object = &object;
+        GLAYINLINE_ParagraphOptions options{};
+        options.annotations = rows.items.data();
+        options.annotation_count = with ? 1 : 0;
+        options.strut = true;
+        Para para("a \xEF\xBF\xBC", {letter, placeholder}, options);
+        GLAYINLINE_FlowOptions flow{};
+        flow.boxes = [](void *, double, double, GLAYINLINE_Segment * segments, size_t capacity, size_t * count, double *) {
+          if (capacity < 2) {
+            return GLAYINLINE_ERR_LIMIT;
+          }
+          segments[0] = {0, 1.5 * kLetter};
+          segments[1] = {4 * kLetter, 1.5 * kLetter};
+          *count = 2;
+          return GLAYINLINE_OK;
+        };
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &flow, &para.layout, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(para.layout.line_count, 2u);
+        ASSERT_EQ(para.layout.lines[0].box_index, para.layout.lines[1].box_index);
+        ascent[with] = para.layout.lines[0].ascent;
+        descent[with] = para.layout.lines[0].descent;
+        for (size_t l = 0; l < 2; l++) {
+          EXPECT_NEAR(para.layout.lines[l].annotation_over, with ? ascent[1] - ascent[0] : 0, 1.0 / 32) << l;
+          EXPECT_NEAR(para.layout.lines[l].annotation_under, with ? descent[1] - descent[0] : 0, 1.0 / 32) << l;
+        }
+      }
+      EXPECT_EQ(ascent[1] - ascent[0] + (descent[1] - descent[0]) > 0, tall == 0 || (tall < 6.0 * kSize && position == GLAYINLINE_ANNOTATION_OVER));
+    }
+  }
+}
+
 // An object after a letter takes the room a wider annotation over it makes, as a letter would.
 TEST(LayoutRubyObject, AnObjectAwayFromTheLineStartMovesByItsBaseAlignment) {
   Font font{latin()};

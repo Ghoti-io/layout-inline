@@ -2052,6 +2052,13 @@ typedef struct GLAYINLINE_Line {
   /** The pieces of inline boxes on the line, by where they begin along it, a box before those inside it. */
   const GLAYINLINE_BoxPiece * boxes;
   size_t box_count;
+  /**
+   * How much of the line box ruby and emphasis marks made: what they need over the line's content past the ascent it
+   * has without them, 0 where they stand in room the line has. On the side ::GLAYINLINE_Line::ascent is measured to.
+   * What is placed by the line without its marks (an initial letter) is placed from here.
+   */
+  double annotation_over;
+  double annotation_under; ///< The same on the side of ::GLAYINLINE_Line::descent.
 } GLAYINLINE_Line;
 
 /** @brief A paragraph laid out at one width. Free with ::glayinline_layout_free(). */

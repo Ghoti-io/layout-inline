@@ -1036,6 +1036,7 @@ void glayinline_lay_share_box(LI_SharedBox * box, const LayoutLineState * line) 
     /* (A line shorter than its glyphs can end above the baseline: less than none.) */
     box->any = true;
     box->ascent = box->descent = box->level_ascent = box->level_descent = INT32_MIN;
+    box->bare_ascent = box->bare_descent = box->level_bare_ascent = box->level_bare_descent = INT32_MIN;
   }
   box->invalid = box->invalid || line->invalid;
   box->inline_mode = box->inline_mode || line->gap < 0;
@@ -1043,6 +1044,10 @@ void glayinline_lay_share_box(LI_SharedBox * box, const LayoutLineState * line) 
   raise_to(&box->descent, under);
   raise_to(&box->level_ascent, over - line->loose_ascent);
   raise_to(&box->level_descent, under - line->loose_descent);
+  raise_to(&box->bare_ascent, over - line->marks_over);
+  raise_to(&box->bare_descent, under - line->marks_under);
+  raise_to(&box->level_bare_ascent, over - line->loose_ascent - line->marks_over);
+  raise_to(&box->level_bare_descent, under - line->loose_descent - line->marks_under);
   raise_to(&box->loose_ascent, line->loose_ascent);
   raise_to(&box->loose_descent, line->loose_descent);
   if (line->gap >= 0) raise_to(&box->gap, line->exact_gap);
@@ -1064,6 +1069,8 @@ void glayinline_lay_shared_box(const LI_Paragraph * p, const LI_SharedBox * box,
     const double more = box->tallest + box->over_growth + box->under_growth - (over + under);
     if (more > 0) *(box->loose_descent > 0 ? &under : &over) += more;
   }
+  line->marks_over = box->inline_mode ? box->level_ascent - box->level_bare_ascent : box->ascent - box->bare_ascent;
+  line->marks_under = box->inline_mode ? box->level_descent - box->level_bare_descent : box->descent - box->bare_descent;
   line->over_growth = box->over_growth;
   line->under_growth = box->under_growth;
   if (box->invalid || !glayinline_lay_held(over) || !glayinline_lay_held(under) || !glayinline_lay_held(box->gap)) {
@@ -1302,6 +1309,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     else {
       state.exact_ascent += grow_over;
       state.exact_descent += grow_under;
+      state.marks_over = grow_over;
+      state.marks_under = grow_under;
       settle(&state);
       if (p->vertical) {
         state.over_growth = grow_over;
