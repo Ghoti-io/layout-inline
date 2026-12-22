@@ -272,8 +272,15 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
   }
 }
 
+/** Where what is at @p at along a line is in a line turned half a turn: @p both is the sum of the band's two ends. */
+static GFNT_F26Dot6 turned_along(int64_t both, int64_t at) {
+  const int64_t to = both - at;
+
+  return to > INT32_MAX ? INT32_MAX : to < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)to;
+}
+
 /** Apply paragraph alignment and convert a line from line-relative to physical coordinates. */
-static void align_line(const LI_Paragraph * p, LI_Line * line,
+static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 indent,
     GFNT_F26Dot6 band_start, GFNT_F26Dot6 available, GFNT_F26Dot6 block_extent,
     bool vertical) {
   const bool para_rtl = line->rtl;   // the line's own inline base direction (CSS Text 3, 7.3)
@@ -388,26 +395,28 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
     }
   }
   if (p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR) {
-    const GFNT_F26Dot6 bw = block_extent, bh = whole_start + whole;
+    const GFNT_F26Dot6 bw = block_extent;
+    // Turned within the band the caller gave, which the indent has taken its part of at the line's start.
+    const int64_t bh = 2 * (int64_t)whole_start + whole + (para_rtl ? indent : -(int64_t)indent);
 
     line->box.x = bw - (line->box.x + line->box.width);
-    line->box.y = bh - (line->box.y + line->box.height);
-    line->offset = bh - (line->offset + line->extent);
+    line->box.y = turned_along(bh, (int64_t)line->box.y + line->box.height);
+    line->offset = turned_along(bh, (int64_t)line->offset + line->extent);
     line->baseline = bw - line->baseline;
     if (line->ink.width || line->ink.height) {
       line->ink.x = bw - (line->ink.x + line->ink.width);
-      line->ink.y = bh - (line->ink.y + line->ink.height);
+      line->ink.y = turned_along(bh, (int64_t)line->ink.y + line->ink.height);
     }
     for (size_t k = 0; k < line->box_count; k++) {
       LI_BoxPiece * piece = (LI_BoxPiece *)&line->boxes[k];
 
-      piece->pos = bh - (piece->pos + piece->size);
+      piece->pos = turned_along(bh, (int64_t)piece->pos + piece->size);
       piece->baseline = bw - piece->baseline;
     }
     for (size_t k = 0; k < line->run_count; k++) {
       LI_LineRun * run = (LI_LineRun *)&line->runs[k];
 
-      run->pos = bh - (run->pos + run->advance);
+      run->pos = turned_along(bh, (int64_t)run->pos + run->advance);
       {
         const GFNT_F26Dot6 before = run->edge_before;
 
@@ -421,9 +430,9 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
         LI_PlacedGlyph * glyph = (LI_PlacedGlyph *)&run->glyphs[g];
 
         glyph->pen_x = bw - glyph->pen_x;
-        glyph->pen_y = bh - glyph->pen_y;
+        glyph->pen_y = turned_along(bh, glyph->pen_y);
         glyph->x = bw - glyph->x;
-        glyph->y = bh - glyph->y;
+        glyph->y = turned_along(bh, glyph->y);
       }
     }
   }
@@ -431,6 +440,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line,
 
 /** Align every line and union the placed glyph ink boxes. */
 LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size_t line_count,
+    const size_t * starts, size_t line_base,
     const GFNT_F26Dot6 * band_starts, const GFNT_F26Dot6 * band_widths,
     GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent, bool vertical) {
   LI_Rect ink = {0, 0, 0, 0};
@@ -441,7 +451,8 @@ LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size
 
     GFNT_F26Dot6 available = band_widths[li];
     if (default_width == LI_LAYOUT_UNBOUNDED) available = widest;
-    align_line(p, line, band_starts[li], available, block_extent, vertical);
+    align_line(p, line, glayinline_lay_line_indent(p, line_base + li, starts[li]), band_starts[li], available, block_extent,
+        vertical);
     if (line->ink.width || line->ink.height) {
       if (ink_any) {
         GFNT_F26Dot6 r1 = ink.x + ink.width, b1 = ink.y + ink.height;

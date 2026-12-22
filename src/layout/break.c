@@ -313,23 +313,28 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
 }
 
 /**
- * Apply the paragraph's first-line or hanging indent to a callback band: @p line is the line's number and
- * @p start_unit the unit it starts at. With `indent_each_line` the lines that count as first are the paragraph's
+ * The paragraph's first-line or hanging indent of a line, which glayinline_lay_indent_band() applies to a callback band:
+ * @p line is the line's number and @p start_unit the unit it starts at. With `indent_each_line` the lines that count as first are the paragraph's
  * first and each that follows a forced break (CSS Text 3, `text-indent: each-line`).
  */
-bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band) {
+GFNT_F26Dot6 glayinline_lay_line_indent(const LI_Paragraph * p, size_t line, size_t start_unit) {
   const bool first = p->options.indent_each_line
       ? (start_unit == 0 || (start_unit <= p->unit_count && glayinline_lay_ends_line(&p->units[start_unit - 1])))
       : line == 0;
-  const bool apply = p->options.hanging_indent ? !first : first;
-  if (!apply || !p->options.text_indent) return true;
+
+  return first != p->options.hanging_indent ? p->options.text_indent : 0;
+}
+
+bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band) {
+  const GFNT_F26Dot6 indent = glayinline_lay_line_indent(p, line, start_unit);
+  if (!indent) return true;
   /* The indent is from the start edge (CSS Text 3, 8.1): the band's far end in a right-to-left
    * paragraph, where narrowing the band moves that edge and the near one stays. Bands are in the
    * line's logical frame; sideways-lr is turned after alignment. */
   const bool rtl = glayinline_lay_unit_rtl(p, start_unit);
-  int64_t start = (int64_t)band->start + (rtl ? 0 : p->options.text_indent);
-  int64_t width = (int64_t)band->width - p->options.text_indent;
-  if (band->width == LI_LAYOUT_UNBOUNDED && p->options.text_indent < 0) {
+  int64_t start = (int64_t)band->start + (rtl ? 0 : indent);
+  int64_t width = (int64_t)band->width - indent;
+  if (band->width == LI_LAYOUT_UNBOUNDED && indent < 0) {
     width = LI_LAYOUT_UNBOUNDED;
   }
   if (width < 0) width = 0;

@@ -128,7 +128,8 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
 static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, const LI_Segment * segments,
     size_t count, size_t unit, size_t limit, size_t line_base, GFNT_F26Dot6 top, BoxLine * lines, size_t * line_count,
     GFNT_F26Dot6 * height, bool * fits, GLAYINLINE_Error * error) {
-  const bool rtl = glayinline_lay_unit_rtl(p, unit);
+  // The segment the text begins in: the last where its line reads leftward, or upward (sideways-lr turns the line).
+  const bool from_far = glayinline_lay_unit_rtl(p, unit) != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
   size_t cursor = unit;
   size_t n = 0, run = state->hyphen_run;
   BoxLine fallback;
@@ -138,7 +139,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, LayoutState * state, c
   *fits = false;
   memset(&fallback, 0, sizeof fallback);
   for (size_t k = 0; k < count; k++) {
-    const size_t i = rtl ? count - 1 - k : k;
+    const size_t i = from_far ? count - 1 - k : k;
     LI_Band band;
     BoxLine line;
     BreakResult br;
@@ -732,6 +733,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
   GLAYINLINE_Result r = glayinline_lay_flow_anchors_init(&anchors, p, spec, error);
 
   if (r != GLAYINLINE_OK) return r;
+  state->line_base = spec->line_base;
   state->keep_lines = !glayinline_lay_flow_anchors_lead(&anchors);
   r = flow_boxes(p, spec, &anchors, state, error);
   glayinline_lay_flow_anchors_free(&anchors);

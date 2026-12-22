@@ -515,6 +515,7 @@ typedef struct {
   size_t hyphen_run_before;           // a flow's: ::GLAYINLINE_FlowOptions::hyphenated_lines_before
   bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
+  size_t line_base;              // a flow's: the lines that calls before this one placed
   bool keep_lines;               // the flow has an anchor after some text: `text-wrap` does not move its breaks
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
   Slice * slices;
@@ -627,6 +628,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
  *  ends_paragraph, the last of them is the paragraph's last). */
 bool glayinline_lay_hyphen_limits_hold(const LI_Paragraph * p, const size_t * starts, const bool * hyphened,
     size_t first, size_t count, size_t run_before, bool ends_paragraph);
+GFNT_F26Dot6 glayinline_lay_line_indent(const LI_Paragraph * p, size_t line, size_t start_unit);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
 /** A candidate line against its place: it fits, it is too wide (so is any longer one), or it is unusable for another reason. */
 typedef enum { BALANCE_FITS = 1, BALANCE_TOO_WIDE = 0, BALANCE_UNUSABLE = -1 } BalanceVerdict;
@@ -1066,6 +1068,7 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
 /* line_place.c */
 void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t slice_count);
 LI_Rect glayinline_lay_align_lines(const LI_Paragraph * p, LI_Line * lines, size_t line_count,
+    const size_t * starts, size_t line_base,
     const GFNT_F26Dot6 * band_starts, const GFNT_F26Dot6 * band_widths,
     GFNT_F26Dot6 default_width, GFNT_F26Dot6 widest, GFNT_F26Dot6 block_extent, bool vertical);
 

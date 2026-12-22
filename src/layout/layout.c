@@ -1181,7 +1181,7 @@ static void layout_process_finish(LayoutState * state, const LI_Paragraph * p,
   state->y = y;
   state->widest = widest;
   state->ink = glayinline_lay_align_lines(p, state->lines, state->line_count,
-      state->band_starts, state->band_widths, width, widest, y, vertical);
+      state->starts, state->line_base, state->band_starts, state->band_widths, width, widest, y, vertical);
 }
 
 /* Give the leaders of units [from, to) the room the line has left; the glyphs' advances go into @p tabadv. */

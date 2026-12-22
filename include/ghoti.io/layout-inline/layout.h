@@ -2267,7 +2267,11 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLI
 /** @brief The most segments a line box may have (::GLAYINLINE_FlowOptions::max_segments). */
 #define GLAYINLINE_SEGMENTS_MAX 4096
 
-/** @brief One free stretch of a line box along the line, in the caller's unit: x in horizontal text, y in vertical. */
+/**
+ * @brief One free stretch of a line box along the line, in the caller's unit: x in horizontal text, y in vertical, downward
+ * whichever way the line reads. Text goes on from the segment where its line begins: the last one for right-to-left text,
+ * and in ::GLAYINLINE_WRITING_SIDEWAYS_LR, whose lines read upward, for left-to-right text.
+ */
 typedef struct GLAYINLINE_Segment {
   double start;  ///< Where it begins; may be negative.
   double width;  ///< How long it is; not negative, finite.

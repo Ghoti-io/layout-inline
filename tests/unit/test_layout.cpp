@@ -21079,6 +21079,57 @@ TEST(LayoutFloats, AFloatIsBesideTheLineThatMeetsItOrBelowIt) {
   }
 }
 
+TEST(LayoutBoxes, AColumnReadUpwardIsInTheSegmentItWasGiven) {
+  // Segments are measured down the column; a line read upward begins at the foot of the lowest one.
+  Font font(latin(), true);
+  const auto lay = [&](GLAYINLINE_WritingMode mode, GFNT_BidiDirection direction, double indent, GLAYINLINE_Layout * out) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.writing_mode = mode;
+    options.direction = direction;
+    options.text_indent = indent;
+    Para para("AA AA", {font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    double word = 0;
+    for (size_t g = 0; g < 2; ++g) word += para.layout.lines[0].runs[0].glyphs[g].advance;
+    struct Two { double word; } two{word};
+    GLAYINLINE_FlowOptions flow{};
+    flow.ctx = &two;
+    flow.boxes = [](void * ctx, double, double, GLAYINLINE_Segment * s, size_t capacity, size_t * count, double *) {
+      const double w = static_cast<Two *>(ctx)->word;
+      if (capacity < 2) return GLAYINLINE_ERR_LIMIT;
+      s[0] = {w, w * 1.25};
+      s[1] = {w * 4, w * 1.25};
+      *count = 2;
+      return GLAYINLINE_OK;
+    };
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &flow, out, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(out->line_count, 2u);
+    const bool last_first = (mode == GLAYINLINE_WRITING_SIDEWAYS_LR) != (direction == GFNT_BIDI_RTL);
+    for (size_t i = 0; i < 2; ++i) {
+      const GLAYINLINE_Line & l = out->lines[i];
+      const double take = i ? 0 : indent;   // of the first line, at its start
+      const double start = (((i == 0) == last_first) ? word * 4 : word) + (last_first ? 0 : take);
+      EXPECT_NEAR(l.box.y, start, 1.0 / 32) << mode << direction << i << indent;
+      EXPECT_NEAR(l.box.height, word * 1.25 - take, 1.0 / 32);
+      EXPECT_NEAR(l.offset, last_first ? start + word * 0.25 - take : start, 1.0 / 32) << mode << direction << i << indent;
+      if (i == 1) {   // the first has a space at its end
+        EXPECT_NEAR(l.runs[0].pos, l.offset, 1.0 / 32);
+      }
+    }
+  };
+  for (GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_SIDEWAYS_RL,
+           GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    for (GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+      for (double indent : {0.0, 64.0, -64.0}) {
+        GLAYINLINE_Layout out{};
+        lay(mode, direction, indent, &out);
+        glayinline_layout_free(&out);
+      }
+    }
+  }
+}
+
 TEST(LayoutFloats, BoxEdgesBeforeAnAnchorCountAndThoseAfterItDoNot) {
   Font font(latin());
   const struct {
