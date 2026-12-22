@@ -12203,6 +12203,50 @@ TEST(LayoutInlineObject, ATransparentObjectAddsNoBreakOpportunity) {
   }
 }
 
+// Two objects of 160 among text: what the paragraph's min-content width is where each `(` is glue and each `[` is not.
+TEST(LayoutInlineObject, AGlueObjectHasNoBreakBesideItButAtASpace) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject glue{}, plain{};
+  glue.advance = plain.advance = 160;
+  glue.ascent = plain.ascent = 320;
+  glue.break_glue = true;
+  plain.break_before = plain.break_after = true;
+  auto min = [&](const std::string & what, bool anywhere = false) {
+    std::string text;
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (char c : what) {
+      GLAYINLINE_TextSpan sp{};
+      const bool object = c == '(' || c == '[';
+      const std::string one = object ? "\xEF\xBF\xBC" : c == '|' ? "\xE2\x80\x8B" : std::string(1, c);
+      sp.length = one.size();
+      sp.style.faces = faces;
+      sp.style.face_count = 1;
+      sp.style.size = kSize;
+      sp.style.inline_object = c == '(' ? &glue : c == '[' ? &plain : nullptr;
+      spans.push_back(sp);
+      text += one;
+    }
+    GLAYINLINE_ParagraphOptions options{};
+    options.overflow_wrap = anywhere ? GLAYINLINE_OVERFLOW_WRAP_ANYWHERE : GLAYINLINE_OVERFLOW_WRAP_NORMAL;
+    Para para(text, spans, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK) << what;
+    double m = -1;
+    EXPECT_EQ(glayinline_paragraph_min_content(para.p, &m), GLAYINLINE_OK) << what;
+    return m;
+  };
+  EXPECT_EQ(min("(("), 320);
+  EXPECT_EQ(min("[["), 160);
+  EXPECT_EQ(min("A(B"), 2 * kLetter + 160);
+  EXPECT_EQ(min("A[B"), std::max<double>(kLetter, 160));
+  EXPECT_EQ(min("( ("), 160);
+  EXPECT_EQ(min("(|("), 160);
+  EXPECT_EQ(min("(["), 320) << "nor does what follows it add one";
+  EXPECT_EQ(min("[("), 160) << "but what is before it does";
+  EXPECT_EQ(min("((", true), 320) << "overflow-wrap: anywhere has no opportunity beside it either";
+  EXPECT_EQ(min("AB(", true), kLetter + 160) << "but between the letters";
+}
+
 TEST(LayoutInlineObject, ABreakThatWasThereBeforeATransparentObjectIsStillTaken) {
   BoxText box("AB ", "CD", true);
   Para para(box.text, box.spans);

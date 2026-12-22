@@ -106,6 +106,7 @@ typedef struct LI_InlineObject {
   GLAYINLINE_BaselineShift baseline_shift;
   int32_t baseline_shift_value;
   bool break_transparent; ///< The opportunities are those of the text without the object.
+  bool break_glue;        ///< The opportunities are those of the text with a no-break space for the object.
   bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
   bool leader;            ///< As ::GLAYINLINE_InlineObject::leader.
   GLAYINLINE_WrapBreak wrap_before; ///< As ::GLAYINLINE_InlineObject::wrap_before.

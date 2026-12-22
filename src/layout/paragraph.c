@@ -1638,6 +1638,12 @@ static const GLAYINLINE_TextRules * boundary_rules(const LI_Paragraph * p, size_
   return &p->rules[p->bound_rules ? p->bound_rules[at] : 0];
 }
 
+/* Whether span `s` is an object the text breaks around as around a no-break space (GLAYINLINE_InlineObject::break_glue). */
+static bool span_glue(const CreateState * cs, size_t s) {
+  const LI_InlineObject * o = cs->spans[s].style.inline_object;
+  return o && o->break_glue && !o->break_transparent && cs->span_cp[s] < cs->n && cs->span_cp[s + 1] == cs->span_cp[s] + 1;
+}
+
 static GUNI_LineBreakTailoring rules_tailoring(const GLAYINLINE_TextRules * r) {
   return r->line_break == GLAYINLINE_LINE_BREAK_STRICT ? GUNI_LINE_BREAK_STRICT
       : r->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
@@ -2732,6 +2738,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     {
       size_t skipped = 0;
       bool * skip = NULL;
+      bool glue = false;
 
       for (size_t s = 0; s < span_count; s++) {
         if (spans[s].style.inline_object && spans[s].style.inline_object->break_transparent
@@ -2742,6 +2749,9 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           }
           skip[cs->span_cp[s]] = true;
           skipped++;
+        }
+        else if (span_glue(cs, s)) {
+          glue = true;
         }
       }
       if (cs->collapsed) {
@@ -2756,7 +2766,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           skipped++;
         }
       }
-      if (skipped) {
+      if (skipped || glue) {
         reduced = allocator->malloc_fn(allocator->ctx, (cs->n - skipped + 1) * sizeof *reduced);
         to_full = allocator->malloc_fn(allocator->ctx, (cs->n - skipped + 1) * sizeof *to_full);
         if (!reduced || !to_full) {
@@ -2767,23 +2777,29 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         }
         bn = 0;
         for (size_t i = 0; i <= cs->n; i++) {
-          if (i == cs->n || !skip[i]) {
+          if (i == cs->n || !skip || !skip[i]) {
             to_full[bn] = i;   /* the boundary before this code point, before any object that precedes it */
             if (i < cs->n) reduced[bn] = cs->cps[i];
             if (i < cs->n) bn++;
+          }
+        }
+        {
+          size_t last = cs->n;
+          while (skip && last > 0 && skip[last - 1]) last--;
+          to_full[bn] = last;
+        }
+        for (size_t s = 0, b = 0; glue && s < span_count; s++) {
+          if (span_glue(cs, s)) {
+            while (b < bn && to_full[b] != cs->span_cp[s]) b++;
+            if (b < bn) reduced[b] = 0xA0;
           }
         }
         /* The boundary before the objects that sit before reduced code point b is the one after the code point
          * before it: to_full[b] above is the boundary of b itself, so walk back over the skipped ones. */
         for (size_t b = 0; b < bn; b++) {
           size_t full = to_full[b];
-          while (full > 0 && skip[full - 1]) full--;
+          while (skip && full > 0 && skip[full - 1]) full--;
           to_full[b] = full;
-        }
-        {
-          size_t last = cs->n;
-          while (last > 0 && skip[last - 1]) last--;
-          to_full[bn] = last;
         }
         bcps = reduced;
       }
@@ -3559,8 +3575,13 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       if (u->object) {
         const LI_InlineObject * object = p->runs[u->run].object;
         u->opportunity = u->opportunity || object->break_after;
+        if (object->break_glue) {
+          u->emergency = false;
+          if (i > 0) p->units[i - 1].emergency = false;
+        }
         if (u->cp_start && i > 0) {
-          p->units[i - 1].opportunity = p->units[i - 1].opportunity || object->break_before;
+          const LI_InlineObject * before = p->units[i - 1].object ? p->runs[p->units[i - 1].run].object : NULL;
+          p->units[i - 1].opportunity = p->units[i - 1].opportunity || (object->break_before && !(before && before->break_glue));
         }
       }
     }

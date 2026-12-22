@@ -268,6 +268,14 @@ typedef struct GLAYINLINE_InlineObject {
    */
   bool break_transparent;
   /**
+   * The object is glue: the opportunities are those of the text with a no-break space in its place (UAX #14, class GL).
+   * There is none on either side of it, except before it after a space or a zero-width space, and those of the
+   * neighbour before it (its `break_after`); the `break_before` of the object after it adds none. For an image in a
+   * table cell while its min-content width is measured (the Quirks Mode Standard's table cell width calculation
+   * quirk). Not with `break_before`, `break_after` or `break_transparent`, which take precedence.
+   */
+  bool break_glue;
+  /**
    * The object takes no part in the height of the line box it is on: its own extent is not counted, and it does not
    * make the struts of the boxes it is in count on that line (another character of theirs still does). It is still
    * placed by its alignment, so it may stand outside the line box. For an empty inline box that the Quirks Mode
