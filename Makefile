@@ -263,6 +263,9 @@ TEST_EXECUTABLES := $(addprefix $(APP_DIR)/,$(addsuffix $(EXE_EXTENSION),$(TEST_
 EXAMPLE_SOURCES := $(shell find examples -type f -name '*.c' 2>/dev/null)
 EXAMPLES := $(patsubst examples/%.c,$(APP_DIR)/examples/%$(EXE_EXTENSION),$(EXAMPLE_SOURCES))
 
+WORK_TARGET := $(BASE_NAME_PREFIX)-work.a
+WORK_ARCHIVE := ./build/$(BUILD)-work/apps/$(WORK_TARGET)
+
 all: $(APP_DIR)/$(TARGET) $(APP_DIR)/$(STATIC_TARGET) ## Build shared + static libraries
 
 TEST_DEPFILES := $(foreach pair,$(TEST_PAIRS),$(OBJ_DIR)/tests/$(basename $(notdir $(word 1,$(subst |, ,$(pair))))).d)
@@ -583,6 +586,35 @@ else
 endif
 
 ####################################################################
+# Counted work: the library with a count of its basic blocks, in a tree of its own
+####################################################################
+
+# A library that builds on this one can hold the work of a page to its size only if it sees the work done here, where most
+# of a paragraph's is. So on Linux an archive of the same sources is installed beside the library, in which every basic
+# block calls __sanitizer_cov_trace_pc(), which the program that links it defines. Its path is the `work_library` variable
+# of the .pc file. Nothing links it that does not ask for it by that name.
+WORK_FLAGS := -fsanitize-coverage=trace-pc
+WORK_BUILD_DIR := ./build/$(BUILD)-work
+WORK_OBJ_DIR := $(WORK_BUILD_DIR)/objects
+WORK_FLAGS_STAMP := $(WORK_OBJ_DIR)/.flags
+WORK_LIBOBJECTS := $(patsubst src/%.c,$(WORK_OBJ_DIR)/%.o,$(SOURCES))
+-include $(WORK_LIBOBJECTS:.o=.d)
+
+$(WORK_OBJ_DIR)/%.o: src/%.c $(WORK_FLAGS_STAMP) | $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(LIB_CFLAGS) $(WORK_FLAGS) $(INCLUDE) -c $< -MMD -MP -MF $(@:.o=.d) -o $@
+
+$(WORK_ARCHIVE): $(WORK_LIBOBJECTS)
+	@mkdir -p $(@D)
+	@rm -f $@
+	ar rcs $@ $^
+
+$(WORK_FLAGS_STAMP): force-flags
+	@mkdir -p $(@D)
+	@printf '%s\n' '$(CC) $(LIB_CFLAGS) $(WORK_FLAGS) $(INCLUDE)' > $@.new
+	@cmp -s $@.new $@ 2>/dev/null && rm -f $@.new || mv -f $@.new $@
+
+####################################################################
 # ASan + UBSan, in their own tree
 ####################################################################
 
@@ -669,12 +701,13 @@ LDCONF_INSTALL_PATH ?= /etc/ld.so.conf.d
 PC_REQUIRES := $(DEP_PCS)
 PKGCONFIG_INSTALL_PATH ?= $(PC_INSTALL_PATH)
 
-install: all ## Install the library
+install: all $(if $(filter Linux,$(OS_NAME)),$(WORK_ARCHIVE)) ## Install the library
 	@mkdir -p $(LIB_INSTALL_PATH)/$(SUITE)
 ifeq ($(OS_NAME), Linux)
 	@cp $(APP_DIR)/$(TARGET) $(LIB_INSTALL_PATH)/$(SUITE)/
 	@ln -f -s $(TARGET) $(LIB_INSTALL_PATH)/$(SUITE)/$(SO_NAME)
 	@ln -f -s $(SO_NAME) $(LIB_INSTALL_PATH)/$(SUITE)/$(BASE_NAME)
+	@cp $(WORK_ARCHIVE) $(LIB_INSTALL_PATH)/$(SUITE)/
 	@if [ -n "$(LDCONF_INSTALL_PATH)" ]; then mkdir -p $(LDCONF_INSTALL_PATH); fi
 	@if [ -n "$(LDCONF_INSTALL_PATH)" ]; then echo "$(LIB_INSTALL_PATH)/$(SUITE)" > $(LDCONF_INSTALL_PATH)/$(SUITE)-$(PROJECT)$(BRANCH).conf; fi
 endif
@@ -692,7 +725,7 @@ endif
 		cp -r $(GEN_DIR)/ghoti.io $(INCLUDE_INSTALL_PATH)/$(SUITE)/$(PROJECT)$(BRANCH)/ ; \
 	fi
 	@mkdir -p $(PKGCONFIG_INSTALL_PATH)
-	@cat pkgconfig/$(SUITE)-$(PROJECT).pc | sed 's/(SUITE)/$(SUITE)/g; s/(PROJECT)/$(PROJECT)/g; s/(BRANCH)/$(BRANCH)/g; s/(VERSION)/$(VERSION)/g; s|(PC_LIB_DIR)|$(PC_LIB_DIR)|g; s|(PC_INCLUDE_DIR)|$(PC_INCLUDE_DIR)|g; s|(REQUIRES)|$(PC_REQUIRES)|g' > $(PKGCONFIG_INSTALL_PATH)/$(SUITE)-$(PROJECT)$(BRANCH).pc
+	@cat pkgconfig/$(SUITE)-$(PROJECT).pc | sed 's/(SUITE)/$(SUITE)/g; s/(PROJECT)/$(PROJECT)/g; s/(BRANCH)/$(BRANCH)/g; s/(VERSION)/$(VERSION)/g; s|(PC_LIB_DIR)|$(PC_LIB_DIR)|g; s|(PC_INCLUDE_DIR)|$(PC_INCLUDE_DIR)|g; s|(REQUIRES)|$(PC_REQUIRES)|g; s|(WORK_LIBRARY)|$(if $(filter Linux,$(OS_NAME)),$(PC_LIB_DIR)/$(WORK_TARGET))|g' > $(PKGCONFIG_INSTALL_PATH)/$(SUITE)-$(PROJECT)$(BRANCH).pc
 ifeq ($(OS_NAME), Linux)
 	@if [ -n "$(LDCONF_INSTALL_PATH)" ]; then ldconfig >> /dev/null 2>&1; fi
 endif
@@ -700,7 +733,7 @@ endif
 
 uninstall: ## Delete the installed files
 ifeq ($(OS_NAME), Linux)
-	@rm -f $(LIB_INSTALL_PATH)/$(SUITE)/$(BASE_NAME)*
+	@rm -f $(LIB_INSTALL_PATH)/$(SUITE)/$(BASE_NAME)* $(LIB_INSTALL_PATH)/$(SUITE)/$(WORK_TARGET)
 	@rm -f $(LDCONF_INSTALL_PATH)/$(SUITE)-$(PROJECT)$(BRANCH).conf
 endif
 ifeq ($(OS_NAME), Windows)

@@ -1,3 +1,5 @@
+work_library=(WORK_LIBRARY)
+
 Name: Ghoti.io Layout Inline(BRANCH)
 Description: Line and paragraph layout over shaped text
 Version: (VERSION)

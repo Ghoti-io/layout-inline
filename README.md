@@ -98,6 +98,11 @@ sudo make install
 Pass `PREFIX=` to every `make` command to build against, and install into, a
 prefix of your own.
 
+On Linux the install holds a second archive, which the `.pc` file names in its
+variable `work_library`: the same library with a call of
+`__sanitizer_cov_trace_pc` in every basic block, for a program that measures
+how much work a text takes. Nothing links it unless it asks for it.
+
 | Target | What it does |
 | --- | --- |
 | `make test` | The unit tests, the unit-layout snapshot, that the phrase model was made from its committed labels and trainer, the committed fuzz seeds, and the symbol and build checks |
