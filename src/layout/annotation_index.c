@@ -62,7 +62,9 @@ GLAYINLINE_Result glayinline_lay_index_annotations(LI_Paragraph * p) {
     const PAnnotation * a = &p->annotations[i];
     keys[i] = (IndexKey){a->unit_start, a->cp_start, a->cp_end, i};
   }
-  qsort(keys, count, sizeof *keys, key_order);
+  if (count > 1) {
+    qsort(keys, count, sizeof *keys, key_order);
+  }
   for (size_t k = 0; k < count; k++) {
     PAnnotation * a = &p->annotations[keys[k].index];
     p->annotation_order[k] = keys[k].index;

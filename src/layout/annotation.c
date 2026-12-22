@@ -1372,7 +1372,9 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
       if (b && b <= box_count) is_base[b - 1] = true;
     }
   }
-  qsort(order, out_i, sizeof *order, length_order);
+  if (out_i > 1) {
+    qsort(order, out_i, sizeof *order, length_order);
+  }
   reserve_rubies(p, is_base, order);
   allocator->free_fn(allocator->ctx, order);
   allocator->free_fn(allocator->ctx, is_base);

@@ -2430,7 +2430,9 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
     wraps[count++] = (BidiWrap){0, 2, SIZE_MAX, 0, open[0]};
     wraps[count++] = (BidiWrap){cs->n, 1, SIZE_MAX, SIZE_MAX, close[0]};
   }
-  qsort(wraps, count, sizeof *wraps, bidi_wrap_order);
+  if (count > 1) {
+    qsort(wraps, count, sizeof *wraps, bidi_wrap_order);
+  }
 
   const size_t total = cs->n + count;
   uint32_t * wrapped = allocator->calloc_fn(allocator->ctx, total, sizeof *wrapped);

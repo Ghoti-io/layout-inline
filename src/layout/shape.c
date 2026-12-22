@@ -149,7 +149,9 @@ static size_t section(const GLAYINLINE_Shape * shape, const Region * region, int
     }
     first = end;
   }
-  qsort(c, count, sizeof *c, compare_cross);
+  if (count > 1) {
+    qsort(c, count, sizeof *c, compare_cross);
+  }
   {
     int winding = 0;
 
@@ -605,7 +607,9 @@ static GLAYINLINE_Result shape_create_inner(const GLAYINLINE_ShapeOptions * opti
       shape->ys[shape->y_count++] = shape->regions[i].pts[2 * p + 1];
     }
   }
-  qsort(shape->ys, shape->y_count, sizeof *shape->ys, compare_i64);
+  if (shape->y_count > 1) {
+    qsort(shape->ys, shape->y_count, sizeof *shape->ys, compare_i64);
+  }
   *out = shape;
   return GLAYINLINE_OK;
 }
