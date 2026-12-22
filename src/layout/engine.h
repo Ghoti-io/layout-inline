@@ -834,6 +834,7 @@ typedef struct LI_Layout {
   bool truncated;        ///< True when text was dropped by the line limit or the width.
   size_t next_byte;      ///< Where the text goes on after the last line; its length when all of it was laid out.
   bool stopped_by_budget; ///< The search for room used its whole budget before the text was placed.
+  bool clamped;          ///< Lines past the end of the range across them were put at it.
   /**
    * The ink box: the union of the lines' ink, from the glyphs' outline bounds at
    * their placed positions. It differs from the typographic box (width by

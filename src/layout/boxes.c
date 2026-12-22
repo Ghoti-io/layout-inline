@@ -568,7 +568,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     }
   }
   state->line_count = 0;
-  state->stopped_by_caller = state->list_left = false;
+  state->stopped_by_caller = state->list_left = state->clamped = false;
   state->hyphen_run = spec->hyphenated_before;
   for (size_t i = 0; i < state->group_count; i++) {
     group[i].lines = 0;
@@ -747,6 +747,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         goto lay_again;
       }
     }
+    top = glayinline_lay_line_place(state, top, height);
     // The box's lines.
     for (size_t k = 0; k < filled; k++) {
       const size_t li = state->line_count++;
@@ -779,11 +780,6 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       }
     }
     box++;
-    if (height > 0 && top + height > INT32_MAX) {
-      r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-          "line block position exceeds the coordinate range");
-      goto out;
-    }
     top += height;
     {
       // The text goes on from the furthest unit any line of the box reached (they lie in the text's order).

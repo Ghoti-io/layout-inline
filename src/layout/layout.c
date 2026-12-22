@@ -235,18 +235,18 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       if (!glayinline_lay_indent_band(p, li, state->starts[li], &band)) band.width_part = room.part;
       state->start_parts[li] = band.start_part;
       state->width_parts[li] = band.width_part;
-      state->line_tops[li] = top;
       /* The entry past the last line is not filled in yet, so the last line is measured to the text's end. */
       LayoutLineState measured = glayinline_lay_measure_line(p, state->starts[li],
           li + 1 < state->line_count ? state->starts[li + 1] : p->unit_count,
           (LI_Room){state->band_widths[li], band.width_part}, top,
           p->options.tabs_from_container ? state->band_starts[li] : 0,
           state->ew, state->tabadv, state->ruby_reclaim, state->spacing_trim);
-      if (measured.invalid || measured.thickness < 0
-          || top > INT32_MAX - measured.thickness) {
+      if (measured.invalid || measured.thickness < 0) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "line metrics exceed the supported layout range");
       }
+      top = (GFNT_F26Dot6)glayinline_lay_line_place(state, top, measured.thickness);
+      state->line_tops[li] = top;
       top += measured.thickness;
     }
   }
@@ -401,6 +401,7 @@ static void layout_state_finish(LayoutState * state, LI_Layout * out,
   out->truncated = truncated;
   out->next_byte = state->next_unit >= p->unit_count ? p->cp_byte[p->length] : p->cp_byte[p->units[state->next_unit].cp_start];
   out->stopped_by_budget = state->stopped_by_budget;
+  out->clamped = state->clamped;
   out->ink = ink;
   out->allocator = state->allocator;
   out->storage_ = state->storage;

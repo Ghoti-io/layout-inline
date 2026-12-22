@@ -38,7 +38,8 @@
  * round trip round_half_away((n / s) * s) is n, so a width this library returns, passed back as an inline size,
  * is the same 26.6 width and breaks the same way. Every input is checked: NaN is refused, an infinity is
  * refused except GLAYINLINE_UNBOUNDED where a width may be unbounded, a negative value where none is
- * meaningful is refused, and a value outside 26.6's range at the scale is GLAYINLINE_ERR_LIMIT.
+ * meaningful is refused. A length of a paragraph outside 26.6's range at the scale is made shorter (held() and what
+ * follows it); any other value outside it is GLAYINLINE_ERR_LIMIT.
  */
 
 #include "engine.h"
@@ -54,12 +55,11 @@
 #define API_MAX_EM (256.0 * 64.0)
 /** The largest magnitude a converted length may have: inside int32, with room for the engine's sums. */
 #define API_LIMIT ((double)(INT32_MAX / 2))
-/* An object longer than this is a large one, and what the large ones of a paragraph may take in all: along the line,
- * where their sum and the text's stay in the range a width has (layout_beyond_range()), and across it, where the lines'
- * sum stays in 31 bits. */
+/* A length longer than this is a large one, and what the large ones of a paragraph may take in all, each as often as a line has it: along the line, where their sum and the text's stay in the range a width has (layout_beyond_range()), and across it,
+ * where the lines' sum stays in 31 bits. */
 #define API_LARGE (API_LIMIT / 1024)
 #define API_ALONG (API_LIMIT * 0.75)
-/* An indent longer than this is held to it: half the range, which leaves the line's text the other half. */
+/* An indent longer than this is held to it: half the range, which leaves the rest of the line the other half. */
 #define API_INDENT 536870912.0
 #define API_ACROSS (API_LIMIT * 1.75)
 
@@ -151,7 +151,7 @@ static double choose_scale(double size, double upem, double lo, double hi) {
   while (j0 < 64 && lo * times_pow2(upem, j0) / size < API_MIN_EM) {
     j0++;
   }
-  while (jcap > -64 && hi * times_pow2(upem, jcap) / size > API_MAX_EM) {
+  while (jcap > -1100 && hi * times_pow2(upem, jcap) / size > API_MAX_EM) {
     jcap--;
   }
   j = j0 > 0 ? j0 : 0;
@@ -213,6 +213,15 @@ static GLAYINLINE_Result along_in(double v, double scale, bool sign, GFNT_F26Dot
   if (magnitude(rest) < 1.0 / 1048576) rest = 0;
   *part = (LI_Part)round_half_away(rest * (double)LI_PART_ONE);
   return r;
+}
+
+/** @p v at the end of the range of @p scale where it is past it, and *@p clamped set; NaN and the infinities as they are. */
+static double held_place(double v, double scale, bool * clamped) {
+  if (not_finite(v) || !(magnitude(v * scale) > API_LIMIT)) {
+    return v;
+  }
+  *clamped = true;
+  return (v < 0 ? -(API_LIMIT - 1) : API_LIMIT - 1) / scale;
 }
 
 /** A ratio in (a multiple, a fraction): finite, nonnegative unless @p sign, as 16.16. */
@@ -278,36 +287,183 @@ typedef struct {
   LI_InlineObject * objects;
   size_t object_count;
   size_t object_cap;
-  double along, across;   ///< The steps the large objects have taken of API_ALONG and API_ACROSS.
+  double along, across;   ///< The steps the large lengths have taken of API_ALONG and API_ACROSS.
+  double line_height, line_step, tab, line_padding;   ///< The longest large ones so far, in steps, where only the longest counts.
+  double tabs;            ///< The tabs in the text.
+  double spacing;         ///< The longest a letter or word spacing of the text at hand may be, in steps (hold_spacing()).
+  bool no_wrap;           ///< The text is on one line, or on those its forced breaks make.
+  bool breaks;            ///< A line feed in the text is a forced break.
   bool clamped;
   bool ruby_em_leading;   // GLAYINLINE_ParagraphOptions::ruby_em_leading, for the annotations
 } Convert;
 
-/** A length of an object, no longer than one may be and than the large ones have left of @p all, of which it is taken. */
-static double clamped_length(Convert * c, double v, double all, double * taken) {
-  const double room = all - *taken < API_LIMIT ? all - *taken : API_LIMIT;
+static double least_of(double a, double b) {
+  return a < b ? a : b;
+}
 
-  if (not_finite(v) || !(v * c->scale > API_LARGE)) {
+static double most_of(double a, double b) {
+  return a > b ? a : b;
+}
+
+/** @p v with the magnitude @p steps, which is less than its own; the paragraph is then a clamped one. */
+static double shortened(Convert * c, double v, double steps) {
+  /* A step under the limit, which the quotient times the scale may be a little over. */
+  steps = glayinline_lay_f64(glayinline_lay_i64(least_of(steps, API_LIMIT - 1))) / c->scale;
+  c->clamped = true;
+  return v < 0 ? -steps : steps;
+}
+
+/**
+ * A length no longer than one may be and than the large ones have left of @p all, of which it is taken. None is made shorter
+ * than @p floor.
+ */
+static double held(Convert * c, double v, double floor, double all, double * taken) {
+  const double steps = magnitude(v) * c->scale;
+  const double room = most_of(least_of(all - *taken, API_LIMIT), floor);
+
+  if (not_finite(v) || !(steps > API_LARGE)) {
     return v;
   }
-  if (v * c->scale > room) {
-    c->clamped = true;
-    v = glayinline_lay_f64(glayinline_lay_i64(room)) / c->scale;
+  *taken += least_of(steps, room);
+  return steps > room ? shortened(c, v, room) : v;
+}
+
+/** A length of an inline object. */
+static double held_object(Convert * c, double v, double all, double * taken) {
+  return held(c, v, 0, all, taken);
+}
+
+/** As held(), of a length of which a line has the longest and not the sum: @p longest is that, in steps. */
+static double held_longest(Convert * c, double v, double uses, double all, double * taken, double * longest) {
+  const double steps = magnitude(v) * c->scale;
+
+  if (not_finite(v) || !(steps > API_LARGE)) {
+    return v;
   }
-  *taken += v * c->scale;
-  return v;
+  if (steps > *longest) {
+    const double room = most_of(least_of(*longest + most_of(all - *taken, 0) / most_of(uses, 1), API_LIMIT), API_LARGE);
+    const double most = least_of(steps, room);
+
+    *taken += most_of(most - *longest, 0) * uses;
+    *longest = most_of(most, *longest);
+  }
+  return steps > *longest ? shortened(c, v, *longest) : v;
+}
+
+/** An edge of a box along the line. */
+static double held_edge(Convert * c, double v) {
+  return held(c, v, API_LARGE, API_ALONG, &c->along);
+}
+
+/** A length across the line. The lines themselves are held where they are stacked (LI_BLOCK_END). */
+static double held_across(Convert * c, double v) {
+  return held(c, v, API_LARGE, API_ACROSS, &c->across);
+}
+
+/** The most steps a line of a text has of spacing, where none is longer than @p most: a line ends only at a forced break. */
+static double spacing_of_line(const Convert * c, const char * text, size_t length, const GLAYINLINE_TextSpan * spans,
+    size_t span_count, const GLAYINLINE_TextStyle * style, double most) {
+  double line = 0, longest = 0;
+  size_t at = 0;
+
+  for (size_t i = 0; i < (spans ? span_count : 1) && at < length; i++) {
+    const GLAYINLINE_TextStyle * own = spans ? &spans[i].style : style;
+    const size_t end = spans && spans[i].length < length - at ? at + spans[i].length : length;
+    const double words = least_of(magnitude(own->word_spacing) * c->scale, most);
+    /* A case mapping gives at most three letters for one. */
+    const double letters = least_of(magnitude(own->letter_spacing) * c->scale, most) * (own->text_transform ? 3 : 1);
+
+    while (at < end) {
+      uint32_t cp = 0;
+      bool valid = false;
+      const size_t bytes = guni_utf8_decode(text + at, end - at, &cp, &valid);
+
+      at += bytes ? bytes : 1;
+      if (cp == '\n' && c->breaks) {
+        line = 0;
+        continue;
+      }
+      line += letters + (glayinline_lay_is_word_separator(cp) ? words : 0);
+      longest = most_of(longest, line);
+    }
+  }
+  return longest;
+}
+
+/**
+ * Find Convert::spacing for a text, of the style of each of its spans or, with none, of @p style: a letter and a word spacing are
+ * used as often as the text has letters and spaces, so the longest of them are held to the greatest length with which its longest
+ * line is in the range. That is the whole range a paragraph's content has where the text wraps, whose lines are shorter, and as
+ * much of API_ALONG as is left where it does not or one alone is a large length. What it takes counts for the edges.
+ */
+static void hold_spacing(Convert * c, const char * text, size_t length, const GLAYINLINE_TextSpan * spans, size_t span_count,
+    const GLAYINLINE_TextStyle * style) {
+  const double left = most_of(API_ALONG - c->along, API_LARGE);
+  double greatest = 0, sum;
+
+  c->spacing = API_LIMIT;
+  for (size_t i = 0; i < (spans ? span_count : 1); i++) {
+    const GLAYINLINE_TextStyle * own = spans ? &spans[i].style : style;
+
+    if (not_finite(own->letter_spacing) || not_finite(own->word_spacing)) {
+      return;   /* refused where it is read */
+    }
+    greatest = most_of(greatest, most_of(magnitude(own->letter_spacing), magnitude(own->word_spacing)) * c->scale);
+  }
+  if (!text || greatest * 4 * (double)length <= API_LARGE) {
+    return;   /* of no letter, or too short to count */
+  }
+  const double all = c->no_wrap || greatest > API_LARGE ? left : 2 * left;
+
+  sum = spacing_of_line(c, text, length, spans, span_count, style, API_LIMIT);
+  if (sum > all) {
+    int64_t low = 0, high = glayinline_lay_i64(API_LIMIT);
+
+    while (low < high) {
+      const int64_t middle = low + (high - low + 1) / 2;
+
+      if (spacing_of_line(c, text, length, spans, span_count, style, glayinline_lay_f64(middle)) <= all) {
+        low = middle;
+      }
+      else {
+        high = middle - 1;
+      }
+    }
+    c->spacing = glayinline_lay_f64(low);
+    sum = spacing_of_line(c, text, length, spans, span_count, style, c->spacing);
+  }
+  if (sum > API_LARGE) {
+    c->along += sum;
+  }
+}
+
+/** A spacing of the text hold_spacing() was given. */
+static double held_spacing(Convert * c, double v) {
+  return !not_finite(v) && magnitude(v) * c->scale > c->spacing ? shortened(c, v, c->spacing) : v;
 }
 
 /**
  * The first-line indent, no longer than API_INDENT: a style sheet hides text with one of any length (`text-indent:
  * -1000000em`), and past that every one puts the line in the same place, far outside its box.
  */
-static double clamped_indent(Convert * c, double v) {
-  if (not_finite(v) || !(magnitude(v) * c->scale > API_INDENT)) {
+static double held_indent(Convert * c, double v) {
+  const double steps = magnitude(v) * c->scale;
+
+  if (not_finite(v) || !(steps > API_LARGE)) {
     return v;
   }
-  c->clamped = true;
-  return (v < 0 ? -API_INDENT : API_INDENT) / c->scale;
+  c->along += least_of(steps, API_INDENT);
+  return steps > API_INDENT ? shortened(c, v, API_INDENT) : v;
+}
+
+/** A length that is compared with the room of a line and never added to it. */
+static double held_room(Convert * c, double v) {
+  return not_finite(v) || !(magnitude(v) * c->scale > API_LIMIT) ? v : shortened(c, v, API_LIMIT);
+}
+
+/** A baseline shift's value, held where it is a length. */
+static double shift_of(Convert * c, GLAYINLINE_BaselineShift kind, double v) {
+  return kind == GLAYINLINE_BASELINE_SHIFT_LENGTH ? held_across(c, v) : v;
 }
 
 static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * o, const LI_InlineObject ** out) {
@@ -326,11 +482,11 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   }
   n = &c->objects[c->object_count];
   memset(n, 0, sizeof *n);
-  if ((r = along_in(clamped_length(c, o->advance, API_ALONG, &c->along), c->scale, false, &n->advance,
+  if ((r = along_in(held_object(c, o->advance, API_ALONG, &c->along), c->scale, false, &n->advance,
                &n->advance_part)) != GLAYINLINE_OK
-      || (r = exact_in(clamped_length(c, o->ascent, API_ACROSS, &c->across), c->scale, true, &n->exact_ascent)) != GLAYINLINE_OK
-      || (r = exact_in(clamped_length(c, o->descent, API_ACROSS, &c->across), c->scale, true, &n->exact_descent)) != GLAYINLINE_OK
-      || (r = align_in(o->baseline_shift, o->baseline_shift_value, c->scale, &n->baseline_shift_value,
+      || (r = exact_in(held_object(c, o->ascent, API_ACROSS, &c->across), c->scale, true, &n->exact_ascent)) != GLAYINLINE_OK
+      || (r = exact_in(held_object(c, o->descent, API_ACROSS, &c->across), c->scale, true, &n->exact_descent)) != GLAYINLINE_OK
+      || (r = align_in(o->baseline_shift, shift_of(c, o->baseline_shift, o->baseline_shift_value), c->scale, &n->baseline_shift_value,
               &n->baseline_shift_exact)) != GLAYINLINE_OK) {
     return r;
   }
@@ -425,6 +581,7 @@ static GLAYINLINE_Result spacing_in(const GLAYINLINE_TextSpacingValues * s, LI_S
 }
 
 static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, LI_TextStyle * o) {
+  const double letter_spacing = held_spacing(c, s->letter_spacing);
   GLAYINLINE_Result r;
 
   memset(o, 0, sizeof *o);
@@ -511,26 +668,30 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->metrics_step = s->metrics_step * c->scale;
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = exact_in(s->size, c->scale, false, &o->exact_size)) != GLAYINLINE_OK
-      || (r = to26(s->letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
-      || (r = to26(s->word_spacing, c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
-      || (r = to26(s->line_padding, c->scale, true, &o->line_padding)) != GLAYINLINE_OK
-      || (r = align_in(s->baseline_shift, s->baseline_shift_value, c->scale, &o->baseline_shift_value,
+      || (r = to26(letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
+      || (r = to26(held_spacing(c, s->word_spacing), c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
+      || (r = to26(held_longest(c, s->line_padding, 2, API_ALONG, &c->along, &c->line_padding), c->scale, true,
+              &o->line_padding)) != GLAYINLINE_OK
+      || (r = align_in(s->baseline_shift, shift_of(c, s->baseline_shift, s->baseline_shift_value), c->scale, &o->baseline_shift_value,
               &o->baseline_shift_exact)) != GLAYINLINE_OK) {
     return r;
   }
   if (s->size > 0 && o->size <= 0) {
-    return GLAYINLINE_ERR_LIMIT; /* a span too small to be told from nothing beside the paragraph's largest */
+    /* Too small to be told from nothing beside the paragraph's largest: it is text at size 0. */
+    o->exact_size = 0;
+    c->clamped = true;
   }
   if (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_MULTIPLE) {
     r = to16(s->line_height.value, false, &o->line_height.value);
     o->line_height.exact = s->line_height.value;
   }
   else if (s->line_height.kind == GLAYINLINE_LINE_HEIGHT_LENGTH) {
+    const double height = held_longest(c, s->line_height.value, 1, API_ACROSS, &c->across, &c->line_height);
     GFNT_F26Dot6 n = 0;
 
-    r = to26(s->line_height.value, c->scale, false, &n);
+    r = to26(height, c->scale, false, &n);
     o->line_height.value = n;
-    if (r == GLAYINLINE_OK) r = exact_in(s->line_height.value, c->scale, false, &o->line_height.exact);
+    if (r == GLAYINLINE_OK) r = exact_in(height, c->scale, false, &o->line_height.exact);
   }
   else {
     r = not_finite(s->line_height.value) ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
@@ -549,12 +710,17 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
       LI_Part part;
 
       /* The spacing of the object's span is on the grid with its advance. A leader is copies of a glyph's length. */
-      r = along_in(s->letter_spacing, c->scale, true, &spacing, &part);
+      r = along_in(letter_spacing, c->scale, true, &spacing, &part);
       object->advance_part = object->leader ? 0 : object->advance_part + part;
     }
     return r;
   }
   return GLAYINLINE_OK;
+}
+
+/** The distance of the tab stops, of which each tab goes at most one along. */
+static double held_tab(Convert * c, double v) {
+  return held_longest(c, v, c->tabs, API_ALONG, &c->along, &c->tab);
 }
 
 static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI_InlineBox * out) {
@@ -572,7 +738,7 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   if (in->text_rules) {
     GFNT_F26Dot6 tab = 0;
     out->text_rules = *in->text_rules;
-    if ((r = to26(in->text_rules->tab_width, c->scale, false, &tab)) != GLAYINLINE_OK) return r;
+    if ((r = to26(held_tab(c, in->text_rules->tab_width), c->scale, false, &tab)) != GLAYINLINE_OK) return r;
     out->text_rules.tab_width = tab;   /* 26.6 from here on */
   }
   out->wrap_before = in->wrap_before;
@@ -585,12 +751,12 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   out->edge_start_cancels = in->edge_start_cancels;
   out->edge_end_cancels = in->edge_end_cancels;
   if ((r = style_in(c, &in->style, &out->style)) == GLAYINLINE_OK
-      && (r = along_in(in->edge_start, c->scale, true, &out->edge_start, &out->start_part)) == GLAYINLINE_OK
-      && (r = along_in(in->edge_end, c->scale, true, &out->edge_end, &out->end_part)) == GLAYINLINE_OK
-      && (r = exact_in(in->edge_over, c->scale, true, &out->edge_over)) == GLAYINLINE_OK
-      && (r = exact_in(in->edge_under, c->scale, true, &out->edge_under)) == GLAYINLINE_OK
-      && (r = exact_in(in->margin_over, c->scale, true, &out->margin_over)) == GLAYINLINE_OK) {
-    r = exact_in(in->margin_under, c->scale, true, &out->margin_under);
+      && (r = along_in(held_edge(c, in->edge_start), c->scale, true, &out->edge_start, &out->start_part)) == GLAYINLINE_OK
+      && (r = along_in(held_edge(c, in->edge_end), c->scale, true, &out->edge_end, &out->end_part)) == GLAYINLINE_OK
+      && (r = exact_in(held_across(c, in->edge_over), c->scale, true, &out->edge_over)) == GLAYINLINE_OK
+      && (r = exact_in(held_across(c, in->edge_under), c->scale, true, &out->edge_under)) == GLAYINLINE_OK
+      && (r = exact_in(held_across(c, in->margin_over), c->scale, true, &out->margin_over)) == GLAYINLINE_OK) {
+    r = exact_in(held_across(c, in->margin_under), c->scale, true, &out->margin_under);
   }
   return r;
 }
@@ -709,13 +875,14 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].hidden = in[i].hidden;
     items[i].own_text = in[i].own_text;
     items[i].base_box = in[i].base_box;
-    if ((r = exact_in(in[i].edge_over, c->scale, true, &items[i].edge_over)) != GLAYINLINE_OK
-        || (r = exact_in(in[i].edge_under, c->scale, true, &items[i].edge_under)) != GLAYINLINE_OK) {
+    if ((r = exact_in(held_across(c, in[i].edge_over), c->scale, true, &items[i].edge_over)) != GLAYINLINE_OK
+        || (r = exact_in(held_across(c, in[i].edge_under), c->scale, true, &items[i].edge_under)) != GLAYINLINE_OK) {
       annotations_free(c->allocator, items, i);
       return r;
     }
     items[i].white_space = in[i].white_space;
     items[i].child_count = in[i].child_count;
+    hold_spacing(c, in[i].text, in[i].text_length, in[i].span_count ? in[i].spans : NULL, in[i].span_count, &in[i].style);
     if ((r = style_in(c, &in[i].style, &items[i].style)) != GLAYINLINE_OK
         || (r = annotation_content_in(c, &in[i], &items[i])) != GLAYINLINE_OK
         || (r = annotations_in(c, in[i].children, in[i].child_count,
@@ -862,6 +1029,20 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   memset(&c, 0, sizeof c);
   c.allocator = allocator;
   c.scale = choose_scale(reference, upem, lo, hi);
+  c.no_wrap = options->no_wrap;
+  c.breaks = options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
+      || options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS
+      || options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
+  for (size_t i = 0; options->boxes && i < options->box_count; i++) {
+    c.breaks = c.breaks && !options->boxes[i].has_white_space;
+    c.no_wrap = c.no_wrap || (options->boxes[i].has_white_space && options->boxes[i].no_wrap);
+  }
+  for (size_t i = 0; i < length; i++) {
+    c.tabs += text[i] == '\t';
+  }
+  const double indent = held_indent(&c, options->text_indent);
+
+  hold_spacing(&c, text, length, spans, span_count, NULL);
 
   li_spans = allocator->malloc_fn(allocator->ctx, span_count * sizeof *li_spans);
   if (!li_spans) {
@@ -972,11 +1153,12 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         o.device_pixel_ratio = options->device_pixel_ratio;
       }
     }
-    if (r == GLAYINLINE_OK && (r = to26(options->tab_width, c.scale, false, &o.tab_width)) == GLAYINLINE_OK
-        && (r = exact_in(options->line_height_step, c.scale, false, &o.line_height_step)) == GLAYINLINE_OK
-        && (r = along_in(clamped_indent(&c, options->text_indent), c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK
-        && (r = to26(options->text_group_space, c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
-        && (r = to26(options->hyphenate_limit_zone, c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
+    if (r == GLAYINLINE_OK && (r = to26(held_tab(&c, options->tab_width), c.scale, false, &o.tab_width)) == GLAYINLINE_OK
+        && (r = exact_in(held_longest(&c, options->line_height_step, 1, API_ACROSS, &c.across, &c.line_step),
+                c.scale, false, &o.line_height_step)) == GLAYINLINE_OK
+        && (r = along_in(indent, c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK
+        && (r = to26(held_room(&c, options->text_group_space), c.scale, false, &o.text_group_space)) == GLAYINLINE_OK
+        && (r = to26(held_room(&c, options->hyphenate_limit_zone), c.scale, false, &o.hyphenate_limit_zone)) == GLAYINLINE_OK
         && (r = to16(options->hyphenate_limit_zone_fraction, false, &o.hyphenate_limit_zone_fraction))
             == GLAYINLINE_OK
         && (r = to16(options->space_share, false, &o.space_share)) == GLAYINLINE_OK) {
@@ -1027,7 +1209,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   p->allocator = allocator;
   p->objects = c.objects;
   p->clamped = c.clamped;
-  p->text_indent = clamped_indent(&c, options ? options->text_indent : 0);
+  p->text_indent = indent;
   *out = p;
   return GLAYINLINE_OK;
 }
@@ -1427,6 +1609,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   out->truncated = engine->truncated;
   out->next_byte = engine->next_byte;
   out->stopped_by_budget = engine->stopped_by_budget;
+  out->clamped = engine->clamped;
   out->ink = rect_out(engine->ink, p->scale);
   {
     const GLAYINLINE_WritingMode mode = engine->writing_mode;
@@ -1640,21 +1823,31 @@ static GLAYINLINE_Result paragraph_layout_inner(const GLAYINLINE_Paragraph * par
   GFNT_F26Dot6 w;
   LI_Part part;
   GLAYINLINE_Result r;
+  bool clamped = false;
 
   if (!paragraph || !out) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "a paragraph and an output are required");
   }
-  if ((r = width_in(width, paragraph->scale, &w, &part)) != GLAYINLINE_OK) {
-    if (r == GLAYINLINE_ERR_LIMIT && !not_finite(width) && width > 0 && width * paragraph->scale <= 4503599627370496.0) {   // 2^52 steps
-      return layout_beyond_range(paragraph, width, out, error);   // beyond the range of the paragraph's grid
+  if ((r = width_in(width, paragraph->scale, &w, &part)) == GLAYINLINE_ERR_LIMIT) {
+    if (width > 0 && width * paragraph->scale <= 4503599627370496.0   // 2^52 steps
+        && (r = layout_beyond_range(paragraph, width, out, error)) != GLAYINLINE_ERR_LIMIT) {
+      return r;
     }
+    /* What moving the lines cannot give (a justified line, a column read upward) is laid out at the end of the range. */
+    glayinline_error_clear(error);
+    r = width_in(held_place(width, paragraph->scale, &clamped), paragraph->scale, &w, &part);
+  }
+  if (r != GLAYINLINE_OK) {
     return refuse(error, r);
   }
   memset(&engine, 0, sizeof engine);
   if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w, part, &engine, error)) != GLAYINLINE_OK) {
     return r;
   }
-  return layout_out(paragraph, &engine, out, error);
+  if ((r = layout_out(paragraph, &engine, out, error)) == GLAYINLINE_OK && clamped) {
+    out->clamped = true;
+  }
+  return r;
 }
 
 GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph, double width,
@@ -2153,7 +2346,7 @@ typedef struct {
   const GLAYINLINE_FlowOptions * options;
   GLAYINLINE_Segment * segments;   ///< Room for the caller's answer.
   double scale, grain;
-  bool stop;
+  bool stop, clamped;              ///< `clamped`: a place or a width the caller gave is past the range, and at its end.
 } BoxBridge;
 
 /** A place or a height across the lines out, to the caller's callbacks. */
@@ -2182,8 +2375,8 @@ static GLAYINLINE_Result bridge_boxes(void * ctx, double top, double height, LI_
     if (not_finite(b->segments[i].start) || not_finite(b->segments[i].width)) {
       return GLAYINLINE_ERR_INVALID;
     }
-    if ((r = along_in(b->segments[i].start, b->scale, true, &out[i].start, &out[i].start_part)) != GLAYINLINE_OK
-        || (r = along_in(b->segments[i].width, b->scale, false, &out[i].width, &out[i].width_part)) != GLAYINLINE_OK) {
+    if ((r = along_in(held_place(b->segments[i].start, b->scale, &b->clamped), b->scale, true, &out[i].start, &out[i].start_part)) != GLAYINLINE_OK
+        || (r = along_in(held_place(b->segments[i].width, b->scale, &b->clamped), b->scale, false, &out[i].width, &out[i].width_part)) != GLAYINLINE_OK) {
       return r;
     }
   }
@@ -2236,7 +2429,7 @@ static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   event->placed = answer.placed;
   event->stop = answer.stop;
   if (answer.next_top > e.top) {
-    return exact_in(answer.next_top, b->scale, true, &event->next_top);
+    return exact_in(held_place(answer.next_top, b->scale, &b->clamped), b->scale, true, &event->next_top);
   }
   return answer.next_top != answer.next_top ? GLAYINLINE_ERR_INVALID : GLAYINLINE_OK;
 }
@@ -2295,9 +2488,9 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   spec.line_ends = options->line_ends;
   spec.line_end_count = options->line_end_count;
   spec.block_limit = INT32_MAX;
-  r = exact_in(options->top, b.scale, true, &spec.top);
+  r = exact_in(held_place(options->top, b.scale, &b.clamped), b.scale, true, &spec.top);
   if (r == GLAYINLINE_OK && options->search_step > 0) {
-    r = to26(options->search_step, b.scale, false, &spec.step);
+    r = to26(held_place(options->search_step, b.scale, &b.clamped), b.scale, false, &spec.step);
     if (r == GLAYINLINE_OK && spec.step < 1) {
       spec.step = 1;
     }
@@ -2319,7 +2512,10 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   if (r != GLAYINLINE_OK) {
     return r;
   }
-  return layout_out(paragraph, &engine, out, error);
+  if ((r = layout_out(paragraph, &engine, out, error)) == GLAYINLINE_OK && b.clamped) {
+    out->clamped = true;
+  }
+  return r;
 }
 
 GLAYINLINE_Result glayinline_paragraph_layout_boxes(const GLAYINLINE_Paragraph * paragraph,

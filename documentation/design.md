@@ -1992,28 +1992,35 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   opportunity takes the same share of the exact room, with no steps left over for the first of them, so the same words
   stand alike with and without a box round them (`ALineOfTextAloneIsSpreadByEqualShares`), as in Chromium and Firefox. Still on the grid, within a step: line padding, the inside
   of an annotation, the shapes of `glayinline_exclusions_band()`, hit tests, carets and range rectangles.
-- **An inline object out of range** is clamped, not refused, as a replaced element can be as long as a style sheet
-  says: each of its three lengths to 2^30 steps, and those over 2^20 steps, of all the paragraph's objects together, to
-  3/4 of 2^30 along the lines and 7/4 of it across them, the earlier ones first, so that no sum of a line or of the lines
-  passes what the engine holds. `glayinline_paragraph_clamped()` says that one was.
-- **So is `text_indent`**, to 2^29 steps either way: `text-indent: -1000000em` is how a style sheet hides text, and past
-  that every such length puts the line in the same place, far outside its box. Half the range is left to the line's text,
-  so that its extent with the indent, its max-content width and the search for its ellipsis are in the range.
-  `glayinline_paragraph_text_indent()` gives the one used.
-- **Range.** Any other length given must be within 2^30 grid steps (about half a million to a million of the smallest
-  em, for ems within a factor of 16); beyond it is `GLAYINLINE_ERR_LIMIT`, and so is a result the layout cannot
-  hold in 31 bits, never a wrapped value. **One exception, the width of `glayinline_paragraph_layout()`:** a finite width
+- **A length out of range is made shorter, not refused**, as a style sheet may give any (`text-indent: -1000000em` is how
+  one hides text), and past the range every such length puts what follows in the same place, far outside its box.
+  `glayinline_paragraph_clamped()` says that one was. What no length does is end a paragraph in an error
+  (`Units.NoLengthIsTooLongForAParagraph` gives each of them at the range's end and far past it).
+  - *Along the line*, no length is over 2^30 steps, the first-line indent not over 2^29, and the ones over 2^20 steps are
+    together not over 3/4 of 2^30, so that the text has room and no line's sum passes what the engine holds: the indent
+    first, then the spacing, then the objects, the boxes' edges, the tab stops and the line padding in the order they are
+    read. An object may be left nothing; an edge keeps 2^20 steps.
+    `glayinline_paragraph_text_indent()` gives the indent used.
+  - *Letter and word spacing* are used as often as the text has letters and spaces. The longest are held to the greatest
+    length with which the longest line between forced breaks is in the range: all of it, 2^31 steps and the text's own, where
+    the text wraps and none is over 2^20 steps, since a paragraph's max-content width has that; else what is left of the 3/4.
+  - *Across the line*, the ones over 2^20 steps (an object's ascent and descent, baseline shifts, edges and margins over and
+    under, the line height, `line_height_step`) are together not over 7/4 of 2^30, which is one line. Of the line heights,
+    the steps, the tab stops and the line paddings the longest counts, since a line has that one and not their sum.
+  - *Lines one under the other* that pass the range are put at its end, on one another, and `GLAYINLINE_Layout::clamped`
+    says so: how many lines there are is not known before.
+  - *A font size* too small to be told from nothing beside the paragraph's largest is 0.
+- **Range.** A number that is not a length (a multiple, a share) is under 32767, and beyond it is `GLAYINLINE_ERR_LIMIT`; so is
+  a text whose own advances the layout cannot hold in 31 bits, never a wrapped value. **One exception, the width of `glayinline_paragraph_layout()`:** a finite width
   beyond the range, up to 2^52 grid steps, is accepted when the paragraph's max-content is within the range (a line then never wraps for width
   as it would not at any width that wide). The text is laid out at the end of the range and again a step inside it, each
   line is moved along the line by what the real width adds to its alignment (nothing for start, half of the difference for
   center, all of it for end, read off the two layouts), and the layout's width and each line box are the real width.
-  A line that justification has widened is refused (`ERR_LIMIT`), since it would move every glyph by a different share, as is
-  `sideways-lr`, whose lines read upward; so is a paragraph whose max-content is itself out of range.
-  (`AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth`, `AJustifiedLineBeyondTheRange...`). **Limits that stay:** a
-  justified line beyond the range, and `glayinline_paragraph_layout_boxes()` and the flow with a segment (its start or its
-  width) or a band beyond the range: those are `ERR_LIMIT` from the call that met the length, because a segment is the
-  caller's own geometry and the lines are placed in it, with no real width to move a line by. A caller that has a box wider
-  than the range clips it to the range, as it clips at the paragraph's end. The range is the paragraph's, not the unit's: the same text at
+  What that cannot give (a line that justification has widened, which would move every glyph by a different share,
+  `sideways-lr`, whose lines read upward, and a width past 2^52 steps) is laid out at the end of the range, and
+  `GLAYINLINE_Layout::clamped` says so (`AWidthWhoseLinesCannotBeMovedIsTakenAsTheEndOfTheRange`). **So is a flow's geometry**: a
+  segment's start and width, the top and the search's step past the range are taken as its end, the lines aligned in what is
+  left of the segment and the layout flagged (`Units.ABoxPastTheRangeIsTakenAsItsEnd`). The range is the paragraph's, not the unit's: the same text at
   1/64 px or at 1000 px to the unit has the same range in ems. A span whose em is under half a grid step,
   which takes one 16,384 to 32,768 times smaller than the paragraph's largest (where in that span depends on
   the face's units per em), cannot be told from nothing and is `GLAYINLINE_ERR_LIMIT` too. Stated exactly: when

@@ -2105,6 +2105,12 @@ typedef struct GLAYINLINE_Layout {
    */
   bool stopped_by_budget;
   /**
+   * The lines are together higher than the paragraph's grid holds (2^31 steps, ::glayinline_paragraph_resolution()): those
+   * past its end are put at it, on one another. Or the measure, or a place or a width a flow's boxes gave, is past the grid's
+   * range (2^30 steps), and was taken as its end. ::glayinline_paragraph_clamped() says it of the paragraph's own lengths.
+   */
+  bool clamped;
+  /**
    * The ink box: the union of the lines' ink, from the glyphs' outline bounds at
    * their placed positions. It differs from the typographic box (width by
    * height) for nearly every text. All zero when nothing has ink.
@@ -2195,8 +2201,8 @@ typedef struct GLAYINLINE_ColumnLayout {
  *   ::gfnt_faces_shape() and of reading a face's metrics (::GLAYINLINE_ERR_CORRUPT, or
  *   ::GLAYINLINE_ERR_UNSUPPORTED for a `line_metrics` policy whose table the face lacks), with font's
  *   diagnostic in GLAYINLINE_Error::font; ::GLAYINLINE_ERR_LIMIT for a text longer than the bidirectional
- *   algorithm takes, a length beyond the paragraph's range, or a span too small to be told from
- *   nothing beside its largest (documentation/design.md section 3); ::GLAYINLINE_ERR_OOM.
+ *   algorithm takes, or a multiple or share of 32767 and more (a length is shortened instead,
+ *   ::glayinline_paragraph_clamped()); ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length,
     const GLAYINLINE_TextSpan * spans, size_t span_count,
@@ -2223,13 +2229,14 @@ GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
 GLAYINLINE_API double glayinline_paragraph_resolution(const GLAYINLINE_Paragraph * paragraph);
 
 /**
- * @brief Whether an inline object of the paragraph, or its `text_indent`, was longer than the paragraph's grid holds, and
- * was made shorter.
+ * @brief Whether a length of the paragraph was longer than the paragraph's grid holds, and was made shorter.
  *
- * An object's advance, ascent or descent is held to 2^30 grid steps (::glayinline_paragraph_resolution()), and those of
- * the objects over 2^20 steps together to three quarters of that along the lines and seven quarters across them, the
- * earlier ones first. ::GLAYINLINE_ParagraphOptions::text_indent is held to 2^29 steps either way. The runs and lines
- * that come out have the lengths used.
+ * No length is too long for a paragraph. ::GLAYINLINE_ParagraphOptions::text_indent is held to 2^29 grid steps
+ * (::glayinline_paragraph_resolution()) either way, and every other length (an object's, a box's edge, a letter or word
+ * spacing, a tab stop, a baseline shift, a line height) to 2^30. Those over 2^20 steps are together held to three quarters of
+ * that along a line and seven quarters across it, the earlier ones first, and a spacing to what the text's longest line holds
+ * of it. The runs and lines that come out have the lengths used. It is also said of a font size that is nothing beside the
+ * paragraph's largest, and is then 0.
  *
  * @param paragraph The paragraph, or NULL.
  * @return True if one was; false for NULL.
@@ -2261,7 +2268,8 @@ GLAYINLINE_API double glayinline_paragraph_text_indent(const GLAYINLINE_Paragrap
  *   ::GLAYINLINE_UNBOUNDED.
  * @param out Receives the layout; written only on success.
  * @return ::GLAYINLINE_OK; ::GLAYINLINE_ERR_INVALID for a width that is NaN, negative or -infinity;
- *   ::GLAYINLINE_ERR_LIMIT for a finite width beyond the paragraph's range; ::GLAYINLINE_ERR_OOM.
+ *   ::GLAYINLINE_ERR_OOM. A finite width beyond the paragraph's range is laid out as it is where the lines only move with
+ *   it, and else as the range's end (GLAYINLINE_Layout::clamped).
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_layout(const GLAYINLINE_Paragraph * paragraph,
     double width, GLAYINLINE_Layout * out, GLAYINLINE_Error * error);
@@ -2601,7 +2609,7 @@ typedef struct GLAYINLINE_FlowOptions {
  *
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing callback or output, a value not finite where one is
  *   required, a start byte inside a cluster, too many segments asked for, a segment out of order or with a negative width),
- *   ::GLAYINLINE_ERR_LIMIT (a box with more segments than allowed, a position or length beyond the paragraph's range, a
+ *   ::GLAYINLINE_ERR_LIMIT (a box with more segments than allowed, a
  *   budget spent without a stop, a box that never gave the same answer twice), ::GLAYINLINE_ERR_OOM, or what the
  *   callback returned.
  */

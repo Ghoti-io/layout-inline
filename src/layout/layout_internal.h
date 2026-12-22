@@ -577,6 +577,7 @@ typedef struct {
   size_t hyphen_run_before;           // a flow's: ::GLAYINLINE_FlowOptions::hyphenated_lines_before
   bool fragment_last;                 // a flow's: it stopped at a break hyphenate-limit-last reaches, so its last line may not end at a point
   bool stopped_by_budget;
+  bool clamped;                       // a line would lie past LI_BLOCK_END and was put there (glayinline_lay_line_place())
   bool list_left;                // a flow's: a line did not end where ::GLAYINLINE_FlowOptions::line_ends says; the rest of it is not followed
   bool stopped_by_caller;        // a flow's: ::GLAYINLINE_FlowAnswer::stop
   size_t line_base;              // a flow's: the lines that calls before this one placed
@@ -606,6 +607,18 @@ typedef struct {
   GFNT_F26Dot6 y, widest;
   LI_Rect ink;
 } LayoutState;
+
+/** How far across the lines the last of them may end, in steps: what the glyphs of a line may be below it stays in the range. */
+#define LI_BLOCK_END ((double)(INT32_MAX - (1 << 24)))
+
+/** Where a line goes that is @p height high and begins at @p top: no lower than where it ends at LI_BLOCK_END. */
+static inline double glayinline_lay_line_place(LayoutState * state, double top, double height) {
+  if (!(top + height > LI_BLOCK_END)) {
+    return top;
+  }
+  state->clamped = true;
+  return height < LI_BLOCK_END ? LI_BLOCK_END - height : 0;
+}
 
 /* textrules.c */
 bool glayinline_lay_is_newline(uint32_t cp);

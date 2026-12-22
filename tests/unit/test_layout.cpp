@@ -3531,7 +3531,7 @@ TEST(LayoutLineBox, InvalidSelectorsAreRejectedAtParagraphCreation) {
   EXPECT_EQ(paragraph, nullptr);
 }
 
-TEST(LayoutLineBox, ComputedMetricsOutsidePublicRangeAreRejected) {
+TEST(LayoutLineBox, AMultipleOutsideTheRangeIsRefusedAndASizeThatIsNothingBesideAnotherIsZero) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_TextSpan spans[2]{};
@@ -3539,8 +3539,7 @@ TEST(LayoutLineBox, ComputedMetricsOutsidePublicRangeAreRejected) {
   spans[0].style.faces = spans[1].style.faces = faces;
   spans[0].style.face_count = spans[1].style.face_count = 1;
   spans[0].style.size = spans[1].style.size = kSize;
-  // A multiple past what the engine holds, and a span so much larger than the other that the smaller one
-  // is nothing on the paragraph's grid: both outside the range, refused as limits.
+  // A multiple is no length, and one past what the engine holds is a limit.
   spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_MULTIPLE, 1e9};
   spans[1].style.size = 65537;
   GLAYINLINE_Paragraph * paragraph = nullptr;
@@ -3550,10 +3549,16 @@ TEST(LayoutLineBox, ComputedMetricsOutsidePublicRangeAreRejected) {
 
   paragraph = nullptr;
   spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_NORMAL, 0};
-  spans[1].style.size = 1e300;
-  EXPECT_EQ(glayinlinetest::create_in_64ths("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr),
-      GLAYINLINE_ERR_LIMIT);
-  EXPECT_EQ(paragraph, nullptr);
+  spans[1].style.size = 1e300;   // the other span is nothing on the paragraph's grid
+  ASSERT_EQ(glayinlinetest::create_in_64ths("AB", 2, spans, 2, nullptr, nullptr, &paragraph, nullptr), GLAYINLINE_OK);
+  EXPECT_TRUE(glayinline_paragraph_clamped(paragraph));
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.lines[0].run_count, 2u);
+  EXPECT_EQ(layout.lines[0].runs[0].advance, 0);
+  EXPECT_GT(layout.lines[0].runs[1].advance, 0);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(paragraph);
 }
 
 TEST(LayoutInlineObject, OneReplacementCharacterBecomesAnAtomicCallerOwnedRun) {
@@ -5607,19 +5612,23 @@ TEST(LayoutRange, AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth) {
   }
 }
 
-TEST(LayoutRange, AJustifiedLineBeyondTheRangeIsRefusedAndAWidthBelowTheContentIsNotAccepted) {
+TEST(LayoutRange, AWidthWhoseLinesCannotBeMovedIsTakenAsTheEndOfTheRange) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
   options.align = GLAYINLINE_ALIGN_JUSTIFY;
   options.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
   Para para("AB CD", {font.face}, options);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
-  EXPECT_EQ(para.lay(1e12), GLAYINLINE_ERR_LIMIT) << "a justified line would move every glyph by its own share";
+  ASSERT_EQ(para.lay(1e12), GLAYINLINE_OK) << "a justified line would move every glyph by its own share";
+  EXPECT_TRUE(para.layout.clamped);
+  EXPECT_NEAR(para.layout.lines[0].extent, 1073741822.0 * glayinline_paragraph_resolution(para.p), 1);
   GLAYINLINE_ParagraphOptions plain{};
   Para flat("AB CD", {font.face}, plain);
   EXPECT_EQ(flat.lay(-1), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(flat.lay(1e12), GLAYINLINE_OK);
-  EXPECT_EQ(flat.lay(1e300), GLAYINLINE_ERR_LIMIT) << "past 2^52 steps";
+  EXPECT_FALSE(flat.layout.clamped);
+  EXPECT_EQ(flat.lay(1e300), GLAYINLINE_OK) << "past 2^52 steps";
+  EXPECT_TRUE(flat.layout.clamped);
 }
 
 TEST(LayoutContent, MinIsTheWidestUnbreakableStretchAndMaxIsTheWidestLine) {
@@ -13218,7 +13227,7 @@ TEST(LayoutEdges, ATabGoesToItsStopFromAfterTheStartEdge) {
   EXPECT_EQ(tab.glyphs[1].pen_x, line.offset + 800) << "B is at the stop";
 }
 
-TEST(LayoutEdges, ANonFiniteOrHugeEdgeIsRefused) {
+TEST(LayoutEdges, ANonFiniteEdgeIsRefusedAndAHugeOneShortened) {
   Font font(latin());
   GLAYINLINE_TextSpan span = plain_span(font, 1);
   std::vector<GLAYINLINE_InlineBox> boxes = {box_of(span, 0, 0, 1, std::nan(""))};
@@ -13227,7 +13236,8 @@ TEST(LayoutEdges, ANonFiniteOrHugeEdgeIsRefused) {
   EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID);
   boxes[0].edge_start = 0;
   boxes[0].edge_end = 1e300;
-  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(glayinlinetest::create_in_64ths("A", 1, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+  EXPECT_TRUE(glayinline_paragraph_clamped(p));
   glayinline_paragraph_free(p);
 }
 
@@ -20985,7 +20995,7 @@ TEST(LayoutRubyBaseBox, ANegativeEdgeTakesNoMoreThanTheAnnotationsLineHas) {
   EXPECT_EQ(both.gap, under.gap);
 }
 
-TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesPastTheGridAreALimit) {
+TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesPastTheGridAreShortened) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);
 
@@ -20996,7 +21006,9 @@ TEST(LayoutRubyBaseBox, AnAnnotationsBlockEdgesPastTheGridAreALimit) {
     o.annotations = &ruby;
     o.annotation_count = 1;
     Para para("XX", {one}, o);
-    EXPECT_EQ(para.created, GLAYINLINE_ERR_LIMIT) << side;
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << side;
+    EXPECT_TRUE(glayinline_paragraph_clamped(para.p)) << side;
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << side;
   }
 }
 

@@ -285,7 +285,8 @@ TEST(Units, NothingThatIsNotALengthGetsIn) {
   for (double width : {nan, -inf, -1.0}) {
     EXPECT_EQ(para.lay(width), GLAYINLINE_ERR_INVALID) << width;
   }
-  EXPECT_EQ(para.lay(1e300), GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(para.lay(1e300), GLAYINLINE_OK);
+  EXPECT_TRUE(para.layout.clamped);
   EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.line_count, 1u);
   EXPECT_EQ(para.lay(0.0), GLAYINLINE_OK);
@@ -1015,6 +1016,381 @@ TEST(Units, ACssPixelSizeThatIsNotAPositiveNumberIsRefused) {
     EXPECT_EQ(glayinline_paragraph_create("ABC", 3, &span, 1, &o, nullptr, &p, nullptr), GLAYINLINE_ERR_INVALID)
         << bad;
     EXPECT_EQ(p, nullptr);
+  }
+}
+
+/** A paragraph with something of all that takes a length: a box in a box, tabs, spaces, a forced break, a ruby and its box. */
+struct Everything {
+  const GFNT_Face * faces[1];
+  std::string text = "AB CD\tEF AB\nCD\tE FAB";
+  GLAYINLINE_TextSpan span{};   // each span's, but for its length
+  GLAYINLINE_InlineBox boxes[2]{};
+  GLAYINLINE_TextRules rules{};
+  GLAYINLINE_Annotation ruby{};
+  GLAYINLINE_InlineBox ruby_box{};
+  GLAYINLINE_ParagraphOptions options{};
+
+  Everything(const GFNT_Face * face, double size) : faces{face} {
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = size;
+    boxes[0].start = 3;
+    boxes[0].end = 17;
+    boxes[0].style = span.style;
+    boxes[1].parent = 1;
+    boxes[1].start = 6;
+    boxes[1].end = 14;
+    boxes[1].style = span.style;
+    boxes[1].clone = true;
+    ruby.base_start = 0;
+    ruby.base_end = 2;
+    ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+    ruby.style = span.style;
+    ruby.text = "EF E";
+    ruby.text_length = 4;
+    ruby.group_break = true;
+    ruby_box.start = 0;
+    ruby_box.end = 4;
+    ruby_box.style = span.style;
+    options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    options.tab_width = 8 * size;
+  }
+  GLAYINLINE_Result make(GLAYINLINE_Paragraph ** out) {
+    options.boxes = boxes;
+    options.box_count = 2;
+    ruby.boxes = &ruby_box;
+    ruby.box_count = 1;
+    options.annotations = &ruby;
+    options.annotation_count = 1;
+    // The boxes' edges are edges of spans.
+    const size_t ends[] = {boxes[0].start, boxes[1].start, boxes[1].end, boxes[0].end, text.size()};
+    GLAYINLINE_TextSpan spans[5];
+    for (size_t i = 0; i < 5; i++) {
+      spans[i] = span;
+      spans[i].length = ends[i] - (i ? ends[i - 1] : 0);
+    }
+    GLAYINLINE_Error error{};
+    const GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), spans, 5, &options, nullptr, out, &error);
+    EXPECT_EQ(r, GLAYINLINE_OK) << error.message;
+    return r;
+  }
+};
+
+struct LengthField {
+  const char * name;
+  bool sign;   // whether it may be negative
+  void (*set)(Everything & e, double v);
+};
+
+void shift(GLAYINLINE_TextStyle & s, double v) {
+  s.baseline_shift = GLAYINLINE_BASELINE_SHIFT_LENGTH;
+  s.baseline_shift_value = v;
+}
+
+void height(GLAYINLINE_TextStyle & s, double v) {
+  s.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+  s.line_height.value = v;
+}
+
+const LengthField length_fields[] = {
+  {"text_indent", true, [](Everything & e, double v) { e.options.text_indent = v; }},
+  {"letter_spacing", true, [](Everything & e, double v) { e.span.style.letter_spacing = v; }},
+  {"word_spacing", true, [](Everything & e, double v) { e.span.style.word_spacing = v; }},
+  {"ruby letter_spacing", true, [](Everything & e, double v) { e.ruby.style.letter_spacing = v; }},
+  {"ruby word_spacing", true, [](Everything & e, double v) { e.ruby.style.word_spacing = v; }},
+  {"line_padding", false, [](Everything & e, double v) { e.span.style.line_padding = v; }},
+  {"tab_width", false, [](Everything & e, double v) { e.options.tab_width = v; }},
+  {"box tab_width", false, [](Everything & e, double v) { e.rules.tab_width = v; e.boxes[0].text_rules = &e.rules; }},
+  {"edge_start", true, [](Everything & e, double v) { e.boxes[0].edge_start = v; }},
+  {"edge_end", true, [](Everything & e, double v) { e.boxes[0].edge_end = v; }},
+  {"cloned edges", true, [](Everything & e, double v) { e.boxes[1].edge_start = e.boxes[1].edge_end = v; }},
+  {"all edges", true, [](Everything & e, double v) { for (auto & b : e.boxes) b.edge_start = b.edge_end = v; }},
+  {"ruby edges", true, [](Everything & e, double v) { e.ruby_box.edge_start = e.ruby_box.edge_end = v; }},
+  {"edge_over", true, [](Everything & e, double v) { e.boxes[0].edge_over = v; }},
+  {"edge_under", true, [](Everything & e, double v) { e.boxes[0].edge_under = v; }},
+  {"margin_over", true, [](Everything & e, double v) { e.boxes[0].margin_over = v; }},
+  {"margin_under", true, [](Everything & e, double v) { e.boxes[0].margin_under = v; }},
+  {"ruby edge_over", true, [](Everything & e, double v) { e.ruby.edge_over = v; }},
+  {"ruby edge_under", true, [](Everything & e, double v) { e.ruby.edge_under = v; }},
+  {"ruby box edges across", true, [](Everything & e, double v) { e.ruby_box.edge_over = e.ruby_box.edge_under = v; }},
+  {"baseline shift", true, [](Everything & e, double v) { shift(e.boxes[0].style, v); }},
+  {"baseline shifts", true, [](Everything & e, double v) { shift(e.boxes[0].style, v); shift(e.boxes[1].style, v); }},
+  {"span line height", false, [](Everything & e, double v) { height(e.span.style, v); }},
+  {"box line height", false, [](Everything & e, double v) { height(e.boxes[1].style, v); }},
+  {"line_height_step", false, [](Everything & e, double v) { e.options.line_height_step = v; }},
+  {"text_group_space", false, [](Everything & e, double v) { e.options.text_group_space = v; }},
+  {"hyphenate_limit_zone", false, [](Everything & e, double v) { e.options.hyphenate_limit_zone = v; }},
+  {"everything along", true, [](Everything & e, double v) {
+    e.options.text_indent = v;
+    e.span.style.letter_spacing = e.span.style.word_spacing = v;
+    e.ruby.style.letter_spacing = e.ruby.style.word_spacing = v;
+    e.options.tab_width = std::fabs(v);
+    for (auto & b : e.boxes) b.edge_start = b.edge_end = v;
+    e.ruby_box.edge_start = e.ruby_box.edge_end = v;
+  }},
+  {"everything across", true, [](Everything & e, double v) {
+    for (auto & b : e.boxes) b.edge_over = b.edge_under = b.margin_over = b.margin_under = v;
+    e.ruby.edge_over = e.ruby.edge_under = v;
+    shift(e.boxes[0].style, v);
+    height(e.span.style, std::fabs(v));
+    height(e.boxes[1].style, std::fabs(v));
+    e.options.line_height_step = std::fabs(v);
+  }},
+};
+
+GLAYINLINE_Result room_of_800(void *, double, double, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+  *count = 1;
+  segments[0] = {0, 800};
+  return GLAYINLINE_OK;
+}
+
+TEST(Units, NoLengthIsTooLongForAParagraph) {
+  // Every length a paragraph reads, at the end of what its grid holds and far past it, one way and the other: the paragraph
+  // is made, measured and laid out, and says that a length was made shorter where it was.
+  for (double size : {1.0, 16.0, 300.0}) {
+    Font font(1000);
+    double step = 0;
+    {
+      Everything plain(font.face, size);
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(plain.make(&p), GLAYINLINE_OK);
+      EXPECT_FALSE(glayinline_paragraph_clamped(p));
+      step = glayinline_paragraph_resolution(p);
+      glayinline_paragraph_free(p);
+    }
+    for (const LengthField & field : length_fields) {
+      for (double sign : {1.0, -1.0}) {
+        if (sign < 0 && !field.sign) continue;
+        for (double steps : {1048576.0, 16777216.0, 268435456.0, 536870912.0, 1073741823.0, 1073741825.0, 2147483648.0, 1e12, 1e18}) {
+          for (int form = 0; form < 5; form++) {
+            SCOPED_TRACE(::testing::Message() << field.name << " " << sign * steps << " steps, size " << size << ", form " << form);
+            Everything e(font.face, size);
+            if (form == 1) e.options.direction = GFNT_BIDI_RTL;
+            if (form == 2) e.options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+            if (form == 3) e.options.align = GLAYINLINE_ALIGN_JUSTIFY;
+            if (form == 4) e.options.no_wrap = true;
+            field.set(e, sign * steps * step);
+            GLAYINLINE_Paragraph * p = nullptr;
+            if (e.make(&p) != GLAYINLINE_OK) continue;
+            if (steps > 1073741824.0) {
+              EXPECT_TRUE(glayinline_paragraph_clamped(p));
+            }
+            double width = 0;
+            EXPECT_EQ(glayinline_paragraph_max_content(p, &width), GLAYINLINE_OK) << "max-content";
+            EXPECT_EQ(glayinline_paragraph_min_content(p, &width), GLAYINLINE_OK) << "min-content";
+            for (double room : {0.0, 20 * size, 33554431.984375, (double)GLAYINLINE_UNBOUNDED}) {
+              GLAYINLINE_Layout layout{};
+              EXPECT_EQ(glayinline_paragraph_layout(p, room, &layout, nullptr), GLAYINLINE_OK) << "in " << room;
+              glayinline_layout_free(&layout);
+            }
+            GLAYINLINE_FlowOptions flow{};
+            GLAYINLINE_Layout layout{};
+            flow.boxes = room_of_800;
+            EXPECT_EQ(glayinline_paragraph_layout_boxes(p, &flow, &layout, nullptr), GLAYINLINE_OK) << "in a flow";
+            glayinline_layout_free(&layout);
+            glayinline_paragraph_free(p);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(Units, AnIndentTakesOfTheRoomTheEdgesHave) {
+  // An indent and the edges of boxes, none of which has an end: what the indent took is not there for the edges, so the line
+  // they are on is still in the range.
+  Font font(1000);
+  Everything e(font.face, 16);
+  GLAYINLINE_Paragraph * p = nullptr;
+  double width = 0;
+  e.options.no_wrap = true;
+  e.options.text_indent = 1e12;
+  for (auto & b : e.boxes) b.edge_start = b.edge_end = 1e12;
+  ASSERT_EQ(e.make(&p), GLAYINLINE_OK);
+  EXPECT_TRUE(glayinline_paragraph_clamped(p));
+  EXPECT_EQ(glayinline_paragraph_max_content(p, &width), GLAYINLINE_OK);
+  const double step = glayinline_paragraph_resolution(p), indent = glayinline_paragraph_text_indent(p);
+  EXPECT_NEAR(indent / step, 536870912.0, 1);
+  EXPECT_GT(width / step, 1048576.0);   // the edges have what is left of three quarters of the range, and the letters' widths
+  EXPECT_LT((indent + width) / step, 1073741824.0);
+  glayinline_paragraph_free(p);
+}
+
+TEST(Units, NoSpacingIsTooLongForALongText) {
+  // A spacing the grid holds once is used once for each letter or space. On one line it is shortened to what the line holds;
+  // in a text that wraps, a long one is on many lines, and what each holds is left as it is.
+  Font font(1000);
+  const GFNT_Face * faces[] = {font.face};
+  std::string text;
+  while (text.size() < 6000) text += "ABC DE ";
+  for (bool words : {false, true}) {
+    for (double spacing : {100.0, 1500.0, 9000.0, 1e6}) {
+      for (bool no_wrap : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << (words ? "word " : "letter ") << spacing << (no_wrap ? " on one line" : " wrapped"));
+        GLAYINLINE_TextSpan span{};
+        span.length = text.size();
+        span.style.faces = faces;
+        span.style.face_count = 1;
+        span.style.size = 16;
+        (words ? span.style.word_spacing : span.style.letter_spacing) = spacing;
+        GLAYINLINE_ParagraphOptions options{};
+        options.no_wrap = no_wrap;
+        GLAYINLINE_Paragraph * p = nullptr;
+        ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+        double width = 0;
+        EXPECT_EQ(glayinline_paragraph_min_content(p, &width), GLAYINLINE_OK);
+        EXPECT_EQ(glayinline_paragraph_max_content(p, &width), GLAYINLINE_OK);
+        const bool clamped = glayinline_paragraph_clamped(p);
+        /* 1500 px for each of 6000 letters is more than three quarters of the range and less than all of it. */
+        EXPECT_EQ(clamped, spacing > 1500 || (spacing == 1500 && no_wrap && !words));
+        for (double room : {0.0, 800.0, (double)GLAYINLINE_UNBOUNDED}) {
+          GLAYINLINE_Layout layout{};
+          GLAYINLINE_Error error{};
+          EXPECT_EQ(glayinline_paragraph_layout(p, room, &layout, &error), GLAYINLINE_OK) << "in " << room << ": " << error.message;
+          glayinline_layout_free(&layout);
+        }
+        glayinline_paragraph_free(p);
+      }
+    }
+  }
+}
+
+TEST(Units, ASpacingIsCountedOnTheLongestLineAndNotInTheWholeText) {
+  // Preformatted lines are each a line of their own, so that a long text of short ones keeps a spacing that one line holds.
+  Font font(1000);
+  const GFNT_Face * faces[] = {font.face};
+  std::string text;
+  while (text.size() < 6000) text += "ABC DE\n";
+  for (bool breaks : {false, true}) {
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = 16;
+    span.style.letter_spacing = 9000;
+    GLAYINLINE_ParagraphOptions options{};
+    options.white_space_collapse = breaks ? GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE : GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+    EXPECT_EQ(glayinline_paragraph_clamped(p), !breaks);
+    double width = 0;
+    EXPECT_EQ(glayinline_paragraph_max_content(p, &width), GLAYINLINE_OK);
+    if (breaks) {
+      EXPECT_NEAR(width, 6 * 9000, 100);
+    }
+    glayinline_paragraph_free(p);
+  }
+}
+
+struct FarBox {
+  double top, start, width, next;
+};
+
+GLAYINLINE_Result far_box(void * ctx, double top, double height, GLAYINLINE_Segment * segments, size_t capacity, size_t * count,
+    double * next_top) {
+  const FarBox * f = static_cast<const FarBox *>(ctx);
+  (void)top, (void)height, (void)capacity, (void)next_top;
+  segments[0] = GLAYINLINE_Segment{};
+  segments[0].start = f->start;
+  segments[0].width = f->width;
+  *count = 1;
+  return GLAYINLINE_OK;
+}
+
+// A place or a width that a flow's boxes give is taken as the range's end where it is past it, and the layout says so.
+TEST(Units, ABoxPastTheRangeIsTakenAsItsEnd) {
+  Font font(1000);
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = 5;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16;
+  for (GLAYINLINE_Align align : {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END, GLAYINLINE_ALIGN_JUSTIFY}) {
+    GLAYINLINE_ParagraphOptions po{};
+    po.align = align;
+    GLAYINLINE_Paragraph * p = nullptr;
+    ASSERT_EQ(glayinline_paragraph_create("AB CD", 5, &span, 1, &po, nullptr, &p, nullptr), GLAYINLINE_OK);
+    const double most = 1073741822.0 * glayinline_paragraph_resolution(p);
+    for (const FarBox & f : {FarBox{0, 0, 1e6, 0}, FarBox{0, 0, 4e8, 0}, FarBox{0, 0, 1e300, 0}, FarBox{0, 1e300, 100, 0}, FarBox{0, -1e300, 1e300, 0},
+             FarBox{1e300, 0, 100, 0}, FarBox{-1e300, 0, 100, 0}}) {
+      SCOPED_TRACE(::testing::Message() << align << ": " << f.top << " " << f.start << " " << f.width);
+      GLAYINLINE_FlowOptions options{};
+      options.boxes = far_box;
+      options.ctx = const_cast<FarBox *>(&f);
+      options.top = f.top;
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(p, &options, &layout, nullptr), GLAYINLINE_OK);
+      EXPECT_EQ(layout.clamped, f.width != 1e6);
+      ASSERT_GE(layout.line_count, 1u);
+      if (align == GLAYINLINE_ALIGN_END && f.width == 1e300 && f.start == 0) {
+        EXPECT_NEAR(layout.lines[0].offset + layout.lines[0].extent, most, 1);
+      }
+      glayinline_layout_free(&layout);
+    }
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(Units, LinesPastTheEndOfTheRangeAreAtIt) {
+  // A line height the grid holds, on more lines than it holds one under the other.
+  Font font(1000);
+  const GFNT_Face * faces[] = {font.face};
+  const std::string text = "A\nB\nC\nD\nE\nF";
+  for (double steps : {2.0e8, 5.0e8}) {
+    for (bool flow : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << steps << (flow ? " steps in a flow" : " steps"));
+      GLAYINLINE_TextSpan span{};
+      span.length = text.size();
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = 16;
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+      const double step = glayinline_paragraph_resolution(p);
+      glayinline_paragraph_free(p);
+      span.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+      span.style.line_height.value = steps * step;
+      ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+      EXPECT_FALSE(glayinline_paragraph_clamped(p));
+      GLAYINLINE_Layout layout{};
+      GLAYINLINE_FlowOptions options{};
+      options.boxes = room_of_800;
+      ASSERT_EQ(flow ? glayinline_paragraph_layout_boxes(p, &options, &layout, nullptr)
+                     : glayinline_paragraph_layout(p, 800, &layout, nullptr),
+          GLAYINLINE_OK);
+      ASSERT_EQ(layout.line_count, 6u);
+      EXPECT_EQ(layout.clamped, steps == 5.0e8);
+      for (size_t i = 0; i < 6; i++) {
+        const double end = (2147483647.0 - 16777216.0) * step, top = static_cast<double>(i) * steps * step;
+        EXPECT_NEAR(layout.lines[i].box.y, std::min(top, end - steps * step), 0.05) << i;
+        EXPECT_NEAR(layout.lines[i].box.height, steps * step, 0.05) << i;
+      }
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
+  }
+}
+
+TEST(Units, NoFontSizeIsTooFarFromAnother) {
+  // A size is a length too: a letter of any size beside one of any other.
+  Font font(1000);
+  for (double size : {0.0, 1e-30, 1e-6, 0.001, 1.0, 16.0, 1e4, 1e6, 33554431.0, 1e12}) {
+    for (double other : {0.0, 1e-30, 1e-6, 0.001, 1.0, 16.0, 1e4, 1e6, 33554431.0, 1e12}) {
+      SCOPED_TRACE(::testing::Message() << size << " beside " << other);
+      Everything e(font.face, size);
+      e.boxes[1].style.size = other;
+      e.ruby.style.size = other;
+      e.options.tab_width = 8 * size;
+      GLAYINLINE_Paragraph * p = nullptr;
+      if (e.make(&p) != GLAYINLINE_OK) continue;
+      double width = 0;
+      EXPECT_EQ(glayinline_paragraph_max_content(p, &width), GLAYINLINE_OK);
+      GLAYINLINE_Layout layout{};
+      EXPECT_EQ(glayinline_paragraph_layout(p, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
   }
 }
 
