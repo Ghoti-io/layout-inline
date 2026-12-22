@@ -618,6 +618,7 @@ static GLAYINLINE_Result annotations_in(Convert * c, const GLAYINLINE_Annotation
     items[i].emphasis_skip = in[i].emphasis_skip;
     items[i].filled = in[i].filled;
     items[i].hidden = in[i].hidden;
+    items[i].own_text = in[i].own_text;
     items[i].base_box = in[i].base_box;
     if ((r = to26(in[i].edge_over, c->scale, true, &items[i].edge_over)) != GLAYINLINE_OK
         || (r = to26(in[i].edge_under, c->scale, true, &items[i].edge_under)) != GLAYINLINE_OK) {

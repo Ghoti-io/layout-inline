@@ -261,6 +261,7 @@ typedef struct LI_Annotation {
   unsigned emphasis_skip; ///< As the public descriptor's.
   bool filled; ///< Open circle/triangle/sesame when false; ignored for DOT and STRING.
   bool hidden; ///< `visibility: collapse`; see the public descriptor.
+  bool own_text; ///< Never auto-hidden; see the public descriptor.
   bool white_space; ///< Intra-level white space; see the public descriptor.
   size_t index;     ///< Its index in the caller's list, or in its parent's children.
   size_t base_box;  ///< 1 + the index of the inline box that is its base; 0 for none.

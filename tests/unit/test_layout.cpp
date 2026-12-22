@@ -16838,6 +16838,26 @@ TEST(LayoutRubyEmphasis, EmphasisMarksOverRubyGoOutsideIt) {
   EXPECT_EQ(marks[0]->box.y, marks[3]->box.y);
 }
 
+TEST(LayoutRubyHidden, ARubyWithItsBasesTextIsShownWhereTheCallerSaysTheyDiffer) {
+  Font font({'A', 'B'}, true);
+  GLAYINLINE_TextSpan span = plain_span(font, 2);
+  auto shown = [&](bool own_text, bool hidden) {
+    GLAYINLINE_Annotation item = ruby_over(span, 0, 2, "AB", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+    item.own_text = own_text;
+    item.hidden = hidden;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = &item;
+    o.annotation_count = 1;
+    Para para("AB", {span}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    return para.layout.lines[0].annotation_count;
+  };
+  EXPECT_EQ(shown(false, false), 0u);
+  EXPECT_EQ(shown(true, false), 1u);
+  EXPECT_EQ(shown(true, true), 0u);
+}
+
 TEST(LayoutRubyEmphasis, EmptyAndHiddenRubyPutTheMarksOutsideThemToo) {
   // css-text-decor-4: "This includes auto-hidden and empty ruby annotations". The marks over the bases of an empty or
   // a hidden ruby are where they are over a ruby with text.

@@ -1144,6 +1144,12 @@ typedef struct GLAYINLINE_Annotation {
    */
   bool hidden;
   /**
+   * A ruby that is not auto-hidden though @p text is its base's: the caller compared their text contents and found them
+   * different. The two ranges of bytes compared here hold no text of an annotation nested in the base (another item over
+   * part of it) or in the annotation (its @p children), which is text of what it is nested in. Without effect on @p hidden.
+   */
+  bool own_text;
+  /**
    * 1 + the index in GLAYINLINE_ParagraphOptions::boxes of the inline box that is this ruby's base (its `rb`; an
    * anonymous base is given a box of its own, without edges, whose parent is the ruby's box); 0 for none. Its
    * content must cover the base range. The annotation stands

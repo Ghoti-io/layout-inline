@@ -315,6 +315,7 @@ static bool annotation_hidden(const char * text, const LI_Annotation * a) {
   if (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->white_space) return false;
   if (a->hidden) return true;
   if (a->merge) return false;   // css-ruby-1 2.4: under `ruby-merge: merge`, hiding is disabled
+  if (a->own_text) return false;   // the caller knows of text that is not here
   return a->text_length == a->base_end - a->base_start && a->text_length
       && memcmp(a->text, text + a->base_start, a->text_length) == 0;
 }
