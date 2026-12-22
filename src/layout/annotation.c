@@ -575,10 +575,11 @@ void glayinline_lay_annotation_content_release(const GLAYINLINE_Allocator * allo
 }
 
 void glayinline_lay_annotation_strut(const LI_Annotation * a, LI_ParagraphOptions * options, LI_TextStyle * storage) {
-  /* Its own content has its container's strut: under spans or boxes, and under a vertical-align of its own. */
-  if (a->kind != GLAYINLINE_ANNOTATION_RUBY
+  /* Its own content has its container's strut: under spans or boxes, and under a vertical-align of its own. White space with
+   * no text left has it too, and so the height its space would have. */
+  if (!(a->white_space && !a->text_length) && (a->kind != GLAYINLINE_ANNOTATION_RUBY
       || (a->style.alignment == GLAYINLINE_ALIGNMENT_BASELINE && !a->span_count && !a->box_count
-          && a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_NONE)) return;
+          && a->style.baseline_shift == GLAYINLINE_BASELINE_SHIFT_NONE))) return;
   *storage = a->style;
   storage->alignment = GLAYINLINE_ALIGNMENT_BASELINE;
   storage->baseline_shift = GLAYINLINE_BASELINE_SHIFT_NONE;
@@ -817,7 +818,7 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
 
   for (size_t i = 0; i < count; i++) {
     if (!items[i].white_space) continue;
-    bool only_space = items[i].text_length > 0;
+    bool only_space = true;
     for (size_t b = 0; b < items[i].text_length; b++) {
       const char c = items[i].text[b];
       only_space = only_space && (c == ' ' || c == '\t' || c == '\n' || c == '\r');
@@ -826,7 +827,7 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, items[i].base_start, GFNT_GLYPH_NONE,
           "inter-annotation white space is a ruby of white space only, with no children");
     }
-    spaces += items[i].text_length != 1 || items[i].text[0] != ' ';   /* not already one space */
+    spaces += items[i].text_length > 1 || (items[i].text_length && items[i].text[0] != ' ');   /* not already one space, or none */
   }
   if (spaces && glayinline_lay_spaces_collapse(p->options.white_space_collapse)) {
     /* Collapsing white space inside a line of annotations leaves one space. */
@@ -835,7 +836,7 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
     if (!one) return GLAYINLINE_ERR_OOM;
     for (size_t i = 0; i < count; i++) {
       one[i] = items[i];
-      if (one[i].white_space) {
+      if (one[i].white_space && one[i].text_length) {
         one[i].text = " ";
         one[i].text_length = 1;
       }

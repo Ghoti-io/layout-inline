@@ -593,7 +593,8 @@ annotation). An empty base is an inline object of no advance with `break_transpa
 empty (`LayoutRubyEmpty`). Inter-annotation white space (css-ruby-1 2.2, the space in `<rt>World</rt> <rt>Wide</rt>`)
 is a ruby with `white_space` over the inter-base white space it pairs with, or over an empty base where the bases
 have none. It is never auto-hidden, and it is set as white space in the middle of a line of annotations: where the
-paragraph's white space collapses it is one space, not removed as a line's end; otherwise it is kept as given
+paragraph's white space collapses it is one space, not removed as a line's end; otherwise it is kept as given. With
+no text, which a caller gives where it removed the line breaks the white space was, it is a column of no width
 (`LayoutRubyWhiteSpace`). A base moved by `vertical-align` (an alignment or a baseline shift on its style) takes
 its annotation with it: the annotation is placed against its base's glyphs where they are, which is one answer to
 css-ruby-1 3.3's open issue on how far `vertical-align` moves ruby boxes (`LayoutRubyShifted`). The line holds it

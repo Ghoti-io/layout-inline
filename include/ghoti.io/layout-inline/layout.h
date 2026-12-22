@@ -1216,7 +1216,8 @@ typedef struct GLAYINLINE_Annotation {
    * Inter-annotation white space (css-ruby-1 2.2): the white space between two annotations of a level, as in
    * `<rt>World</rt> <rt>Wide</rt>`, paired in a column of its own with the base range it is over: the inter-base
    * white space between the two bases, or where there is none, an empty base (a zero-advance `break_transparent`
-   * inline object; see @p text_length). Its text is only white space (space, tab, line feed, carriage return) and
+   * inline object; see @p text_length). Its text is only white space (space, tab, line feed, carriage return), or
+   * none where the caller removed the line breaks it was (css-text-3 4.1.3), which is a column of no width; and
    * it has no children. It is never auto-hidden, since it is not an annotation, and it is set as white space inside
    * a line of annotations: where the paragraph's white space collapses, it is one space, not the nothing a space at
    * the end of a line is. RUBY only.

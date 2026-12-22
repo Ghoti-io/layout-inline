@@ -18971,6 +18971,58 @@ TEST(LayoutRubyWhiteSpace, InterAnnotationWhiteSpaceIsAColumnOfItsOwn) {
     ASSERT_EQ(para.layout.lines[0].annotation_count, 3u);
     EXPECT_EQ(para.layout.lines[0].annotations[1].box.width, kLetter / 2);
   }
+  // White space whose line breaks its caller removed is a column of no width, whichever way white space is kept; its level
+  // is no taller for it, whatever its size, and a merging level is still one level across it.
+  for (auto keep : {GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE}) {
+    for (bool em_leading : {false, true}) {
+      for (bool merge : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "keep " << keep << " em leading " << em_leading << " merge " << merge);
+        double height[2] = {0, 0}, width[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {
+          GLAYINLINE_Annotation rubies[3] = {
+              ruby_over(span, 0, 1, "AB", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+              ruby_over(span, 1, 2, k ? "" : " ", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+              ruby_over(span, 2, 3, "BA", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+          for (GLAYINLINE_Annotation & r : rubies) r.style.size = kSize / 2, r.merge = merge;
+          rubies[1].white_space = true;
+          rubies[1].style.size = kSize * 2;
+          rubies[1].style.line_height.kind = GLAYINLINE_LINE_HEIGHT_LENGTH;
+          rubies[1].style.line_height.value = 0;
+          o.white_space_collapse = keep;
+          o.ruby_em_leading = em_leading;
+          o.annotations = rubies;
+          o.annotation_count = 3;
+          Para para("W W", {span}, o);
+          ASSERT_EQ(para.created, GLAYINLINE_OK);
+          ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+          height[k] = para.layout.height;
+          width[k] = para.layout.lines[0].extent;
+          if (k && !merge) {
+            ASSERT_EQ(para.layout.lines[0].annotation_count, 3u);
+            EXPECT_EQ(para.layout.lines[0].annotations[1].box.width, 0);
+          }
+        }
+        EXPECT_EQ(height[1], height[0]);
+        EXPECT_LE(width[1], width[0]);
+      }
+    }
+  }
+  o.ruby_em_leading = false;
+  // Beside white space that is still to be collapsed it stays nothing.
+  {
+    GLAYINLINE_Annotation rubies[2] = {ruby_over(span, 0, 1, "\n ", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 1, 2, "", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    for (GLAYINLINE_Annotation & r : rubies) r.style.size = kSize / 2, r.white_space = true;
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    o.annotations = rubies;
+    o.annotation_count = 2;
+    Para para("W W", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.lines[0].annotation_count, 2u);
+    EXPECT_EQ(para.layout.lines[0].annotations[0].box.width, kLetter / 4);
+    EXPECT_EQ(para.layout.lines[0].annotations[1].box.width, 0);
+  }
   // Text that is not white space, or children, is refused.
   {
     GLAYINLINE_Annotation ruby = ruby_over(span, 1, 2, " A", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
