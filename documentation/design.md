@@ -823,11 +823,11 @@ and each line takes its paragraph's direction for `start` and `end` alignment, `
 (CSS Text 3, 7.3), or the line before's where its paragraph has no strong character (`GLAYINLINE_Line::rtl`);
 `embed` and `isolate` do nothing on a block. Which runs result is the algorithm's; the unit tests
 pin the order and the levels of each value. Breaking, hanging, tabs, truncation and the bidirectional algorithm are the horizontal rules along
-the other axis. Soft hyphens follow Chromium (measured, `make check-oracle-css`): the hyphen a line
-ends in is upright on its vertical advance in a `vertical-rl` or `vertical-lr` column with orientation
-mixed or upright, and turned otherwise; and after an ideograph a soft hyphen is invisible and no place
-to break (`GLAYINLINE_HYPHENS_MANUAL_PANGO`: a place to break, as Pango has it, and the hyphen turned with
-the text). A caret is a horizontal bar, and a range's rectangles are
+the other axis. The hyphen a line ends in is set as the character it is
+would be in the text: turned in a column of mixed orientation, upright in an upright one (CSS Writing Modes 4 5.1; Firefox
+162 and Chromium 159 both; the pinned Chromium 154 stands a `-` or a string of `hyphenate-character` upright in mixed text,
+but not U+2010). Soft hyphens otherwise follow Chromium (measured, `make check-oracle-css`): after an ideograph a soft hyphen is invisible and no place
+to break (`GLAYINLINE_HYPHENS_MANUAL_PANGO`: a place to break, as Pango has it). A caret is a horizontal bar, and a range's rectangles are
 as thick as the text they cover (its ascent and descent, as a DOM Range's are), not the column. `make check-oracle-css` holds the layout to Chromium (the `chrome` image,
 CSS Writing Modes): the rectangle of every character in 218 cases (5,957 characters), and the ink
 of 124 glyphs in 14 cases read from screenshots, agree to 0.05 and 1.6 pixels; a wrong orientation

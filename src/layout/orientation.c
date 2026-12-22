@@ -174,20 +174,3 @@ GLAYINLINE_Result glayinline_lay_string_orientation(const LI_Paragraph * p, size
   *out = ori == ORI_UPRIGHT ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_CW;
   return GLAYINLINE_OK;
 }
-
-/**
- * How the hyphen a line ends in sits. In vertical text that reads CSS's way (the columns of
- * `vertical-rl` and `vertical-lr`, orientation mixed or upright) Chromium draws it upright, on
- * the vertical advance, however the letters before it sit; everywhere else it is set as the
- * character it is, which for a hyphen is sideways (and Pango's way, whatever the orientation).
- * -1 means that.
- */
-int glayinline_lay_hyphen_orientation(const LI_Paragraph * p, size_t span) {
-  const GLAYINLINE_TextOrientation orientation = glayinline_lay_orientation_of(p, &p->styles[span]);
-
-  if ((p->mode == GLAYINLINE_WRITING_VERTICAL_RL || p->mode == GLAYINLINE_WRITING_VERTICAL_LR)
-      && (orientation == GLAYINLINE_ORIENT_MIXED || orientation == GLAYINLINE_ORIENT_UPRIGHT)) {
-    return GLAYINLINE_ORIENT_RUN_UPRIGHT;
-  }
-  return -1;
-}

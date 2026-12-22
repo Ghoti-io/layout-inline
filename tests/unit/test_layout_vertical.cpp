@@ -391,10 +391,10 @@ TEST(LayoutVertical, AnUprightSpanReadsLeftToRightInTheBidirectionalAlgorithm) {
 }
 
 TEST(LayoutVertical, AHyphenIsSetAsItsSpanOrientsIt) {
-  // In vertical-rl with mixed orientation a line's hyphen stands upright (Chromium); in a sideways span it is
-  // turned with the letters it follows.
+  // A line's hyphen is set as the same character in the text would be: turned with the letters it follows in mixed
+  // text and in a sideways span, upright in an upright one.
   Font font;
-  for (const auto orientation : {GLAYINLINE_SPAN_ORIENT_PARAGRAPH, GLAYINLINE_SPAN_ORIENT_SIDEWAYS}) {
+  for (const auto orientation : {GLAYINLINE_SPAN_ORIENT_PARAGRAPH, GLAYINLINE_SPAN_ORIENT_SIDEWAYS, GLAYINLINE_SPAN_ORIENT_UPRIGHT}) {
     SpanPara para(font, {{"AB\xC2\xAD" "AB", orientation}}, GLAYINLINE_WRITING_VERTICAL_RL);
     ASSERT_EQ(para.created, GLAYINLINE_OK);
     ASSERT_EQ(glayinline_paragraph_layout(para.p, 1, &para.layout, nullptr), GLAYINLINE_OK);
@@ -405,8 +405,8 @@ TEST(LayoutVertical, AHyphenIsSetAsItsSpanOrientsIt) {
       }
     }
     ASSERT_NE(hyphen, nullptr) << orientation;
-    EXPECT_EQ(hyphen->orientation, orientation == GLAYINLINE_SPAN_ORIENT_SIDEWAYS ? GLAYINLINE_ORIENT_RUN_CW
-                                                                                  : GLAYINLINE_ORIENT_RUN_UPRIGHT)
+    EXPECT_EQ(hyphen->orientation, orientation == GLAYINLINE_SPAN_ORIENT_UPRIGHT ? GLAYINLINE_ORIENT_RUN_UPRIGHT
+                                                                                 : GLAYINLINE_ORIENT_RUN_CW)
         << orientation;
   }
 }
@@ -949,7 +949,7 @@ struct Hyphenated {
   Hyphenated & operator=(const Hyphenated &) = delete;
 };
 
-TEST(LayoutVerticalHyphen, TheHyphenAtTheEndOfAColumnIsUprightInCssAndTurnedInPango) {
+TEST(LayoutVerticalHyphen, TheHyphenAtTheEndOfAColumnIsTurnedWithMixedText) {
   Font font;
   // "AB" turned, 135 across, then a soft hyphen; the room holds one AB and the hyphen.
   const std::string text = "AB\xC2\xAD" "AB";
@@ -963,8 +963,8 @@ TEST(LayoutVerticalHyphen, TheHyphenAtTheEndOfAColumnIsUprightInCssAndTurnedInPa
     }
   }
   ASSERT_NE(hyphen, nullptr);
-  EXPECT_EQ(hyphen->orientation, GLAYINLINE_ORIENT_RUN_UPRIGHT) << "on its vertical advance, as Chromium";
-  EXPECT_EQ(hyphen->advance, px(60));
+  EXPECT_EQ(hyphen->orientation, GLAYINLINE_ORIENT_RUN_CW) << "as the character in the text is";
+  EXPECT_EQ(hyphen->advance, px(33));
   Hyphenated pango(font, text, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_HYPHENS_MANUAL_PANGO,
       GLAYINLINE_ORIENT_MIXED_PANGO);
   ASSERT_EQ(glayinline_paragraph_layout(pango.p, px(200), &pango.layout, nullptr), GLAYINLINE_OK);
