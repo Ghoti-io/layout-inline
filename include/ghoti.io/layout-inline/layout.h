@@ -849,8 +849,8 @@ typedef struct GLAYINLINE_InlineBox {
   unsigned white_space_trim;
   /**
    * The box's margin, border and padding on its over side (up in horizontal text), summed: signed, in the caller's
-   * unit, 0 for none. Part of its layout bounds unless its style's line-fit-edge is `leading`, and where a ruby
-   * stands on a base box, of that box's margin box.
+   * unit, 0 for none. Part of its layout bounds unless its style's line-fit-edge is `leading`. A ruby on a base box
+   * is not moved by it.
    */
   double edge_over;
   double edge_under; ///< As @p edge_over, on the under side.
@@ -1153,9 +1153,10 @@ typedef struct GLAYINLINE_Annotation {
    * 1 + the index in GLAYINLINE_ParagraphOptions::boxes of the inline box that is this ruby's base (its `rb`; an
    * anonymous base is given a box of its own, without edges, whose parent is the ruby's box); 0 for none. Its
    * content must cover the base range. The annotation stands
-   * against the box's content area, where `vertical-align` puts the box, as well as against the base's text: the
-   * base container holds its bases' margin boxes (css-ruby-1 "Block-axis Interlinear Layout"), so text in the base
-   * moved toward the annotation takes it with it, and text moved away leaves it against the box. Annotations of one
+   * against the box's content area, where `vertical-align` puts the box, as well as against the base's text: text in
+   * the base moved toward the annotation takes it with it, and text moved away leaves it against the box. The box's own
+   * edge_over and edge_under do not move the annotation, as in browsers, where css-ruby-1 "Block-axis Interlinear
+   * Layout" has the base container hold its bases' margin boxes. Annotations of one
    * level whose base boxes have one parent (one ruby) share one track, as thick as the union of theirs, each moved
    * off its baseline by the alignment and baseline shift of its own style. The margins, borders and paddings of the box, and of boxes inside it, are
    * part of the column: a wider annotation spreads the base less by them, and a narrower one is placed over them too.

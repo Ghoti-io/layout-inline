@@ -772,10 +772,9 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
   for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
     const size_t b = base_box_on(p, annotation, k, unit_lo, unit_hi);
     if (!b) continue;
-    /* Its margin box: css-ruby-1 has the base container hold its bases' margin boxes. */
+    /* Its content area, not its margin box, which css-ruby-1 has the base container hold: as browsers do. */
     const int64_t edge = box_edge(p, b, over,
-        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent, NULL), em)
-        + (over ? p->boxes[b - 1].edge_over : p->boxes[b - 1].edge_under);
+        glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent, NULL), em);
     if (edge > *out) *out = edge;
   }
   return true;
@@ -787,8 +786,7 @@ static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annot
   for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
     const size_t b = base_box_on(p, annotation, k, lo, hi);
     if (!b || (b != anchor && p->boxes[b - 1].anchor != anchor)) continue;
-    const int64_t edge = box_edge(p, b, over, b == anchor ? 0 : p->boxes[b - 1].offset, em_base(p, annotation))
-        + (over ? p->boxes[b - 1].edge_over : p->boxes[b - 1].edge_under);
+    const int64_t edge = box_edge(p, b, over, b == anchor ? 0 : p->boxes[b - 1].offset, em_base(p, annotation));
     if (edge > *out) *out = edge;
   }
 }
@@ -859,7 +857,7 @@ bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t
   *out += glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi, line_lo, line_hi, false);
   if (!a->track_ruby) return true;
 
-  /* The base container on this line: every base's content and margin box, annotated or not. */
+  /* The base container on this line: every base's content and content area, annotated or not. */
   size_t lo = line_lo, hi = line_hi;
   ruby_units(p, a, line_lo, line_hi, &lo, &hi);
   int64_t base = 0;
@@ -872,8 +870,7 @@ bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t
       const PBox * box = &p->boxes[b - 1];
       if (box->parent != a->track_ruby || box->start_byte >= to || box->end_byte <= from) continue;
       const int64_t edge = box_edge(p, b, over,
-          glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent, NULL), em_base(p, a))
-          + (over ? box->edge_over : box->edge_under);
+          glayinline_lay_box_shift(p, b, line_lo, line_hi, line_ascent, line_descent, NULL), em_base(p, a));
       if (edge > base) base = edge;
     }
   }

@@ -19093,29 +19093,33 @@ TEST(LayoutAnnotation, AnAnnotationOfSizeZeroIsValidAsASpanOfSizeZeroIs) {
   EXPECT_EQ(refused.created, GLAYINLINE_ERR_INVALID);
 }
 
-TEST(LayoutRubyBaseBox, AnAnnotationStandsOnItsBaseBoxsMarginBox) {
+// Not on its margin box, which css-ruby-1 has the base container hold: browsers leave the base's edges out.
+TEST(LayoutRubyBaseBox, AnAnnotationStandsOnItsBaseBoxsContentArea) {
   Font font({'X', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 2);
-  auto reach = [&](double edge) {
+  auto reach = [&](double edge, bool under) {
     std::vector<GLAYINLINE_InlineBox> boxes = {box_of(one, 0, 0, 2)};
-    boxes[0].edge_over = edge;
+    (under ? boxes[0].edge_under : boxes[0].edge_over) = edge;
     GLAYINLINE_Annotation ruby = ruby_over(one, 0, 2, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
     ruby.style.size = kSize / 2;
     ruby.base_box = 1;
+    ruby.position = under ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
     GLAYINLINE_ParagraphOptions o = boxed(boxes);
     o.annotations = &ruby;
     o.annotation_count = 1;
     Para para("XX", {one}, o);
     EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
     const GLAYINLINE_Line & l = para.layout.lines[0];
-    return l.runs[0].glyphs[0].y - (l.annotations[0].box.y + l.annotations[0].box.height);
+    return std::make_pair(l.runs[0].glyphs[0].y - l.annotations[0].box.y, l.ascent + l.descent);
   };
-  EXPECT_EQ(reach(100), reach(0) + 100);
+  for (bool under : {false, true}) {
+    EXPECT_EQ(reach(100, under), reach(0, under));
+    EXPECT_EQ(reach(-100, under), reach(0, under));
+  }
 }
 
 TEST(LayoutRubyBaseBox, AnAnnotationStandsAgainstItsBaseBoxAndItsTextMovedTowardIt) {
-  // Issue 4987 (c): Y<rb><span style='vertical-align: ...'>XX</span></rb><rt>pp</rt>Y. The base container holds its
-  // base's margin box (css-ruby-1 "Block-axis Interlinear Layout"): text in the base moved away from the annotation
+  // Issue 4987 (c): Y<rb><span style='vertical-align: ...'>XX</span></rb><rt>pp</rt>Y. Text in the base moved away from the annotation
   // leaves it against the rb's content area, and text moved toward it takes it along. Without a base box the
   // annotation follows the text either way.
   Font font({'X', 'Y', 'p'});
