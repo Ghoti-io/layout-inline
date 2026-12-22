@@ -3550,7 +3550,9 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
         }
       }
       /* The first half of a CR LF is no break of its own, and no more to be seen than the second. */
-      if (u->tab || u->hard || u->collapsed_away
+      /* A vertical tab, a form feed and a next line break the line too and keep their glyph: of the control characters,
+         CSS Text 4.1 has only the tab, the line feed, the carriage return and what forms a segment break invisible. */
+      if (u->tab || (u->hard && last != 0x0B && last != 0x0C && last != 0x85) || u->collapsed_away
           || (last == 0x0D && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last))) {
         blank_unit(p, u);
       }

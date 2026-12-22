@@ -7788,6 +7788,21 @@ TEST(LayoutTabs, ATabAndAForcedBreakDrawNothing) {
   }
 }
 
+TEST(LayoutTabs, OtherControlCharactersThatBreakTheLineAreSeen) {
+  // CSS Text 4.1 has every control character but the tab, the line feed and the carriage return visible.
+  Font font({'A', ' '}, true);
+  for (const std::string text : {"A\x0B" "A", "A\x0C" "A", "A\xC2\x85" "A"}) {
+    SCOPED_TRACE(text);
+    Para para(text, {font.face});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[para.layout.lines[0].run_count - 1];
+    EXPECT_EQ(run.glyphs[run.glyph_count - 1].cluster, 1u);
+    EXPECT_EQ(run.glyphs[run.glyph_count - 1].glyph, 0u) << "the glyph for a character the face lacks";
+  }
+}
+
 TEST(LayoutTabs, StopsRestartOnEachLine) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions o{};
