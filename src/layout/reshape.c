@@ -277,7 +277,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
       run = p->runs[p->units[of[g]].run];
       run.small_caps_scale = fr.runs[0].run.small_caps_scale;
       run.position_scale = fr.runs[0].run.position_scale;
-      r = glayinline_lay_take_glyph(&glyphs[g], sg, &run, &p->styles[run.span], scale, false, allocator);
+      r = glayinline_lay_take_glyph(&glyphs[g], sg, &run, &p->styles[run.span], upem, scale, false, allocator);
       glyphs[g].cluster = (uint32_t)p->cp_byte[cp];
       glyphs[g].unit = p->unit_count;
     }

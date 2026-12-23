@@ -124,7 +124,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
   run->box = p->span_box ? p->span_box[span] : 0;
   run->level = p->para_level;
   run->orient = orient;
-  if ((r = glayinline_lay_face_size(p, style, face, run->face, 0, &run->size, error)) != GLAYINLINE_OK
+  if ((r = glayinline_lay_face_size(p, style, face, run->face, 0, &run->size, &run->exact_size, error)) != GLAYINLINE_OK
       || (r = glayinline_lay_scale_metrics(p->allocator, run->face, style, run, &upem, 0, error)) != GLAYINLINE_OK) {
     gfnt_face_runs_free(&fr);
     return r;
@@ -156,7 +156,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
       PGlyph * pg = &glyphs[(*count)++];
 
       if (r == GLAYINLINE_OK) {
-        r = glayinline_lay_take_glyph(pg, sg, run, style, scale, upright, p->allocator);
+        r = glayinline_lay_take_glyph(pg, sg, run, style, upem, scale, upright, p->allocator);
       }
       else {
         memset(pg, 0, sizeof *pg);
@@ -1329,7 +1329,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       for (size_t j = state.hang_from; j < may_from; j++) solid += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
       for (size_t j = may_from; j < stop; j++) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
       const int64_t filled = solid + edges;
-      const int64_t over = glayinline_lay_room_over(p, start, state.hang_from, end, room.part);
+      const int64_t over = glayinline_lay_room_over(p, start, stop, end, room.part);
       if (blank > 0 && filled + blank + over <= width) state.hang_from = stop;
       else if (blank > 0) {
         /* Room no longer than what a line may be too long by is none: a room that was rounded has it. */

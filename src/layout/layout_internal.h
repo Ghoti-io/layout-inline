@@ -97,6 +97,7 @@ typedef struct {
   const LI_InlineObject * object; // non-NULL for the synthetic U+FFFC run
   GFNT_F2Dot14 small_caps_scale, position_scale; // of its synthetic glyphs, or 0 (font's GFNT_ShapedRun)
   GFNT_F26Dot6 size;   // the size its face is set at: the span's, or font-size-adjust's for this face
+  double exact_size;   // the same before it was rounded: what its advances are taken of
   bool combined;       // a text-combine-upright composition (one unit, one em along the line)
   GFNT_F2Dot14 combine_scale; // font's GFNT_ShapedRun::combine_scale for it, or 0
   GFNT_Tag script;     // the script its item was shaped as, for shaping a piece of it again
@@ -963,10 +964,10 @@ const GFNT_Face * glayinline_lay_first_font(const GLAYINLINE_TextStyle * style, 
  * The size face @p face_index of @p style's list (@p face; a provider's face after the list counts too) is
  * set at: the span's, or with font-size-adjust the span's times the aspect wanted over the face's own, read
  * at the face's location (documentation/design.md section 2.8). A failure to read the face is reported at
- * @p offset; a size the layout cannot hold is GLAYINLINE_ERR_LIMIT.
+ * @p offset; a size the layout cannot hold is GLAYINLINE_ERR_LIMIT. @p exact, which may be NULL, has it before it is rounded.
  */
 GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
-    const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error);
+    const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, double * exact, GLAYINLINE_Error * error);
 
 /*
  * What a span's size is multiplied by for @p face under font-size-adjust: the aspect @p wanted (or, with @p from_font,
@@ -1058,8 +1059,12 @@ GFNT_ShapeFeature * glayinline_lay_cut_features(const GLAYINLINE_Allocator * all
     const GFNT_ShapeFeature * features, size_t feature_count, size_t span_start, size_t from, size_t to,
     size_t * count);
 
+/**
+ * One of font's glyphs of @p run, whose face has @p upem units to the em: its advance at the run's exact size, as the nearest step
+ * and the part left out; its offsets and its ink at @p scale.
+ */
 GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
-    const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);
+    const LI_TextStyle * style, uint16_t upem, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator);
 
 /* annotation.c */
 bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t count, size_t text_length, size_t parent_start, size_t parent_end, size_t depth);
@@ -1452,6 +1457,7 @@ typedef struct {
   size_t from, at;          // the line's first unit, and the one the sums stop before
   int64_t width;            // of [from, at)
   int64_t hangs, removed;   // of that, white space at its end that would hang there, and the collapsible of it
+  int64_t hangs_part, removed_part; // what the grid leaves out of those, in LI_PART_ONE to the step
 } FlowAnchorSum;
 
 GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_Paragraph * p, const LI_FlowSpec * spec,

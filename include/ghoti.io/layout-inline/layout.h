@@ -2284,12 +2284,12 @@ GLAYINLINE_API void glayinline_paragraph_free(GLAYINLINE_Paragraph * paragraph);
  * @brief The smallest step between two lengths the paragraph tells apart, in the caller's unit.
  *
  * A paragraph is laid out on a grid of its own (documentation/design.md section 3): a length the caller
- * gives is rounded to it on the way in, and every length that comes out is on it, but for the extents and advances of
- * inline objects and the edges of inline boxes, which are exact, and what they are added into. It is at most 1/1024 of
+ * gives is rounded to it on the way in, and every length that comes out is on it, but for the advances of glyphs with their
+ * letter and word spacing, the extents and advances of inline objects and the edges of inline boxes, which are exact, and what
+ * they are added into. It is at most 1/1024 of
  * the em of the paragraph's smallest span (annotations included) when the paragraph's ems are within a
- * factor of 16 of each other, and otherwise at most 1/8192 of the largest span's em, a smaller span then
- * rounding on it. A length that comes out (a line's width, the max-content width), given back, is the same
- * length on the grid.
+ * factor of 16 of each other, and otherwise at most 1/8192 of the largest span's em. A length that comes out (a line's
+ * width, the max-content width), given back, is the same length.
  *
  * @param paragraph The paragraph, or NULL.
  * @return The step, more than zero; 0 for NULL.

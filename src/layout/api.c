@@ -661,12 +661,14 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     if (not_finite(s->size_adjust.value) || !(s->size_adjust.value >= 0)) {
       return GLAYINLINE_ERR_INVALID;
     }
-    if ((r = to16(s->size_adjust.value, false, &o->size_adjust.value)) != GLAYINLINE_OK) {
+    int32_t held = 0;
+    if ((r = to16(s->size_adjust.value, false, &held)) != GLAYINLINE_OK) {
       return r;
     }
-    if (s->size_adjust.value > 0 && o->size_adjust.value <= 0) {
+    if (s->size_adjust.value > 0 && held <= 0) {
       return GLAYINLINE_ERR_LIMIT;   /* under 1/65536 */
     }
+    o->size_adjust.value = s->size_adjust.value;
   }
   o->position = s->position;
   o->forbid_synthesis = s->forbid_synthesis;
@@ -676,8 +678,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->metrics_step = s->metrics_step * c->scale;
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = exact_in(s->size, c->scale, false, &o->exact_size)) != GLAYINLINE_OK
-      || (r = to26(letter_spacing, c->scale, true, &o->letter_spacing.steps)) != GLAYINLINE_OK
-      || (r = to26(held_spacing(c, s->word_spacing), c->scale, true, &o->word_spacing.steps)) != GLAYINLINE_OK
+      || (r = along_in(letter_spacing, c->scale, true, &o->letter_spacing.steps, &o->letter_spacing.part)) != GLAYINLINE_OK
+      || (r = along_in(held_spacing(c, s->word_spacing), c->scale, true, &o->word_spacing.steps, &o->word_spacing.part)) != GLAYINLINE_OK
       || (r = to26(held_longest(c, s->line_padding, 2, API_ALONG, &c->along, &c->line_padding), c->scale, true,
               &o->line_padding)) != GLAYINLINE_OK
       || (r = align_in(s->baseline_shift, shift_of(c, s->baseline_shift, s->baseline_shift_value), c->scale, &o->baseline_shift_value,

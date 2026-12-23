@@ -291,11 +291,19 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
       const int64_t blank = width - u->edge_before - u->edge_after - (sum->at == sum->from ? u->line_lead : 0);
       const bool goes = glayinline_lay_space_goes(p, u);
 
+      /* What the grid leaves out of the space goes with it. */
+      const int64_t part = !p->objects ? 0
+          : glayinline_lay_tab_stop(p, u) > 0 ? -glayinline_lay_tab_rest(p, sum->from, sum->at)
+          : u->part - glayinline_lay_unit_steps(p, sum->from, sum->at) * LI_PART_ONE;
+
       sum->hangs += blank;
+      sum->hangs_part += part;
       sum->removed = goes ? sum->removed + blank : 0;
+      sum->removed_part = goes ? sum->removed_part + part : 0;
     }
     else {
       sum->hangs = sum->removed = 0;
+      sum->hangs_part = sum->removed_part = 0;
     }
   }
   used = edges_before(a, i, sum->from, true, &whole);
@@ -306,13 +314,14 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
   // Preserved spaces take the room there is, and hang beyond it (css-text-3 4.1.2).
   {
     whole += glayinline_lay_line_rest(p, sum->from, a->at[i].unit);
-    const int64_t steps = glayinline_lay_part_steps(whole);
-    const int64_t kept = used + steps + sum->width - sum->removed, bare = used + steps + sum->width - sum->hangs;
-    const LI_Part part = (LI_Part)(whole - steps * LI_PART_ONE);
-    const bool past = part > room.part;
+    const int64_t kept_whole = whole - sum->removed_part, bare_whole = whole - sum->hangs_part;
+    const int64_t kept_steps = glayinline_lay_part_steps(kept_whole), bare_steps = glayinline_lay_part_steps(bare_whole);
+    const int64_t kept = used + kept_steps + sum->width - sum->removed, bare = used + bare_steps + sum->width - sum->hangs;
+    const LI_Part kept_part = (LI_Part)(kept_whole - kept_steps * LI_PART_ONE);
+    const LI_Part bare_part = (LI_Part)(bare_whole - bare_steps * LI_PART_ONE);
 
-    if (kept < room.width || (kept == room.width && !past)) used = kept, *used_part = part;
-    else if (bare > room.width || (bare == room.width && past)) used = bare, *used_part = part;
+    if (kept < room.width || (kept == room.width && kept_part <= room.part)) used = kept, *used_part = kept_part;
+    else if (bare > room.width || (bare == room.width && bare_part > room.part)) used = bare, *used_part = bare_part;
     else used = room.width, *used_part = room.part;
   }
   return used > INT32_MAX ? INT32_MAX : used < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)used;

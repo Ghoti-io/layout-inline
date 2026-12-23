@@ -142,10 +142,10 @@ typedef struct LI_InlineObject {
  *
  * A zeroed style is not valid: @p faces and @p size must be given.
  */
-/** @brief font-size-adjust, with the aspect in 16.16. */
+/** @brief font-size-adjust, with the aspect as it was given: text's advances are of the size it makes. */
 typedef struct LI_SizeAdjust {
   GLAYINLINE_SizeAdjustMetric metric; ///< Zero is `none`.
-  int32_t value;                      ///< The aspect wanted, 16.16; ignored with from_font.
+  double value;                       ///< The aspect wanted; ignored with from_font.
   bool from_font;                     ///< The first face's own aspect.
 } LI_SizeAdjust;
 

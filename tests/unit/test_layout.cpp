@@ -9999,6 +9999,351 @@ GLAYINLINE_Result mark_points(void * ctx, const char * word, size_t length, GFNT
   return GLAYINLINE_OK;
 }
 
+// --- text whose advances are between the grid's steps ---------------------------------------
+
+/**
+ * Pieces of text at sizes and spacings of their own, whose advances are whole steps for the first at most. Letters are
+ * 500 of the 1000 units of an em, spaces 250, hyphens as letters.
+ */
+struct PartedText {
+  struct Piece {
+    std::string text;
+    double size, letters = 0, words = 0;
+  };
+  std::vector<Piece> pieces;
+  std::string text;
+  std::vector<GLAYINLINE_TextSpan> spans;
+  const GFNT_Face * faces[1];
+  GLAYINLINE_ParagraphOptions options{};
+  GLAYINLINE_Paragraph * p = nullptr;
+  GLAYINLINE_Layout layout{};
+
+  PartedText(const Font & font, std::vector<Piece> given) : pieces(std::move(given)) { faces[0] = font.face; }
+  PartedText(const PartedText &) = delete;
+  ~PartedText() {
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(p);
+  }
+  void make() {
+    for (const Piece & piece : pieces) {
+      GLAYINLINE_TextSpan span{};
+      span.length = piece.text.size();
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = piece.size;
+      span.style.letter_spacing = piece.letters;
+      span.style.word_spacing = piece.words;
+      spans.push_back(span);
+      text += piece.text;
+    }
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans.data(), spans.size(), &options, nullptr, &p,
+                  nullptr), GLAYINLINE_OK);
+  }
+  GLAYINLINE_Result lay(double width) {
+    glayinline_layout_free(&layout);
+    layout = {};
+    return glayinline_paragraph_layout(p, width, &layout, nullptr);
+  }
+  double most() const {
+    double out = 0;
+    EXPECT_EQ(glayinline_paragraph_max_content(p, &out), GLAYINLINE_OK);
+    return out;
+  }
+  double least() const {
+    double out = 0;
+    EXPECT_EQ(glayinline_paragraph_min_content(p, &out), GLAYINLINE_OK);
+    return out;
+  }
+  /** The exact advance of the character at byte @p at, its spacing with it. */
+  double of(size_t at) const {
+    size_t i = 0;
+    for (; at >= pieces[i].text.size(); i++) at -= pieces[i].text.size();
+    const Piece & piece = pieces[i];
+    const unsigned char c = static_cast<unsigned char>(piece.text[at]);
+    if (c == 0xC2) return piece.letters * 0;   // a soft hyphen
+    return piece.size * (c == ' ' ? 0.25 : 0.5) + piece.letters + (c == ' ' ? piece.words : 0);
+  }
+  /** That every line's glyphs are as long as their characters and lie end to end over its extent. */
+  void check(double tolerance = 1e-6) const {
+    const bool vertical = options.writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+    const bool back = options.writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+    for (size_t l = 0; l < layout.line_count; l++) {
+      const GLAYINLINE_Line & line = layout.lines[l];
+      const double room = vertical ? line.box.height : line.box.width;
+      double sum = 0, lowest = INFINITY;
+      bool hung = false, parted = line.justified;
+      for (size_t i = 0; i < line.run_count; i++) {
+        const GLAYINLINE_LineRun & run = line.runs[i];
+        double pen = back ? run.pos + run.advance : run.pos, length = 0;
+        for (size_t g = 0; g < run.glyph_count; g++) {
+          const GLAYINLINE_PlacedGlyph & glyph = run.glyphs[g];
+          EXPECT_NEAR(vertical ? glyph.pen_y : glyph.pen_x, pen, tolerance) << l << " " << i << " " << g;
+          EXPECT_NEAR(glyph.advance, glyph.space_before + glyph.natural_advance + glyph.space_after, 1e-6);
+          if (!run.hyphen && !run.ellipsis && !run.hanging && !line.justified) {
+            EXPECT_NEAR(glyph.advance, of(glyph.cluster), 1e-6) << l << " " << i << " " << g;
+          }
+          const double steps = glyph.advance / glayinline_paragraph_resolution(p);
+          parted = parted || std::fabs(steps - std::round(steps)) > 1e-6;
+          pen += back ? -glyph.advance : glyph.advance;
+          length += glyph.advance;
+        }
+        EXPECT_NEAR(length, run.advance, tolerance);
+        if (i) {
+          const GLAYINLINE_LineRun & last = line.runs[i - 1];
+          EXPECT_NEAR(back ? run.pos + run.advance : run.pos, back ? last.pos : last.pos + last.advance, tolerance) << l << " " << i;
+        }
+        if (!run.hanging) {
+          sum += run.advance;
+          lowest = std::min(lowest, run.pos);
+        }
+        hung = hung || run.hanging;
+      }
+      if (line.last && hung) {   // spaces at the text's end fill what room there is
+        EXPECT_GE(line.extent, sum - tolerance) << l;
+        EXPECT_LE(line.extent, std::max(sum, room) + tolerance) << l;
+      }
+      else {
+        EXPECT_NEAR(line.extent, sum, tolerance) << l;
+        // It is where the alignment says in its room, whatever hangs on either side of it.
+        const double low = vertical ? line.box.y : line.box.x, slack = room - sum;
+        const bool from_low = line.rtl == back;   // whether the line's start edge is the lesser coordinate
+        const bool ends = options.align == GLAYINLINE_ALIGN_END;
+        const double before = slack < 0 ? (from_low ? 0 : slack)
+            : options.align == GLAYINLINE_ALIGN_CENTER ? slack / 2 : ends == from_low ? slack : 0;
+        // (A line of whole steps only is placed on the grid.)
+        EXPECT_NEAR(line.offset, low + before, parted ? tolerance : glayinline_paragraph_resolution(p)) << l;
+        if (sum > 0) {
+          EXPECT_NEAR(lowest, line.offset, tolerance) << l;
+        }
+      }
+    }
+  }
+};
+
+TEST(LayoutTextAdvance, GlyphsAddUpToTheirExactLengthHoweverMany) {
+  // 128,000 is where 2^-31 of a step left out of each would come to the 2^-10 that a line may be too long by, and more.
+  Font font(latin());
+  size_t between = 0;
+  for (double size : {13.7, 84.5666, 100.0 / 3, 0.9}) {
+    for (double letters : {0.0, 0.1, -0.0123, 1.0 / 3}) {
+      for (size_t n : {1u, 2u, 10u, 100u, 10000u, 128000u}) {
+        if (n > 10000 && (size != 13.7 || letters == 0.1 || letters < 0)) continue;   // the longest once with spacing, once without
+        SCOPED_TRACE(::testing::Message() << n << " at " << size << " with " << letters);
+        PartedText row(font, {{"A", 16}, {std::string(n, 'B'), size, letters}});
+        ASSERT_NO_FATAL_FAILURE(row.make());
+        const double steps = size / 2 / glayinline_paragraph_resolution(row.p);
+        between += std::fabs(steps - std::round(steps)) > 0.01;
+        const double all = 8 + static_cast<double>(n) * (size / 2 + letters);
+        EXPECT_NEAR(row.most(), all, 1.0 / 1048576);
+        ASSERT_EQ(row.lay(row.most()), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 1u);
+        EXPECT_NEAR(row.layout.lines[0].extent, all, 1.0 / 1048576);
+        if (n <= 10000) row.check();
+      }
+    }
+  }
+  EXPECT_GT(between, 0u);
+}
+
+TEST(LayoutTextAdvance, TextNearTheEndOfTheRangeIsStillExact) {
+  // The widest glyphs at the largest em: some two thousand million steps, of which each glyph leaves a part out.
+  Font font(latin(), false, 0, 0, {{'B', 40000}});
+  PartedText row(font, {{"A", 256}, {std::string(1600, 'B'), 255.77}});
+  ASSERT_NO_FATAL_FAILURE(row.make());
+  const double all = 128 + 1600 * 40 * 255.77;
+  EXPECT_GT(all / glayinline_paragraph_resolution(row.p), 2.0e9);
+  EXPECT_NEAR(row.most(), all, 1e-5);
+  ASSERT_EQ(row.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);   // a measure is held to half the range
+  ASSERT_EQ(row.layout.line_count, 1u);
+  EXPECT_NEAR(row.layout.lines[0].extent, all, 1e-5);
+  EXPECT_FALSE(glayinline_paragraph_clamped(row.p));
+}
+
+TEST(LayoutTextAdvance, ALineFitsByItsExactLength) {
+  // Words between which only the sum of what the grid leaves out decides, one way for some sizes and the other for others.
+  Font font(latin());
+  size_t longer = 0, shorter = 0;
+  for (int s = 1; s < 60; s++) {
+    const double size = 10 + s * 0.137;
+    PartedText row(font, {{"A ", 16}, {std::string(40, 'B') + " " + std::string(30, 'C'), size}});
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    const double step = glayinline_paragraph_resolution(row.p), all = 12 + 70 * size / 2 + size / 4;
+    const double rounded = 12 + 70 * std::round(size / 2 / step) * step + std::round(size / 4 / step) * step;
+    longer += rounded > all + step;
+    shorter += rounded < all - step;
+    ASSERT_EQ(row.lay(all), GLAYINLINE_OK);
+    EXPECT_EQ(row.layout.line_count, 1u) << size;
+    row.check();
+    // (Text of whole steps only is held to its room on the grid, where half a step less is none.)
+    ASSERT_EQ(row.lay(all - 0.6 * step), GLAYINLINE_OK);
+    EXPECT_EQ(row.layout.line_count, 2u) << size;
+    row.check();
+    // The least width is a line's own: laid out at it, no word is cut and none stands out.
+    EXPECT_NEAR(row.least(), 20 * size, 1e-6);
+    ASSERT_EQ(row.lay(row.least()), GLAYINLINE_OK);
+    EXPECT_EQ(row.layout.line_count, 3u) << size;
+    for (size_t i = 0; i < row.layout.line_count; i++) EXPECT_LE(row.layout.lines[i].extent, row.least() + 1e-6);
+  }
+  EXPECT_GT(longer, 0u);
+  EXPECT_GT(shorter, 0u);
+}
+
+TEST(LayoutTextAdvance, AHyphenTakesItsExactLengthOfARoom) {
+  Font font(latin_hyphens());
+  for (int s = 1; s < 60; s++) {
+    const double size = 10 + s * 0.137;
+    PartedText row(font, {{"A ", 16}, {std::string(20, 'B') + "\xC2\xAD" + std::string(20, 'C'), size, s % 2 ? 0 : 0.0471}});
+    row.options.hyphens = GLAYINLINE_HYPHENS_MANUAL;
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    // (The hyphen is not spaced: a letter's spacing is on its right.)
+    const double all = 12 + 21 * size / 2 + 20 * row.pieces[1].letters;
+    for (double less : {0.0, 0.6}) {
+      SCOPED_TRACE(::testing::Message() << size << " less " << less);
+      ASSERT_EQ(row.lay(all - less * glayinline_paragraph_resolution(row.p)), GLAYINLINE_OK);
+      ASSERT_EQ(row.layout.line_count, less > 0 ? 3u : 2u);
+      const GLAYINLINE_Line & line = row.layout.lines[less > 0];
+      EXPECT_TRUE(line.runs[line.run_count - 1].hyphen);
+      EXPECT_NEAR(line.extent, all - (less > 0 ? 12 : 0), 1e-6);
+      row.check();
+    }
+  }
+}
+
+TEST(LayoutTextAdvance, AnAnchorIsToldNothingOfTheSpaceThatHangsBeforeIt) {
+  // A float after "B " has the room that B leaves: neither the space nor what the grid leaves out of it takes any.
+  Font font(latin());
+  for (double size : {13.77, 21.31, 9.99}) {
+    for (bool preserved : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << size << " preserved " << preserved);
+      PartedText row(font, {{"A", 16}, {"B  C", size}});
+      row.options.white_space_collapse = preserved ? GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
+                                                   : GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      double used = -1;
+      GLAYINLINE_FlowOptions flow{};
+      flow.ctx = &used;
+      flow.boxes = [](void *, double, double, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+        segments[0] = {0, 500};
+        *count = 1;
+        return GLAYINLINE_OK;
+      };
+      flow.on_event = [](void * c, const GLAYINLINE_FlowEvent * event, GLAYINLINE_FlowAnswer * answer) {
+        if (event->kind == GLAYINLINE_FLOW_EVENT_MET) {
+          *static_cast<double *>(c) = event->used;
+          answer->placed = true;
+        }
+        return GLAYINLINE_OK;
+      };
+      const GLAYINLINE_FlowAnchor anchor{4, 0, 0};
+      flow.anchors = &anchor;
+      flow.anchor_count = 1;
+      ASSERT_EQ(glayinline_paragraph_layout_boxes(row.p, &flow, &row.layout, nullptr), GLAYINLINE_OK);
+      EXPECT_NEAR(used, 8 + size / 2 + (preserved ? size / 2 : 0), 1e-9);
+    }
+  }
+}
+
+TEST(LayoutTextAdvance, TheSameTextIsAsLongAfterAnyFirstSize) {
+  Font font(latin());
+  for (double first : {16.0, 13.0, 61.7}) {
+    PartedText row(font, {{"A", first}, {"BCD EFAB CD", 21.13, 0.07, 0.31}});
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    EXPECT_NEAR(row.most() - first / 2, 9 * 21.13 / 2 + 2 * 21.13 / 4 + 11 * 0.07 + 2 * 0.31, 1e-6) << first;
+  }
+}
+
+TEST(LayoutTextAdvance, ASizeFromTheFontsXHeightIsNotRounded) {
+  // 473 of 1000 units, set so that the x-height is the size: 40 / 0.473 is 84.5666.
+  Font own(latin(), false, 473);
+  GLAYINLINE_TextSpan span{};
+  const GFNT_Face * faces[1] = {own.face};
+  const std::string text(1000, 'A');
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 40;
+  span.style.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 1, false};
+  GLAYINLINE_Paragraph * p = nullptr;
+  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+  double most = 0;
+  EXPECT_EQ(glayinline_paragraph_max_content(p, &most), GLAYINLINE_OK);
+  EXPECT_NEAR(most, 500 * 40 / 0.473, 1e-5);
+  glayinline_paragraph_free(p);
+  // Nor is the ratio, of which no 65,536th is 0.946: the size is twice the span's to the last bit.
+  span.style.size_adjust.value = 0.946;
+  ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, nullptr, nullptr, &p, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(glayinline_paragraph_max_content(p, &most), GLAYINLINE_OK);
+  EXPECT_NEAR(most, 40000, 1e-7);
+  glayinline_paragraph_free(p);
+}
+
+TEST(LayoutTextAdvance, LinesOfAnyTextAreFilledByTheirExactLengths) {
+  // Whatever wraps, hangs, is hyphenated, aligned or spread: glyphs lie end to end at their own lengths, no line is longer
+  // than its room, and none has room for the piece after it.
+  Font font(latin_hyphens());
+  uint32_t seed = 4711;
+  const auto next = [&seed](uint32_t below) {
+    seed = seed * 1103515245u + 12345u;
+    return (seed >> 16) % below;
+  };
+  size_t wrapped = 0, hyphened = 0, justified = 0;
+  for (int round = 0; round < 1500; round++) {
+    std::vector<PartedText::Piece> pieces;
+    const size_t n = 1 + next(6);
+    for (size_t i = 0; i < n; i++) {
+      PartedText::Piece piece{"", 5 + next(300) / 7.0, next(3) ? 0 : next(100) / 77.0, next(3) ? 0 : next(100) / 33.0};
+      const size_t letters = 1 + next(20);
+      for (size_t k = 0; k < letters; k++) {
+        const uint32_t what = next(9);
+        piece.text += what == 0 ? " " : what == 1 ? "A\xC2\xAD" : std::string(1, static_cast<char>('A' + next(6)));
+      }
+      pieces.push_back(piece);
+    }
+    PartedText row(font, pieces);
+    row.options.writing_mode = kModes[next(5)];
+    row.options.direction = next(2) ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+    const GLAYINLINE_Align aligns[] = {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END, GLAYINLINE_ALIGN_JUSTIFY};
+    row.options.align = aligns[next(4)];
+    const double room = 60 + next(200 * 64) / 64.0;
+    SCOPED_TRACE(::testing::Message() << round << " mode " << row.options.writing_mode << " direction " << row.options.direction
+                                      << " align " << row.options.align << " room " << room);
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    ASSERT_EQ(row.lay(room), GLAYINLINE_OK);
+    row.check();
+    wrapped += row.layout.line_count > 1;
+    for (size_t l = 0; l < row.layout.line_count; l++) {
+      const GLAYINLINE_Line & line = row.layout.lines[l];
+      bool hyphen = false;
+      for (size_t i = 0; i < line.run_count; i++) hyphen = hyphen || line.runs[i].hyphen;
+      hyphened += hyphen;
+      justified += line.justified;
+      // A line that is too long is one piece that no break divides.
+      bool divides = false;
+      for (size_t at = line.start; at + 1 < line.end && at + 1 < row.text.size(); at++) {
+        const bool last = row.text.find_first_not_of(' ', at) >= line.end;
+        divides = divides || (!last && (row.text[at] == ' ' || row.text[at] == '\xAD'));
+      }
+      if (divides) {
+        EXPECT_LE(line.extent, room + 1e-5) << l;
+      }
+      if (line.justified) {
+        EXPECT_NEAR(line.extent, room, 1e-5) << l;
+      }
+      if (l + 1 < row.layout.line_count && !line.justified && !hyphen) {
+        double more = 0;
+        for (size_t at = line.start; at < line.end; at++) more += static_cast<unsigned char>(row.text[at]) == 0xAD ? 0 : row.of(at);
+        size_t at = line.end;
+        for (; at < row.text.size() && row.text[at] != ' ' && row.text[at] != '\xC2'; at++) more += row.of(at);
+        if (at < row.text.size() && row.text[at] == '\xC2') continue;   // the hyphen there takes room as well
+        EXPECT_GT(more, room - 1e-5) << l;
+      }
+    }
+  }
+  EXPECT_GT(wrapped, 500u);
+  EXPECT_GT(hyphened, 100u);
+  EXPECT_GT(justified, 100u);
+}
+
 TEST(LayoutHyphen, ALineThatBreaksAtASoftHyphenEndsInAHyphenThatTakesRoom) {
   Font font(latin_hyphen_ascii_only());
   Para para("ABC\xC2\xAD" "DEF", {font.face});
@@ -11701,6 +12046,313 @@ TEST(LayoutReshape, AReshapedLineKeepsTheSpansLetterSpacingAndTakesItsNewWidth) 
   size_t glyphs = 0;
   for (size_t k = 0; k < para.layout.lines[1].run_count; k++) glyphs += para.layout.lines[1].runs[k].glyph_count;
   EXPECT_GT(glyphs, 0u);
+}
+
+/**
+ * That the glyphs of every line are as long as @p face says at their span's size, but for tatweels and spaces that a justified
+ * line widens, and lie end to end over the line's extent. Returns how many there are.
+ */
+static size_t expect_exact_glyphs(const GLAYINLINE_Layout & layout, const GFNT_Face * face, const std::vector<double> & sizes) {
+  size_t count = 0;
+  uint16_t upem = 0;
+
+  EXPECT_EQ(gfnt_face_units_per_em(face, &upem, nullptr), GFNT_OK);
+  for (size_t l = 0; l < layout.line_count; l++) {
+    const GLAYINLINE_Line & line = layout.lines[l];
+    double sum = 0;
+    for (size_t k = 0; k < line.run_count; k++) {
+      const GLAYINLINE_LineRun & run = line.runs[k];
+      double pen = run.pos;
+      for (size_t g = 0; g < run.glyph_count; g++, count++) {
+        int32_t own = 0;
+        EXPECT_EQ(gfnt_face_glyph_advance(face, run.glyphs[g].glyph, nullptr, &own, nullptr), GFNT_OK);
+        EXPECT_NEAR(run.glyphs[g].pen_x, pen, 1e-6) << l << " " << k << " " << g;
+        EXPECT_NEAR(run.glyphs[g].natural_advance, own * sizes[run.span] / upem, 1e-6) << l << " " << k << " " << g;
+        pen += run.glyphs[g].advance;
+      }
+      EXPECT_NEAR(pen, run.pos + run.advance, 1e-6) << l << " " << k;
+      if (k) {
+        EXPECT_NEAR(run.pos, line.runs[k - 1].pos + line.runs[k - 1].advance, 1e-6) << l << " " << k;
+      }
+      if (!run.hanging) sum += run.advance;
+    }
+    EXPECT_NEAR(line.extent, sum, 1e-6) << l;
+  }
+  return count;
+}
+
+TEST(LayoutTextAdvance, LettersShapedAgainAtALinesEdgeAreExactToo) {
+  // layout-gsub.ttf's context makes other glyphs, of other widths, of the same letters: cut anywhere, a line has some shaped again.
+  Fixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  const std::vector<GFNT_ShapeFeature> features{feature_on("ss03")};
+  const std::string text = "abcabcabcabcabcabc";
+  for (double size : {13.77, 21.31}) {
+    GLAYINLINE_TextSpan spans[2]{};
+    GLAYINLINE_ParagraphOptions o{};
+    GLAYINLINE_Paragraph * p = nullptr;
+    spans[0].length = 3;
+    spans[1].length = text.size() - 3;
+    for (GLAYINLINE_TextSpan & s : spans) {
+      s.style.faces = faces;
+      s.style.face_count = 1;
+      s.style.features = features.data();
+      s.style.feature_count = features.size();
+    }
+    spans[0].style.size = 16;
+    spans[1].style.size = size;
+    o.line_break = GLAYINLINE_LINE_BREAK_ANYWHERE;
+    o.align = GLAYINLINE_ALIGN_END;
+    ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans, 2, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+    for (double room = 20; room < 160; room += 3.3) {
+      SCOPED_TRACE(::testing::Message() << size << " in " << room);
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout(p, room, &layout, nullptr), GLAYINLINE_OK);
+      EXPECT_GT(expect_exact_glyphs(layout, font.face, {16, size}), 0u);
+      for (size_t l = 0; l < layout.line_count; l++) {
+        const GLAYINLINE_Line & line = layout.lines[l];
+        // The first span's letters are whole steps, and a line of those only is placed on the grid.
+        const double within = line.end <= 3 ? glayinline_paragraph_resolution(p) : 1e-6;
+        EXPECT_NEAR(line.offset + line.extent, std::max(room, line.extent), within) << l;
+        EXPECT_NEAR(line.remaining, room - line.extent, within) << l;
+      }
+      glayinline_layout_free(&layout);
+    }
+    glayinline_paragraph_free(p);
+  }
+}
+
+TEST(LayoutTextAdvance, AJustifiedLineOfJoinedLettersIsFilledExactly) {
+  ArabicFixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text = "بسم سلسبيل بسم سلسبيل بسم";
+  size_t strokes = 0, filled = 0;
+  uint32_t space = 0;
+  ASSERT_EQ(gfnt_face_glyph_for_codepoint(font.face, 0x20, &space, nullptr), GFNT_OK);
+  for (GLAYINLINE_Justify how : {GLAYINLINE_JUSTIFY_KASHIDA, GLAYINLINE_JUSTIFY_INTER_WORD}) {
+    for (double size : {21.37, 9.99}) {
+      GLAYINLINE_TextSpan spans[2]{};
+      GLAYINLINE_ParagraphOptions o{};
+      GLAYINLINE_Paragraph * p = nullptr;
+      spans[0].length = 7;   // the first word and the space
+      spans[1].length = text.size() - 7;
+      for (GLAYINLINE_TextSpan & s : spans) {
+        s.style.faces = faces;
+        s.style.face_count = 1;
+      }
+      spans[0].style.size = 16;
+      spans[1].style.size = size;
+      o.align = GLAYINLINE_ALIGN_JUSTIFY;
+      o.justify = how;
+      o.direction = GFNT_BIDI_RTL;
+      ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), spans, 2, &o, nullptr, &p, nullptr), GLAYINLINE_OK);
+      for (double room = 60; room < 180; room += 3.3) {
+        SCOPED_TRACE(::testing::Message() << how << " " << size << " in " << room);
+        GLAYINLINE_Layout layout{};
+        ASSERT_EQ(glayinline_paragraph_layout(p, room, &layout, nullptr), GLAYINLINE_OK);
+        size_t letters = 0;
+        for (unsigned char c : text) letters += (c & 0xC0) != 0x80;
+        const size_t glyphs = expect_exact_glyphs(layout, font.face, {16, size});
+        EXPECT_GE(glyphs, letters);
+        strokes += glyphs > letters;
+        for (size_t l = 0; l < layout.line_count; l++) {
+          const GLAYINLINE_Line & line = layout.lines[l];
+          bool gap = false;   // strokes are whole tatweels, and what is left goes to the spaces, if there are any
+          for (size_t k = 0; k < line.run_count; k++) {
+            for (size_t g = 0; !line.runs[k].hanging && g < line.runs[k].glyph_count; g++) {
+              gap = gap || line.runs[k].glyphs[g].glyph == space;
+            }
+          }
+          filled += line.justified && gap;
+          if (line.justified && gap) {
+            EXPECT_NEAR(line.extent, room, 1e-6) << l;
+          }
+        }
+        glayinline_layout_free(&layout);
+      }
+      glayinline_paragraph_free(p);
+    }
+  }
+  EXPECT_GT(strokes, 0u);
+  EXPECT_GT(filled, 0u);
+}
+
+TEST(LayoutTextAdvance, AMarkIsHeldToItsRoomByItsExactLength) {
+  // The mark is of the last size too. As much text as fits beside it stays, and no more.
+  Font font(latin_ellipsis());
+  for (int s = 0; s < 40; s++) {
+    const double size = 9 + s * 0.413;
+    GLAYINLINE_ParagraphOptions o{};
+    o.max_lines = 1;
+    o.ellipsis = "\xE2\x80\xA6";
+    PartedText row(font, {{"A", 16}, {std::string(60, 'B'), size}});
+    row.options = o;
+    row.options.no_wrap = true;
+    row.options.overflow_ellipsis = true;
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    for (size_t kept : {5u, 30u}) {
+      const double room = 8 + static_cast<double>(kept + 1) * size / 2;   // that many letters and the mark
+      SCOPED_TRACE(::testing::Message() << kept << " at " << size);
+      for (double less : {0.0, 0.6 * glayinline_paragraph_resolution(row.p)}) {
+        ASSERT_EQ(row.lay(room - less), GLAYINLINE_OK);
+        ASSERT_EQ(row.layout.line_count, 1u);
+        ASSERT_TRUE(row.layout.lines[0].truncated);
+        EXPECT_EQ(row.layout.lines[0].end, 1 + kept - (less > 0));
+        expect_exact_glyphs(row.layout, font.face, {16, size});
+      }
+    }
+  }
+}
+
+TEST(LayoutTextAdvance, SpacesThatEndTheTextFitByTheirExactLengthToo) {
+  // Preserved spaces before the text's end are on the line as far as they fit it, all of them where it is as long as they are.
+  Font font(latin());
+  for (double size : {13.77, 15.37, 21.31}) {
+    for (size_t spaces = 1; spaces < 12; spaces++) {
+      SCOPED_TRACE(::testing::Message() << size << " " << spaces);
+      PartedText row(font, {{"A", 16}, {"B" + std::string(spaces, ' '), size}});
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      const double all = 8 + size / 2 + static_cast<double>(spaces) * size / 4;
+      ASSERT_EQ(row.lay(all), GLAYINLINE_OK);
+      ASSERT_EQ(row.layout.line_count, 1u);
+      EXPECT_NEAR(row.layout.lines[0].extent, all, 1e-6);
+      for (size_t r = 0; r < row.layout.lines[0].run_count; r++) EXPECT_FALSE(row.layout.lines[0].runs[r].hanging);
+      ASSERT_EQ(row.lay(all - size / 8), GLAYINLINE_OK);
+      EXPECT_TRUE(row.layout.lines[0].runs[row.layout.lines[0].run_count - 1].hanging);
+    }
+  }
+}
+
+TEST(LayoutTextAdvance, WhatIsTakenAwayLeavesNothingOut) {
+  // White space that is not there has no length, the rest of its rounded advance neither.
+  Font font(latin());
+  for (double size : {13.77, 15.37, 21.31}) {
+    SCOPED_TRACE(size);
+    PartedText one(font, {{"A", 16}, {"B C", size}}), many(font, {{"A", 16}, {"B" + std::string(400, ' ') + "C", size}});
+    many.options.white_space_collapse = one.options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    ASSERT_NO_FATAL_FAILURE(one.make());
+    ASSERT_NO_FATAL_FAILURE(many.make());
+    EXPECT_NEAR(one.most(), 8 + 1.25 * size, 1e-6);
+    EXPECT_NEAR(many.most(), one.most(), 1e-6);
+  }
+  // Nor have the spaces after a block ellipsis, which it takes away.
+  for (double size : {13.77, 15.37, 21.31}) {
+    SCOPED_TRACE(size);
+    PartedText row(font, {{"AB", 16}, {"C", size}, {std::string(3, ' ') + "AB", size}});
+    GLAYINLINE_InlineBox box{};
+    box.start = 2;
+    box.end = 3;
+    box.style.faces = row.faces;
+    box.style.face_count = 1;
+    box.style.size = size;
+    row.options.boxes = &box;
+    row.options.box_count = 1;
+    row.options.block_ellipsis_box = 1;
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    ASSERT_EQ(row.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_NEAR(row.layout.lines[0].extent, 16 + size / 2, 1e-6);   // the line ends after the mark
+    EXPECT_NEAR(row.most(), 16 + 1.5 * size, 1e-6);
+  }
+}
+
+TEST(LayoutTextAdvance, RubyOverSpacesTakesTheirExactLength) {
+  // A ruby wider than its base hangs over the no-break spaces beside it as far as they go.
+  Font font({'A', 'B', 'C', 0xA0});
+  const GFNT_Face * faces[1] = {font.face};
+  for (double size : {13.77, 15.37, 21.31}) {
+    for (size_t spaces : {1u, 5u, 9u}) {
+      SCOPED_TRACE(::testing::Message() << size << " " << spaces);
+      std::string gap;
+      for (size_t i = 0; i < spaces; i++) gap += "\u00A0";
+      const std::string above(60, 'C');
+      GLAYINLINE_Annotation ruby{};
+      ruby.base_start = 1 + gap.size();
+      ruby.base_end = ruby.base_start + 1;
+      ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+      ruby.position = GLAYINLINE_ANNOTATION_OVER;
+      ruby.overhang = GLAYINLINE_RUBY_OVERHANG_SPACES;
+      ruby.style.faces = faces;
+      ruby.style.face_count = 1;
+      ruby.style.size = size;
+      ruby.text = above.data();
+      ruby.text_length = above.size();
+      ruby.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+      PartedText row(font, {{"A", 16}, {gap + "B" + gap, size}, {"A", 16}});
+      row.options.annotations = &ruby;
+      row.options.annotation_count = 1;
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      // Everything between the two letters is under the ruby.
+      EXPECT_NEAR(row.most(), 16 + 30 * size, 2 * glayinline_paragraph_resolution(row.p));
+      ASSERT_EQ(row.lay(row.most()), GLAYINLINE_OK);
+      EXPECT_EQ(row.layout.line_count, 1u);
+      EXPECT_NEAR(row.layout.lines[0].extent, row.most(), 1e-6);
+    }
+  }
+}
+
+TEST(LayoutTextAdvance, RubyOverSpacesLeavesAnotherRubyItsRoomOverALongBase) {
+  // Of two rubies over one base only the wider may hang over the spaces, as far as the other leaves it: the line is short of nothing
+  // but that, however many letters of the base are off the grid.
+  Font font({'A', 'B', 'C', 0xA0});
+  const GFNT_Face * faces[1] = {font.face};
+  for (double size : {13.77, 15.37, 21.31}) {
+    SCOPED_TRACE(size);
+    std::string gap;
+    for (int i = 0; i < 40; i++) gap += "\u00A0";
+    const std::string wide(60, 'C'), less(50, 'C');
+    GLAYINLINE_Annotation both[2] = {};
+    for (int i = 0; i < 2; i++) {
+      both[i].base_start = 1 + gap.size();
+      both[i].base_end = both[i].base_start + 40;
+      both[i].kind = GLAYINLINE_ANNOTATION_RUBY;
+      both[i].position = i ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
+      both[i].overhang = i ? GLAYINLINE_RUBY_OVERHANG_NONE : GLAYINLINE_RUBY_OVERHANG_SPACES;
+      both[i].style.faces = faces;
+      both[i].style.face_count = 1;
+      both[i].style.size = size;
+      both[i].text = i ? less.data() : wide.data();
+      both[i].text_length = i ? less.size() : wide.size();
+      both[i].align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+    }
+    PartedText row(font, {{"A", 16}, {gap + std::string(40, 'B') + gap, size}, {"A", 16}});
+    row.options.annotations = both;
+    row.options.annotation_count = 2;
+    ASSERT_NO_FATAL_FAILURE(row.make());
+    EXPECT_NEAR(row.most(), 16 + 40 * size + 25 * size, 2 * glayinline_paragraph_resolution(row.p));
+  }
+}
+
+TEST(LayoutTextAdvance, ABaseUnderRubyIsAsLongAsItsText) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  for (double size : {13.77, 21.31}) {
+    for (size_t over : {3u, 60u}) {   // shorter than its base, and longer
+      const std::string above(over, 'C');
+      GLAYINLINE_Annotation ruby{};
+      ruby.base_start = 1;
+      ruby.base_end = 21;
+      ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+      ruby.position = GLAYINLINE_ANNOTATION_OVER;
+      ruby.style.faces = faces;
+      ruby.style.face_count = 1;
+      ruby.style.size = size / 2;
+      ruby.text = above.data();
+      ruby.text_length = above.size();
+      ruby.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+      PartedText row(font, {{"A", 16}, {std::string(20, 'B'), size}, {" C", 16}});
+      row.options.annotations = &ruby;
+      row.options.annotation_count = 1;
+      ASSERT_NO_FATAL_FAILURE(row.make());
+      const double base = 20 * size / 2, wide = std::max(base, static_cast<double>(over) * size / 4);
+      SCOPED_TRACE(::testing::Message() << size << " under " << over);
+      // The room that ruby adds is on the grid.
+      EXPECT_NEAR(row.most(), 8 + wide + 4 + 8, over > 3 ? glayinline_paragraph_resolution(row.p) : 1e-6);
+      ASSERT_EQ(row.lay(row.most()), GLAYINLINE_OK);
+      ASSERT_EQ(row.layout.line_count, 1u);
+      EXPECT_NEAR(row.layout.lines[0].extent, row.most(), 1e-6);
+      if (over == 3) row.check();
+    }
+  }
 }
 
 TEST(LayoutEmergency, AClusterThatDoesNotFitStillGetsALineOfItsOwn) {

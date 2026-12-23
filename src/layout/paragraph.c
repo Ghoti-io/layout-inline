@@ -280,18 +280,22 @@ GLAYINLINE_Result glayinline_lay_size_adjust_factor(const GLAYINLINE_Allocator *
 }
 
 GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_TextStyle * style, size_t face_index,
-    const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, GLAYINLINE_Error * error) {
-  double factor, used;
+    const GFNT_Face * face, size_t offset, GFNT_F26Dot6 * out, double * exact, GLAYINLINE_Error * error) {
+  const double size = style->exact_size > 0 ? style->exact_size : (double)style->size;
+  double factor, used, unused;
   size_t first;
   GLAYINLINE_Result r;
 
+  if (!exact) exact = &unused;
+  *exact = 0;
   if (style->size == 0 || (style->size_adjust.metric == GLAYINLINE_SIZE_ADJUST_NONE && gfnt_face_size_adjust(face) == 0x10000)) {
     *out = style->size;
+    if (style->size) *exact = size;
     return GLAYINLINE_OK;
   }
   first = glayinline_lay_first_face(style);
   if ((r = glayinline_lay_size_adjust_factor(p->allocator, style->size_adjust.metric, style->size_adjust.from_font,
-          (double)style->size_adjust.value / 65536.0, style->faces[first], glayinline_lay_face_variation(style, first), face,
+          style->size_adjust.value, style->faces[first], glayinline_lay_face_variation(style, first), face,
           glayinline_lay_face_variation(style, face_index), offset, &factor, error)) != GLAYINLINE_OK) {
     return r;
   }
@@ -299,12 +303,13 @@ GLAYINLINE_Result glayinline_lay_face_size(const LI_Paragraph * p, const LI_Text
     *out = 0;
     return GLAYINLINE_OK;
   }
-  used = (double)style->size * factor;
+  used = size * factor;
   if (!(used >= 1.0 && used <= (double)(INT32_MAX / 4))) {
     return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, offset, GFNT_GLYPH_NONE,
         "font-size-adjust or size-adjust gives a face a size the layout cannot hold");
   }
   *out = (GFNT_F26Dot6)(used + 0.5);
+  *exact = used;
   return GLAYINLINE_OK;
 }
 
@@ -352,13 +357,16 @@ static GLAYINLINE_Result set_apart(LI_Paragraph * p, size_t n, size_t at, GLAYIN
 }
 
 GLAYINLINE_Result glayinline_lay_take_glyph(PGlyph * pg, const GFNT_ShapedGlyph * sg, const PRun * run,
-    const LI_TextStyle * style, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator) {
+    const LI_TextStyle * style, uint16_t upem, GFNT_F16Dot16 scale, bool upright, const GLAYINLINE_Allocator * allocator) {
+  const double advance = (double)(upright ? -sg->y_advance : sg->x_advance) * run->exact_size / upem;
   int64_t ink_scale = scale;
 
   memset(pg, 0, sizeof *pg);
   pg->glyph = sg->glyph;
   pg->cluster = (uint32_t)sg->cluster;
-  pg->advance = gfnt_units_to_pixels(upright ? -sg->y_advance : sg->x_advance, scale);
+  /* A whole number of steps where the grid was made for this face and size, since both factors and the quotient are whole. */
+  pg->advance = !glayinline_lay_held(advance) ? (advance < 0 ? INT32_MIN : INT32_MAX) : (GFNT_F26Dot6)glayinline_lay_unit(advance);
+  if (glayinline_lay_held(advance)) pg->part = (LI_Part)glayinline_lay_unit((advance - (double)pg->advance) * (double)LI_PART_ONE);
   pg->dx = gfnt_units_to_pixels(sg->x_offset, scale);
   pg->dy = gfnt_units_to_pixels(sg->y_offset, scale);
   pg->synthetic = sg->synthetic;
@@ -703,7 +711,7 @@ static GLAYINLINE_Result in_first_font(const LI_Paragraph * p, const PRun * run,
   *out = *run;
   out->face_index = (uint32_t)glayinline_lay_first_face(style);
   out->face = style->faces[out->face_index];
-  if ((r = glayinline_lay_face_size(p, style, out->face_index, out->face, offset, &out->size, error)) != GLAYINLINE_OK
+  if ((r = glayinline_lay_face_size(p, style, out->face_index, out->face, offset, &out->size, NULL, error)) != GLAYINLINE_OK
       || (r = glayinline_lay_scale_metrics(p->allocator, out->face, style, out, NULL, offset, error)) != GLAYINLINE_OK) {
     return r;
   }
@@ -1048,7 +1056,8 @@ static void compose_glyphs(PGlyph * glyphs, size_t count, const PRun * run) {
     }
     pg->advance = g + 1 == count ? run->size : 0;
     pg->spacing = 0;
-    pg->part = pg->spacing_part = 0;
+    pg->part = g + 1 == count ? (LI_Part)glayinline_lay_unit((run->exact_size - run->size) * (double)LI_PART_ONE) : 0;
+    pg->spacing_part = 0;
     across += advance;
   }
 }
@@ -3440,7 +3449,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
     const size_t first = glayinline_lay_first_face(style);
 
     run->face_index = (uint32_t)first;
-    if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], p->cp_byte[start], &run->size, error)) != GLAYINLINE_OK
+    if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], p->cp_byte[start], &run->size, &run->exact_size, error)) != GLAYINLINE_OK
         || (r = glayinline_lay_scale_metrics(p->allocator, style->faces[first], style, run, NULL, p->cp_byte[start], error)) != GLAYINLINE_OK) {
       return r;
     }
@@ -3477,6 +3486,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   unit->part = p->glyphs[p->glyph_count].part = object->advance_part;
   p->glyphs[p->glyph_count].advance = unit->width;
   p->glyphs[p->glyph_count].spacing = style->letter_spacing.steps;
+  p->glyphs[p->glyph_count].spacing_part = object->leader ? 0 : style->letter_spacing.part;
   p->glyph_count++;
   p->run_count++;
   return r;
@@ -4012,7 +4022,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
           pr->shape_id = shape_ids;
           pr->combine_scale = combined ? f->run.combine_scale : 0;
           upem = 0;
-          if ((r = glayinline_lay_face_size(p, pstyle, f->face, pr->face, p->cp_byte[start], &pr->size, error))
+          if ((r = glayinline_lay_face_size(p, pstyle, f->face, pr->face, p->cp_byte[start], &pr->size, &pr->exact_size, error))
                   != GLAYINLINE_OK
               || (r = glayinline_lay_scale_metrics(p->allocator, pr->face, pstyle, pr, &upem, p->cp_byte[start], error))
               != GLAYINLINE_OK) {
@@ -4032,7 +4042,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             size_t cp = start + sg->cluster;
 
             if (r == GLAYINLINE_OK) {
-              r = glayinline_lay_take_glyph(pg, sg, pr, pstyle, scale, upright && !combined, allocator);
+              r = glayinline_lay_take_glyph(pg, sg, pr, pstyle, upem, scale, upright && !combined, allocator);
               if (r != GLAYINLINE_OK) {
                 r = glayinline_error_set(error, r, 0, GFNT_GLYPH_NONE,
                     "no memory for a glyph's outline");
@@ -4967,7 +4977,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
     p->metrics_step = root->metrics_step;
     p->fallback_metrics.face_index = (uint32_t)glayinline_lay_first_face(root);
     p->fallback_metrics.face = root->faces[p->fallback_metrics.face_index];
-    if ((r = glayinline_lay_face_size(p, root, p->fallback_metrics.face_index, p->fallback_metrics.face, 0, &p->fallback_metrics.size,
+    if ((r = glayinline_lay_face_size(p, root, p->fallback_metrics.face_index, p->fallback_metrics.face, 0, &p->fallback_metrics.size, NULL,
              error)) != GLAYINLINE_OK) {
       return r;
     }
@@ -5107,7 +5117,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
                       : glayinline_lay_ws_pack(options->white_space_collapse, options->no_wrap);
     box->depth = box->parent ? p->boxes[box->parent - 1].depth + 1 : 0;
     box->rtl = in->direction == GFNT_BIDI_AUTO ? (p->para_level & 1) : in->direction == GFNT_BIDI_RTL;
-    if ((r = glayinline_lay_face_size(p, style, box->metrics.face_index, box->metrics.face, 0, &box->metrics.size, error)) != GLAYINLINE_OK
+    if ((r = glayinline_lay_face_size(p, style, box->metrics.face_index, box->metrics.face, 0, &box->metrics.size, NULL, error)) != GLAYINLINE_OK
         || (r = glayinline_lay_scale_metrics(p->allocator, box->metrics.face, style, &box->metrics, NULL, 0, error))
             != GLAYINLINE_OK) {
       return r;
@@ -5208,7 +5218,7 @@ static GLAYINLINE_Result create_mark_metrics(CreateState * cs) {
     }
     PRun * m = &p->mark_metrics[run->span];
     m->face_index = (uint32_t)first;
-    if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], 0, &m->size, cs->error)) != GLAYINLINE_OK
+    if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], 0, &m->size, NULL, cs->error)) != GLAYINLINE_OK
         || (r = glayinline_lay_scale_metrics(cs->allocator, style->faces[first], style, m, NULL, 0, cs->error))
             != GLAYINLINE_OK) {
       return r;

@@ -2004,7 +2004,7 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   the paragraph's smallest em (spans and ruby annotations) at 16 px (1024 units) or more, and *j*_cap the
   largest that keeps its largest em at 256 px (16384 units) or less. So a paragraph whose ems are within a
   factor of 16 of each other has its smallest em at 1024 to 2048 units; one with a span far smaller than the
-  rest (0.001 beside 16) keeps the large ems' range and rounds the small span on its grid instead. *j* is
+  rest (0.001 beside 16) keeps the large ems' range, and the small span's places are rounded on its grid. *j* is
   negative only for a face of more than 16,384 units per em at 256 px, which then is not exact.
   Text of its own that stands on another paragraph's line, as a `text-overflow` mark does, can take that paragraph's
   scale (`unit_of`), so that its glyphs are as far apart as the same text would be there.
@@ -2055,22 +2055,25 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   the last bits: a hundred lines are held to be exact (`APlaceFarDownAFlowIsStillTheExactSum`). Elsewhere, and where a flow has one band, it begins on the grid, so it may reach
   less than two steps into the next: a caller that wants no such error stacks the lines by their thickness. Hit tests, carets,
   range rectangles, decorations and ink are on the grid.
-- **So is its advance along the line.** The text of a line is on the grid; its objects are as long as they were given, and
+- **So is its advance along the line.** A glyph is as long as its face's units say at the size its run is set at, neither
+  rounded, and its letter and word spacing as they were given: whole steps for the first face at the first span's size, and
+  seldom for another (a fallback face, another size, `font-size-adjust`). Objects are as long as they were given, and
   so are the edges of inline boxes, so twelve of a third of a pixel more than a whole one take exactly four pixels more, and
   10px of padding are as long as an object of 10px. The engine's widths stay whole
-  steps: from a line's start to any place in it they add up to the nearest step of the exact sum, an object taking the
+  steps: from a line's start to any place in it they add up to the nearest step of the exact sum, a character or object taking the
   step where the parts left out have added up to one, and a tab ending at its stop whatever came before it. Where a line
-  with an object on it is held to its room (breaking, `balance` and `pretty`, the truncation mark, punctuation that hangs
+  with one of these on it is held to its room (breaking, `balance` and `pretty`, the truncation mark, punctuation that hangs
   when it does not fit), what both leave out decides, so a row fits a room of its own length and not one 1/64 px less.
   When the lines come out, what was left out is put back into every run, glyph, box piece and annotation after it, the
   alignment is in the exact room, a leader takes what is left, and the min- and
   max-content widths, the rooms a flow is given and what a flow event says is used are exact too. (`object_parts.c`;
-  the `LayoutObjectAdvance` tests.) A length within 1/1024 of a step of the room fits it: a caller's sums are of doubles.
+  the `LayoutObjectAdvance` and `LayoutTextAdvance` tests.) A length within 1/1024 of a step of the room fits it: a caller's sums are of doubles.
   An edge is its nearest step wherever a line or a fragment has it, for a cloned one is on many; what that leaves out is
   counted for each line, and is no less exact (the `LayoutBoxEdges` tests, which put objects in the place of edges).
-  A line of text alone is held to its room on the grid, as ever, but a justified one is spread as any other is: every
+  A line of text whose advances are all whole steps is held to its room on the grid, as ever, but a justified one is spread as any other is: every
   opportunity takes the same share of the exact room, with no steps left over for the first of them, so the same words
-  stand alike with and without a box round them (`ALineOfTextAloneIsSpreadByEqualShares`), as in Chromium and Firefox. Still on the grid, within a step: line padding, the inside
+  stand alike with and without a box round them (`ALineOfTextAloneIsSpreadByEqualShares`), as in Chromium and Firefox. Still on the grid, within a step: line padding,
+  autospace and trims, the offsets of marks, the room ruby adds, the inside
   of an annotation, the shapes of `glayinline_exclusions_band()`, hit tests, carets and range rectangles.
 - **A length out of range is made shorter, not refused**, as a style sheet may give any (`text-indent: -1000000em` is how
   one hides text), and past the range every such length puts what follows in the same place, far outside its box.
