@@ -287,7 +287,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
             ? fr.runs[0].run.glyphs[g].cluster : 0);
         PGlyph * last = &glyphs[h - 1];
         const int64_t extra = p->collapsed && p->collapsed[cp] ? 0
-            : glayinline_lay_letter_spacing_for(p->cps[cp], p->styles[p->runs[p->units[of[g]].run].span].letter_spacing);
+            : glayinline_lay_unit_spacing(p->cps, cp, p->units[of[g]].cp_end, p->styles[p->runs[p->units[of[g]].run].span].letter_spacing);
         const int64_t advance = (int64_t)last->advance + extra;
 
         if (advance < INT32_MIN || advance > INT32_MAX) {

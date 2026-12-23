@@ -189,7 +189,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
           if (ocp[i] != SIZE_MAX && ocp[i] >= x->cp_start && ocp[i] < x->cp_end) pick = i;   // its rightmost glyph
         }
         if (pick != SIZE_MAX) {
-          const GFNT_F26Dot6 each = glayinline_lay_letter_spacing_for(p->cps[x->cp_start], spacing);
+          const GFNT_F26Dot6 each = glayinline_lay_unit_spacing(p->cps, x->cp_start, x->cp_end, spacing);
           const int64_t advance = (int64_t)out[pick].advance + each;
           if (advance < INT32_MIN || advance > INT32_MAX) {
             return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, out[pick].glyph,

@@ -666,6 +666,8 @@ digits; they differ on the tatweel (Chromium none, Firefox spaced) and on common
 punctuation inside the text (Chromium none, Firefox spaced), where this library follows
 the specification (the tatweel connects, punctuation does not). The space between words
 does take it, in both.
+A formatting character (Cf) takes none, and one that begins a cluster does not decide for it: the text is spaced as if it
+were not there (8.2).
 Word-spacing (`GLAYINLINE_TextStyle.word_spacing`) adds a signed amount after each
 word-separator character before line breaking; it affects wrapping and content-size
 measurements. The characters are CSS Text 3's list (4.3): U+0020, U+00A0, the Ethiopic word

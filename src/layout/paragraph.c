@@ -1048,6 +1048,11 @@ static void compose_glyphs(PGlyph * glyphs, size_t count, const PRun * run) {
   }
 }
 
+GFNT_F26Dot6 glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, GFNT_F26Dot6 spacing) {
+  while (lo < hi && guni_general_category(cps[lo]) == GUNI_GC_CF) lo++;
+  return lo < hi ? glayinline_lay_letter_spacing_for(cps[lo], spacing) : 0;
+}
+
 /** Append the units of one face run, in logical order. */
 static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     size_t item_start, bool rtl, bool stored_reversed, bool combined, size_t run, size_t glyph_base,
@@ -1123,7 +1128,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
       for (size_t g = u->g_lo; g < u->g_hi; g++) p->glyphs[g].unit = i;
       // No spacing in or after a composition (measured: Chromium 154 and Firefox 153.4 add neither).
       const int64_t extra = u->combined ? 0
-          : (int64_t)glayinline_lay_letter_spacing_for(cps[u->cp_start], style->letter_spacing)
+          : (int64_t)glayinline_lay_unit_spacing(cps, u->cp_start, u->cp_end, style->letter_spacing)
           + (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(cps[u->cp_start])
               ? style->word_spacing : 0);
       // On the right of the unit in right-to-left text too (as Chromium), so the marks beside a base stay on it.

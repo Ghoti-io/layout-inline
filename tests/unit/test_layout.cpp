@@ -7443,6 +7443,23 @@ TEST(LayoutSpacing, EachCharacterIsFollowedByTheExtraSpace) {
   EXPECT_EQ(tight.layout.lines[0].extent, 3 * (kLetter - 32));
 }
 
+TEST(LayoutSpacing, AFormattingCharacterIsNotSpaced) {
+  Font font({' ', 'A', 'B', 0x200C, 0x2060});   // with a space, whose glyph stands for a character that is not seen
+  for (const char * text : {"A\u200CB", "A\u2060B", "A\u200BB", "\u200EAB", "\u200DAB"}) {
+    SCOPED_TRACE(text);
+    double width[2] = {0, 0};
+    for (int k = 0; k < 2; k++) {
+      GLAYINLINE_TextSpan span = plain_span(font, std::string(text).size());
+      span.style.letter_spacing = k ? 64 : 0;
+      Para para(text, {span});
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      width[k] = para.layout.lines[0].extent;
+    }
+    EXPECT_EQ(width[1], width[0] + 2 * 64);
+  }
+}
+
 TEST(LayoutSpacing, InRightToLeftTextAMarkStaysOnItsBase) {
   Font font({0x5D0, 0x5D1, 0x301});
   std::vector<double> apart[2];

@@ -683,6 +683,11 @@ bool glayinline_lay_is_word_separator(uint32_t cp);
 
 /** The letter-spacing a character takes: @p spacing, or 0 for a letter that joins its neighbours (cursive scripts). */
 GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing);
+/**
+ * The letter-spacing after the characters [@p lo, @p hi), which are one: its first that is no formatting character (Cf) says it,
+ * and there is none where all are, "as if those characters did not exist in the document" (CSS Text 3, 8.2).
+ */
+GFNT_F26Dot6 glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, GFNT_F26Dot6 spacing);
 uint32_t glayinline_lay_autospace_base_cp(const LI_Paragraph * p, const Unit * unit);
 GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right);
