@@ -25881,7 +25881,11 @@ TEST(LayoutFloats, BalancedLinesCountTheFloatsInTheirText) {
       {"AAA AAA AAA[8*1] AAA", "AAA AAA AAA@0,0 AAA@8,1 | 0,1"},   // no room for two words beside it: greedy
       {"AAA AAA AAA AAA[2*1]", "AAA AAA@0,0 AAA AAA@2,1 | 0,1"},
       {"AA AAA AAA[11*1] A", "AA AAA AAA@0,0 A@11,1 | 0,1"},       // 2 and 7 are left, and 9 and 0 would be
-      {"AAA[2*1] AAA AAA\nAAA AAA AAA AAA", "AAA AAA@2,0 AAA@0,1 AAA AAA@0,2 AAA AAA@0,3 | 0,0"},
+      {"A[2*2] A A A A AA", "A A A@2,0 A A AA@2,1 | 0,0"},         // the first line is broken as short of the room the float leaves
+      {"AAAA AAAA AAAA AAAA[2*1] AAAA", "AAAA AAAA@0,0 AAAA AAAA@2,1 AAAA@0,2 | 0,1"},   // what is before the float stays beside it
+      {"AAAA AAAA AAAA[2*1] AAAA AAAA", "AAAA AAAA@0,0 AAAA@2,1 AAAA AAAA@0,2 | 0,1"},
+      {"AAAA AAAA AA[1*1]AA[1*1] AAAA AAAA", "AAAA AAAA@0,0 AAAA@2,1 AAAA AAAA@0,2 | 0,1 1,1"},
+      {"AAA[2*1] AAA AAA\nAAA AAA AAA AAA", "AAA@2,0 AAA AAA@0,1 AAA AAA@0,2 AAA AAA@0,3 | 0,0"},
   };
   o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
   for (const auto & c : cases) {

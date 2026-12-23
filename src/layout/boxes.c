@@ -432,7 +432,18 @@ typedef struct {
   size_t wait;     // the first that waits for the line's end, or SIZE_MAX
   bool own;        // something was placed beside the text of this very box, which then stays where it is
   size_t limit;    // where the box's text ends at most: the flow's end, or where the line ended that lost an anchor
+  bool whole;      // the text up to `limit` is broken in all of the room, however short of it lines are broken
 } BoxAnchors;
+
+/** Where the first piece ends that a line may be broken after at or after unit @p unit, and @p limit at most. */
+static size_t piece_end(const LI_Paragraph * p, const LayoutState * state, size_t unit, size_t limit) {
+  if (unit >= limit || (unit > 0 && p->units[unit - 1].opportunity)) {
+    return unit < limit ? unit : limit;
+  }
+  return glayinline_lay_break_one_line_to(p, unit, limit, state->allowed, (LI_Room){0, 0}, 0,
+      glayinline_lay_hyphenate_ok(p, state->hyphen_run) && !(state->no_hyphen && state->no_hyphen[state->line_count]),
+      state->cand_at, state->cand_fit).end;
+}
 
 /** Which of a box's lines anchor @p i is on, from line @p k on, or @p filled. */
 static size_t anchor_line(const FlowAnchors * a, size_t i, const BoxLine * lines, size_t filled, size_t k) {
@@ -448,7 +459,7 @@ static size_t anchor_line(const FlowAnchors * a, size_t i, const BoxLine * lines
  * which is dropped; the box then has its room back and still ends where it did.
  */
 static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * state, Meter * meter, const FlowAnchors * a,
-    BoxAnchors * box, BoxLine * lines, size_t filled, size_t line_base, bool fits, double top, double height,
+    BoxAnchors * box, BoxLine * lines, size_t filled, GFNT_F26Dot6 narrow, size_t line_base, bool fits, double top, double height,
     double tall, LI_Segment * raw, size_t * raw_count, LI_Segment * act, size_t capacity, bool * again, GLAYINLINE_Error * error) {
   const LI_FlowSpec * spec = meter->spec;
   FlowAnchorSum sum = {0};
@@ -480,6 +491,7 @@ static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * stat
     }
     if (placed) {
       box->limit = lines[filled - 1].to;
+      box->whole = false;
       *again = true;
       return GLAYINLINE_OK;
     }
@@ -529,7 +541,28 @@ static GLAYINLINE_Result meet_anchors(const LI_Paragraph * p, LayoutState * stat
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "line indentation exceeds the supported coordinate range");
       }
-      if (!fits || line_fits(p, &lines[0].measured, &band)) {
+      LI_Band broken_in = band;
+      bool keeps = !fits || line_fits(p, &lines[0].measured, &band);
+
+      broken_in.width = band.width > narrow ? band.width - narrow : 0;
+      if (fits && keeps && !box->whole && !line_fits(p, &lines[0].measured, &broken_in)) {
+        // The text before what was placed stays: what is after it is broken that much short of the room.
+        const size_t end = piece_end(p, state, a->at[event.anchor].unit, lines[0].to);
+        bool held = end >= lines[0].to;
+
+        if (!held && end > lines[0].from) {
+          const GFNT_F26Dot6 origin = glayinline_lay_tab_origin(p, lines[0].from, band.start, band.width, spec->container);
+          const LayoutLineState least = glayinline_lay_measure_line(p, lines[0].from, end, (LI_Room){band.width, band.width_part}, on_step(top),
+              origin, state->ew, state->tabadv, state->ruby_reclaim, state->spacing_trim);
+
+          if (!least.invalid && !line_fits(p, &least, &broken_in)) {
+            box->limit = end;
+            box->whole = true;
+          }
+        }
+        keeps = held;
+      }
+      if (keeps) {
         raw[0] = act[0];
         lines[0].band = band_segment(&band);
         continue;
@@ -618,7 +651,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       next_anchor++;
     }
   begin_again:
-    met = (BoxAnchors){next_anchor, next_anchor, SIZE_MAX, false, spec->end_unit};
+    met = (BoxAnchors){next_anchor, next_anchor, SIZE_MAX, false, spec->end_unit, false};
   lay_again:
     for (;;) {
       // Stabilise the box: fill it at one height, ask again at the height it came to, until the answer is the same.
@@ -656,7 +689,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           have = false;
           continue;
         }
-        r = fill_box(p, spec, state, raw, raw_count, unit, met.limit, group ? group->narrow : 0, state->line_count + resumed, top, lines, &filled, &height,
+        r = fill_box(p, spec, state, raw, raw_count, unit, met.limit, group && !met.whole ? group->narrow : 0, state->line_count + resumed, top, lines, &filled, &height,
             &baseline, &fits, error);
         if (r != GLAYINLINE_OK) {
           goto out;
@@ -767,8 +800,8 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
         goto lay_again;
       }
     }
-    if (met.limit == spec->end_unit && next_anchor < anchors->count && filled) {
-      r = meet_anchors(p, state, &meter, anchors, &met, lines, filled, state->line_count + resumed, fits, top, height, asked, raw,
+    if ((met.limit == spec->end_unit || met.whole) && next_anchor < anchors->count && filled) {
+      r = meet_anchors(p, state, &meter, anchors, &met, lines, filled, group ? group->narrow : 0, state->line_count + resumed, fits, top, height, asked, raw,
           &raw_count, act, capacity, &again, error);
       if (r != GLAYINLINE_OK) {
         goto out;
