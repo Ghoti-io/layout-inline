@@ -8730,6 +8730,24 @@ TEST(LayoutTabs, ATabGoesToTheNextStopFromTheStartOfTheLine) {
   EXPECT_EQ(max, 3000 + kLetter);
 }
 
+TEST(LayoutBreaks, AJoinControlAfterASpaceDoesNotTakeItsBreakAway) {
+  Font font({'A', 'B', ' ', 0x200C, 0x200D}, false, 0, 0, {{0x200C, 0}, {0x200D, 0}});
+  GLAYINLINE_ParagraphOptions o{};
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  for (const char * control : {"\u200D", "\u200C"}) {
+    const std::string c = control;
+    Para para("A" + c + " " + c + "B", {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(400), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_EQ(para.layout.lines[1].start, 5u);
+    EXPECT_EQ(para.layout.lines[0].extent, kLetter) << "the space hangs";
+    double min = 0;
+    ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+    EXPECT_EQ(min, kLetter);
+  }
+}
+
 TEST(LayoutFit, ALineMayBeLongerThanItsRoomByLessThanTheTolerance) {
   // "AB CD" is 1440 long, however it is broken: the line keeps both words down to a room that is short by the tolerance.
   Font font(latin());

@@ -3263,6 +3263,11 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     }
     allocator->free_fn(allocator->ctx, reduced);
     allocator->free_fn(allocator->ctx, to_full);
+    /* A join control after a space is in the space's grapheme cluster and shapes only what is beside it: a line still ends after the
+     * space (UAX #14 LB18), and the control begins what is after it. */
+    for (size_t i = 1; i < cs->n; i++) {
+      if (cs->opp[i] && cs->cps[i - 1] == 0x20 && (cs->cps[i] == 0x200C || cs->cps[i] == 0x200D)) cs->edge[i] = true;
+    }
     if (cs->emergency_breaks) {
       bo.kind = GUNI_BREAK_GRAPHEME;
       (void)guni_break_all_codepoints(&bo, cs->cps, cs->n, NULL, 0, &break_count);
