@@ -33,6 +33,7 @@
 #include "failing_allocator.h"
 #include "sixty_fourths.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -1391,6 +1392,37 @@ TEST(LayoutCombine, ACompositionIsOneUnitAndNoLineBreaksInsideIt) {
   EXPECT_EQ(run->glyph_count, 2u);
 }
 
+TEST(LayoutCombine, APreservedLineFeedOrTabIsASpaceInAComposition) {
+  // Writing Modes 4, 9.1.2: the text is composed "ignoring" any forced line breaks. Both browsers set a space for one, at the ends too.
+  Font font;
+  for (const std::string inside : {"A\nB", "AB\n", "\nAB", "\n", "A\tB"}) {
+    SCOPED_TRACE(inside);
+    std::string spaced = inside;
+    std::replace(spaced.begin(), spaced.end(), '\n', ' ');
+    std::replace(spaced.begin(), spaced.end(), '\t', ' ');
+    CombinePara para(font, kJi + inside + kHon, {3, inside.size(), 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+    CombinePara same(font, kJi + spaced + kHon, {3, inside.size(), 3}, 1, GLAYINLINE_TEXT_COMBINE_ALL);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(same.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+    ASSERT_EQ(same.lay(px(600)), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    EXPECT_EQ(para.layout.lines[0].extent, same.layout.lines[0].extent);
+    const GLAYINLINE_LineRun * run = composition(para.layout), * want = composition(same.layout);
+    ASSERT_NE(run, nullptr);
+    ASSERT_NE(want, nullptr);
+    ASSERT_EQ(run->glyph_count, want->glyph_count);
+    EXPECT_EQ(run->combine_scale, want->combine_scale);
+    for (size_t i = 0; i < run->glyph_count; i++) {
+      EXPECT_EQ(run->glyphs[i].glyph, want->glyphs[i].glyph) << i;
+    }
+  }
+  CombinePara digits(font, "1\n2", {3}, 0, GLAYINLINE_TEXT_COMBINE_DIGITS, 2);
+  ASSERT_EQ(digits.created, GLAYINLINE_OK);
+  ASSERT_EQ(digits.lay(px(600)), GLAYINLINE_OK);
+  EXPECT_EQ(digits.layout.line_count, 2u) << "`digits` composes digits and nothing else";
+}
+
 TEST(LayoutCombine, NoLetterSpacingInOrAfterAComposition) {
   Font font;
   const std::string text = std::string(kJi) + "AB" + kHon;
@@ -1557,10 +1589,10 @@ TEST(LayoutCombine, TheOutlinesAreNarrowedByTheSqueezeToo) {
   EXPECT_GT(para.layout.ink.width, px(60));
 }
 
-TEST(LayoutCombine, TextNoSingleFaceCoversOrThatBreaksALineIsLeftAlone) {
+TEST(LayoutCombine, TextNoSingleFaceCoversOrThatHoldsASeparatorIsLeftAlone) {
   Font font;
-  // The primary face has no Cyrillic, and a tab is not text to compose.
-  for (const char * text : {"A\xD0\x96", "A\tB", "A\nB"}) {
+  // The primary face has no Cyrillic, and a line separator is not text to compose.
+  for (const char * text : {"A\xD0\x96", "A\xE2\x80\xA8" "B"}) {
     CombinePara para(font, text, {std::strlen(text)}, 0, GLAYINLINE_TEXT_COMBINE_ALL);
     ASSERT_EQ(para.created, GLAYINLINE_OK) << text;
     ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK) << text;

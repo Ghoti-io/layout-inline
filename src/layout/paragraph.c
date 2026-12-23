@@ -2802,10 +2802,15 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
   return r;
 }
 
+/** A character as a composition sets it: a segment break or a tab as a space. */
+static uint32_t composed(uint32_t cp) {
+  return glayinline_lay_css_segment_break(cp) || cp == 0x09 ? 0x20 : cp;
+}
+
 /** Whether one face has a glyph for every character of [lo, hi). */
 static bool face_maps_all(const GFNT_Face * face, const uint32_t * cps, size_t lo, size_t hi) {
   for (size_t i = lo; i < hi; i++) {
-    if (!glayinline_lay_face_maps(face, cps[i])) {
+    if (!glayinline_lay_face_maps(face, composed(cps[i]))) {
       return false;
     }
   }
@@ -2823,13 +2828,14 @@ static size_t face_for_all(const GFNT_Face * const * faces, size_t count, const 
 /** Whether one face can set all of [lo, hi) of a span: one of its own, or the one the provider gives for the first character. */
 static bool one_face_sets(const CreateState * cs, const LI_TextStyle * st, size_t lo, size_t hi) {
   const LI_Paragraph * p = cs->p;
+  const uint32_t first = composed(cs->cps[lo]);
 
   if (face_for_all(st->faces, st->face_count, cs->cps, lo, hi) < st->face_count) return true;
-  if (!p->provider.font_for || provider_skips(cs->cps[lo])) return false;
+  if (!p->provider.font_for || provider_skips(first)) return false;
   for (size_t k = 0; k < st->face_count; k++) {
-    if (glayinline_lay_face_maps(st->faces[k], cs->cps[lo])) return false;
+    if (glayinline_lay_face_maps(st->faces[k], first)) return false;
   }
-  const GFNT_Face * f = p->provider.font_for(p->provider.ctx, cs->cps[lo], gfnt_shape_script_of(cs->cps + lo, hi - lo),
+  const GFNT_Face * f = p->provider.font_for(p->provider.ctx, first, gfnt_shape_script_of(cs->cps + lo, hi - lo),
       st->language, st->faces[glayinline_lay_first_face(st)]);
   return f && face_maps_all(f, cs->cps, lo, hi);
 }
@@ -2840,7 +2846,8 @@ static bool one_face_sets(const CreateState * cs, const LI_TextStyle * st, size_
  * its own. `digits n` composes each maximal run of ASCII digits of at most n that lies wholly in the span: a
  * run that goes on past the box's edge is not "part of an otherwise-combinable sequence that begins or ends
  * outside the box" (neither pinned browser applies `digits` at all). A composition is one face run, so one
- * face must have every character (one_face_sets()), and it holds no line or paragraph break or tab.
+ * face must have every character (one_face_sets()), and it holds no line or paragraph separator. The forced
+ * breaks of a line feed are ignored in it (9.1.2): each is a space, as in both pinned browsers, and so is a preserved tab.
  */
 static GLAYINLINE_Result mark_combinations(CreateState * cs) {
   const LI_Paragraph * p = cs->p;
@@ -2860,6 +2867,7 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
     }
     for (size_t i = lo; i < hi;) {
       size_t a = i, b = hi;
+      bool set = false;
 
       if (st->text_combine_upright == GLAYINLINE_TEXT_COMBINE_DIGITS) {
         size_t run_lo, run_hi;
@@ -2883,13 +2891,19 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
         i = hi;
       }
       for (size_t c = a; c < b; c++) {
-        if (glayinline_lay_is_newline(cs->cps[c]) || cs->cps[c] == 0x09) {
+        if (composed(cs->cps[c]) != cs->cps[c]) {
+          set = true;
+        }
+        else if (glayinline_lay_is_newline(cs->cps[c])) {
           b = a;
           break;
         }
       }
       if (b <= a || !one_face_sets(cs, st, a, b)) {
         continue;
+      }
+      for (size_t c = a; set && c < b; c++) {
+        cs->cps[c] = composed(cs->cps[c]);
       }
       if (!cs->comb) {
         cs->comb = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n, 1);

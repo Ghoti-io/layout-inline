@@ -854,7 +854,7 @@ text, or right to left and then put in visual order where it has both, with `com
 failing those, a squeeze (`combine_scale`, the factor the outlines are drawn at about their origins, which `font`
 has applied to the advances and offsets). The glyphs sit side by side across the column, centred on its axis, with
 their em box centred along the line, as in `vector`. The line may break before and after it as the characters it
-holds would allow, never inside; hit testing and selection see one character; an emphasis mark is one mark; for
+holds would allow, never inside, a preserved line feed or tab in an `all` one being a space; hit testing and selection see one character; an emphasis mark is one mark; for
 justification it counts as an ideograph. Measured in Chromium 154 and Firefox 153.4 (`repro/layout-combine/`):
 `all` makes the span one em tall however long it is; two adjacent `all` spans are each composed; neither
 `letter-spacing` nor `word-spacing` reaches it, inside or after; the sideways modes and horizontal text are
