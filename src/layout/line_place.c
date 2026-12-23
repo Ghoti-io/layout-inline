@@ -163,18 +163,27 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           if (g + 1 == unit->g_hi && !pg->tab) natural -= unit->ruby_added - left;
         }
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
-            && pg->unit >= state->unit_start
-            && pg->unit + 1 < state->unit_end) {
-          /* The unit's own, once however many glyphs it has: after it in the text, so before its first glyph where it is right to left. */
-          const Unit * unit = &p->units[pg->unit];
+            && pg->unit >= state->unit_start && pg->unit < state->unit_end) {
+          /* The gap between two units, once however many glyphs they have, on the side of the one that has it. */
+          const size_t j = pg->unit;
+          const Unit * unit = &p->units[j];
           const bool rtl = (p->runs[unit->run].level & 1) != 0;
-          const GFNT_F26Dot6 gap = g == (rtl ? unit->g_lo : unit->g_hi - 1) ? unit->autospace_after : 0;
-          if (gap > 0 && advance > INT32_MAX - gap) {
+          GFNT_F26Dot6 left = 0, right = 0;
+
+          if (j + 1 < state->unit_end && unit->autospace_after && !glayinline_lay_gap_is_of_next(p, j)) {
+            *(rtl ? &left : &right) = unit->autospace_after;
+          }
+          if (j > state->unit_start && p->units[j - 1].autospace_after && glayinline_lay_gap_is_of_next(p, j - 1)) {
+            *(rtl ? &right : &left) = p->units[j - 1].autospace_after;
+          }
+          if (g != unit->g_lo) left = 0;
+          if (g + 1 != unit->g_hi) right = 0;
+          if (right > 0 && advance > INT32_MAX - right) {
             state->failed = true;
             return;
           }
-          if (rtl) before += gap;
-          else advance += gap;
+          before += left;
+          advance += right;
         }
         if (slice->gone) {
           advance = 0;

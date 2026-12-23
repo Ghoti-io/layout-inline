@@ -238,6 +238,46 @@ static const LI_Spacing * spacing_between(const LI_Paragraph * p, const Unit * l
   return a == b ? &p->styles[a].own : &p->styles[b].edge;
 }
 
+static unsigned level_of(const LI_Paragraph * p, size_t j) {
+  return p->runs[p->units[j].run].level;
+}
+
+/**
+ * Units @p j and @p j + 1 are at different levels: the unit of the deeper text that stands beside the other unit once the line is
+ * reordered. The deeper text is taken whole, as on one line.
+ */
+static const Unit * beside_embedded(const LI_Paragraph * p, size_t j) {
+  const bool after = level_of(p, j) < level_of(p, j + 1);   // the deeper text follows
+  unsigned outer = level_of(p, after ? j : j + 1);
+  size_t lo = after ? j + 1 : j, hi = lo + 1;   // [lo, hi): what is deeper than `outer`, there
+  bool start = after;   // the end of it that is wanted, in the direction of `outer`
+
+  while (after ? hi < p->unit_count && level_of(p, hi) > outer : lo > 0 && level_of(p, lo - 1) > outer) {
+    if (after) hi++;
+    else lo--;
+  }
+  for (;;) {
+    unsigned least = level_of(p, lo);
+    size_t at;
+
+    for (size_t k = lo + 1; k < hi; k++) {
+      if (level_of(p, k) < least) least = level_of(p, k);
+    }
+    start = start == ((least - outer) % 2 == 0);
+    at = start ? lo : hi - 1;
+    if (level_of(p, at) == least) return &p->units[at];
+    outer = least;
+    if (start) {
+      for (hi = lo + 1; level_of(p, hi) > outer; hi++) {
+      }
+    }
+    else {
+      for (lo = hi - 1; level_of(p, lo - 1) > outer; lo--) {
+      }
+    }
+  }
+}
+
 /**
  * The CSS 0.125ic advance at an ideograph/non-ideograph boundary. With @p through_space the two units
  * have a space between them (`text-autospace: replace`), which is the reason they are not adjacent.
@@ -254,6 +294,14 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
       || left->object || right->object || left->space || right->space
       || (!through_space && left->cp_end != right->cp_start)) {
     return 0;
+  }
+  if (!through_space && p->runs[left->run].level != p->runs[right->run].level) {
+    /* "Interaction with Bidirectional Text": what counts is what the line shows side by side. */
+    const Unit * inner = beside_embedded(p, (size_t)(left - p->units));
+
+    if (p->runs[left->run].level < p->runs[right->run].level) right = inner;
+    else left = inner;
+    if (inner->object || inner->space) return 0;
   }
   uint32_t left_cp = glayinline_lay_autospace_base_cp(p, left), right_cp = glayinline_lay_autospace_base_cp(p, right);
 
@@ -280,6 +328,10 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
   /* text-autospace-size times ic, rounded half up; 0.125 is the initial value. */
   gap = (ic * spacing->size + 0x8000) >> 16;
   return gap > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)gap;
+}
+
+bool glayinline_lay_gap_is_of_next(const LI_Paragraph * p, size_t j) {
+  return p->runs[p->units[j + 1].run].level < p->runs[p->units[j].run].level;
 }
 
 /** Return the CSS 0.125ic advance at an ideograph/non-ideograph boundary. */

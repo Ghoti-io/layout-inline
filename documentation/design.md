@@ -1272,7 +1272,9 @@ the gap. The text says nothing about which side of the boundary the space goes, 
 left character, as Chromium does. The half-ideographic trim of `text-spacing-trim` uses the same `ic`.
 `text-autospace` implements the spec-default `normal` (ideograph-alpha plus
 ideograph-numeric) and `no-autospace`, with spacing at direct same-line
-boundaries and in intrinsic sizing. Chromium 154 compares normal, disabled,
+boundaries and in intrinsic sizing. Where the two characters are at different bidirectional levels the pair that counts,
+and the place of the gap, are those of the reordered line: the text of the deeper level is taken whole, as if no
+line broke in it. Chromium 154 compares normal, disabled,
 both boundary directions, numeric boundaries, and suppression by a space or
 fullwidth Latin. `ideograph-alpha` and `ideograph-numeric` are available as
 options too, but Chromium 154 rejects those keywords, so those individual

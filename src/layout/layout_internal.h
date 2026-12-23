@@ -685,6 +685,12 @@ bool glayinline_lay_is_word_separator(uint32_t cp);
 
 /** The letter-spacing a character takes: @p spacing, or 0 for a letter that joins its neighbours (cursive scripts). */
 GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing);
+
+/**
+ * Whether the gap between units @p j and @p j + 1 is set at the start of the second, and not at the end of the first. Spacing is put in
+ * after the bidirectional reordering, and where the first is in a deeper embedding the second stands beside the other end of that text.
+ */
+bool glayinline_lay_gap_is_of_next(const LI_Paragraph * p, size_t j);
 /**
  * The letter-spacing after the characters [@p lo, @p hi), which are one: its first that is no formatting character (Cf) says it,
  * and there is none where all are, "as if those characters did not exist in the document" (CSS Text 3, 8.2).

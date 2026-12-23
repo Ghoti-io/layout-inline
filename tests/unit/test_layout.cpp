@@ -7995,6 +7995,48 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnceToACharacterOfTwoGlyphs) {
   EXPECT_EQ(at, (std::vector<std::tuple<double, double, double>>{{0, 0, 0}, {kLetter, kLetter / 8, 0}}));
 }
 
+// CSS Text 4, "Interaction with Bidirectional Text": spacing is put in after reordering, so between what stands side by side. The room
+// before each character that takes room, in the order they are placed (an upper-case letter for a Hebrew one, `|` for a gap).
+TEST(LayoutSpacing, TextAutospaceIsInsertedAfterBidiReordering) {
+  Font font({0x6C34, 0x65E5, 0x5D0, 0x5D1, 'a', '!', '1', '2'});
+  const std::string alef = "\xD7\x90", bet = "\xD7\x91";
+  struct Case {
+    std::string isolated, after, shown;   // after one ideograph: a right-to-left isolate, and what follows it
+  } cases[] = {
+      {alef + bet, "日", "日|BA|日"},
+      {alef + bet + "!", "日", "日!BA|日"},   // the text's own example
+      {"!" + alef + bet, "日", "日|BA!日"},
+      {alef + "12", "日", "日|12A|日"},
+      {"!12", "日", "日|12!日"},
+      {alef + "日" + bet, "a", "日|B|日|Aa"},
+  };
+  for (const Case & k : cases) {
+    const std::string text = "日" + k.isolated + k.after;
+    SCOPED_TRACE(text);
+    std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, 3), plain_span(font, k.isolated.size()), plain_span(font, k.after.size())};
+    spans[1].style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE;
+    spans[1].style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
+    Para para(text, spans);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    std::string shown;
+    double end = 0;
+    for (size_t r = 0; r < line.run_count; r++) {
+      for (size_t g = 0; g < line.runs[r].glyph_count; g++) {
+        const GLAYINLINE_PlacedGlyph & glyph = line.runs[r].glyphs[g];
+        if (glyph.natural_advance <= 0) continue;
+        const std::string_view at = std::string_view(text).substr(glyph.cluster);
+        if (glyph.pen_x + glyph.space_before > end) shown += '|';
+        shown += at.starts_with(alef) ? "A" : at.starts_with(bet) ? "B" : at.starts_with("日") ? "日" : std::string(at.substr(0, 1));
+        end = glyph.pen_x + glyph.space_before + glyph.natural_advance;
+      }
+    }
+    EXPECT_EQ(shown, k.shown);
+    EXPECT_EQ(line.extent, end);
+  }
+}
+
 // Pinned CSS Text 4, text-autospace-size: the gap is 0.125 ic, and ic is the advance of U+6C34, not of the ideograph
 // beside it; a face without it gives 1em.
 TEST(LayoutSpacing, TextAutospaceGapIsAnEighthOfTheWaterAdvance) {
