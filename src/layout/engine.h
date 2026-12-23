@@ -570,6 +570,7 @@ typedef struct LI_FlowSpec {
   LI_FlowEventFn event;           ///< Or NULL; its context is `ctx`.
   const size_t * line_ends;       ///< Or NULL: ::GLAYINLINE_FlowOptions::line_ends.
   size_t line_end_count;
+  GFNT_F26Dot6 container;         ///< ::GLAYINLINE_FlowOptions::container_width; 0 for not given.
 } LI_FlowSpec;
 
 /** @brief A point in paragraph coordinates, 26.6 pixels, y down. */
@@ -794,6 +795,7 @@ typedef struct LI_Line {
   bool filled;            ///< Spaces before a forced break fill the rest of its room, and hang beyond it.
   GFNT_F26Dot6 group_pad; ///< The group alignment's padding it takes in all, set where it is justified.
   bool rtl;               ///< Its inline base direction is right to left.
+  GFNT_F26Dot6 tab_origin; ///< Where its tab stops are counted from, before its start.
   LI_Rect ink;          ///< The box of the glyphs' outlines; all zero for a line with no ink.
   const LI_LineAnnotation * annotations; ///< Ruby and emphasis tracks, in source order.
   size_t annotation_count;

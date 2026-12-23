@@ -260,7 +260,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "line indentation exceeds the supported coordinate range");
     }
-    tab_origin = p->options.tabs_from_container ? band.start : 0;
+    tab_origin = glayinline_lay_tab_origin(p, cursor, band.start, band.width, spec->container);
     br = glayinline_lay_break_one_line_to(p, cursor, end, state->allowed,
         (LI_Room){band.width > narrow ? band.width - narrow : 0, band.width_part}, tab_origin, glayinline_lay_hyphenate_ok(p, run) && !(state->no_hyphen && state->no_hyphen[state->line_count + n]),
         state->cand_at, state->cand_fit);

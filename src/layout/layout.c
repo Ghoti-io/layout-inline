@@ -179,6 +179,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
   }
+  state->container = spec ? spec->container : width;
   if (!spec) {
     state->line_count = glayinline_lay_break_lines_balanced(p, room, state->starts, state->hyphened,
         state->cand_at, state->cand_fit, state->band_starts, state->band_widths);
@@ -241,7 +242,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       LayoutLineState measured = glayinline_lay_measure_line(p, state->starts[li],
           li + 1 < state->line_count ? state->starts[li + 1] : p->unit_count,
           (LI_Room){state->band_widths[li], band.width_part}, top,
-          p->options.tabs_from_container ? state->band_starts[li] : 0,
+          glayinline_lay_tab_origin(p, state->starts[li], state->band_starts[li], state->band_widths[li], state->container),
           state->ew, state->tabadv, state->ruby_reclaim, state->spacing_trim);
       if (measured.invalid || measured.thickness < 0) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
@@ -1469,7 +1470,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
   for (size_t li = 0; shared && li < line_count; li++) {
     LayoutLineState m = glayinline_lay_measure_line(p, starts[li], starts[li + 1],
         (LI_Room){band_widths[li], state->width_parts[li]}, line_tops[li],
-        p->options.tabs_from_container ? band_starts[li] : 0, ew, tabadv, state->ruby_reclaim, state->spacing_trim);
+        glayinline_lay_tab_origin(p, starts[li], band_starts[li], band_widths[li], state->container), ew, tabadv, state->ruby_reclaim, state->spacing_trim);
     const size_t b = state->box_of[li] < line_count ? state->box_of[li] : line_count;
 
     /* The box's height is rounded to the step once, below, and not each line's in it. */
@@ -1482,7 +1483,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     LI_Line * line = &lines[li];
     GFNT_F26Dot6 line_width = band_widths[li];
     GFNT_F26Dot6 line_top = line_tops[li];
-    GFNT_F26Dot6 tab_origin = p->options.tabs_from_container ? band_starts[li] : 0;
+    GFNT_F26Dot6 tab_origin = glayinline_lay_tab_origin(p, ua, band_starts[li], line_width, state->container);
     LayoutLineState line_state = glayinline_lay_measure_line(p, ua, ub,
         (LI_Room){line_width, state->width_parts[li]}, line_top, tab_origin,
         ew, tabadv, state->ruby_reclaim, state->spacing_trim);
@@ -1684,6 +1685,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     line->segment = state->seg_of[li];
     line->last = ub >= p->unit_count || (ub > ua && glayinline_lay_ends_line(&p->units[ub - 1]));
     line->rtl = glayinline_lay_unit_rtl(p, ua);
+    line->tab_origin = tab_origin;
     place_leaders(line, line->run_count);
     /* What fits of spaces that hang counts, on the side they are on. */
     if (line_state.held && !trunc_line) {

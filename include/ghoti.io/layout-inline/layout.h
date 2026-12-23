@@ -1641,7 +1641,12 @@ typedef struct GLAYINLINE_ParagraphOptions {
   bool indent_each_line;
   /** CSS `hanging-punctuation`: a ::GLAYINLINE_HangingPunctuation bit set; anything else is ::GLAYINLINE_ERR_INVALID. */
   unsigned hanging_punctuation;
-  /** Measure tab stops from the paragraph origin instead of each line's start. */
+  /**
+   * Count tab stops from the start edge of the container instead of from each line's start, as CSS Text 3 has them (they are
+   * multiples of the tab size "from the starting content edge" of the block container): a float beside the line, or its indent, moves the text and not
+   * the stops. The start edge is 0 in a left-to-right line, and the far end of the measure in a right-to-left one
+   * (::GLAYINLINE_FlowOptions::container_width in a flow of boxes).
+   */
   bool tabs_from_container;
   const GLAYINLINE_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.
   size_t annotation_count;
@@ -2626,6 +2631,12 @@ typedef struct GLAYINLINE_FlowOptions {
    */
   const size_t * line_ends;
   size_t line_end_count;
+  /**
+   * The width of the container the boxes' segments are in, which begins at 0: where a right-to-left line with
+   * ::GLAYINLINE_ParagraphOptions::tabs_from_container has the first of its tab stops counted from. 0 for not given, and the stops of such a
+   * line are counted from its own start. Finite, not negative.
+   */
+  double container_width;
 } GLAYINLINE_FlowOptions;
 
 /**

@@ -135,7 +135,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
       if (result != GLAYINLINE_OK || !flow_band_valid(&raw)) return false;
       continue;
     }
-    tab_origin = p->options.tabs_from_container ? band.start : 0;
+    tab_origin = glayinline_lay_tab_origin(p, start, band.start, band.width, search->state->container);
     measured = glayinline_lay_measure_line(p, start, end, (LI_Room){band.width, band.width_part}, top, tab_origin,
         search->state->ew, search->state->tabadv, search->state->ruby_reclaim,
         search->state->spacing_trim);
@@ -153,7 +153,7 @@ static bool flow_wrap_measure(FlowWrapSearch * search, size_t start, size_t end,
       band = actual;
       if (!glayinline_lay_indent_band(p, line, start, &band)) return false;
       /* The tab origin can differ when the callback changes the band. */
-      tab_origin = p->options.tabs_from_container ? band.start : 0;
+      tab_origin = glayinline_lay_tab_origin(p, start, band.start, band.width, search->state->container);
       measured = glayinline_lay_measure_line(p, start, end, (LI_Room){band.width, band.width_part}, top, tab_origin,
           search->state->ew, search->state->tabadv, search->state->ruby_reclaim,
           search->state->spacing_trim);
@@ -197,7 +197,7 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
   const FlowSlots * slots = search->slots;
   const LI_Room room = {slots->width[slot], slots->width_part[slot]};
   LayoutLineState measured = glayinline_lay_measure_line(p, start, end, room, slots->top[slot],
-      p->options.tabs_from_container ? slots->x[slot] : 0, search->state->ew, search->state->tabadv,
+      glayinline_lay_tab_origin(p, start, slots->x[slot], slots->width[slot], search->state->container), search->state->ew, search->state->tabadv,
       search->state->ruby_reclaim, search->state->spacing_trim);
 
   if (measured.invalid || measured.thickness < 0) return false;
@@ -206,7 +206,7 @@ static bool boxes_wrap_measure(const FlowWrapSearch * search, size_t start, size
   *out_advance = advance;
   return advance <= slots->width[slot]
       && !(hyphenated && glayinline_lay_zone_refuses(p, start, end, room,
-          p->options.tabs_from_container ? slots->x[slot] : 0));
+          glayinline_lay_tab_origin(p, start, slots->x[slot], slots->width[slot], search->state->container)));
 }
 
 /**
@@ -939,7 +939,7 @@ static size_t boxes_greedy_count(const FlowWrapSearch * search, size_t start, in
     if (cursor >= search->group_end) return SIZE_MAX;  /* A narrower measure never makes fewer lines. */
     if (width < 0) return SIZE_MAX;  /* Not a width to ask the breaker for (it would say the same, by overflowing). */
     line = glayinline_lay_break_one_line(p, cursor, (LI_Room){(GFNT_F26Dot6)width, slots->width_part[slot]},
-        p->options.tabs_from_container ? slots->x[slot] : 0, glayinline_lay_hyphenate_ok(p, run),
+        glayinline_lay_tab_origin(p, cursor, slots->x[slot], slots->width[slot], search->state->container), glayinline_lay_hyphenate_ok(p, run),
         search->state->cand_at, search->state->cand_fit);
     if (line.end <= cursor || line.end > search->group_end) return SIZE_MAX;
     run = line.hyphen ? run + 1 : 0;

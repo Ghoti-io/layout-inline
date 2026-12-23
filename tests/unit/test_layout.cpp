@@ -15743,6 +15743,49 @@ TEST(TextWrapBalance, EachForcedBreakGroupIsBalancedInItsOwnPlaceAndAutoPhraseIn
   glayinline_layout_free(&layout);
 }
 
+TEST(LayoutTabs, ARightToLeftLineCountsItsStopsFromTheContainersRightEdge) {
+  // A letter is 320 wide and a stop is every 800. The line's room begins 200 from the container's right edge: its letter ends
+  // 520 from it, the stop is at 800, and the second letter's right side is there. Counted from the line's start it is at 1000.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions po{};
+  po.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  po.tab_width = 800;
+  po.direction = GFNT_BIDI_RTL;
+  for (int how = 0; how < 3; how++) {
+    po.tabs_from_container = how != 0;
+    Para para("A\tB", {font.face}, po);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    Room room;
+    room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{100, 3500}}; };
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    o.container_width = how == 2 ? 3800 : 0;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.line_count, 1u);
+    // The line's width: from 200 to the far side of the second letter.
+    EXPECT_EQ(layout.lines[0].extent, how == 2 ? 800 + kLetter - 200 : 800 + kLetter) << how;
+    glayinline_layout_free(&layout);
+    // One measure: an indent moves the line's start and not the stops.
+    GLAYINLINE_ParagraphOptions indented = po;
+    indented.text_indent = 200;
+    Para one("A\tB", {font.face}, indented);
+    ASSERT_EQ(one.lay(3800), GLAYINLINE_OK);
+    EXPECT_EQ(one.layout.lines[0].extent, how ? 800 + kLetter - 200 : 800 + kLetter) << how;
+  }
+  Para para("A", {font.face}, po);
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 3500}}; };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  GLAYINLINE_Layout layout{};
+  o.container_width = 1e13;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK) << "held, as the room of a line is";
+  glayinline_layout_free(&layout);
+  for (double bad : {-1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+    o.container_width = bad;
+    EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_ERR_INVALID);
+  }
+}
+
 TEST(TextWrapBalance, ABoxFlowWeighsItsLinesWithTabStopsCountedFromTheContainer) {
   // Two segments that start away from the container's edge. Where the tab goes depends on that distance, and so
   // does which of the two ways of breaking is the more even: measured with stops from each segment's own start,

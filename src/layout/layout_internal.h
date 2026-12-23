@@ -626,6 +626,7 @@ typedef struct {
   FlowGroup * groups;            // a flow's that is balanced as it is laid: its forced-break groups in order; or NULL
   size_t group_count;
   GFNT_F26Dot6 * band_starts, * band_widths, * line_tops;
+  GFNT_F26Dot6 container;        // the measure tab stops are counted across; 0 for not known
   double * top_rests;   /* what the grid leaves out of line_tops */
   LI_Part * start_parts, * width_parts;  // what those of the bands leave out
   Slice * slices;
@@ -821,6 +822,13 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
 bool glayinline_lay_hyphen_limits_hold(const LI_Paragraph * p, const size_t * starts, const bool * hyphened,
     size_t first, size_t count, size_t run_before, bool ends_paragraph);
 GFNT_F26Dot6 glayinline_lay_line_indent(const LI_Paragraph * p, size_t line, size_t start_unit);
+/**
+ * How far from its container's start edge a line that starts at @p unit begins, which is where its tab stops are counted
+ * from (0 without `tabs_from_container`). A right-to-left line begins at the far end of its room, @p start and @p width,
+ * and its container's start edge is the far end of @p container (0 or unbounded: the room is taken to reach it).
+ */
+GFNT_F26Dot6 glayinline_lay_tab_origin(const LI_Paragraph * p, size_t unit, GFNT_F26Dot6 start, GFNT_F26Dot6 width,
+    GFNT_F26Dot6 container);
 bool glayinline_lay_indent_band(const LI_Paragraph * p, size_t line, size_t start_unit, LI_Band * band);
 /** A candidate line against its place: it fits, it is too wide (so is any longer one), or it is unusable for another reason. */
 typedef enum { BALANCE_FITS = 1, BALANCE_TOO_WIDE = 0, BALANCE_UNUSABLE = -1 } BalanceVerdict;

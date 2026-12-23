@@ -2497,7 +2497,8 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
       || (unsigned)options->fragment > GLAYINLINE_FRAGMENT_SPREAD
       || (options->policy == GLAYINLINE_FLOW_STOP && !(options->block_limit > -INFINITY) )
       || (options->anchor_count && (!options->anchors || !options->on_event))
-      || (options->line_end_count && !options->line_ends)) {
+      || (options->line_end_count && !options->line_ends)
+      || !(options->container_width >= 0) || not_finite(options->container_width)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the flow options are not valid");
   }
@@ -2524,6 +2525,10 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
     spec.compatible = glayinline_engine_of(options->stop_compatible, &other_scale);
   }
   spec.line_base = options->line_base;
+  if (options->container_width > 0) {
+    /* Held as the segments are, so that it cannot fail. */
+    (void)to26(held_place(options->container_width, b.scale, &b.clamped), b.scale, false, &spec.container);
+  }
   spec.fragment = options->fragment;
   spec.hyphenated_before = options->hyphenated_lines_before;
   spec.max_queries = options->max_queries;
@@ -3043,8 +3048,7 @@ GLAYINLINE_Result glayinline_layout_block_ellipsis_cut(const GLAYINLINE_Paragrap
   while (start < p->unit_count && p->cp_byte[p->units[start].cp_start] < l->start) start++;
   for (end = start; end < p->unit_count && p->cp_byte[p->units[end].cp_start] < l->end; end++) {}
   const int64_t room = vertical ? l->box.height : l->box.width;
-  const int64_t origin = p->options.tabs_from_container ? (vertical ? l->box.y : l->box.x) : 0;
-  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, origin, (LI_Room){(GFNT_F26Dot6)room, l->width_part}, mark);
+  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, l->tab_origin, (LI_Room){(GFNT_F26Dot6)room, l->width_part}, mark);
   *byte = cut < p->unit_count ? p->cp_byte[p->units[cut].cp_start] : p->cp_byte[p->length];
   return GLAYINLINE_OK;
 }
