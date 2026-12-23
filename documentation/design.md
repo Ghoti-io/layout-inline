@@ -656,7 +656,10 @@ order.
 
 Letter-spacing (`GLAYINLINE_TextStyle.letter_spacing`) is added to the advance of the
 rightmost glyph of every cluster, in right-to-left text too (as Chromium), so that a mark
-stays on its base, and before any line is broken, so it counts in the widths; ligatures are not switched off, as CSS does. A cluster that begins
+stays on its base, and before any line is broken, so it counts in the widths. The hyphen a line ends in has the space
+between it and its letter too: in left-to-right text it is the letter's, and in right-to-left text, where the hyphen is on
+the left, the hyphen's own ("between adjacent typographic character units", "applied after bidi reordering"; Firefox has it so
+and Chromium leaves none). Ligatures are not switched off, as CSS does. A cluster that begins
 with a character that joins its neighbours (Joining_Type D, R, L or C: the letters, the
 tatweel, the joiner) or that is of a script with such letters (Arabic, Syriac, N'Ko and
 the like, so Arabic-Indic digits too) takes none: CSS Text 3, 7.2.1, says a user agent that

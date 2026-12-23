@@ -95,7 +95,7 @@ static int64_t line_advance(const LI_Paragraph * p, const LayoutLineState * line
   int64_t advance = line->natural + glayinline_lay_room_over(p, line->unit_start, line->hang_from, line->unit_end, part);
 
   if (hyphenated && end > line->unit_start && p->units[end - 1].hyphen) {
-    advance += p->hyphen_width[p->runs[p->units[end - 1].run].span];
+    advance += glayinline_lay_hyphen_room(p, &p->units[end - 1]);
   }
   return advance;
 }

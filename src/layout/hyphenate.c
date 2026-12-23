@@ -55,6 +55,18 @@ const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span,
   return &p->hyphen_cp[span];
 }
 
+GFNT_F26Dot6 glayinline_lay_hyphen_spacing(const LI_Paragraph * p, const Unit * last) {
+  const PRun * run = &p->runs[last->run];
+  size_t count;
+  const uint32_t * text = glayinline_lay_hyphen_text(p, run->span, &count);
+
+  return (run->level & 1) ? glayinline_lay_unit_spacing(text, 0, count, p->styles[run->span].letter_spacing) : 0;
+}
+
+int64_t glayinline_lay_hyphen_room(const LI_Paragraph * p, const Unit * last) {
+  return (int64_t)p->hyphen_width[p->runs[last->run].span] + glayinline_lay_hyphen_spacing(p, last);
+}
+
 /**
  * Mark the places a line may break with a hyphen added: after a soft hyphen (unless hyphens are
  * off, when a soft hyphen is no place at all), and where the hyphenator says inside a word.

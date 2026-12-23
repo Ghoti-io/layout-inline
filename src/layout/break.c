@@ -208,7 +208,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     if (must_end) fit += content_trail;
     if (j + 1 == limit && limit < p->unit_count && u->hyphen) {
       /* A stop at a hyphenation point ends the line with its hyphen, so the hyphen has to fit as at any other break. */
-      fit += p->hyphen_width[p->runs[u->run].span];
+      fit += glayinline_lay_hyphen_room(p, u);
     }
     if (u->hard) {
       result.end = j + 1;
@@ -242,7 +242,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         const Unit * c = &p->units[cand_at[k - 1]];
 
         if ((!c->hyphen && !c->line_trail)
-            || cand_fit[k - 1] + (c->hyphen ? p->hyphen_width[p->runs[c->run].span] : 0) <= width) {
+            || cand_fit[k - 1] + (c->hyphen ? glayinline_lay_hyphen_room(p, c) : 0) <= width) {
           break;
         }
         k--;
@@ -515,8 +515,7 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
   width = units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, part);
   if (content_end > start) width += p->units[content_end - 1].line_trail;
   if (hyphenate && content_end > start && p->units[content_end - 1].hyphen) {
-    const Unit * unit = &p->units[content_end - 1];
-    width += p->hyphen_width[p->runs[unit->run].span];
+    width += glayinline_lay_hyphen_room(p, &p->units[content_end - 1]);
   }
   if (!hyphenate) {
     size_t last;

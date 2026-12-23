@@ -1215,6 +1215,13 @@ GLAYINLINE_DominantBaseline glayinline_lay_style_baseline(const LI_Paragraph * p
 double glayinline_lay_baseline_height(const LI_Paragraph * p, const PRun * run, GLAYINLINE_DominantBaseline kind);
 /** The characters a line broken at a hyphenation opportunity in span @p span shows: its hyphenate-character. */
 const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span, size_t * count);
+/**
+ * The letter-spacing between the hyphen after unit @p last and that unit. A unit's spacing is on its right: in left-to-right
+ * text it is there already, and in right-to-left text, where the hyphen is on the left, it is the hyphen's own.
+ */
+GFNT_F26Dot6 glayinline_lay_hyphen_spacing(const LI_Paragraph * p, const Unit * last);
+/** What the hyphen after unit @p last takes of a line, its letter-spacing with it. */
+int64_t glayinline_lay_hyphen_room(const LI_Paragraph * p, const Unit * last);
 
 /**
  * How far from the line's baseline (its center, in a vertical line) the content area of units

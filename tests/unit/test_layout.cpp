@@ -9614,6 +9614,38 @@ TEST(LayoutHyphen, ALineThatBreaksAtASoftHyphenEndsInAHyphenThatTakesRoom) {
   }
 }
 
+// CSS Text 3, 8.2: letter-spacing is between adjacent characters, after bidi reordering: between a hyphen and the letter beside
+// it too, whichever side of the line it ends. A line with less room than that is not broken at the hyphen.
+TEST(LayoutHyphen, LetterSpacingIsBetweenTheHyphenAndItsNeighborInBothDirections) {
+  Font font(latin_hyphen_ascii_only());
+  for (const bool rtl : {false, true}) {
+    SCOPED_TRACE(rtl);
+    GLAYINLINE_TextSpan span = plain_span(font, 12);
+    span.style.letter_spacing = 64;
+    GLAYINLINE_ParagraphOptions o{};
+    if (rtl) {
+      o.direction = GFNT_BIDI_RTL;
+      o.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+    }
+    Para para("A CDE\xC2\xAD" "FGHIJ", {span}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    const int before = 4 * (kLetter + 64) + kLetter / 2 + 64;   // the space is half as wide
+    const int width = before + kLetter + (rtl ? 64 : 0);
+    ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.end, 7u);
+    ASSERT_EQ(line.run_count, 2u);
+    const GLAYINLINE_LineRun & hyphen = line.runs[rtl ? 0 : 1], & text = line.runs[rtl ? 1 : 0];
+    ASSERT_TRUE(hyphen.hyphen);
+    ASSERT_EQ(hyphen.glyph_count, 1u);
+    EXPECT_EQ(hyphen.pos, rtl ? 0 : before);
+    EXPECT_EQ(text.pos, rtl ? kLetter + 64 : 0);
+    EXPECT_EQ(line.extent, width);
+    ASSERT_EQ(para.lay(width - 1), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].end, 2u);
+  }
+}
+
 TEST(LayoutHyphen, ASoftHyphenWhoseHyphenDoesNotFitIsSkippedWhenAnEarlierPlaceToBreakHas) {
   // Chromium 154: in a box of 7 characters, "xx aaaa-cccc" is not broken at the soft hyphen (the hyphen would be the
   // eighth); the line ends after the space and the word goes down, to break at its soft hyphen where the hyphen fits.

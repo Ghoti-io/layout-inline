@@ -1208,11 +1208,17 @@ TEST(Units, ALineHeightIsOnItsStep) {
   }
 }
 
+// A place to break, with a hyphen, after each letter.
+GLAYINLINE_Result every_point(void *, const char *, size_t length, GFNT_Tag, uint8_t * allowed) {
+  std::fill(allowed, allowed + length, uint8_t{1});
+  return GLAYINLINE_OK;
+}
+
 TEST(Units, NoLengthIsTooLongForAParagraph) {
   // Every length a paragraph reads, at the end of what its grid holds and far past it, one way and the other: the paragraph
   // is made, measured and laid out, and says that a length was made shorter where it was.
   for (double size : {1.0, 16.0, 300.0}) {
-    Font font(1000, {'f', 'i', 'I', 0xFB03});
+    Font font(1000, {'f', 'i', 'I', 0xFB03, '-'});
     double step = 0;
     {
       Everything plain(font.face, size);
@@ -1226,7 +1232,7 @@ TEST(Units, NoLengthIsTooLongForAParagraph) {
       for (double sign : {1.0, -1.0}) {
         if (sign < 0 && !field.sign) continue;
         for (double steps : {1048576.0, 16777216.0, 268435456.0, 536870912.0, 1073741823.0, 1073741825.0, 2147483648.0, 1e12, 1e18}) {
-          for (int form = 0; form < 6; form++) {
+          for (int form = 0; form < 7; form++) {
             SCOPED_TRACE(::testing::Message() << field.name << " " << sign * steps << " steps, size " << size << ", form " << form);
             Everything e(font.face, size);
             if (form == 1) e.options.direction = GFNT_BIDI_RTL;
@@ -1237,6 +1243,13 @@ TEST(Units, NoLengthIsTooLongForAParagraph) {
               e.text = "\uFB03\uFB03\uFB03\uFB03\nf\uFB03\uFB03";
               e.span.style.caps = GFNT_CAPS_SMALL;
               e.ruby.base_end = 3;
+            }
+            if (form == 6) {   // a line's hyphen, spaced from the letter on its right
+              e.options.direction = GFNT_BIDI_RTL;
+              e.options.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+              e.options.hyphens = GLAYINLINE_HYPHENS_AUTO;
+              e.options.hyphenator.points = every_point;
+              e.options.hyphenate_limit_before = e.options.hyphenate_limit_after = 1;
             }
             field.set(e, sign * steps * step);
             GLAYINLINE_Paragraph * p = nullptr;
@@ -1250,6 +1263,13 @@ TEST(Units, NoLengthIsTooLongForAParagraph) {
             for (double room : {0.0, 20 * size, 33554431.984375, (double)GLAYINLINE_UNBOUNDED}) {
               GLAYINLINE_Layout layout{};
               EXPECT_EQ(glayinline_paragraph_layout(p, room, &layout, nullptr), GLAYINLINE_OK) << "in " << room;
+              if (form == 6 && room == 0 && sign > 0) {   // a negative length may leave a line that fits in nothing
+                bool hyphen = false;
+                for (size_t i = 0; i < layout.line_count; i++) {
+                  for (size_t j = 0; j < layout.lines[i].run_count; j++) hyphen = hyphen || layout.lines[i].runs[j].hyphen;
+                }
+                EXPECT_TRUE(hyphen);
+              }
               glayinline_layout_free(&layout);
             }
             GLAYINLINE_FlowOptions flow{};

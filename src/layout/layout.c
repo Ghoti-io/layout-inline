@@ -1529,6 +1529,23 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         goto fail;
       }
       hy_run.level = last->level;
+      const GFNT_F26Dot6 apart = glayinline_lay_hyphen_spacing(p, &p->units[ub - 1]);
+      if (hy_n && apart) {
+        const int64_t advance = (int64_t)hy_g[hy_n - 1].advance + apart, width = (int64_t)hy_w + apart;
+
+        /*
+         * No spacing a caller gives comes here: one is under 2^30 steps, and with those of its line, which the caller's side
+         * holds to 3/2 of 2^30 together (hold_spacing()), one more is under 2^31.
+         */
+        if (advance < INT32_MIN || advance > INT32_MAX || width < INT32_MIN || width > INT32_MAX) {
+          r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, hy_g[hy_n - 1].glyph,
+              "letter or word spacing overflows a glyph advance");
+          goto fail;
+        }
+        hy_g[hy_n - 1].advance = (GFNT_F26Dot6)advance;
+        hy_g[hy_n - 1].spacing += apart;
+        hy_w = (GFNT_F26Dot6)width;
+      }
       hy_line = true;
       natural += hy_w;
     }
