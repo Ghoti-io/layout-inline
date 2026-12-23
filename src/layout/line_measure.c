@@ -1080,6 +1080,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     state.gap = -1; /* sentinel: placement uses the union box */
   }
 
+  /* After the glyphs' rows, how far each base's ruby hangs over what is before it and after it. */
+  GFNT_F26Dot6 * const ruby_over = ruby_reclaim + 2 * (p->glyph_count + 1);
+  LI_RubyReach reach = {0};
+  for (size_t k = 0, i = 0; p->ruby_over_spaces && (k = glayinline_lay_next_annotation(p, k, start, end, &i)) != 0;) {
+    if (p->annotations[i].unit_start >= start && p->annotations[i].unit_start < end) ruby_over[2 * i] = 0;
+    if (p->annotations[i].unit_end > start && p->annotations[i].unit_end <= end) ruby_over[2 * i + 1] = 0;
+  }
   state.unit_start = start;
   state.unit_end = end;
   state.available_width = width;
@@ -1097,10 +1104,12 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     }
     /* Ruby that hangs over a neighbor gives back that much of its base's room: over this unit, the one after a base,
      * or over the one before, now that its base begins here. */
-    size_t cursor = 0, k = 0;
-    GFNT_F26Dot6 give = 0;
-    bool ends = false;
-    while (glayinline_lay_ruby_giveback(p, start, j, &cursor, &k, &give, &ends)) {
+    LI_RubyGive ruby;
+    glayinline_lay_ruby_reach(p, start, j, &reach);
+    while (glayinline_lay_ruby_giveback(p, start, j, &reach, &ruby)) {
+      const size_t k = ruby.base;
+      const GFNT_F26Dot6 give = ruby.amount;
+      const bool ends = ruby.at_end;
       const Unit * base = &p->units[k];
       const bool rtl = (p->runs[base->run].level & 1) != 0;
       const bool left = ends == rtl;   /* the side of the base the room is taken from */
@@ -1116,6 +1125,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         refund_here += give;
       }
       if (base->g_hi > base->g_lo) {
+        ruby_over[2 * ruby.head + ends] += give;
         ruby_reclaim[left ? base->g_lo : base->g_hi - 1] += give;
         if (left) ruby_reclaim[p->glyph_count + 1 + base->g_lo] += give;
       }
@@ -1148,6 +1158,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (unit->tab) {
       tabadv[unit->g_lo] = ew[j] + refund_here - unit->edge_before - unit->edge_after - (j == start ? unit->line_lead : 0);   /* the tab glyph's own distance */
     }
+    glayinline_lay_ruby_past(p, j, (int64_t)ew[j] - (j == start ? unit->line_lead : 0), &reach);
     if (!has_height(p, &span, j)) continue;
     if (inline_mode) {
       double a = run->inline_ascent, d = run->inline_descent, shift = 0;

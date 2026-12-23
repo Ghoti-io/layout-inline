@@ -913,7 +913,8 @@ static void rebase_annotation_text(LI_LineAnnotation * out, size_t origin) {
 static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PAnnotation * source,
     size_t index, LI_Line * base_line, const LineBases * bases, size_t base_start, size_t base_end,
     size_t base_cp_start, size_t base_cp_end,
-    LI_LineAnnotation * out, GLAYINLINE_Error * error) {
+    LI_LineAnnotation * out, const GFNT_F26Dot6 * reclaim,
+    GLAYINLINE_Error * error) {
   LI_Layout shaped = {0};
   LI_Paragraph * fragment_paragraph = NULL;
   LI_AnnotationContent content;
@@ -1029,7 +1030,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
   }
   GFNT_F26Dot6 before = 0, after = 0;
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
-    glayinline_lay_ruby_overhang(p, glayinline_lay_ruby_head(p, source), line_lo, line_hi, &before, &after);
+    glayinline_lay_ruby_overhang(p, glayinline_lay_ruby_head(p, source), line_lo, line_hi, reclaim, &before, &after);
   }
   if (!line_base_extent(p, bases, base_start, base_end, source->descriptor.base_box, rtl ? after : before, rtl ? before : after,
           &lo, &hi)) {
@@ -1276,7 +1277,8 @@ static size_t annotations_on(const LI_Paragraph * p, size_t lo, size_t hi, size_
 
 /** Place the annotations @p on a line, whose records are allocated. */
 static GLAYINLINE_Result place_annotations_on(const LI_Paragraph * p, LI_Line * line, const LineBases * bases,
-    const size_t * on, size_t on_count, size_t line_lo, size_t line_hi, GLAYINLINE_Error * error) {
+    const size_t * on, size_t on_count, size_t line_lo, size_t line_hi, const GFNT_F26Dot6 * reclaim,
+    GLAYINLINE_Error * error) {
   for (size_t o = 0; o < on_count; o++) {
     const size_t ai = on[o];
     const PAnnotation * annotation = &p->annotations[ai];
@@ -1303,7 +1305,7 @@ static GLAYINLINE_Result place_annotations_on(const LI_Paragraph * p, LI_Line * 
         GLAYINLINE_Result r = append_line_annotation(p, annotation, ai, line, bases, base_start, base_end,
             full_group ? annotation->cp_start : cp_start,
             full_group ? annotation->cp_end : cp_end,
-            &((LI_LineAnnotation *)line->annotations)[line->annotation_count], error);
+            &((LI_LineAnnotation *)line->annotations)[line->annotation_count], reclaim, error);
         if (r != GLAYINLINE_OK) return r;
         line->annotation_count++;
       }
@@ -1329,7 +1331,7 @@ static GLAYINLINE_Result place_annotations_on(const LI_Paragraph * p, LI_Line * 
           emitted = &alternate_mark;
         }
         r = append_line_annotation(p, emitted, ai, line, bases, start, end,
-            unit->cp_start, unit->cp_end, &((LI_LineAnnotation *)line->annotations)[line->annotation_count], error);
+            unit->cp_start, unit->cp_end, &((LI_LineAnnotation *)line->annotations)[line->annotation_count], reclaim, error);
         if (r != GLAYINLINE_OK) return r;
         line->annotation_count++;
       }
@@ -1339,7 +1341,7 @@ static GLAYINLINE_Result place_annotations_on(const LI_Paragraph * p, LI_Line * 
 }
 
 static GLAYINLINE_Result add_annotations_on(const LI_Paragraph * p, LI_Line * lines, size_t line_count, size_t * on,
-    GLAYINLINE_Error * error) {
+    const GFNT_F26Dot6 * reclaim, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   for (size_t li = 0; li < line_count; li++) {
     LI_Line * line = &lines[li];
@@ -1376,7 +1378,7 @@ static GLAYINLINE_Result add_annotations_on(const LI_Paragraph * p, LI_Line * li
     LineBases bases;
     GLAYINLINE_Result r = line_bases_init(p, line, p->vertical, &bases);
     if (r != GLAYINLINE_OK) return r;
-    r = place_annotations_on(p, line, &bases, on, on_count, line_lo, line_hi, error);
+    r = place_annotations_on(p, line, &bases, on, on_count, line_lo, line_hi, reclaim, error);
     line_bases_free(allocator, &bases);
     if (r != GLAYINLINE_OK) return r;
   }
@@ -1384,12 +1386,12 @@ static GLAYINLINE_Result add_annotations_on(const LI_Paragraph * p, LI_Line * li
 }
 
 GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI_Line * lines,
-    size_t line_count, GLAYINLINE_Error * error) {
+    size_t line_count, const GFNT_F26Dot6 * reclaim, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   if (!p->annotation_count) return GLAYINLINE_OK;
   size_t * on = allocator->calloc_fn(allocator->ctx, p->annotation_count, sizeof *on);
   if (!on) return GLAYINLINE_ERR_OOM;
-  const GLAYINLINE_Result r = add_annotations_on(p, lines, line_count, on, error);
+  const GLAYINLINE_Result r = add_annotations_on(p, lines, line_count, on, reclaim, error);
   allocator->free_fn(allocator->ctx, on);
   return r;
 }

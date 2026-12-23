@@ -375,6 +375,7 @@ struct LI_Paragraph {
    * the furthest end (and 1) below each node, whose leaves begin at annotation_leaves. */
   size_t * annotation_order, * annotation_ends;
   size_t annotation_leaves;
+  bool ruby_over_spaces;   // some ruby wider than its base is `ruby-overhang: spaces`
   size_t * hidden_ruby; ///< The indices of the rubies that are not shown.
   size_t hidden_ruby_count;
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span
@@ -704,6 +705,8 @@ int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index
 uint32_t glayinline_lay_text_spacing_cp(const LI_Paragraph * p, const Unit * unit);
 /** Whether @p unit is a mark `text-spacing-trim` can set half-width: of one of its classes, and as wide as an ideograph. */
 bool glayinline_lay_text_spacing_fullwidth(const LI_Paragraph * p, const Unit * unit);
+/** Whether `text-spacing-trim: trim-all` sets unit @p unit half-width wherever it is. */
+bool glayinline_lay_text_spacing_trims_all(const LI_Paragraph * p, size_t unit);
 bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start);
 bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t left, size_t right);
 bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right);
@@ -1124,20 +1127,46 @@ size_t glayinline_lay_next_annotation(const LI_Paragraph * p, size_t at, size_t 
 
 /** The first ruby on the same base as @p annotation, which sets how the base is spaced. */
 const PAnnotation * glayinline_lay_ruby_head(const LI_Paragraph * p, const PAnnotation * annotation);
+/** The blank room beside ruby bases, gathered along a line; all zero before the line's first unit. */
+typedef struct {
+  size_t cursor;
+  int phase;            // of the gives at one unit: what hangs over one neighbor, over spaces after, over spaces before
+  size_t after;         // the unit after a base that hangs over the spaces which began there, or 0
+  int64_t blank;        // the blank room that ends before the unit at hand
+  int64_t given;        // how much of it the base before it hangs over
+  size_t ends;          // @c after, for the gives at this unit
+  int64_t given_now, before, sum;
+} LI_RubyReach;
+/** Room a base gives back: unit @c base is @c amount narrower, on its logical end where @c at_end. */
+typedef struct {
+  size_t head, base;
+  GFNT_F26Dot6 amount;
+  bool at_end;
+} LI_RubyGive;
+/** Go to unit @p unit of a line from @p line_start: before its gives, and before glayinline_lay_ruby_past() of it. */
+void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t unit, LI_RubyReach * at);
+/** Go past unit @p unit, which takes @p advance on the line. */
+void glayinline_lay_ruby_past(const LI_Paragraph * p, size_t unit, int64_t advance, LI_RubyReach * at);
+/** The part of glayinline_lay_ruby_giveback() for ruby over spaces. */
+bool glayinline_lay_ruby_give_spaces(const LI_Paragraph * p, size_t unit, LI_RubyReach * at, LI_RubyGive * give);
+/** Whether the widest ruby over the base of @p head is wider than it and hangs over spaces, as `ruby-overhang: spaces`. */
+bool glayinline_lay_ruby_over_spaces(const LI_Paragraph * p, const PAnnotation * head);
 /**
  * What ruby gives back of its base's room at the start of unit @p unit of a line from @p line_start, because it hangs
  * over what is there: a base that ends before @p unit hangs over it, and one that begins at @p unit hangs over the unit
- * before. Call with @p cursor at 0 until it returns false; @p base is the base unit that is @p give narrower, on its
- * logical end when @p at_end.
+ * before. Ruby over spaces hangs over all of them, and what it hangs over after its base can change with each unit that
+ * follows: a give can then be negative, and the sum counts. Call it until it returns false, after
+ * glayinline_lay_ruby_reach().
  */
-bool glayinline_lay_ruby_giveback(const LI_Paragraph * p, size_t line_start, size_t unit, size_t * cursor,
-    size_t * base, GFNT_F26Dot6 * give, bool * at_end);
+bool glayinline_lay_ruby_giveback(const LI_Paragraph * p, size_t line_start, size_t unit, LI_RubyReach * at,
+    LI_RubyGive * give);
 /**
  * How far the ruby on one base hangs over the neighbors of units [@p line_start, @p line_end): @p before over the unit
  * logically before the base and @p after over the one logically after it. @p head is from glayinline_lay_ruby_head().
+ * Ruby over spaces is in @p reclaim, which glayinline_lay_measure_line() filled for the line; NULL leaves it out.
  */
 void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * head, size_t line_start,
-    size_t line_end, GFNT_F26Dot6 * before, GFNT_F26Dot6 * after);
+    size_t line_end, const GFNT_F26Dot6 * reclaim, GFNT_F26Dot6 * before, GFNT_F26Dot6 * after);
 
 /* kashida_layout.c */
 GLAYINLINE_Result glayinline_lay_kashida_fit(const LI_Paragraph * p, const KPoint * pt, GFNT_F26Dot6 share,
@@ -1183,8 +1212,9 @@ void glayinline_lay_free_line_annotation_tree(const GLAYINLINE_Allocator * alloc
     LI_LineAnnotation * annotations, size_t count);
 GLAYINLINE_Result glayinline_lay_shape_default_emphasis(const LI_Paragraph * p, const PAnnotation * source,
     uint32_t cp, PAnnotation * shaped, GLAYINLINE_Error * error);
+/** Place the annotations of @p lines; @p reclaim is glayinline_lay_measure_line()'s, as it left it for all of them. */
 GLAYINLINE_Result glayinline_lay_add_line_annotations(const LI_Paragraph * p, LI_Line * lines,
-    size_t line_count, GLAYINLINE_Error * error);
+    size_t line_count, const GFNT_F26Dot6 * reclaim, GLAYINLINE_Error * error);
 
 /* line_measure.c */
 GLAYINLINE_Result glayinline_lay_shape_string(const LI_Paragraph * p, size_t span,

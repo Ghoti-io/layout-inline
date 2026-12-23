@@ -381,6 +381,10 @@ static bool text_spacing_is_space(const Unit * unit, const LI_Paragraph * p) {
   return unit->cp_end == unit->cp_start + 1 && p->cps[unit->cp_start] == 0x3000;
 }
 
+bool glayinline_lay_text_spacing_trims_all(const LI_Paragraph * p, size_t unit) {
+  return spacing_of(p, &p->units[unit])->trim_all;
+}
+
 bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start) {
   if (start >= p->unit_count
       || glayinline_lay_text_spacing_punctuation(p, &p->units[start]) != TEXT_SPACING_OPEN) return false;

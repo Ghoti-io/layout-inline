@@ -616,7 +616,18 @@ sides of a character cannot meet. It does not hang past a line's start or end, o
 text, across a change of bidirectional level, or over a neighbor whose content area reaches further toward the ruby
 than the base's does (CSS Ruby 1 section 5.1 allows no collision). The base gives back the room it hung, in line
 breaking and in placement alike, and the annotation stays aligned over its base. Chromium 154 limits overhang the same
-way; Firefox 153 does not overhang. A hidden annotation (`hidden`, `visibility: collapse`, or a ruby whose text is its base's,
+way; Firefox 153 does not overhang.
+
+With SPACES overhang (`ruby-overhang: spaces`) the ruby hangs over all the blank room next to its base, as much of it as
+it needs, and over nothing else: white space that is kept, tabs, U+00A0 and the other space separators, and where
+these end, or at once, the blank half of a full-width opening or closing mark or the blank quarter of a middle dot, but
+not what `text-spacing-trim` has taken of a mark. A box's edge, a change of bidirectional level, an object or another
+annotated text ends the room. Two rubies with spaces between them take what each needs, and half each where both need
+more. Spaces that end a line are not hung over: they hang themselves, and the line would end inside the ruby. What
+follows the spaces therefore decides, and a tab is as wide as its place on the line makes it, so the room is gathered
+while the line is broken and measured (`ruby_spaces.c`) and kept for the placement of its annotations.
+
+A hidden annotation (`hidden`, `visibility: collapse`, or a ruby whose text is its base's,
 auto-hidden, which `ruby-merge: merge` turns off, and `own_text` where the caller knows the two to differ by the text of a nested ruby's annotation) is left out before anything is measured: its base is plain text, a ruby beside it may hang over it, and
 merging does not join across it, which is css-ruby-1's "as if ... an intervening inline" (`LayoutRubyHidden`). An empty annotation (a ruby with no text) is nothing along the line and keeps its track
 across it, which is also how an empty annotation container is given (css-ruby-1 sizes either as if it held one empty

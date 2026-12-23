@@ -201,7 +201,7 @@ bool glayinline_lay_annotation_tree_valid(const LI_Annotation * items, size_t co
                                       || a->kind != GLAYINLINE_ANNOTATION_RUBY))
         || (unsigned)a->mark_kind > GLAYINLINE_EMPHASIS_MARK_DEFAULT_OPEN
         || a->emphasis_skip > 15
-        || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_AUTO
+        || (unsigned)a->overhang > GLAYINLINE_RUBY_OVERHANG_SPACES
         || !a->style.faces || !a->style.face_count || a->style.size < 0
         || (a->merge && a->kind != GLAYINLINE_ANNOTATION_RUBY)
         || (a->merge_auto && (a->kind != GLAYINLINE_ANNOTATION_RUBY || a->merge))
@@ -1026,7 +1026,7 @@ static int length_order(const void * x, const void * y) {
 }
 
 /**
- * Reserve the full annotation advance for breaking. AUTO overhang is decided from the actual rendered line; it must
+ * Reserve the full annotation advance for breaking. Overhang is decided from the actual rendered line; it must
  * never reduce this paragraph-wide reservation. An inner base first (@p order), so that an outer base is measured with
  * the room its inner ones took.
  */
@@ -1063,13 +1063,14 @@ static void reserve_rubies(LI_Paragraph * p, const bool * is_base, const BaseLen
       GFNT_F26Dot6 auto_target = base_width;
       for (size_t j = i; j != SIZE_MAX; j = p->annotations[j].base_next) {
         const PAnnotation * b = &p->annotations[j];
-        if (!inter_character(b) && b->descriptor.overhang == GLAYINLINE_RUBY_OVERHANG_AUTO
+        if (!inter_character(b) && b->descriptor.overhang != GLAYINLINE_RUBY_OVERHANG_NONE
             && b->advance > auto_target) auto_target = b->advance;
       }
       if (auto_target == target) {
         for (size_t j = i; j != SIZE_MAX; j = p->annotations[j].base_next) {
           PAnnotation * b = &p->annotations[j];
           if (!inter_character(b)) b->break_extra = target - base_width;
+          if (b->descriptor.overhang == GLAYINLINE_RUBY_OVERHANG_SPACES) p->ruby_over_spaces = true;
         }
       }
     }
@@ -1529,7 +1530,7 @@ static bool ruby_may_hang_over(const LI_Paragraph * p, const PAnnotation * head,
 }
 
 void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * head, size_t line_start,
-    size_t line_end, GFNT_F26Dot6 * before, GFNT_F26Dot6 * after) {
+    size_t line_end, const GFNT_F26Dot6 * reclaim, GFNT_F26Dot6 * before, GFNT_F26Dot6 * after) {
   int64_t base_width = 0, widest_fixed = 0, widest = 0;
   GFNT_F26Dot6 cap = 0;
 
@@ -1537,6 +1538,13 @@ void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * he
   if (head->descriptor.kind != GLAYINLINE_ANNOTATION_RUBY || !head->break_extra
       || head->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER
       || head->unit_end <= head->unit_start) return;
+  if (glayinline_lay_ruby_over_spaces(p, head)) {
+    if (!reclaim) return;
+    const GFNT_F26Dot6 * over = reclaim + 2 * (p->glyph_count + 1) + 2 * (size_t)(head - p->annotations);
+    if (head->unit_start > line_start && head->unit_start < line_end) *before = over[0];
+    if (head->unit_end < line_end && head->unit_end > line_start) *after = over[1];
+    return;
+  }
   for (size_t u = head->unit_start; u < head->unit_end; u++) base_width += p->units[u].base_width;
   base_width += head->base_edges;
   /* Nothing stands under the annotation, so there is no base for it to overhang from: it sits between its
@@ -1574,21 +1582,26 @@ void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * he
   }
 }
 
-bool glayinline_lay_ruby_giveback(const LI_Paragraph * p, size_t line_start, size_t unit, size_t * cursor,
-    size_t * base, GFNT_F26Dot6 * give, bool * at_end) {
+bool glayinline_lay_ruby_giveback(const LI_Paragraph * p, size_t line_start, size_t unit, LI_RubyReach * at,
+    LI_RubyGive * give) {
   size_t i = 0;
-  while (unit > line_start && (*cursor = glayinline_lay_next_annotation(p, *cursor, unit, unit, &i)) != 0) {
+  if (unit <= line_start) return false;
+  while (!at->phase && (at->cursor = glayinline_lay_next_annotation(p, at->cursor, unit, unit, &i)) != 0) {
     const PAnnotation * head = &p->annotations[i];
     GFNT_F26Dot6 before, after;
     const bool ends = head->unit_end == unit, begins = head->unit_start == unit;
 
     if (!head->break_extra || (!ends && !begins) || glayinline_lay_ruby_head(p, head) != head) continue;
-    glayinline_lay_ruby_overhang(p, head, line_start, unit + 1, &before, &after);
-    *give = ends ? after : before;
-    if (!*give) continue;
-    *base = ends ? unit - 1 : unit;
-    *at_end = ends;
+    glayinline_lay_ruby_overhang(p, head, line_start, unit + 1, NULL, &before, &after);
+    if (!(ends ? after : before)) continue;
+    *give = (LI_RubyGive){i, ends ? unit - 1 : unit, ends ? after : before, ends};
     return true;
   }
-  return false;
+  if (!p->ruby_over_spaces) return false;
+  if (!at->phase) {
+    at->phase = 1;
+    at->cursor = 0;
+    at->sum = 0;
+  }
+  return glayinline_lay_ruby_give_spaces(p, unit, at, give);
 }

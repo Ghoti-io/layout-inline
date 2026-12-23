@@ -71,6 +71,7 @@ typedef struct {
   size_t hyphen_count, ellipsis_count;
   PRun * hyphen_run, * ellipsis_run;
   LayoutLineState * measured;
+  const GFNT_F26Dot6 * ruby_reclaim;
   GFNT_F26Dot6 top_y;
   const LineReshape * reshape;   // stretches at the line's edges that take glyphs of their own
   BoxOnLine * boxes_on_line;     // one per inline box, all unused between lines
@@ -132,8 +133,9 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   state->ew = allocator->calloc_fn(allocator->ctx, p->unit_count + 1, sizeof *state->ew);
   state->tabadv = allocator->calloc_fn(allocator->ctx, p->glyph_count + 1,
       sizeof *state->tabadv);
-  /* Two rows: what each glyph gives back of its advance, and how much of that is on its left. */
-  state->ruby_reclaim = allocator->calloc_fn(allocator->ctx, 2 * (p->glyph_count + 1),
+  /* Two rows: what each glyph gives back of its advance, and how much of that is on its left. Then two for each
+   * annotation: how far it hangs over what is before its base, and after (glayinline_lay_measure_line()). */
+  state->ruby_reclaim = allocator->calloc_fn(allocator->ctx, 2 * (p->glyph_count + 1) + 2 * p->annotation_count,
       sizeof *state->ruby_reclaim);
   state->spacing_trim = allocator->calloc_fn(allocator->ctx, p->unit_count + 1,
       sizeof *state->spacing_trim);
@@ -822,7 +824,7 @@ static void add_overhangs(Pieces * out, const Slice * slice, size_t v, size_t in
     const bool starts = slice->u_lo <= a->unit_start && a->unit_start <= slice->u_hi;
     const bool ends = slice->u_lo <= a->unit_end - 1 && a->unit_end - 1 <= slice->u_hi;
     if (!starts && !ends) continue;
-    glayinline_lay_ruby_overhang(p, a, state->unit_start, state->unit_end, &before, &after);
+    glayinline_lay_ruby_overhang(p, a, state->unit_start, state->unit_end, state->ruby_reclaim, &before, &after);
     const bool rtl = slice->level & 1;
     /* The further out a box, the earlier it begins and the later it ends. */
     for (size_t b = inner; starts && b && p->boxes[b - 1].first > a->unit_start; b = p->boxes[b - 1].parent) {
@@ -1629,7 +1631,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       build = (LineBuildState){
         p, slices, slice_levels, order, line, ua, ub, hang_from, 0,
         hy_line, trunc_line, vertical, hy_g, ell_g, hy_n, ell_n,
-        &hy_run, &ell_run, &line_state, line_top, &reshape, state->boxes_on_line, state->boxes_found,
+        &hy_run, &ell_run, &line_state, state->ruby_reclaim, line_top, &reshape, state->boxes_on_line, state->boxes_found,
         state->box_chain, state->box_tokens, state->aug_slice, state->frag_edges, 0, SIZE_MAX, SIZE_MAX, 0, 0,
         state->box_open, state->side_edges, 0, 0
       };
@@ -1793,7 +1795,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Ro
   }
   r = layout_process_lines(p, flow ? 0 : width, vertical, &state, error);
   if (r != GLAYINLINE_OK) goto done;
-  r = glayinline_lay_add_line_annotations(p, state.lines, state.line_count, error);
+  r = glayinline_lay_add_line_annotations(p, state.lines, state.line_count, state.ruby_reclaim, error);
   if (r != GLAYINLINE_OK) goto done;
   state.ink = (LI_Rect){0};
   bool ink_set = false;

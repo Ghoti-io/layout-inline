@@ -1004,11 +1004,15 @@ typedef enum GLAYINLINE_Justify {
 /**
  * @brief CSS `ruby-overhang`. AUTO lets a ruby wider than its base hang over the characters beside it on the line, on
  * each side by at most half a character of the annotation or half the neighbor, and never over text that reaches further
- * toward the ruby than the base does.
+ * toward the ruby than the base does. SPACES lets it hang over the blank room next to its base and nothing else: white
+ * space that is kept, U+00A0 and the other space separators, the blank half of a full-width opening or closing mark, and
+ * the blank quarter of a full-width middle dot, except what `text-spacing-trim` took. It does not hang over spaces at the
+ * end of a line.
  */
 typedef enum GLAYINLINE_RubyOverhang {
   GLAYINLINE_RUBY_OVERHANG_NONE = 0,
-  GLAYINLINE_RUBY_OVERHANG_AUTO
+  GLAYINLINE_RUBY_OVERHANG_AUTO,
+  GLAYINLINE_RUBY_OVERHANG_SPACES
 } GLAYINLINE_RubyOverhang;
 
 /** @brief Mark shape used when an emphasis annotation has no literal text. */

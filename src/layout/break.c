@@ -163,6 +163,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   size_t cands = 0;
   bool have_emergency = false;
   bool bounded = width != LI_LAYOUT_UNBOUNDED;
+  LI_RubyReach reach = {0};
   GFNT_F26Dot6 content_trail = 0;   /* the room the last unit that does not hang takes where a line ends after it */
 
   for (size_t j = i; j < limit; j++) {
@@ -185,11 +186,11 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
-    {
-      size_t cursor = 0, base;
-      GFNT_F26Dot6 give;
-      bool at_end;
-      while (glayinline_lay_ruby_giveback(p, start, j, &cursor, &base, &give, &at_end)) total -= give;
+    if (p->annotation_count) {
+      LI_RubyGive ruby;
+      glayinline_lay_ruby_reach(p, start, j, &reach);
+      while (glayinline_lay_ruby_giveback(p, start, j, &reach, &ruby)) total -= ruby.amount;
+      glayinline_lay_ruby_past(p, j, unit_width, &reach);
     }
     if (!u->space || glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
       fit = total + glayinline_lay_over(p, start, j + 1, room.part);
@@ -459,6 +460,7 @@ static size_t count_group_lines(const LI_Paragraph * p, size_t start, size_t end
 static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_end, int64_t tab_origin) {
   int64_t width = 0;
   int64_t pos = 0;
+  LI_RubyReach reach = {0};
 
   if (content_end > start) {
     /* The cloned edges that a line repeats where it starts and where it ends inside an element. */
@@ -489,12 +491,13 @@ static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_
     width += advance;
     pos += advance;
     /* Ruby that hangs over a neighbor takes less room: count it as placement does. */
-    size_t cursor = 0, base;
-    GFNT_F26Dot6 give;
-    bool at_end;
-    while (i + 1 < content_end
-        && glayinline_lay_ruby_giveback(p, start, i + 1, &cursor, &base, &give, &at_end)) {
-      const int64_t taken = give > width ? width : give;
+    LI_RubyGive ruby;
+    if (i + 1 >= content_end || !p->annotation_count) continue;
+    if (i == start) glayinline_lay_ruby_reach(p, start, i, &reach);
+    glayinline_lay_ruby_past(p, i, advance, &reach);
+    glayinline_lay_ruby_reach(p, start, i + 1, &reach);
+    while (glayinline_lay_ruby_giveback(p, start, i + 1, &reach, &ruby)) {
+      const int64_t taken = ruby.amount > width ? width : ruby.amount;
       width -= taken;
       pos -= taken;
     }

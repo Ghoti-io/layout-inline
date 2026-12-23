@@ -19078,6 +19078,86 @@ TEST(LayoutRubyOverhang, HangsOverEachNeighborNoMoreThanHalfACharacterOfTheRuby)
   EXPECT_EQ(tall.layout.lines[0].extent, 6 * kLetter);
 }
 
+TEST(LayoutRubyOverhang, SpacesAreHungOverAndNothingElse) {
+  // One base letter under a longer ruby whose letters are as large. What the line is without any overhang less what it
+  // is with it: the blank room beside the base, and no more.
+  Font font({0x4E00, 0x4E8C, 0x6C34, 0x3000, 0xA0, 0x2003, 0x300C, 0x300D, 0x30FB});
+  struct Case {
+    const char * text, * base;   // the ruby is over the only 二
+    int letters;
+    GLAYINLINE_AnnotationAlign align;
+    double given;                // in letters, both sides together
+  };
+  const auto center = GLAYINLINE_ANNOTATION_ALIGN_CENTER, at_start = GLAYINLINE_ANNOTATION_ALIGN_START;
+  const Case cases[] = {
+      {"一　二　一", "二", 5, center, 2},          // the whole of a space
+      {"一　　二　　一", "二", 4, center, 3},      // as much of several as the ruby needs
+      {"一\u00A0二\u00A0一", "二", 5, center, 2},
+      {"一\u2003二\u2003一", "二", 5, center, 2},
+      {"一二一", "二", 5, center, 0},
+      {"一」二「一", "二", 5, center, 1},          // the blank half of a mark
+      {"一「二」一", "二", 5, center, 0},          // whose ink is on this side
+      {"一・二・一", "二", 5, center, 0.5},        // the blank quarter of a middle dot
+      {"一・　二　・一", "二", 7, center, 2.5},    // past the space, into the mark
+      {"一　一二一　一", "二", 5, center, 0},      // not next to it
+      {"一　二　一", "二", 3, at_start, 1},        // all the room is after the base
+      {"二　", "二", 3, center, 0},                // a space at the line's end hangs, and the ruby not over it
+      {"二\u00A0", "二", 3, center, 1},            // one that stays there does not
+  };
+  for (const Case & c : cases) {
+    SCOPED_TRACE(std::string(c.text) + " " + std::to_string(c.letters));
+    const std::string text = c.text;
+    const size_t at = text.find(c.base);
+    std::string over;
+    for (int i = 0; i < c.letters; ++i) over += "一";
+    const GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    GLAYINLINE_Annotation ruby = ruby_over(span, at, at + 3, over.c_str(), c.align);
+    GLAYINLINE_ParagraphOptions o{};
+    o.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_SPACE_ALL;
+    o.annotations = &ruby;
+    o.annotation_count = 1;
+    ruby.overhang = GLAYINLINE_RUBY_OVERHANG_NONE;
+    Para none(text, {span}, o);
+    ASSERT_EQ(none.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ruby.overhang = GLAYINLINE_RUBY_OVERHANG_SPACES;
+    Para para(text, {span}, o);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const double extent = para.layout.lines[0].extent;
+    EXPECT_EQ(none.layout.lines[0].extent - extent, c.given * kLetter);
+    EXPECT_GE(para.layout.lines[0].annotations[0].box.x, 0);
+    EXPECT_LE(para.layout.lines[0].annotations[0].box.x + c.letters * kLetter, extent);
+    // Breaking counts what is placed: the line holds in exactly its width, and not in less.
+    ASSERT_EQ(para.lay(extent), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.line_count, 1u);
+    if (text.size() > 6 && text.find("\u00A0") == std::string::npos) {   // which no line ends at
+      ASSERT_EQ(para.lay(extent - 1), GLAYINLINE_OK);
+      EXPECT_GT(para.layout.line_count, 1u);
+    }
+  }
+}
+
+TEST(LayoutRubyOverhang, TwoRubiesShareTheSpacesBetweenThem) {
+  Font font({0x4E00, 0x4E8C, 0x3000});
+  const GLAYINLINE_TextSpan span = plain_span(font, 9);
+  for (int second = 3; second <= 5; second += 2) {
+    const std::string over = second == 3 ? "一一一" : "一一一一一";
+    GLAYINLINE_Annotation both[2] = {ruby_over(span, 0, 3, "一一一", GLAYINLINE_ANNOTATION_ALIGN_CENTER),
+        ruby_over(span, 6, 9, over.c_str(), GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+    both[0].overhang = both[1].overhang = GLAYINLINE_RUBY_OVERHANG_SPACES;
+    GLAYINLINE_ParagraphOptions o{};
+    o.annotations = both;
+    o.annotation_count = 2;
+    Para para("二　二", {span}, o);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.annotation_count, 2u);
+    // They meet over the space, half of it each.
+    EXPECT_EQ(line.extent, (3 + second) * kLetter);
+    EXPECT_EQ(line.annotations[0].box.x + line.annotations[0].box.width, line.annotations[1].box.x);
+    EXPECT_EQ(line.runs[0].glyphs[1].x, 2.5 * kLetter);
+  }
+}
+
 TEST(LayoutRubyOverhang, TwoRubiesOverOneNeighborDoNotMeet) {
   Font font({0x4E00, 0x4E8C});
   const GLAYINLINE_TextSpan span = plain_span(font, 9);
