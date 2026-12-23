@@ -7425,6 +7425,33 @@ TEST(LayoutSpacing, EachCharacterIsFollowedByTheExtraSpace) {
   EXPECT_EQ(tight.layout.lines[0].extent, 3 * (kLetter - 32));
 }
 
+// CSS Text 3, 1.4 and 2.1.1: a word's first letter is its first letter or number, and nothing after it is changed.
+TEST(LayoutTransform, CapitalizeChangesAWordsFirstLetterOrNumberOnly) {
+  const std::vector<uint32_t> chars = {'1', 's', 'S', 't', 'T', 0x2171, 0x2161, 0x2B0, 'b', 'B', 0x24D0, ' '};
+  Font font(chars);
+  const std::pair<const char *, std::vector<uint32_t>> cases[] = {
+      {"1st", {'1', 's', 't'}},
+      {"\u2171", {0x2161}},                 // a small roman numeral, a number of two cases
+      {"\u02B0b", {0x2B0, 'b'}},             // a modifier letter, which has no title case
+      {"\u24D0b", {0x24D0, 'B'}},            // a circled letter is a symbol
+      {"st", {'S', 't'}},
+  };
+  for (const auto & [text, want] : cases) {
+    SCOPED_TRACE(text);
+    GLAYINLINE_TextSpan span = plain_span(font, std::string(text).size());
+    span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_CAPITALIZE;
+    Para para(text, {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    std::vector<uint32_t> got;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) got.push_back(chars[run.glyphs[g].glyph - 1]);
+    }
+    EXPECT_EQ(got, want);
+  }
+}
+
 TEST(LayoutSpacing, NegativeSpacingLargerThanTheAdvanceMovesThePenBack) {
   // CSS allows negative letter-spacing with no lower bound, and leaves the limit to the implementation.
   // Here, as in Chromium: past a glyph's advance the pen goes back, each character's rectangle runs from

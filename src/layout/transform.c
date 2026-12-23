@@ -171,7 +171,10 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
   size_t * breaks = NULL;
   size_t break_count = 0;
   size_t out = 0, span = 0, break_index = 0;
-  bool word_has_cased = false;
+  /* What `capitalize` takes for a word's first letter: a typographic letter unit, any of the Letter or Number categories (CSS
+   * Text 3, 1.4), so the `s` of "1st" is not one, and one that has no title case leaves its word as it is. */
+  const uint32_t letter_unit = GUNI_GC_MASK_L | GUNI_GC_MASK_N;
+  bool word_has_letter = false;
   GUNI_BreakOptions word_options = { .kind = GUNI_BREAK_WORD };
 
   /* Each code point gives at most a full expansion, and a virtual separator before it. */
@@ -200,7 +203,7 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
       mapped_spans[span] = out;
     }
     while (break_index < break_count && breaks[break_index] < i) break_index++;
-    if (break_index < break_count && breaks[break_index] == i) word_has_cased = false;
+    if (break_index < break_count && breaks[break_index] == i) word_has_letter = false;
     style = &spans[span].style;
     tailoring = (GUNI_CaseTailoring)style->case_tailoring;
     {
@@ -239,7 +242,7 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
               GUNI_CASE_MAX_EXPANSION, &piece_length) != GUNI_OK) goto invalid;
     }
     else if (case_mode == GLAYINLINE_TEXT_TRANSFORM_CAPITALIZE
-        && !word_has_cased && (GUNI_GC_MASK(category) & GUNI_GC_MASK_LC)) {
+        && !word_has_letter && (GUNI_GC_MASK(category) & letter_unit)) {
       uint32_t lowered[GUNI_CASE_MAX_EXPANSION];
       size_t lowered_length = 0;
       if (guni_to_lower_at(source, source_length, i, tailoring, lowered,
@@ -248,7 +251,7 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
           && guni_to_title_at(source, source_length, i, tailoring, piece,
               GUNI_CASE_MAX_EXPANSION, &piece_length) != GUNI_OK) goto invalid;
     }
-    if (GUNI_GC_MASK(category) & GUNI_GC_MASK_LC) word_has_cased = true;
+    if (GUNI_GC_MASK(category) & letter_unit) word_has_letter = true;
     for (size_t j = 0; j < piece_length; j++) {
       uint32_t expanded[GUNI_NORM_MAX_EXPANSION_NFKD];
       size_t expanded_length = 1;
