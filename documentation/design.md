@@ -2037,7 +2037,8 @@ segments by a box, in §2.11 and §2.12. This is what is left.
     first, then the spacing, then the objects, the boxes' edges, the tab stops and the line padding in the order they are
     read. An object may be left nothing; an edge keeps 2^20 steps.
     `glayinline_paragraph_text_indent()` gives the indent used.
-  - *Letter and word spacing* are used as often as the text has letters and spaces. The longest are held to the greatest
+  - *Letter and word spacing* are used as often as the text has letters and spaces, where `text-transform` or small capitals
+    may make three letters of each character. The longest are held to the greatest
     length with which the longest line between forced breaks is in the range: all of it, 2^31 steps and the text's own, where
     the text wraps and none is over 2^20 steps, since a paragraph's max-content width has that; else what is left of the 3/4.
   - *Across the line*, the ones over 2^20 steps (an object's ascent and descent, baseline shifts, edges and margins over and

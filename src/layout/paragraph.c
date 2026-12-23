@@ -1053,6 +1053,18 @@ GFNT_F26Dot6 glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t
   return lo < hi ? glayinline_lay_letter_spacing_for(cps[lo], spacing) : 0;
 }
 
+bool glayinline_lay_space_capitals(PGlyph * glyphs, size_t count, GFNT_F26Dot6 spacing) {
+  for (size_t g = 0; spacing && g < count; g++) {
+    const int64_t advance = (int64_t)glyphs[g].advance + spacing;
+
+    if (!(glyphs[g].synthetic & GFNT_SYNTHETIC_SMALL_CAP) || !glyphs[g].advance) continue;
+    if (advance < INT32_MIN || advance > INT32_MAX) return false;
+    glyphs[g].advance = (GFNT_F26Dot6)advance;
+    glyphs[g].spacing = (GFNT_F26Dot6)((int64_t)glyphs[g].spacing + spacing);
+  }
+  return true;
+}
+
 /** Append the units of one face run, in logical order. */
 static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     size_t item_start, bool rtl, bool stored_reversed, bool combined, size_t run, size_t glyph_base,
@@ -1141,6 +1153,11 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
       }
       last->advance = (GFNT_F26Dot6)advance;
       last->spacing = (GFNT_F26Dot6)((int64_t)last->spacing + extra);
+      if (!u->combined && !glayinline_lay_space_capitals(&p->glyphs[u->g_lo], u->g_hi - 1 - u->g_lo,
+              glayinline_lay_unit_spacing(cps, u->cp_start, u->cp_end, style->letter_spacing))) {
+        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, last->glyph,
+            "letter or word spacing overflows a glyph advance");
+      }
     }
     if (u->cp_end - u->cp_start == 1 && cps[u->cp_start] == 0x09
         && u->g_hi > u->g_lo) {

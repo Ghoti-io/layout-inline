@@ -688,6 +688,11 @@ GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing
  * and there is none where all are, "as if those characters did not exist in the document" (CSS Text 3, 8.2).
  */
 GFNT_F26Dot6 glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, GFNT_F26Dot6 spacing);
+/**
+ * Put @p spacing after each capital of the @p count glyphs, which are a character's but its last: a character whose synthetic
+ * small capitals are several (U+FB03 has three) is that many letters. False where an advance would overflow.
+ */
+bool glayinline_lay_space_capitals(PGlyph * glyphs, size_t count, GFNT_F26Dot6 spacing);
 uint32_t glayinline_lay_autospace_base_cp(const LI_Paragraph * p, const Unit * unit);
 GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right);

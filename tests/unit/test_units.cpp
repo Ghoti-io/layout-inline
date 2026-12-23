@@ -57,10 +57,12 @@ struct Font {
   GFNT_Blob * blob = nullptr;
   GFNT_Face * face = nullptr;
 
-  explicit Font(uint16_t upem) {
-    const std::vector<uint32_t> chars = {'A', 'B', 'C', 'D', 'E', 'F', ' '};
+  explicit Font(uint16_t upem, const std::vector<uint32_t> & more = {}) {
+    std::vector<uint32_t> chars = {'A', 'B', 'C', 'D', 'E', 'F', ' '};
     // Advances in thousandths of an em, scaled to upem: nothing here is a round fraction of the em.
-    const int thousandths[] = {437, 512, 633, 371, 589, 466, 251};
+    std::vector<int> thousandths = {437, 512, 633, 371, 589, 466, 251};
+    chars.insert(chars.end(), more.begin(), more.end());
+    thousandths.resize(chars.size(), 319);
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -1210,7 +1212,7 @@ TEST(Units, NoLengthIsTooLongForAParagraph) {
   // Every length a paragraph reads, at the end of what its grid holds and far past it, one way and the other: the paragraph
   // is made, measured and laid out, and says that a length was made shorter where it was.
   for (double size : {1.0, 16.0, 300.0}) {
-    Font font(1000);
+    Font font(1000, {'f', 'i', 'I', 0xFB03});
     double step = 0;
     {
       Everything plain(font.face, size);
@@ -1224,13 +1226,18 @@ TEST(Units, NoLengthIsTooLongForAParagraph) {
       for (double sign : {1.0, -1.0}) {
         if (sign < 0 && !field.sign) continue;
         for (double steps : {1048576.0, 16777216.0, 268435456.0, 536870912.0, 1073741823.0, 1073741825.0, 2147483648.0, 1e12, 1e18}) {
-          for (int form = 0; form < 5; form++) {
+          for (int form = 0; form < 6; form++) {
             SCOPED_TRACE(::testing::Message() << field.name << " " << sign * steps << " steps, size " << size << ", form " << form);
             Everything e(font.face, size);
             if (form == 1) e.options.direction = GFNT_BIDI_RTL;
             if (form == 2) e.options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
             if (form == 3) e.options.align = GLAYINLINE_ALIGN_JUSTIFY;
             if (form == 4) e.options.no_wrap = true;
+            if (form == 5) {   // small capitals, of which each character is three, all of them spaced
+              e.text = "\uFB03\uFB03\uFB03\uFB03\nf\uFB03\uFB03";
+              e.span.style.caps = GFNT_CAPS_SMALL;
+              e.ruby.base_end = 3;
+            }
             field.set(e, sign * steps * step);
             GLAYINLINE_Paragraph * p = nullptr;
             if (e.make(&p) != GLAYINLINE_OK) continue;
@@ -1313,6 +1320,40 @@ TEST(Units, NoSpacingIsTooLongForALongText) {
         }
         glayinline_paragraph_free(p);
       }
+    }
+  }
+}
+
+TEST(Units, NoSpacingIsTooLongForALongTextInSmallCapitals) {
+  // Each character is three capitals, each of them spaced.
+  Font font(1000, {'I', 0xFB03});
+  const GFNT_Face * faces[] = {font.face};
+  std::string text;
+  while (text.size() < 6000) text += "\uFB03\uFB03 ";
+  for (double spacing : {100.0, 9000.0, 1e6}) {
+    for (bool no_wrap : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << spacing << (no_wrap ? " on one line" : " wrapped"));
+      GLAYINLINE_TextSpan span{};
+      span.length = text.size();
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = 16;
+      span.style.caps = GFNT_CAPS_SMALL;
+      span.style.letter_spacing = spacing;
+      GLAYINLINE_ParagraphOptions options{};
+      options.no_wrap = no_wrap;
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(glayinline_paragraph_create(text.data(), text.size(), &span, 1, &options, nullptr, &p, nullptr), GLAYINLINE_OK);
+      EXPECT_EQ(glayinline_paragraph_clamped(p), spacing > 100);
+      double width = 0;
+      EXPECT_EQ(glayinline_paragraph_min_content(p, &width), GLAYINLINE_OK);
+      EXPECT_EQ(glayinline_paragraph_max_content(p, &width), GLAYINLINE_OK);
+      for (double room : {0.0, 800.0, (double)GLAYINLINE_UNBOUNDED}) {
+        GLAYINLINE_Layout layout{};
+        EXPECT_EQ(glayinline_paragraph_layout(p, room, &layout, nullptr), GLAYINLINE_OK) << "in " << room;
+        glayinline_layout_free(&layout);
+      }
+      glayinline_paragraph_free(p);
     }
   }
 }

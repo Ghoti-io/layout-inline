@@ -7328,6 +7328,26 @@ TEST(LayoutContent, AZeroWidthSpaceInAPhraseIsAPlaceToBreak) {
   }
 }
 
+TEST(LayoutCaps, EachCapitalACharacterBecomesIsSpaced) {
+  // U+FB03, whose capitals are FFI, spaced as the three letters are.
+  Font font({'f', 'i', 'F', 'I', 0xFB03});
+  std::vector<double> places[2];
+  for (int k = 0; k < 2; k++) {
+    const std::string text = k ? "\uFB03" : "ffi";
+    GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    span.style.caps = GFNT_CAPS_SMALL;
+    span.style.letter_spacing = 64;
+    Para para(text, {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+    for (size_t g = 0; g < run.glyph_count; g++) places[k].push_back(run.glyphs[g].pen_x);
+    places[k].push_back(para.layout.lines[0].extent);
+  }
+  ASSERT_EQ(places[0].size(), 4u);
+  EXPECT_EQ(places[1], places[0]);
+}
+
 TEST(LayoutCaps, SyntheticSmallCapitalsComeOutAsFontShapesThem) {
   // The face has no smcp, so small-caps makes the lowercase letter a synthetic capital: font scales its
   // advance (0.7 here, the face having no x-height), and the layout carries the flag and the run's scale,

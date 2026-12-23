@@ -378,8 +378,8 @@ static double spacing_of_line(const Convert * c, const char * text, size_t lengt
     const GLAYINLINE_TextStyle * own = spans ? &spans[i].style : style;
     const size_t end = spans && spans[i].length < length - at ? at + spans[i].length : length;
     const double words = least_of(magnitude(own->word_spacing) * c->scale, most);
-    /* A case mapping gives at most three letters for one. */
-    const double letters = least_of(magnitude(own->letter_spacing) * c->scale, most) * (own->text_transform ? 3 : 1);
+    /* A case mapping gives at most three letters for one, and so do small capitals, of a character or of what a mapping made of it. */
+    const double letters = least_of(magnitude(own->letter_spacing) * c->scale, most) * (own->text_transform || own->caps ? 3 : 1);
 
     while (at < end) {
       uint32_t cp = 0;

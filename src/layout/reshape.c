@@ -290,7 +290,8 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
             : glayinline_lay_unit_spacing(p->cps, cp, p->units[of[g]].cp_end, p->styles[p->runs[p->units[of[g]].run].span].letter_spacing);
         const int64_t advance = (int64_t)last->advance + extra;
 
-        if (advance < INT32_MIN || advance > INT32_MAX) {
+        if (advance < INT32_MIN || advance > INT32_MAX
+            || !glayinline_lay_space_capitals(&glyphs[g], h - 1 - g, (GFNT_F26Dot6)extra)) {
           r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, last->glyph,
               "letter spacing overflows a glyph advance");
         }
