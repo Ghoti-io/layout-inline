@@ -1256,17 +1256,21 @@ adjacent opening and closing marks collapse by the pair rules in "Fullwidth Punc
 and under `space-first` on every line but the first and those after a forced break (the keyword's own text says
 "otherwise as space-start" while the summary table says "trim others", and the table is followed, as Chromium
 does); a closing mark at a line end is half-width always under `trim-end`, only if the line does not otherwise fit
-under `allow-end`, and never under `space-end`; `trim-all` trims every opening, closing and middle-dot mark by half
-an ic wherever it is, and takes no end trim on top.
+under `allow-end`, and never under `space-end`; `trim-all` trims every opening, closing and middle-dot mark
+wherever it is, and takes no end trim on top.
 The classes are "Text Spacing Trim Character Classes". Colon and dot marks (U+FF1A, U+FF1B, U+3001, U+3002, U+FF0C,
 U+FF0E) are closing or middle-dot by the table there: Simplified Chinese closing and closing, Traditional Chinese
 middle dot and middle dot, Korean and Japanese middle dot for the colon and closing for the dot; no content language
 reads as Simplified Chinese. `content_language` has values for these (the text lets the UA also use the font, which
 this does not). What the text leaves open, and what is chosen: it gives no amount for a middle dot under
-`trim-all`, so it is half the advance as for the other marks; for a face whose fullwidth punctuation is
+`trim-all`, so it is what the face's half-width form gives, as for the other marks; for a face whose fullwidth punctuation is
 proportional it says "the UA must not add or remove space to these glyphs", which is how a mark whose advance is not
-within an eighth of the ic is left alone under every value; and the trim is a reduction of the mark's advance:
-where the ink sits in the mark's cell is the face's (`halt`/`vhal`), not moved here.
+within an eighth of the ic is left alone under every value. **What a mark gives up is what its face says is blank**: the
+difference its `halt` feature makes, or `vhal` where it is upright in a column, to its advance and to the place of its
+ink, so that an opening mark's ink moves back over the half that goes and a closing one's stays. A mark its face has no
+half-width form of stays full-width. The text only permits the features ("may use"), and leaves open what is done
+without them; the CSS Working Group resolved (csswg-drafts issue 8293, 2024-01-10) to use the feature where there is one
+and to go on discussing a synthesis, and neither pinned browser trims such a mark.
 **Per span.** The three properties apply to text and are inherited (the pinned property tables), so each
 `GLAYINLINE_TextStyle` carries the computed values of its element in `spacing`, each group with a flag that says it is
 given, the paragraph's `ParagraphOptions` values being what is not given. The pinned text gives the spacing at an element
@@ -1285,7 +1289,7 @@ Unit cases cover each position separately, the single keywords as their position
 `text-autospace-size`; the Chromium CSS probe confirms the accepted and computed values it accepts. Chromium
 accepts `normal`, `space-all`, `space-first` and `trim-start` and Firefox 153.4 none, so `trim-both`, `trim-all`
 and the per-position keywords have unit tests and no browser differential. Its `vertical-text.ttf` fixture
-includes same-shape `halt` and `vhal` alternates, but Chromium currently produces the same geometry for
+includes same-shape `halt` and `vhal` alternates, and Chromium produces the same geometry for
 `normal`/`trim-start` as for `space-all` in the trim-sensitive cases; the probe checks that no-op against explicit
 baselines and labels those measurements inconclusive; it does not count them as browser matches.
 

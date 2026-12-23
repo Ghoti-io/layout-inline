@@ -112,6 +112,7 @@ typedef struct {
   GFNT_F26Dot6 ruby_lead;
   GFNT_F26Dot6 inter_after;    // of ruby_added: the inter-character annotations' columns right of it
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
+  GFNT_F26Dot6 half_trim, half_shift; // what a full-width mark set half-width gives up, and how far back its ink goes
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   GFNT_F26Dot6 line_lead, line_trail;   // cloned edges and line-padding: the room a line that starts, or ends, at this unit takes besides
   GFNT_F26Dot6 line_pad;                // of line_lead and of line_trail: its span's line-padding
@@ -689,6 +690,10 @@ bool glayinline_lay_text_spacing_ideograph(uint32_t cp);
 TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const LI_Paragraph * p,
     const Unit * unit);
 int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index);
+/** The character of unit @p unit that `text-spacing-trim` classes it by. */
+uint32_t glayinline_lay_text_spacing_cp(const LI_Paragraph * p, const Unit * unit);
+/** Whether @p unit is a mark `text-spacing-trim` can set half-width: of one of its classes, and as wide as an ideograph. */
+bool glayinline_lay_text_spacing_fullwidth(const LI_Paragraph * p, const Unit * unit);
 bool glayinline_lay_text_spacing_open_at_start(const LI_Paragraph * p, size_t start);
 bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t left, size_t right);
 bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t left, size_t right);
@@ -1177,7 +1182,7 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error);
-GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_t span, size_t face,
+GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_t span, size_t face, GFNT_Tag feature,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error);

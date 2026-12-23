@@ -604,6 +604,35 @@ std::vector<uint8_t> one_kern(uint16_t first, uint16_t second, int16_t x_advance
   return one_lookup(GFNT_TAG('k', 'e', 'r', 'n'), 2, subtable, script);
 }
 
+/**
+ * A font whose full-width marks have half-width forms, under `halt` or, where @p vertical, `vhal`: each is 500 units wide
+ * and gives up 250, before its ink for an opening mark, after it for a closing one, and half on each side for a middle dot.
+ */
+Font half_font(const std::vector<uint32_t> & chars, bool vertical = false) {
+  std::vector<std::pair<uint16_t, int16_t>> marks;                   // glyph, how far its ink moves back
+  for (size_t i = 0; i < chars.size(); i++) {
+    const int16_t back = chars[i] == 0x300C ? 250 : chars[i] == 0x30FB || chars[i] == 0xFF1A ? 125
+        : chars[i] == 0x300D || chars[i] == 0x3001 ? 0 : -1;
+    if (back >= 0) marks.push_back({static_cast<uint16_t>(i + 1), back});
+  }
+  const uint16_t n = static_cast<uint16_t>(marks.size());
+  // Single adjustment format 2: a placement and an advance of each glyph, along the line.
+  std::vector<uint16_t> words = {2, static_cast<uint16_t>(8 + 4 * n), static_cast<uint16_t>(vertical ? 0x000A : 0x0005), n};
+  for (const auto & m : marks) {
+    words.push_back(static_cast<uint16_t>(vertical ? m.second : -m.second));
+    words.push_back(static_cast<uint16_t>(-250));
+  }
+  words.push_back(1), words.push_back(n);
+  for (const auto & m : marks) words.push_back(m.first);
+  std::vector<uint8_t> subtable;
+  for (uint16_t w : words) {
+    subtable.push_back(static_cast<uint8_t>(w >> 8));
+    subtable.push_back(static_cast<uint8_t>(w));
+  }
+  return Font(chars, false, 0, 0, {}, {{GFNT_TAG('G', 'P', 'O', 'S'),
+      one_lookup(vertical ? GFNT_TAG('v', 'h', 'a', 'l') : GFNT_TAG('h', 'a', 'l', 't'), 1, subtable)}});
+}
+
 /** A `GSUB` table with one feature, under the default script, of one single substitution. */
 std::vector<uint8_t> single_substitution(GFNT_Tag feature, uint16_t from, uint16_t to) {
   std::vector<uint8_t> out;
@@ -7810,7 +7839,7 @@ TEST(LayoutSpacing, ASpacingValueNotGivenIsTheParagraphsAndTheStartBoundaryDefau
 }
 
 TEST(LayoutSpacing, TextSpacingTrimAtABoundaryFollowsTheSameRule) {
-  Font font({0x6C34, 0x65E5, 0x300C});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C});
   GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 6);
 
   // 「 | 「日: the pair collapses under normal.
@@ -7876,7 +7905,7 @@ TEST(LayoutSpacing, TextAutospaceCanSelectTheLetterAndNumberClasses) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll) {
-  Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C, 0x300D});
   double width = 0;
 
   Para normal("「「日」」", {font.face});
@@ -7902,6 +7931,44 @@ TEST(LayoutSpacing, TextSpacingTrimCollapsesAdjacentPunctuationAndHonorsSpaceAll
   ASSERT_EQ(all.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
   ASSERT_EQ(all.layout.line_count, 1u);
   EXPECT_EQ(all.layout.lines[0].extent, 5 * kLetter);
+}
+
+// CSS Text 4, 8.4.1: the half of a mark that is blank is what goes, so an opening mark's ink moves back over it and a closing
+// one's stays; and a face that has no half-width form of a mark leaves it full-width, as Chromium and Firefox do.
+TEST(LayoutSpacing, AMarkSetHalfWidthLosesItsBlankHalfAndOnlyWhereTheFaceHasOne) {
+  const std::vector<uint32_t> chars = {0x6C34, 0x300C, 0x300D, 0x30FB};
+  for (const bool vertical : {false, true}) {
+    SCOPED_TRACE(vertical);
+    auto places = [&](Font & font, const std::string & text, GLAYINLINE_TextSpacingTrim trim) {
+      GLAYINLINE_ParagraphOptions o{};
+      o.text_spacing_trim = trim;
+      o.writing_mode = vertical ? GLAYINLINE_WRITING_VERTICAL_RL : GLAYINLINE_WRITING_HORIZONTAL_TB;
+      o.text_orientation = GLAYINLINE_ORIENT_UPRIGHT;
+      Para para(text, {font.face}, o);
+      std::vector<double> at;
+      EXPECT_EQ(para.created, GLAYINLINE_OK);
+      EXPECT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+      for (size_t g = 0; g < run.glyph_count; g++) at.push_back(vertical ? run.glyphs[g].y : run.glyphs[g].x);
+      at.push_back(para.layout.lines[0].extent);
+      for (size_t g = at.size() - 1; g-- > 0;) at[g] -= at[0];
+      return at;
+    };
+    using V = std::vector<double>;
+    const double em = vertical ? 2 * kLetter : kLetter;   // no vertical metrics: an upright glyph is an em long
+    Font halves = half_font(chars, vertical), plain(chars), other = half_font(chars, !vertical);
+    const auto normal = GLAYINLINE_TEXT_SPACING_TRIM_NORMAL, all = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL;
+    // The second bracket's ink starts where a full-width one's would less the blank half, right after the first's cell.
+    EXPECT_EQ(places(halves, "水「「水", normal), (V{0, em, 2 * em - kLetter / 2, 3 * em - kLetter / 2, 4 * em - kLetter / 2}));
+    // A closing mark's stays where it was, and what follows moves up.
+    EXPECT_EQ(places(halves, "水」」水", normal), (V{0, em, 2 * em - kLetter / 2, 3 * em - kLetter / 2, 4 * em - kLetter / 2}));
+    // A middle dot goes back a quarter.
+    EXPECT_EQ(places(halves, "水・水", all), (V{0, em - kLetter / 4, 2 * em - kLetter / 2, 3 * em - kLetter / 2}));
+    for (Font * font : {&plain, &other}) {
+      EXPECT_EQ(places(*font, "水「「水", normal), (V{0, em, 2 * em, 3 * em, 4 * em}));
+      EXPECT_EQ(places(*font, "水・水", all), (V{0, em, 2 * em, 3 * em}));
+    }
+  }
 }
 
 namespace {
@@ -7930,7 +7997,7 @@ double line_extent(const std::string & text, const GFNT_Face * face, GLAYINLINE_
 // Pinned CSS Text 4, text-spacing-trim: trim-both trims a closing mark at the end of every line, fit or not, and an opening mark at
 // the start of every one; marks inside a line are left to the adjacent-pair rules.
 TEST(LayoutSpacing, TextSpacingTrimBothTrimsEveryLineEndAndStart) {
-  Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C, 0x300D});
   const auto normal = GLAYINLINE_TEXT_SPACING_TRIM_NORMAL, both = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_BOTH;
   const GFNT_Face * f = font.face;
 
@@ -7954,7 +8021,7 @@ TEST(LayoutSpacing, TextSpacingTrimBothTrimsEveryLineEndAndStart) {
 // `trim-all`: every opening, closing and middle-dot mark is half-width, wherever it is and whatever is
 // beside it.
 TEST(LayoutSpacing, TextSpacingTrimAllTrimsEveryMarkWhereverItIs) {
-  Font font({0x6C34, 0x65E5, 0x300C, 0x300D, 0x30FB});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C, 0x300D, 0x30FB});
   const auto normal = GLAYINLINE_TEXT_SPACING_TRIM_NORMAL, all = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_ALL;
   const GFNT_Face * f = font.face;
 
@@ -7991,7 +8058,7 @@ double positions_width(const std::string & text, const GFNT_Face * face, GLAYINL
 
 // CSS Text 4 (pinned ED), text-spacing-trim: the value is a keyword for each of three positions.
 TEST(LayoutSpacing, TextSpacingTrimPositionsAreIndependent) {
-  Font font({0x6C34, 0x65E5, 0x300C, 0x300D});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C, 0x300D});
   const GFNT_Face * f = font.face;
   const auto S = GLAYINLINE_TRIM_START_SPACE, T = GLAYINLINE_TRIM_START_TRIM;
   const auto AT = GLAYINLINE_TRIM_ADJACENT_TRIM, AS = GLAYINLINE_TRIM_ADJACENT_SPACE;
@@ -8048,7 +8115,7 @@ TEST(LayoutSpacing, TextAutospaceSizeIsAMultipleOfIc) {
 
 // CSS Text 4 (pinned ED), fullwidth-ambiguous: the colon and dot marks are closing or middle-dot by language.
 TEST(LayoutSpacing, FullwidthColonAndDotClassFollowTheLanguage) {
-  Font font({0x6C34, 0x300D, 0xFF1A, 0x3001});
+  Font font = half_font({0x6C34, 0x300D, 0xFF1A, 0x3001});
   const auto cases = {
       std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED, true, true),
       std::make_tuple(GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED, true, true),
@@ -8111,7 +8178,7 @@ TEST(LayoutSpacing, TextAutospaceReplaceMakesTheSpaceTheGap) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
-  Font font({0x6C34, 0x65E5, 0x300C});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C});
   GLAYINLINE_ParagraphOptions trim_options{};
   trim_options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_TRIM_START;
   Para trim("日\n「日", {font.face}, trim_options);
@@ -8132,7 +8199,7 @@ TEST(LayoutSpacing, TextSpacingTrimStartAppliesAtParagraphAndForcedLineStarts) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimSpaceFirstKeepsForcedBreaksButTrimsWrappedStarts) {
-  Font font({0x6C34, 0x65E5, 0x300C});
+  Font font = half_font({0x6C34, 0x65E5, 0x300C});
   GLAYINLINE_ParagraphOptions first_options{};
   first_options.text_spacing_trim = GLAYINLINE_TEXT_SPACING_TRIM_SPACE_FIRST;
   Para first("日日「日", {font.face}, first_options);
@@ -8150,7 +8217,7 @@ TEST(LayoutSpacing, TextSpacingTrimSpaceFirstKeepsForcedBreaksButTrimsWrappedSta
 }
 
 TEST(LayoutSpacing, TextSpacingTrimNormalUsesHalfWidthClosingMarkOnlyToFit) {
-  Font font({0x6C34, 0x65E5, 0x300D});
+  Font font = half_font({0x6C34, 0x65E5, 0x300D});
   const std::string text = "日日日」";
   Para normal(text, {font.face});
   ASSERT_EQ(normal.created, GLAYINLINE_OK);
@@ -8172,7 +8239,7 @@ TEST(LayoutSpacing, TextSpacingTrimNormalUsesHalfWidthClosingMarkOnlyToFit) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimUsesJapaneseColonClass) {
-  Font font({0x6C34, 0x300D, 0xFF1A});
+  Font font = half_font({0x6C34, 0x300D, 0xFF1A});
   const std::string text = "日：」";
   const GFNT_Face * faces[] = {font.face};
   GLAYINLINE_TextSpan span{};
@@ -8196,7 +8263,7 @@ TEST(LayoutSpacing, TextSpacingTrimUsesJapaneseColonClass) {
 }
 
 TEST(LayoutSpacing, TextSpacingTrimKeepsACombiningMarkClusterPlaceable) {
-  Font font({0x6C34, 0x65E5, 0x300D, 0x0301});
+  Font font = half_font({0x6C34, 0x65E5, 0x300D, 0x0301});
   const std::string text = "日日」\xCC\x81";
   Para para(text, {font.face});
   ASSERT_EQ(para.created, GLAYINLINE_OK);

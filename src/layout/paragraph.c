@@ -3778,7 +3778,7 @@ static GLAYINLINE_Result measure_ic(LI_Paragraph * p, GLAYINLINE_Error * error) 
       if (!glayinline_lay_face_maps(p->styles[i].faces[k], water)) {
         continue;
       }
-      r = glayinline_lay_shape_string_face(p, i, k, &water, 1, g, &count, &width, &run,
+      r = glayinline_lay_shape_string_face(p, i, k, 0, &water, 1, g, &count, &width, &run,
           p->vertical ? GLAYINLINE_ORIENT_RUN_UPRIGHT : GLAYINLINE_ORIENT_RUN_HORIZONTAL, -1, ELL_GLYPHS, error);
       if (r != GLAYINLINE_OK) {
         return r;
@@ -3828,11 +3828,65 @@ static GLAYINLINE_Result blank_unit(LI_Paragraph * p, const Unit * u, BlankGlyph
   return GLAYINLINE_OK;
 }
 
+/**
+ * What each full-width mark gives up where `text-spacing-trim` sets it half-width, and how far its ink moves back along
+ * the line for it: the difference its face's `halt` makes, or `vhal` where the mark is upright in vertical text. A mark
+ * the face has no half-width form of gives up nothing.
+ */
+static GLAYINLINE_Result measure_halves(LI_Paragraph * p, GLAYINLINE_Error * error) {
+  struct {
+    bool set;
+    uint32_t cp;
+    size_t span, face;
+    uint8_t orient;
+    GFNT_F26Dot6 trim, shift;
+  } seen[16] = {0};
+
+  for (size_t i = 0; i < p->unit_count; i++) {
+    Unit * u = &p->units[i];
+    if (!glayinline_lay_text_spacing_fullwidth(p, u)) continue;
+    const PRun * run = &p->runs[u->run];
+    const uint32_t cp = glayinline_lay_text_spacing_cp(p, u);
+    const size_t at = (cp ^ run->span ^ run->face_index) % (sizeof seen / sizeof seen[0]);
+
+    if (!seen[at].set || seen[at].cp != cp || seen[at].span != run->span || seen[at].face != run->face_index
+        || seen[at].orient != run->orient) {
+      const bool upright = run->orient == GLAYINLINE_ORIENT_RUN_UPRIGHT;
+      PGlyph g[2] = {{0}, {0}};
+      GFNT_F26Dot6 width[2] = {0, 0};
+      size_t count[2] = {0, 0};
+
+      for (size_t k = 0; k < 2; k++) {
+        const GFNT_Tag half = upright ? GFNT_TAG('v', 'h', 'a', 'l') : GFNT_TAG('h', 'a', 'l', 't');
+        PRun scratch;
+        const GLAYINLINE_Result r = glayinline_lay_shape_string_face(p, run->span, run->face_index,
+            k ? half : GFNT_TAG('k', 'e', 'r', 'n'), &cp, 1, &g[k], &count[k], &width[k], &scratch, run->orient, 0, 1, error);
+        if (r != GLAYINLINE_OK) return r;
+      }
+      seen[at].set = true;
+      seen[at].cp = cp;
+      seen[at].span = run->span;
+      seen[at].face = run->face_index;
+      seen[at].orient = run->orient;
+      seen[at].trim = seen[at].shift = 0;
+      if (count[0] == 1 && count[1] == 1 && width[1] < width[0] && width[1] >= 0) {
+        seen[at].trim = width[0] - width[1];
+        seen[at].shift = upright ? g[1].dy - g[0].dy : g[0].dx - g[1].dx;
+      }
+    }
+    u->half_trim = seen[at].trim;
+    u->half_shift = seen[at].shift;
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Put the break opportunities, collapsed spaces and hard breaks onto the units. */
 static GLAYINLINE_Result create_units(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   BlankGlyph blank = {0};
   GLAYINLINE_Result r = measure_ic(p, cs->error);
+
+  if (r == GLAYINLINE_OK) r = measure_halves(p, cs->error);
 
   if (r != GLAYINLINE_OK) {
     return r;
@@ -4550,7 +4604,7 @@ static GLAYINLINE_Result half_ch(const LI_Paragraph * p, size_t span, GFNT_F26Do
     size_t count = 0;
     GFNT_F26Dot6 w = 0;
     PRun run;
-    GLAYINLINE_Result r = glayinline_lay_shape_string_face(p, span, f, &zero, 1, g, &count, &w, &run, -1, -1,
+    GLAYINLINE_Result r = glayinline_lay_shape_string_face(p, span, f, 0, &zero, 1, g, &count, &w, &run, -1, -1,
         ELL_GLYPHS, error);
 
     if (r != GLAYINLINE_OK) {

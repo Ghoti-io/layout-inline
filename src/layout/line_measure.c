@@ -55,12 +55,15 @@ GLAYINLINE_Result glayinline_lay_shape_string_dir(const LI_Paragraph * p, size_t
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error) {
-  return glayinline_lay_shape_string_face(p, span, 0, text, text_count, glyphs, count, total, run, force, rtl, cap,
+  return glayinline_lay_shape_string_face(p, span, 0, 0, text, text_count, glyphs, count, total, run, force, rtl, cap,
       error);
 }
 
-/** As glayinline_lay_shape_string_dir(), with the span's face number @p face in place of the first. */
-GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_t span, size_t face,
+/**
+ * As glayinline_lay_shape_string_dir(), with the span's face number @p face in place of the first, and the OpenType
+ * feature @p feature, unless it is 0, on in place of the span's own.
+ */
+GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_t span, size_t face, GFNT_Tag feature,
     const uint32_t * text, size_t text_count,
     PGlyph * glyphs, size_t * count, GFNT_F26Dot6 * total, PRun * run, int force, int rtl,
     size_t cap, GLAYINLINE_Error * error) {
@@ -80,6 +83,13 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
     // One face of the list, at its own location.
     so.face_variations = NULL;
     so.variation = glayinline_lay_face_variation(style, face);
+  }
+  const GFNT_ShapeFeature one = {feature, 1, 0, text_count};
+  if (feature) {
+    so.features = &one;
+    so.feature_count = 1;
+    so.face_features = NULL;
+    so.face_feature_counts = NULL;
   }
   if (text_count) {
     if (force >= 0) {

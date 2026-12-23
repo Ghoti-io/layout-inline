@@ -252,7 +252,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     }
     size_t length;
     const uint32_t * text = glayinline_lay_hyphen_text(p, i, &length);
-    r = glayinline_lay_shape_string_face(p, i, p->hyphen_face[i], text, length, g, &count, &width, &run,
+    r = glayinline_lay_shape_string_face(p, i, p->hyphen_face[i], 0, text, length, g, &count, &width, &run,
         -1, -1, ELL_GLYPHS, error);
     p->hyphen_width[i] = width;
     if (count > p->hyphen_glyphs) {

@@ -1523,7 +1523,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
 
       size_t hy_length;
       const uint32_t * hy_text = glayinline_lay_hyphen_text(p, last->span, &hy_length);
-      r = glayinline_lay_shape_string_face(p, last->span, p->hyphen_face[last->span], hy_text, hy_length,
+      r = glayinline_lay_shape_string_face(p, last->span, p->hyphen_face[last->span], 0, hy_text, hy_length,
           hy_g, &hy_n, &hy_w, &hy_run, -1, -1, ELL_GLYPHS, error);
       if (r != GLAYINLINE_OK) {
         goto fail;

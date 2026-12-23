@@ -308,7 +308,7 @@ GFNT_F26Dot6 glayinline_lay_autospace_replace(const LI_Paragraph * p, const Unit
 #define TEXT_SPACING_GC_CLOSE (GUNI_GC_MASK(GUNI_GC_FINAL_PUNCTUATION) \
     | GUNI_GC_MASK(GUNI_GC_CLOSE_PUNCTUATION))
 
-static uint32_t text_spacing_cp(const LI_Paragraph * p, const Unit * unit) {
+uint32_t glayinline_lay_text_spacing_cp(const LI_Paragraph * p, const Unit * unit) {
   return glayinline_lay_autospace_base_cp(p, unit);
 }
 
@@ -323,7 +323,7 @@ bool glayinline_lay_text_spacing_ideograph(uint32_t cp) {
 
 TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const LI_Paragraph * p,
     const Unit * unit) {
-  uint32_t cp = text_spacing_cp(p, unit);
+  uint32_t cp = glayinline_lay_text_spacing_cp(p, unit);
   uint32_t category = guni_general_category_mask(cp);
   bool in_cjk_block = cp >= 0x3000 && cp <= 0x303F;
   bool fullwidth = in_cjk_block || guni_east_asian_width(cp) == GUNI_EAW_FULLWIDTH;
@@ -355,24 +355,26 @@ TextSpacingPunctuation glayinline_lay_text_spacing_punctuation(const LI_Paragrap
   return TEXT_SPACING_NONE;
 }
 
-/** Half an ideographic advance, only for punctuation that is actually full-width in this face. */
-int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index) {
-  const Unit * unit = &p->units[index];
+bool glayinline_lay_text_spacing_fullwidth(const LI_Paragraph * p, const Unit * unit) {
   const PRun * run = &p->runs[unit->run];
   const LI_TextStyle * style = &p->styles[run->span];
   int64_t ic = p->ideographic_advance[run->span] > 0
       ? p->ideographic_advance[run->span] : style->size;
 
-  if (unit->object || unit->tab || glayinline_lay_text_spacing_punctuation(p, unit) == TEXT_SPACING_NONE) {
-    return 0;
+  if (unit->object || unit->tab || ic <= 0
+      || glayinline_lay_text_spacing_punctuation(p, unit) == TEXT_SPACING_NONE) {
+    return false;
   }
-  if (ic <= 0) return 0;
   /* CSS leaves proportional punctuation alone. A narrow punctuation advance therefore does not
    * acquire a synthetic half-width trim merely because its code point is fullwidth. */
   int64_t delta = (int64_t)unit->base_width - style->letter_spacing - ic;
   if (delta < 0) delta = -delta;
-  if (delta * 8 > ic) return 0;
-  return ic / 2;
+  return delta * 8 <= ic;
+}
+
+/** What unit @p index gives up where it is set half-width (measure_halves(), when the units are made). */
+int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index) {
+  return p->units[index].half_trim;
 }
 
 static bool text_spacing_is_space(const Unit * unit, const LI_Paragraph * p) {
@@ -402,7 +404,7 @@ bool glayinline_lay_text_spacing_trim_open_pair(const LI_Paragraph * p, size_t l
       && (previous == TEXT_SPACING_OPEN || previous == TEXT_SPACING_MIDDLE
           || text_spacing_is_space(before, p)
           || (previous == TEXT_SPACING_CLOSE && before_style->size >= open_style->size)
-          || (guni_general_category_mask(text_spacing_cp(p, before))
+          || (guni_general_category_mask(glayinline_lay_text_spacing_cp(p, before))
               & TEXT_SPACING_GC_OPEN));
 }
 
@@ -421,7 +423,7 @@ bool glayinline_lay_text_spacing_trim_close_pair(const LI_Paragraph * p, size_t 
       && (current == TEXT_SPACING_CLOSE || current == TEXT_SPACING_MIDDLE
           || text_spacing_is_space(after, p)
           || (current == TEXT_SPACING_OPEN && after_style->size > close_style->size)
-          || (guni_general_category_mask(text_spacing_cp(p, after))
+          || (guni_general_category_mask(glayinline_lay_text_spacing_cp(p, after))
               & TEXT_SPACING_GC_CLOSE));
 }
 

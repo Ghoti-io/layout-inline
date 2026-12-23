@@ -215,6 +215,13 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
                 || (state->end_hang == pg->unit + 1 && glayinline_lay_unit_rtl(p, pg->unit)))) {
           origin -= state->spacing_trim[pg->unit];
         }
+        /* A mark set half-width loses the half its face says is blank, which for an opening mark is before its ink. */
+        else if (slice->src == p->glyphs && pg->unit < p->unit_count && state->spacing_trim[pg->unit] > 0
+            && p->units[pg->unit].half_shift && state->start_hang != pg->unit + 1 && state->end_hang != pg->unit + 1) {
+          const Unit * unit = &p->units[pg->unit];
+          origin -= (GFNT_F26Dot6)((int64_t)unit->half_shift * (state->spacing_trim[pg->unit] < unit->half_trim
+              ? state->spacing_trim[pg->unit] : unit->half_trim) / unit->half_trim);
+        }
         placed->glyph = pg->glyph;
         placed->cluster = pg->cluster;
         placed->synthetic = pg->synthetic;
