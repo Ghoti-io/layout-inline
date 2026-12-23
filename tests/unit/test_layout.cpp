@@ -7310,6 +7310,24 @@ TEST(LayoutSizeAdjust, AnAspectThatIsNotANumberOrIsNegativeIsRefused) {
   }
 }
 
+TEST(LayoutContent, AZeroWidthSpaceInAPhraseIsAPlaceToBreak) {
+  Font font({0x30C9, 0x30E9, 0x30A4, 0x30D6, 0x200B});
+  for (const bool space : {false, true}) {
+    SCOPED_TRACE(space);
+    const std::string text = space ? "ドラ\u200Bイブ" : "ドライブ";
+    GLAYINLINE_TextSpan span = plain_span(font, text.size());
+    span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+    GLAYINLINE_ParagraphOptions options{};
+    options.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+    Para para(text, {span}, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    // Three letters fit. The phrase does not, so it is broken as ordinary text is, unless the author says where.
+    EXPECT_EQ(text.substr(para.layout.lines[1].start), space ? "イブ" : "ブ");
+  }
+}
+
 TEST(LayoutCaps, SyntheticSmallCapitalsComeOutAsFontShapesThem) {
   // The face has no smcp, so small-caps makes the lowercase letter a synthetic capital: font scales its
   // advance (0.7 here, the face having no x-height), and the layout carries the flag and the run's scale,

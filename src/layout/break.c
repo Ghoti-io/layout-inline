@@ -120,6 +120,8 @@ int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start
     right_style = &p->styles[p->runs[right->run].span];
     if (right_style->content_language != GLAYINLINE_CONTENT_LANGUAGE_JAPANESE) return 0;
   }
+  /* A zero width space (`<wbr>` among them) is the author's own opportunity, in a phrase too (as Chromium). */
+  if (p->cps[left->cp_end - 1] == 0x200B) return 1;
   return glayinline_phrase_japanese_boundary_score(p->cps, p->length, first->cp_start, left->cp_end);
 }
 
