@@ -5223,6 +5223,36 @@ TEST(LayoutInlineObject, BreakAfterCreatesAnOpportunityIndependently)
   EXPECT_EQ(para.layout.lines[1].start, 7u);
 }
 
+// No break comes before a space (UAX 14, LB7): it hangs on the line of the object before it, however narrow that is.
+TEST(LayoutInlineObject, TheSpaceAfterAnObjectStaysOnItsLine) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = 400;
+  object.ascent = 320;
+  object.break_before = object.break_after = true;
+  for (const std::string after : {" ", " B"}) {
+    GLAYINLINE_TextSpan spans[2]{};
+    const std::string text = "\xEF\xBF\xBC" + after;
+    spans[0].length = 3;
+    spans[1].length = after.size();
+    for (GLAYINLINE_TextSpan & span : spans) {
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+    }
+    spans[0].style.inline_object = &object;
+    Para para(text, {spans[0], spans[1]});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    for (int width : {0, 399, 400, 401}) {
+      SCOPED_TRACE(after + std::to_string(width));
+      ASSERT_EQ(para.lay(width), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, after.size());
+      EXPECT_EQ(para.layout.lines[0].end, 4u);
+    }
+  }
+}
+
 TEST(LayoutInlineObject, GapAfterObjectJustifiesOnlyInterCharacter) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

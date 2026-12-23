@@ -4216,6 +4216,15 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
         }
       }
     }
+    /* A line does not end between an object and white space that it may end after, as between text and
+       such a space (UAX 14, LB7): it hangs on the object's line, and would be a line of its own that shows nothing. */
+    for (size_t i = 1; i < p->unit_count; i++) {
+      const Unit * space = &p->units[i];
+
+      if (p->units[i - 1].object && space->space && !space->hard && (space->opportunity || i + 1 == p->unit_count)) {
+        p->units[i - 1].opportunity = false;
+      }
+    }
     for (size_t i = 1; i < p->unit_count; i++) {
       Unit * left = &p->units[i - 1];
       GFNT_F26Dot6 gap = glayinline_lay_autospace_boundary(p, left, &p->units[i]);
