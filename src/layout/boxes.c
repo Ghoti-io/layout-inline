@@ -196,6 +196,19 @@ static bool line_fits(const LI_Paragraph * p, const LayoutLineState * line, cons
   return line->natural + glayinline_lay_room_over(p, line->unit_start, line->hang_from, line->unit_end, band->width_part) <= band->width;
 }
 
+/** How far from a line box's block-start edge its LI_Line::baseline is, exactly. */
+static double line_baseline(const LI_Paragraph * p, const LayoutLineState * line) {
+  /* In the modes whose lines follow one another rightward the start is the side LI_Line::descent is measured to. */
+  const bool under = p->vertical && (p->mode == GLAYINLINE_WRITING_VERTICAL_LR || p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
+  const double side = under ? line->exact_descent : line->exact_ascent;
+  double over;
+
+  if (line->gap < 0) return side;
+  if (p->vertical && glayinline_lay_central(p)) return line->thickness / 2;
+  over = glayinline_lay_metric_below(line->exact_gap / 2, p->metrics_step);
+  return side + (under ? line->exact_gap - over : over);
+}
+
 static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b, size_t bn) {
   if (an != bn) {
     return false;
@@ -217,7 +230,7 @@ static bool same_segments(const LI_Segment * a, size_t an, const LI_Segment * b,
  */
 static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state, const LI_Segment * segments,
     size_t count, size_t unit, size_t limit, GFNT_F26Dot6 narrow, size_t line_base, double top, BoxLine * lines, size_t * line_count,
-    double * height, bool * fits, GLAYINLINE_Error * error) {
+    double * height, double * baseline, bool * fits, GLAYINLINE_Error * error) {
   // The segment the text begins in: the last where its line reads leftward, or upward (sideways-lr turns the line).
   const bool from_far = glayinline_lay_unit_rtl(p, unit) != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
   size_t cursor = unit;
@@ -226,7 +239,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
   bool have_fallback = false;
   LI_SharedBox box = {0};
 
-  *height = 0;
+  *height = *baseline = 0;
   *fits = false;
   memset(&fallback, 0, sizeof fallback);
   for (size_t k = 0; k < count; k++) {
@@ -286,9 +299,11 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
   if (!*fits && have_fallback) {
     lines[n++] = fallback;
     *height = line_height(spec, &fallback.measured);
+    *baseline = line_baseline(p, &fallback.measured);
   }
   else if (n == 1) {
     *height = line_height(spec, &lines[0].measured);
+    *baseline = line_baseline(p, &lines[0].measured);
   }
   else if (n) {
     LayoutLineState whole = lines[0].measured;
@@ -299,6 +314,7 @@ static GLAYINLINE_Result fill_box(const LI_Paragraph * p, const LI_FlowSpec * sp
           "line metrics exceed the supported layout range");
     }
     *height = line_height(spec, &whole);
+    *baseline = line_baseline(p, &whole);
   }
   *line_count = n;
   return GLAYINLINE_OK;
@@ -581,11 +597,12 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
   }
   while (!finished && r == GLAYINLINE_OK) {
     size_t raw_count = 0, act_count = 0, filled = 0;
-    double raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0;
+    double raw_hint = top, act_hint = top, height = 0, tall = 0, asked = 0, baseline = 0, stands = 0;
     LI_Room need = {0, 0};
     size_t retries = 0;
     bool stable = false, have = false, fits = false, again = false, fell = false, kept = false;
     bool asked_width = false, no_width = false;
+    bool follows = false;   // the line box was moved with what is beside its text, which is placed before the next move
     BoxAnchors met;
 
     if (spec->stop && top > spec->block_limit) {
@@ -600,6 +617,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       }
       next_anchor++;
     }
+  begin_again:
     met = (BoxAnchors){next_anchor, next_anchor, SIZE_MAX, false, spec->end_unit};
   lay_again:
     for (;;) {
@@ -639,7 +657,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
           continue;
         }
         r = fill_box(p, spec, state, raw, raw_count, unit, met.limit, group ? group->narrow : 0, state->line_count + resumed, top, lines, &filled, &height,
-            &fits, error);
+            &baseline, &fits, error);
         if (r != GLAYINLINE_OK) {
           goto out;
         }
@@ -737,6 +755,18 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     if (finished) {
       break;
     }
+    if (spec->snap && filled && !met.own && !follows) {
+      if ((r = spec->snap(spec->ctx, top, height, baseline, &stands)) != GLAYINLINE_OK) {
+        goto out;
+      }
+      if (stands > top) {
+        top = stands;
+        if (spec->stop && top > spec->block_limit) {
+          break;
+        }
+        goto lay_again;
+      }
+    }
     if (met.limit == spec->end_unit && next_anchor < anchors->count && filled) {
       r = meet_anchors(p, state, &meter, anchors, &met, lines, filled, state->line_count + resumed, fits, top, height, asked, raw,
           &raw_count, act, capacity, &again, error);
@@ -745,6 +775,25 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
       }
       if (again) {
         goto lay_again;
+      }
+    }
+    if (spec->snap && filled && (met.own || follows)) {
+      // What was placed beside the line has left it other text, whose baseline is elsewhere.
+      if ((r = spec->snap(spec->ctx, top, height, baseline, &stands)) != GLAYINLINE_OK) {
+        goto out;
+      }
+      if (stands > top) {
+        LI_FlowEvent event = {.kind = GLAYINLINE_FLOW_EVENT_DROPPED, .anchor = next_anchor};
+
+        if (met.next > next_anchor && (r = tell(spec, &event)) != GLAYINLINE_OK) {
+          goto out;
+        }
+        follows = met.own;
+        top = stands;
+        if (spec->stop && top > spec->block_limit) {
+          break;
+        }
+        goto begin_again;
       }
     }
     top = glayinline_lay_line_place(state, top, height);
@@ -997,7 +1046,7 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
 
   if (r != GLAYINLINE_OK) return r;
   state->line_base = spec->line_base;
-  state->keep_lines = !glayinline_lay_flow_anchors_lead(&anchors);
+  state->keep_lines = spec->snap || !glayinline_lay_flow_anchors_lead(&anchors);
   if (balances_laid(p, spec, state)) r = groups_init(p, spec, state, error);
   if (r == GLAYINLINE_OK) r = flow_boxes(p, spec, &anchors, state, error);
   if (r == GLAYINLINE_OK && state->groups && !state->stopped_by_budget && state->next_unit >= spec->end_unit) {

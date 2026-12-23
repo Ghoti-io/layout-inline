@@ -2412,6 +2412,19 @@ static GLAYINLINE_Result bridge_lower(void * ctx, double top, double height, LI_
   return r;
 }
 
+static GLAYINLINE_Result bridge_snap(void * ctx, double top, double height, double baseline, double * next_top) {
+  BoxBridge * b = ctx;
+  const double t = across_out(b, top);
+  double next = t;
+  GLAYINLINE_Result r = b->options->snap(b->options->ctx, t, across_out(b, height), across_out(b, baseline), &next);
+
+  *next_top = top;
+  if (r != GLAYINLINE_OK || !(next > t)) {
+    return r == GLAYINLINE_OK && next != next ? GLAYINLINE_ERR_INVALID : r;
+  }
+  return exact_in(next, b->scale, true, next_top);
+}
+
 /** The engine's event as the caller's, and the answer back. */
 static GLAYINLINE_Result bridge_event(void * ctx, LI_FlowEvent * event) {
   BoxBridge * b = ctx;
@@ -2477,6 +2490,7 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   memset(&spec, 0, sizeof spec);
   spec.boxes = bridge_boxes;
   spec.lower = options->lower ? bridge_lower : NULL;
+  spec.snap = options->snap ? bridge_snap : NULL;
   spec.ctx = &b;
   spec.stop = b.stop;
   spec.start_byte = options->start_byte;

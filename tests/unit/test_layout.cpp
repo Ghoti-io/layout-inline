@@ -24988,3 +24988,220 @@ TEST(LayoutFloats, BadAnchorsAndFailuresAreReported) {
     expect(GLAYINLINE_ERR_OOM);
   }
 }
+
+// ---- places for line boxes (FlowOptions::snap)
+
+namespace {
+
+/** Lines whose baselines, `over` further from the box's start, are to be on a multiple of `pitch` from `from`, in any mode. */
+struct Snapped {
+  double pitch = 0, from = 0, over = 0;
+  std::function<std::vector<GLAYINLINE_Segment>(double top, double height)> room;
+  std::vector<std::pair<double, double>> told;  ///< The place and the baseline of each time it was asked.
+  size_t boxes = 0;
+  GLAYINLINE_Result fail = GLAYINLINE_OK;
+};
+
+GLAYINLINE_Result snapped_room(void * ctx, double top, double height, GLAYINLINE_Segment * out, size_t, size_t * count, double *) {
+  Snapped * s = static_cast<Snapped *>(ctx);
+  ++s->boxes;
+  const auto segments = s->room(top, height);
+  for (size_t i = 0; i < segments.size(); ++i) out[i] = segments[i];
+  *count = segments.size();
+  return GLAYINLINE_OK;
+}
+
+double next_place(const Snapped & s, double top, double baseline) {
+  const double at = top + baseline + s.over - s.from, on = std::ceil((at - 1.0 / 32) / s.pitch) * s.pitch;
+  return on > at + 1.0 / 32 ? top + (on - at) : top;
+}
+
+GLAYINLINE_Result snapped_snap(void * ctx, double top, double, double baseline, double * next_top) {
+  Snapped * s = static_cast<Snapped *>(ctx);
+  EXPECT_EQ(*next_top, top);
+  s->told.push_back({top, baseline});
+  *next_top = next_place(*s, top, baseline);
+  return s->fail;
+}
+
+GLAYINLINE_FlowOptions snapped_options(Snapped & s) {
+  GLAYINLINE_FlowOptions o{};
+  o.boxes = snapped_room;
+  o.snap = snapped_snap;
+  o.ctx = &s;
+  return o;
+}
+
+}  // namespace
+
+TEST(LayoutSnap, ALineIsToldItsBaselineAndStandsWhereItIsPutInEveryMode) {
+  Font font(latin());
+  for (const GLAYINLINE_WritingMode mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_VERTICAL_RL, GLAYINLINE_WRITING_VERTICAL_LR,
+           GLAYINLINE_WRITING_SIDEWAYS_RL, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    for (const GLAYINLINE_TextOrientation turned : {GLAYINLINE_ORIENT_MIXED, GLAYINLINE_ORIENT_SIDEWAYS}) {
+      for (const GLAYINLINE_DominantBaseline kind : {GLAYINLINE_DOMINANT_BASELINE_AUTO, GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC,
+               GLAYINLINE_DOMINANT_BASELINE_CENTRAL, GLAYINLINE_DOMINANT_BASELINE_HANGING}) {
+        SCOPED_TRACE(::testing::Message() << "mode " << mode << " orientation " << turned << " baseline " << kind);
+        GLAYINLINE_ParagraphOptions options{};
+        options.writing_mode = mode;
+        options.text_orientation = turned;
+        options.dominant_baseline = kind;
+        // The second line has a run twice as large.
+        std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 4), plain_span(font, 2), plain_span(font, 5)};
+        spans[1].style.size *= 2;
+        Para para("AA\nAAA\nAAA ", spans, options);
+        ASSERT_EQ(para.created, GLAYINLINE_OK);
+        Snapped s;
+        s.pitch = 3000;
+        s.from = 90;
+        s.room = [](double, double) { return std::vector<GLAYINLINE_Segment>{{0, 1e5}}; };
+        const GLAYINLINE_FlowOptions o = snapped_options(s);
+        GLAYINLINE_Layout l{};
+        ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+        ASSERT_EQ(l.line_count, 3u);
+        ASSERT_EQ(s.told.size(), 6u) << "each is asked about where it was, and where it went";
+        for (size_t i = 0; i < 3; ++i) {
+          const GLAYINLINE_Line & line = l.lines[i];
+          const bool rl = mode == GLAYINLINE_WRITING_VERTICAL_RL || mode == GLAYINLINE_WRITING_SIDEWAYS_RL;
+          const double end = l.width - (line.box.x + line.box.width);
+          const double top = mode == GLAYINLINE_WRITING_HORIZONTAL_TB ? line.box.y : rl ? end : line.box.x;
+          const double baseline = mode == GLAYINLINE_WRITING_HORIZONTAL_TB ? line.baseline - line.box.y
+              : rl ? line.box.x + line.box.width - line.baseline : line.baseline - line.box.x;
+          EXPECT_NEAR(s.told[2 * i + 1].first, top, 1.0 / 32);
+          EXPECT_NEAR(s.told[2 * i + 1].second, baseline, 1.0 / 32);
+          EXPECT_NEAR(top + baseline, 3000.0 * (i + 1) + 90, 1.0 / 16) << "line " << i;
+        }
+        glayinline_layout_free(&l);
+      }
+    }
+  }
+}
+
+TEST(LayoutSnap, ALineIsBrokenAgainInTheRoomWhereItGoes) {
+  Font font(latin());
+  Para para("AAA AAA AAA", {font.face}, GLAYINLINE_ParagraphOptions{});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Snapped s;
+  s.pitch = 5000;
+  s.room = [](double top, double) { return std::vector<GLAYINLINE_Segment>{{0, top < 100 ? 1e5 : 4 * kLetter}}; };
+  GLAYINLINE_FlowOptions o = snapped_options(s);
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(l.line_count, 3u) << "all of it fits where the first line was";
+  for (size_t i = 0; i < 3; ++i) EXPECT_NEAR(l.lines[i].baseline, 5000.0 * (i + 1), 1.0 / 16);
+  glayinline_layout_free(&l);
+
+  // A line that overflows is put in its place as well, and one that ends a stopping flow is not laid below its limit.
+  s.room = [](double, double) { return std::vector<GLAYINLINE_Segment>{{0, 10}}; };
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(l.line_count, 3u);
+  EXPECT_NEAR(l.lines[2].baseline, 15000, 1.0 / 16);
+  glayinline_layout_free(&l);
+  s.room = [](double, double) { return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}}; };
+  o.policy = GLAYINLINE_FLOW_STOP;
+  o.block_limit = 7000;
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(l.line_count, 1u);
+  EXPECT_EQ(l.next_byte, 4u);
+  glayinline_layout_free(&l);
+}
+
+TEST(LayoutSnap, LinesOfOneBoxGoTogetherAndTextWrapKeepsTheirPlaces) {
+  Font font(latin());
+  for (const GLAYINLINE_TextWrapStyle wrap : {GLAYINLINE_TEXT_WRAP_AUTO, GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.text_wrap_style = wrap;
+    std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 4), plain_span(font, 4), plain_span(font, 12)};
+    spans[1].style.size *= 2;
+    Para para("AAA AAA AAA AAA AAA ", spans, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    Snapped s;
+    s.pitch = 1700;
+    s.room = [](double, double) { return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}, {3000, 7 * kLetter}}; };
+    const GLAYINLINE_FlowOptions o = snapped_options(s);
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(l.line_count, 3u);
+    EXPECT_EQ(l.lines[0].box_index, l.lines[1].box_index);
+    for (size_t i = 0; i < l.line_count; ++i) {
+      EXPECT_NEAR(l.lines[i].baseline, 1700.0 * (l.lines[i].box_index + 1), 1.0 / 16) << "wrap " << wrap << " line " << i;
+    }
+    glayinline_layout_free(&l);
+  }
+}
+
+namespace {
+
+/** One float among the text, and the grid. */
+struct SnappedFloats : Snapped {
+  double width = 0, at = -1;
+  size_t met = 0, dropped = 0;
+};
+
+GLAYINLINE_Result snapped_event(void * ctx, const GLAYINLINE_FlowEvent * e, GLAYINLINE_FlowAnswer * answer) {
+  SnappedFloats * s = static_cast<SnappedFloats *>(static_cast<Snapped *>(ctx));
+  if (e->kind == GLAYINLINE_FLOW_EVENT_DROPPED) {
+    s->dropped += s->at >= 0;
+    s->at = -1;
+  }
+  else if (e->kind == GLAYINLINE_FLOW_EVENT_MET || e->kind == GLAYINLINE_FLOW_EVENT_BELOW) {
+    EXPECT_LT(s->at, 0);
+    s->at = e->top;
+    answer->placed = true;
+    ++s->met;
+  }
+  return GLAYINLINE_OK;
+}
+
+}  // namespace
+
+TEST(LayoutSnap, AFloatGoesWithTheLineItWasMetOn) {
+  // The float takes the room of the large word that ends the line, without which the baseline is elsewhere.
+  Font font(latin());
+  std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 8), plain_span(font, 3)};
+  spans[1].style.size *= 2;
+  Para para("AAA AAA AAA", spans);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  SnappedFloats s;
+  s.pitch = 2000;
+  s.width = 4 * kLetter;
+  s.room = [&s](double top, double height) {
+    const bool beside = s.at >= 0 && top + height > s.at && top < s.at + 100;
+    const double in = beside ? s.width : 0;
+    return std::vector<GLAYINLINE_Segment>{{in, 15 * kLetter - in}};
+  };
+  GLAYINLINE_FlowOptions o = snapped_options(s);
+  const GLAYINLINE_FlowAnchor anchor{1, 0, 0};
+  o.anchors = &anchor;
+  o.anchor_count = 1;
+  o.on_event = snapped_event;
+  GLAYINLINE_Layout l{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(l.line_count, 2u);
+  EXPECT_NEAR(l.lines[0].baseline, 2000, 1.0 / 16);
+  EXPECT_NEAR(l.lines[1].baseline, 4000, 1.0 / 16);
+  EXPECT_EQ(l.lines[0].box.x, s.width);
+  EXPECT_NEAR(s.at, l.lines[0].box.y, 1.0 / 16) << "it is not left above the line";
+  EXPECT_EQ(s.met, 2u);
+  EXPECT_EQ(s.dropped, 1u);
+  glayinline_layout_free(&l);
+}
+
+TEST(LayoutSnap, WhatTheCallerAnswersIsHeldToItsBudget) {
+  Font font(latin());
+  Para para("AAA AAA", {font.face}, GLAYINLINE_ParagraphOptions{});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Snapped s;
+  s.pitch = 1000;
+  s.room = [](double, double) { return std::vector<GLAYINLINE_Segment>{{0, 1e5}}; };
+  GLAYINLINE_FlowOptions o = snapped_options(s);
+  GLAYINLINE_Layout l{};
+  s.fail = GLAYINLINE_ERR_OOM;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_OOM);
+  o.snap = [](void *, double top, double, double, double * next_top) { *next_top = top + 1; return GLAYINLINE_OK; };
+  s.boxes = 0;
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_LIMIT) << "never satisfied";
+  EXPECT_LE(s.boxes, 16u * 8 + 4096);
+  o.snap = [](void *, double, double, double, double * next_top) { *next_top = std::nan(""); return GLAYINLINE_OK; };
+  EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_INVALID);
+}

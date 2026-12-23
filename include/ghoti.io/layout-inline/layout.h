@@ -2493,9 +2493,25 @@ typedef GLAYINLINE_Result (*GLAYINLINE_FlowEventFn)(void * ctx, const GLAYINLINE
  */
 typedef GLAYINLINE_Result (*GLAYINLINE_LowerFn)(void * ctx, double top, double height, double width, double * next_top);
 
+/**
+ * @brief Where a line box may stand (CSS Line Grid 1, `line-snap`): asked of each once its text is broken, with the block position
+ * @p top it would have, its @p height, and the distance @p baseline from its block-start edge to its ::GLAYINLINE_Line::baseline.
+ *
+ * *next_top comes in as @p top, and stays that where the line box may stand there. A position below it is where it goes: what
+ * follows is laid out from there, and the line itself is broken again in the room it has there, and asked about again, since
+ * other text can put its baseline elsewhere. So a caller answers a position it has given before with no other, however the
+ * layout's units have rounded it. A float the line was already beside is placed again too.
+ */
+typedef GLAYINLINE_Result (*GLAYINLINE_SnapFn)(void * ctx, double top, double height, double baseline, double * next_top);
+
 typedef struct GLAYINLINE_FlowOptions {
   GLAYINLINE_LineBoxFn boxes; ///< Required.
   GLAYINLINE_LowerFn lower;   ///< Or NULL: asked, instead of the hint of @p boxes, when text does not fit. What it takes is not counted against @p max_queries: a caller that names place after place bounds that itself.
+  /**
+   * Or NULL: asked where each line box may stand. A flow with it keeps its greedy lines under `text-wrap: pretty`, and under `balance` is
+   * laid a number of times.
+   */
+  GLAYINLINE_SnapFn snap;
   void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
   double top;                 ///< The first box's block position; may be negative.
   size_t start_byte;          ///< Where the text starts: 0, or the first byte of a unit (a cluster), else ::GLAYINLINE_ERR_INVALID.

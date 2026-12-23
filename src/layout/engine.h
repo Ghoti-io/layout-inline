@@ -523,6 +523,9 @@ typedef GLAYINLINE_Result (*LI_BoxFn)(void * ctx, double top, double height, LI_
 /** The engine's form of ::GLAYINLINE_LowerFn. */
 typedef GLAYINLINE_Result (*LI_LowerFn)(void * ctx, double top, double height, LI_Room width, double * next_top);
 
+/** The engine's form of ::GLAYINLINE_SnapFn. */
+typedef GLAYINLINE_Result (*LI_SnapFn)(void * ctx, double top, double height, double baseline, double * next_top);
+
 /** The engine's form of ::GLAYINLINE_FlowEvent, and of its answer. */
 typedef struct LI_FlowEvent {
   GLAYINLINE_FlowEventKind kind;
@@ -544,6 +547,7 @@ typedef GLAYINLINE_Result (*LI_FlowEventFn)(void * ctx, LI_FlowEvent * event);
 typedef struct LI_FlowSpec {
   LI_BoxFn boxes;
   LI_LowerFn lower;               ///< Or NULL: ::GLAYINLINE_FlowOptions::lower.
+  LI_SnapFn snap;                 ///< Or NULL: ::GLAYINLINE_FlowOptions::snap.
   void * ctx;
   const LI_LineConstraint * band; ///< The one-band callback these boxes come from, or NULL: only then is text-wrap optimised.
   double top;                     ///< The first box's block position, exact.

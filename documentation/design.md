@@ -295,7 +295,10 @@ overflows to guarantee progress. In `glayinline_paragraph_layout_boxes()` a call
 position gives `GLAYINLINE_FlowOptions::lower` instead of a hint: it is told what the piece needs and
 answers where that fits, so that a search costs one call. There a piece that makes the box taller and then has no
 room leaves it, and the box is asked for at the height of what stays; where the piece would come back for ever, the
-line keeps the room of the greatest height asked for. Each line retains its own start and width for
+line keeps the room of the greatest height asked for. `GLAYINLINE_FlowOptions::snap` moves the box on once its room is settled: it is told the
+box's height and where its dominant baseline is, and a place below the one it was told is asked for as any other, with the
+line broken again in the room there, until it answers with the place it is given. CSS Line Grid's snapped lines are laid
+out so. Each line retains its own start and width for
 alignment, justification, boxes and hit testing. A whole-width callback keeps
 the legacy geometry. `text_indent` and `hanging_indent` adjust, from the start edge (the right one
 in a right-to-left paragraph), the first line or
