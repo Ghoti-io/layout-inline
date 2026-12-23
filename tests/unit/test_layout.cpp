@@ -8766,13 +8766,15 @@ struct Asked {
   const GFNT_Face * answer = nullptr;
   std::vector<uint32_t> codepoints;
   std::vector<const GFNT_Face *> primaries;
+  std::vector<GFNT_Tag> scripts;
 };
 
-const GFNT_Face * provide(void * ctx, uint32_t cp, GFNT_Tag, GFNT_Tag,
+const GFNT_Face * provide(void * ctx, uint32_t cp, GFNT_Tag script, GFNT_Tag,
     const GFNT_Face * primary) {
   Asked * a = static_cast<Asked *>(ctx);
   a->codepoints.push_back(cp);
   a->primaries.push_back(primary);
+  a->scripts.push_back(script);
   return a->answer;
 }
 
@@ -8812,6 +8814,38 @@ TEST(LayoutProvider, ACompositionsFaceIsTheFirstThatHasAllOfTheText) {
     EXPECT_EQ(layout.lines[0].extent, kSize);
     glayinline_layout_free(&layout);
     glayinline_paragraph_free(paragraph);
+  }
+}
+
+// Hiragana and Katakana are one script to a font, and kern with each other.
+TEST(LayoutProvider, HiraganaAndKatakanaAreShapedTogether) {
+  Font font({0x3042, 0x30A2, 0x6C34});
+  Para para("あアあ水", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.lines[0].run_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].runs[0].glyph_count, 3u);
+}
+
+// Marks of a script of their own on a character of none: the pair is that script's, not that of the text before it. And
+// what has no script is of the run it is in, though its bidirectional level sets it apart.
+TEST(LayoutProvider, TextOfNoScriptTakesTheMarksOrTheRunsScript) {
+  const GFNT_Tag arab = GFNT_TAG('a', 'r', 'a', 'b'), hebr = GFNT_TAG('h', 'e', 'b', 'r'), latn = GFNT_TAG('l', 'a', 't', 'n');
+  const struct { const char * text; std::vector<GFNT_Tag> scripts; } cases[] = {
+      {"a\u00A0\u0654z", {arab}},          // U+0654: Arabic and Syriac
+      {"a\u00A0\u0301z", {latn}},          // a mark of Latin text, among others
+      {"\u05D0" "1", {hebr, hebr}},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.text);
+    Font first({'a', 'z', 0xA0});
+    Asked asked;
+    GLAYINLINE_ParagraphOptions o{};
+    o.font_provider.ctx = &asked;
+    o.font_provider.font_for = provide;
+    Para para(c.text, {first.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(asked.scripts, c.scripts);
   }
 }
 

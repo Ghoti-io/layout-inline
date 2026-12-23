@@ -35,6 +35,7 @@
 #include <ghoti.io/unicode/char.h>
 #include <ghoti.io/unicode/norm.h>
 #include <ghoti.io/unicode/script.h>
+#include <ghoti.io/unicode/set.h>
 #include <ghoti.io/unicode/utf.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1186,6 +1187,7 @@ typedef struct {
   bool emergency_breaks;
   size_t * breaks;
   GUNI_ScriptItem * scripts;
+  GFNT_Tag * script_of;        // per code point: the OpenType script it is shaped as, or 0
   size_t n;
   bool cps_owned;              // the paragraph holds cps, and frees it
   size_t total_runs;
@@ -2814,6 +2816,75 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
   return GLAYINLINE_OK;
 }
 
+/**
+ * The script of marks that stand on a character of none: the marks' own, where Script_Extensions names one (UAX #24,
+ * 5.2). @p around and @p next are the scripts of the run the characters fell into and of the one after it, which are
+ * taken where the marks belong to them.
+ */
+static GUNI_Script marks_script(const uint32_t * mark, size_t count, GUNI_Script around, GUNI_Script next) {
+  for (size_t i = 0; i < count; i++) {
+    GUNI_Script own[64];
+    size_t n = 0;
+
+    if (guni_script_extensions(mark[i], own, sizeof own / sizeof own[0], &n) != GUNI_OK || !n
+        || own[0] == GUNI_SCRIPT_COMMON || own[0] == GUNI_SCRIPT_INHERITED) {
+      continue;
+    }
+    if (guni_script_extensions_contains(mark[i], around)) return around;
+    if (guni_script_extensions_contains(mark[i], next)) return next;
+    return guni_script_extensions_contains(mark[i], GUNI_SCRIPT_LATIN) ? GUNI_SCRIPT_LATIN : own[0];
+  }
+  return around;
+}
+
+/** The OpenType tag of @p script, which font gives for a character: the script's first. */
+static GFNT_Tag script_tag(GUNI_Script script) {
+  GUNI_Range range;
+  size_t n = 0;
+
+  (void)guni_set_ranges(GUNI_PROPERTY_SCRIPT, (uint32_t)script, &range, 1, &n);
+  return n ? gfnt_shape_script_of(&range.first, 1) : 0;
+}
+
+/**
+ * The OpenType script of every character, and an item's edge where it changes. Two scripts of Unicode's that are one of
+ * OpenType's are shaped together: Hiragana and Katakana, both `kana`, kern with each other.
+ */
+static GLAYINLINE_Result create_scripts(CreateState * cs) {
+  size_t count = 0;
+
+  // A call with no room reports the count it needs, with a limit error.
+  (void)guni_script_items(cs->cps, cs->n, NULL, 0, &count);
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+
+  cs->scripts = ALLOC(cs->scripts, count);
+  cs->script_of = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n, sizeof *cs->script_of);
+  if (!cs->scripts || !cs->script_of) {
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  if (guni_script_items(cs->cps, cs->n, cs->scripts, count, &count) != GUNI_OK) return GLAYINLINE_OK;
+  for (size_t i = 0; i < count; i++) {
+    const GUNI_ScriptItem * item = &cs->scripts[i];
+    const size_t end = item->start + item->length;
+    const GFNT_Tag tag = gfnt_shape_script_of(cs->cps + item->start, item->length);
+
+    for (size_t c = item->start; c < end; c++) cs->script_of[c] = tag;
+    for (size_t c = item->start; c < end;) {
+      const size_t base = c++;
+      while (c < end && guni_script(cs->cps[c]) == GUNI_SCRIPT_INHERITED) c++;
+      if (c == base + 1 || guni_script(cs->cps[base]) != GUNI_SCRIPT_COMMON) continue;
+      const GUNI_Script own = marks_script(cs->cps + base + 1, c - base - 1, item->script,
+          i + 1 < count ? cs->scripts[i + 1].script : item->script);
+      if (own == item->script) continue;
+      for (size_t k = base; k < c; k++) cs->script_of[k] = script_tag(own);
+    }
+  }
+  for (size_t c = 1; c < cs->n; c++) {
+    if (cs->script_of[c] != cs->script_of[c - 1]) cs->edge[c] = true;
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Bidirectional levels, vertical orientation, item edges and break opportunities. */
 static GLAYINLINE_Result cut_emoji_presentation(CreateState * cs);
 
@@ -2850,7 +2921,6 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
   else {
     GUNI_BidiDirection dir = options->direction == GFNT_BIDI_RTL ? GUNI_BIDI_RTL
         : options->direction == GFNT_BIDI_AUTO ? GUNI_BIDI_AUTO : GUNI_BIDI_LTR;
-    size_t script_count = 0;
     GUNI_BreakOptions bo;
     size_t break_count = 0;
     uint32_t * strong = NULL;
@@ -2923,22 +2993,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         }
       }
     }
-    // A call with no room reports the count it needs, with a limit error.
-    (void)guni_script_items(cs->cps, cs->n, NULL, 0, &script_count);
-    if (script_count) {
-      cs->scripts = ALLOC(cs->scripts, script_count);
-      if (!cs->scripts) {
-        r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
-            "no memory for the paragraph");
-        return r;
-      }
-      if (guni_script_items(cs->cps, cs->n, cs->scripts, script_count, &script_count)
-          == GUNI_OK) {
-        for (size_t i = 0; i < script_count; i++) {
-          cs->edge[cs->scripts[i].start] = true;
-        }
-      }
-    }
+    if ((r = create_scripts(cs)) != GLAYINLINE_OK) return r;
     for (size_t s = 0, before = 0; s < span_count; s++) {
       if (cs->span_cp[s] >= cs->n || cs->span_cp[s + 1] == cs->span_cp[s]) {
         continue;   // past the text, or empty: its edge is its successor's
@@ -3509,7 +3564,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       so.feature_count = feature_count;
       glayinline_lay_shape_beside(cs->cps, cs->collapsed, p->apart, cs->n, start, end, &so);
       memset(&fr, 0, sizeof fr);
-      item_script = gfnt_shape_script_of(cs->cps + start, end - start);
+      item_script = so.script = cs->script_of[start];
       if (p->provider.font_for || p->presentation_provider.face_for) {
         owned = allocator->calloc_fn(allocator->ctx,
             style->face_count + PROVIDER_MAX, sizeof *owned);
@@ -4967,6 +5022,7 @@ static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->emergency_opp);
   cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
   cs->allocator->free_fn(cs->allocator->ctx, cs->scripts);
+  cs->allocator->free_fn(cs->allocator->ctx, cs->script_of);
   glayinline_engine_paragraph_free(cs->p);
 }
 

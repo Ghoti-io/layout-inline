@@ -143,7 +143,8 @@ field by field with their recorded baseline).
 ### 2.5 Itemisation and fallback
 
 A paragraph is split by style span, then by script (`unicode`'s script runs,
-with `Common` and `Inherited` merged into their neighbours), then by bidi level
+with `Common` and `Inherited` merged into their neighbours; Hiragana and Katakana are one script here, as the shaper has it,
+and a character of no script that carries marks takes the marks' script), then by bidi level
 (`unicode`'s UAX #9), then by **face**: for each glyph the span's face cannot
 map, the `GFNT_FontProvider` (`font`'s `shape.h`) is asked for one that can, given the
 codepoint, script, language and the span's first face (whose style a fallback
