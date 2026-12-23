@@ -344,6 +344,7 @@
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_max_content)
 #define glayinline_paragraph_min_content                                                                \
   GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_min_content)
+#define glayinline_paragraph_space_removed GHOTIIO_LAYOUT_INLINE(glayinline_paragraph_space_removed)
 #define glayinline_engine_column_layout_free \
   GHOTIIO_LAYOUT_INLINE(glayinline_engine_column_layout_free)
 #define glayinline_engine_decoration_layout_free \

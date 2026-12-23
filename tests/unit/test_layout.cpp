@@ -6269,6 +6269,25 @@ TEST(LayoutContent, WhiteSpaceNowrapMinContentIsTheWholeLine) {
   }
 }
 
+TEST(LayoutContent, RemovedWhiteSpaceIsToldFromWhatIsKept) {
+  Font font(latin());
+  const auto removed = [&](const std::string & text, GLAYINLINE_WhiteSpaceCollapse collapse, unsigned trim) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.white_space_collapse = collapse;
+    options.white_space_trim = trim;
+    Para para(text, {font.face}, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    std::string out;
+    for (size_t i = 0; i <= text.size(); i++) out += glayinline_paragraph_space_removed(para.p, i) ? 'x' : '.';
+    return out;
+  };
+  EXPECT_EQ(removed(" A   B ", GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 0), "x..xx...");
+  EXPECT_EQ(removed(" A   B ", GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, 0), "........");
+  EXPECT_EQ(removed(" \n A \n ", GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER), "xx...xx.");
+  EXPECT_EQ(removed(" \n ", GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER), "xxx.");
+  EXPECT_FALSE(glayinline_paragraph_space_removed(nullptr, 0));
+}
+
 TEST(LayoutContent, WhiteSpaceNormalCollapsesAndWrapsWhitespace) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};

@@ -2814,6 +2814,17 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_min_content(const GLAYINLI
     double * out);
 
 /**
+ * @brief Whether the character that byte @p offset of the text is in is white space that was removed: collapsed into a space
+ *   before it, or discarded (`white-space-collapse: discard`, `white-space-trim`).
+ *
+ * Such a character is in a line's byte range, and is nothing on the line. White space that hangs or that a line's end removes
+ * was not removed from the text: the answer for it is false.
+ *
+ * @return False, too, for an @p offset at or past the text's end, or a NULL paragraph.
+ */
+GLAYINLINE_API bool glayinline_paragraph_space_removed(const GLAYINLINE_Paragraph * paragraph, size_t offset);
+
+/**
  * @brief A font metric on the grid ::GLAYINLINE_TextStyle::metrics_step gives: the multiple of @p step nearest to @p metric,
  *   the greater of two as near.
  *
