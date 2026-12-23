@@ -23350,6 +23350,7 @@ struct EmptyCase {
   double width;    // in characters
   size_t line;
   double position; // in characters
+  std::set<size_t> holding = {};   // the boxes that hold a positioned box, by index
 };
 
 /** A font whose letters are all half an em, and the advance of one at the span's size. */
@@ -23377,6 +23378,7 @@ void expect_among_empties(const std::vector<EmptyCase> & cases, GLAYINLINE_Parag
 
     for (const CaseBox & b : c.boxes) {
       boxes.push_back(box_of(span, b.parent, b.start, b.end, ch, ch));
+      boxes.back().holds_positioned = c.holding.count(boxes.size() - 1) != 0;
       cuts.insert(b.start);
       cuts.insert(b.end);
     }
@@ -23459,6 +23461,60 @@ TEST(LayoutAnchor, AnEmptyBoxsEdgesLieBeforeItOrAfterItAsTheBoxDoes) {
   GLAYINLINE_Anchor anchor{};
   EXPECT_EQ(glayinline_layout_anchor(para.p, &para.layout, 0, 0, 1, &anchor), GLAYINLINE_ERR_INVALID)
       << "more boxes before it than there are";
+}
+
+/* Each expected place is a positioned box's in Chromium 159 and Firefox 162, which agree on every one but those said. */
+TEST(LayoutAnchor, AnEmptyBoxThatHoldsAPositionedOneIsWithTheTextAfterIt) {
+  GLAYINLINE_ParagraphOptions normal{};
+  normal.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  expect_among_empties({
+      {"held", "aaaa bbbb", {{5, 5, 0}}, 5, 1, 1, 5, 1, 1, {0}},
+      {"after one that holds one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 1, 5, 1, 2, {0}},
+      {"before one that holds one", "aaaa bbbb", {{5, 5, 0}}, 5, 0, 0, 5, 0, 4, {0}},
+      {"in an empty box after it", "aaaa bbbb", {{5, 5, 0}, {5, 5, 0}}, 5, 2, 2, 5, 1, 3, {0}},
+      {"in the second of two that hold one", "aaaa bbbb", {{5, 5, 0}, {5, 5, 0}, {5, 5, 0}}, 5, 3, 3, 5, 1, 5, {0, 2}},
+      {"in the inner of two", "aaaa bbbb", {{5, 5, 0}, {5, 5, 1}}, 5, 2, 2, 5, 1, 2, {1}},
+      {"in the outer of two, after its child", "aaaa bbbb", {{5, 5, 0}, {5, 5, 1}}, 5, 1, 2, 5, 1, 3, {0}},
+      {"in the outer of two, before its child", "aaaa bbbb", {{5, 5, 0}, {5, 5, 1}}, 5, 1, 1, 5, 1, 1, {0}},
+      {"before the space", "aaaa bbbb", {{4, 4, 0}}, 4, 1, 1, 5, 0, 5, {0}},
+      {"between two spaces", "aaaa  bbbb", {{5, 5, 0}}, 5, 1, 1, 5, 1, 1, {0}},
+      {"in a box over both words", "aaaa bbbb", {{0, 9, 0}, {5, 5, 1}}, 5, 2, 2, 6, 1, 1, {1}},
+      {"on one line", "aaaa bbbb", {{5, 5, 0}}, 5, 1, 1, 20, 0, 6, {0}},
+      {"on one line, after a space that went", "aa  bb", {{3, 3, 0}}, 3, 1, 1, 20, 0, 4, {0}},
+      {"after one that holds one and a space that went", "aaaa  bbbb", {{5, 5, 0}}, 6, 0, 1, 5, 1, 2, {0}},
+      // One in a box that ends before the text stays in it. (The browsers continue that box on the next line.)
+      {"in a box that ends there", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 2, 2, 9, 0, 7, {1}},
+      // One that does not hold one (Chromium; in Firefox it is on the next line with the one after it).
+      {"in an empty box before it", "aaaa bbbb", {{5, 5, 0}, {5, 5, 0}}, 5, 2, 2, 5, 1, 1, {1}},
+  }, normal);
+  GLAYINLINE_ParagraphOptions rtl = normal;
+  rtl.direction = GFNT_BIDI_RTL;
+  expect_among_empties({
+      {"right to left", "אבגא באבא", {{9, 9, 0}}, 9, 1, 1, 5, 1, 4, {0}},
+  }, rtl);
+  GLAYINLINE_ParagraphOptions kept{};
+  expect_among_empties({
+      {"after a preserved space", "aaaa bbbb", {{5, 5, 0}}, 5, 1, 1, 5, 1, 1, {0}},
+      {"after a forced break", "aaaa\nbbbb", {{5, 5, 0}}, 5, 1, 1, 20, 1, 1, {0}},
+      {"before a forced break", "aaaa\nbbbb", {{4, 4, 0}}, 4, 1, 1, 20, 0, 5, {0}},
+  }, kept);
+  // The edges are on the line that it is on.
+  Half half;
+  const std::string text = "aaaa bbbb";
+  std::vector<GLAYINLINE_TextSpan> spans(2, plain_span(half.font, 5));
+  spans[1].length = 4;
+  for (bool holds : {false, true}) {
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[0], 0, 5, 5, half.ch, half.ch)};
+    boxes[0].holds_positioned = holds;
+    Para para(text, spans, boxed(boxes, normal));
+    ASSERT_EQ(para.lay(6 * half.ch), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    for (size_t li : {0u, 1u}) {
+      SCOPED_TRACE(li);
+      EXPECT_NEAR(para.layout.lines[li].extent, half.ch * ((li == 1) == holds ? 6 : 4), 1e-6);
+      ASSERT_EQ(para.layout.lines[li].box_count, (li == 1) == holds ? 1u : 0u);
+    }
+  }
 }
 
 /* Text of both directions on several lines, with a box around one word, empty boxes beside words and at the start and end,

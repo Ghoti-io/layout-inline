@@ -879,6 +879,13 @@ typedef struct GLAYINLINE_InlineBox {
    * sets aside (section 3.3) but whose `vertical-align` moves it.
    */
   bool no_strut;
+  /**
+   * The box holds an absolutely positioned box, which is no part of the paragraph (::glayinline_layout_anchor() says where
+   * it stands). An empty box where a line may wrap is on the line before, but for one that holds such a box, directly or in
+   * an empty box inside it: that one, all the empty boxes in it and those after it there are on the line of the text that
+   * follows, unless the box they are in ends before that text. Ignored on a box with text.
+   */
+  bool holds_positioned;
   /** CSS `white-space-trim` on the box: GLAYINLINE_WhiteSpaceTrim bits; zero is `none`. */
   unsigned white_space_trim;
   /**
@@ -3137,7 +3144,7 @@ GLAYINLINE_API GLAYINLINE_Result glayinline_layout_caret(const GLAYINLINE_Paragr
  *
  * - it is on the line of the text before it, a line broken there included (collapsible white space removed at the
  *   line's end too), except that it is on the next line after a forced break, after preserved white space, and where it
- *   is inside a box that begins there;
+ *   is inside a box that begins there or one on the next line (GLAYINLINE_InlineBox::holds_positioned);
  * - between characters of one direction it is where they meet, and where the directions differ it takes the line's;
  * - at an inline box's edge it is inside the edge for a box that holds it, and outside for one that does not;
  * - an empty inline box's edges lie before it or after it as the box does in the document.

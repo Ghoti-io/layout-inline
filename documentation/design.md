@@ -268,6 +268,13 @@ column, as in Chromium 156 and Firefox 158. Under the other values the browsers 
 the box stays with the text, where Chromium puts it at the end of the column. A box that follows an empty box at a
 space where a line is broken begins the next line.
 
+An empty box where a line may wrap is on the line before, in Chromium 159 and Firefox 162 both; one that holds an
+absolutely positioned box is on the next, with the empty boxes in it and after it there (`holds_positioned`). CSS Text 3
+says only that neither makes a wrap opportunity (5.1), not which side of one they are on, so the browsers are followed.
+At a break inside a word Firefox keeps it on the line before, and Chromium's one rule is used. Where the box around the
+empty one ends before the text that follows, both browsers still move it, and so continue that box on the next line;
+here it stays on the line that box ends on.
+
 A paragraph can have as many out-of-flow boxes on a line as it has characters, so `glayinline_layout_anchors()` answers
 for many at once: the line's characters are put in the order they end in and its empty boxes in the document's, with
 running sums of their edges, once a line, and each box is then found by bisection.

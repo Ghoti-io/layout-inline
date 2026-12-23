@@ -330,6 +330,7 @@ typedef struct LI_InlineBox {
   GLAYINLINE_WhiteSpaceCollapse white_space_collapse;
   bool no_wrap;
   bool no_strut;                     ///< As ::GLAYINLINE_InlineBox::no_strut.
+  bool holds_positioned;             ///< As ::GLAYINLINE_InlineBox::holds_positioned.
   unsigned white_space_trim;         ///< As ::GLAYINLINE_InlineBox::white_space_trim.
   GLAYINLINE_WrapBreak wrap_before;  ///< As ::GLAYINLINE_InlineBox::wrap_before.
   GLAYINLINE_WrapBreak wrap_after;   ///< As ::GLAYINLINE_InlineBox::wrap_after.

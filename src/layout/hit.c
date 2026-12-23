@@ -709,6 +709,18 @@ static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const AnchorLine * lin
   return x > INT32_MAX ? INT32_MAX : x < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)x;
 }
 
+/** Whether an empty box at the place, which holds it or is before it, is with text past line @p line of @p p. */
+static bool with_later_text(const LI_Paragraph * p, const LI_Line * line, const Place * place) {
+  for (size_t b = place->boxes_before; p->any_goes_on && b && p->boxes[b - 1].start_byte >= place->offset; b--) {
+    const PBox * box = &p->boxes[b - 1];
+
+    if (box->goes_on) {
+      return p->cp_byte[p->units[box->goes_on - 1].cp_start] >= line->end;
+    }
+  }
+  return false;
+}
+
 /** The line @p place is on, l->line_count where that is one after them all, or SIZE_MAX where its text was cut off. */
 static size_t line_of_place(const LI_Paragraph * p, const LI_Layout * l, const Place * place) {
   const size_t offset = place->offset;
@@ -730,6 +742,9 @@ static size_t line_of_place(const LI_Paragraph * p, const LI_Layout * l, const P
       return SIZE_MAX;
     }
     li--;
+  }
+  if (with_later_text(p, &l->lines[li], place)) {
+    return li + 1 < l->line_count ? li + 1 : l->truncated ? SIZE_MAX : li;
   }
   if (offset && offset == l->lines[li].end
       && (opens_box(p, place) || sends_on(p, offset) || (li + 1 < l->line_count && follows_empty(p, place)))) {

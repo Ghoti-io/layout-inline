@@ -3983,7 +3983,8 @@ static bool opens_around(const LI_Paragraph * p, const size_t * path, size_t dep
  * Say which unit each box without units of its own stays beside: the one that follows it, unless a box that
  * holds the one before it, and not that one, holds it too, so that it stays inside that box; or unless a line may
  * wrap between the two, when it stays on the line before, as browsers set it, but for one a box starting at the
- * following unit holds. At the end of the text it follows the last unit, or after a forced break it is alone on the
+ * following unit holds, and for one that holds a positioned box and those after it there, which browsers set with the text
+ * after them (CSS Text says nothing of either). At the end of the text it follows the last unit, or after a forced break it is alone on the
  * last line.
  */
 static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
@@ -4006,6 +4007,13 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
   }
   p->empty_count = count;
+  /* What an empty box holds is held by the empty boxes around it. The outermost goes on first, and all in it after it. */
+  for (size_t b = p->box_count; b; b--) {
+    PBox * box = &p->boxes[b - 1];
+    box->holds_positioned = box->holds_positioned && !box->first;
+    if (box->holds_positioned && box->parent && !p->boxes[box->parent - 1].first) p->boxes[box->parent - 1].holds_positioned = true;
+  }
+  size_t on = SIZE_MAX;   // the unit that an empty box already went on to
   /* Boxes and spans are both in document order, so one walk over the spans finds each box's. */
   for (size_t i = 0, e = 0, span = 0, byte = 0, depth = 0; i < p->box_count; i++) {
     const size_t holder = p->boxes[i].holder;
@@ -4035,8 +4043,14 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     for (size_t u = prev; prev && u <= next; u++) {
       wraps = wraps || p->units[u - 1].opportunity || p->units[u - 1].emergency;
     }
-    if (before && ((around && box_holds_unit(around, prev - 1) && !box_holds_unit(around, next))
-            || (next == n && !before->hard)
+    const bool inside = around && before && box_holds_unit(around, prev - 1) && !box_holds_unit(around, next);
+    PBox * box = &p->boxes[i];
+    if (before && !inside && next < n && (box->holds_positioned || on == next)) {
+      empty->unit = on = next;
+      box->goes_on = next + 1;
+      p->any_goes_on = true;
+    }
+    else if (before && (inside || (next == n && !before->hard)
             || (next < n && wraps && !before->hard && !before->forced && !opens_around(p, path, depth, next)))) {
       empty->unit = prev - 1;
       empty->after = true;
@@ -4583,6 +4597,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     box->end_edged = in->edge_end || in->end_part || in->edge_end_cancels;
     box->clone = in->clone;
     box->no_strut = in->no_strut;
+    box->holds_positioned = in->holds_positioned;
     box->edge_over = in->edge_over;
     box->edge_under = in->edge_under;
     box->ws = in->has_white_space ? glayinline_lay_ws_pack(in->white_space_collapse, in->no_wrap)

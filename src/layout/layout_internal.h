@@ -247,6 +247,8 @@ typedef struct {
   size_t unit_lo, unit_hi, empty_unit_lo, empty_unit_hi; // where its units, and the empty boxes in it, are (with any
                                        // box aligned to the line's top or bottom or centred in it)
   size_t base_around;                  // 1 + the nearest ruby base box at or around it, or 0
+  bool holds_positioned;               // it is empty, and a positioned box is in it or an empty box in it
+  size_t goes_on;                      // 1 + the unit after it that it is on the line of for that, or 0
 } PBox;
 
 /** A box with no unit of its own (empty, or holding only empty boxes), kept beside the unit it stays with. */
@@ -287,6 +289,7 @@ struct LI_Paragraph {
   size_t * span_box; // per span: 1 + its innermost box, or 0
   PEmpty * empties;  // by unit, and in document order within one
   size_t empty_count;
+  bool any_goes_on;                // whether a box has PBox.goes_on
   size_t trail_empty_lo;           // the first of those on the unit-less last line
   GFNT_F26Dot6 trail_empty_width;  // their edges, summed
   const GLAYINLINE_Allocator * allocator;
