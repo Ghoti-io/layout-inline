@@ -120,7 +120,8 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   return GLAYINLINE_OK;
 }
 
-/** The size a style's first face is set at, over the style's: `font-size-adjust` and the face's own `size-adjust`. */
+/** The size a style's first face is set at, over the style's: `font-size-adjust` and the face's own `size-adjust`. Zero is a size: a
+ * body's text may have none, and the letter beside it is as tall as the lines are. */
 static GLAYINLINE_Result first_face_factor(const GLAYINLINE_TextStyle * style, double * out, GLAYINLINE_Error * error) {
   const GFNT_Variation * variation;
   const GFNT_Face * face = glayinline_lay_first_font(style, &variation);
@@ -136,9 +137,9 @@ static GLAYINLINE_Result first_face_factor(const GLAYINLINE_TextStyle * style, d
           face, variation, face, variation, 0, out, error)) != GLAYINLINE_OK) {
     return r;
   }
-  if (!(*out > 0) || !__builtin_isfinite(*out * (style->size > 0 ? style->size : 1))) {
+  if (!(*out >= 0) || !__builtin_isfinite(*out * (style->size > 0 ? style->size : 1))) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-        "an initial letter's style has a face of no size, or of one out of range, after font-size-adjust and size-adjust");
+        "a face of an initial letter or its body has a size out of range after font-size-adjust and size-adjust");
   }
   return GLAYINLINE_OK;
 }
@@ -150,7 +151,7 @@ static GLAYINLINE_Result body_args_valid(const GLAYINLINE_TextStyle * body, GLAY
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE, "an initial letter's alignment is not known");
   }
   if (!__builtin_isfinite(pitch) || !(pitch > 0) || !__builtin_isfinite(first_baseline) || first_baseline < 0 || !__builtin_isfinite(body->size)
-      || !(body->size > 0) || !(lines >= 1) || !__builtin_isfinite(lines)) {
+      || !(body->size >= 0) || !(lines >= 1) || !__builtin_isfinite(lines)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's lines, pitch, baseline or body size is out of range");
   }
@@ -398,13 +399,17 @@ static GLAYINLINE_Result initial_letter_box_aligned_inner(const GLAYINLINE_Initi
       || (r = letter_sides(&frame, letter, align, 0, &letter_start, &letter_end, error)) != GLAYINLINE_OK) {
     return r;
   }
+  if (!(factor > 0)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+        "an initial letter's face has no size after font-size-adjust and size-adjust");
+  }
   if (!(letter_start + letter_end > 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's face has no height between its alignment points");
   }
   size = ((double)(lines - 1) * pitch + body_start + body_end) / (letter_start + letter_end);
   /* `size` is the one the face is set at; the style's, which the caller sets, is that without the factor. */
-  if (!__builtin_isfinite(size / factor) || !(size / factor > 0)) {
+  if (!__builtin_isfinite(size / factor) || !(size / factor >= 0)) {
     return glayinline_error_set(error, __builtin_isinf(size / factor) ? GLAYINLINE_ERR_LIMIT : GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "an initial letter's size is out of range");
   }

@@ -179,7 +179,7 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   }
   vertical = layout->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
   face = glayinline_lay_first_font(root, &variation);
-  if (!face || !__builtin_isfinite(root->size) || !(root->size > 0)) {
+  if (!face || !__builtin_isfinite(root->size) || !(root->size >= 0)) {
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "the root style needs a face and a size");
   }
@@ -189,9 +189,9 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
     return r;
   }
   size = root->size * factor;
-  if (!__builtin_isfinite(size) || !(size > 0)) {
+  if (!__builtin_isfinite(size) || !(size >= 0)) { /* (0 is a size: all its edges are the baseline) */
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-        "the root style's size, after font-size-adjust, is not more than zero");
+        "the root style's size, after font-size-adjust, is out of range");
   }
   gfnt_error_clear(&font_error);
   if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {

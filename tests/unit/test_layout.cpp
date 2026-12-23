@@ -7060,6 +7060,20 @@ TEST(InitialLetter, ALetterAndABodyAreMeasuredAtTheSizesTheirFacesAreSetAt) {
   EXPECT_DOUBLE_EQ(adjusted.baseline, own.baseline);
   ASSERT_EQ(glayinline_initial_letter_box(&small, &body, 20, 15, 1, 0, &low, nullptr), GLAYINLINE_OK);
   EXPECT_DOUBLE_EQ(low.size, own.size / 2);
+  // A body's text may have no size: a letter of two lines is then the one between them.
+  GLAYINLINE_InitialLetterBox two{}, bare{};
+  ASSERT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 2, 0, &two, nullptr), GLAYINLINE_OK);
+  small.faces = plain;
+  small.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false};
+  ASSERT_EQ(glayinline_initial_letter_box(&small, &body, 20, 15, 2, 0, &bare, nullptr), GLAYINLINE_OK);
+  EXPECT_DOUBLE_EQ(bare.size, two.size - kSize);
+  EXPECT_DOUBLE_EQ(bare.baseline, two.baseline);
+  ASSERT_EQ(glayinline_initial_letter_box(&small, &body, 20, 15, 1, 0, &bare, nullptr), GLAYINLINE_OK);
+  EXPECT_EQ(bare.size, 0);
+  small.size_adjust = {};
+  small.size = 0;
+  ASSERT_EQ(glayinline_initial_letter_box(&small, &body, 20, 15, 2, 0, &bare, nullptr), GLAYINLINE_OK);
+  EXPECT_DOUBLE_EQ(bare.size, two.size - kSize);
   // `font-size-adjust` is measured alike: half the aspect the face has (0.5 em for an x-height it does not state).
   letter.faces = plain;
   letter.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0.25, false};
@@ -11973,12 +11987,20 @@ TEST(TextBoxTrim, AnEdgeThatSideCannotHaveOrASceneItCannotDoIsRefused) {
   no_face.face_count = 0;
   EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &no_face, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_TextStyle no_size = p.span.style;
-  no_size.size = 0;
+  no_size.size = -1;
   EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &no_size, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID);
   GLAYINLINE_TextStyle adjusted = p.span.style;
   adjusted.size_adjust = {GLAYINLINE_SIZE_ADJUST_EX_HEIGHT, 0, false};
-  EXPECT_EQ(glayinline_text_box_trim(&p.para->layout, &adjusted, text, text, &s, &e, nullptr), GLAYINLINE_ERR_INVALID)
-      << "font-size-adjust: 0 sets the text at size 0";
+  // Text of size 0, set so or by the adjustment, has every edge at its baseline: what is trimmed is the line but for that.
+  for (const bool set : {false, true}) {
+    GLAYINLINE_TextStyle none = set ? p.span.style : adjusted;
+    none.size = set ? 0 : none.size;
+    double top = 0, bottom = 0;
+    const GLAYINLINE_Line & line = p.para->layout.lines[0];
+    ASSERT_EQ(glayinline_text_box_trim(&p.para->layout, &none, text, text, &top, &bottom, nullptr), GLAYINLINE_OK) << set;
+    EXPECT_DOUBLE_EQ(top, line.baseline - line.box.y) << set;
+    EXPECT_DOUBLE_EQ(top + bottom, line.box.height) << set;
+  }
   double size = -1;
   EXPECT_EQ(glayinline_first_font_size(&adjusted, &size, nullptr), GLAYINLINE_OK);
   EXPECT_EQ(size, 0);
@@ -12090,8 +12112,8 @@ TEST(InitialLetter, WhatItCannotGiveItRefuses) {
   body.size = kSize;
   GLAYINLINE_TextStyle none = body;
   none.face_count = 0;
-  GLAYINLINE_TextStyle nosize = body;
-  nosize.size = 0;
+  GLAYINLINE_TextStyle negative = body;
+  negative.size = -1;
   GLAYINLINE_InitialLetterBox out{};
   GLAYINLINE_InitialLetterBox kept{7, 8, 9};
   const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -12111,7 +12133,7 @@ TEST(InitialLetter, WhatItCannotGiveItRefuses) {
   EXPECT_EQ(call(&body, &body, 20, 15, 0, 0), GLAYINLINE_ERR_INVALID) << "no lines";
   EXPECT_EQ(call(&none, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(call(&body, &none, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
-  EXPECT_EQ(call(&nosize, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
+  EXPECT_EQ(call(&negative, &body, 20, 15, 3, 0), GLAYINLINE_ERR_INVALID);
   EXPECT_EQ(glayinline_initial_letter_box(&body, &body, 20, 15, 3, 0, nullptr, nullptr), GLAYINLINE_ERR_INVALID);
   // A refusal writes nothing.
   EXPECT_EQ(call(&body, &body, 0, 15, 3, 0), GLAYINLINE_ERR_INVALID);

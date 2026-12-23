@@ -2785,7 +2785,7 @@ GLAYINLINE_API double glayinline_metric_on_grid(double metric, double step);
  * @param trim_start Receives the trim at the over side of the first line. @param trim_end The under side of the last.
  *   Written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument or no lines, an edge that side cannot have, a root
- *   with no face or size), ::GLAYINLINE_ERR_UNSUPPORTED, or the font's error.
+ *   with no face or a negative size; at a size of 0 every edge is the baseline), ::GLAYINLINE_ERR_UNSUPPORTED, or the font's error.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_text_box_trim(const GLAYINLINE_Layout * layout,
     const GLAYINLINE_TextStyle * root, GLAYINLINE_TextEdge over, GLAYINLINE_TextEdge under, double * trim_start,
@@ -2852,7 +2852,8 @@ typedef struct GLAYINLINE_InitialLetterBox {
  * the distance between the baselines of its lines and the distance from the top of its first line box to the first baseline,
  * read from a layout of the body itself.
  *
- * @param body The style of the body text, with its size and first face.
+ * @param body The style of the body text, with its size and first face. The size may be 0: the letter then stands between the
+ *   first and last baselines alone, and has no size itself where @p lines is 1.
  * @param letter The style of the letter, with its first face; its size is not read.
  * @param pitch The distance between the body's baselines; more than zero.
  * @param first_baseline The distance from the top of the first line box to its baseline; not negative.
@@ -2863,7 +2864,7 @@ typedef struct GLAYINLINE_InitialLetterBox {
  *   beside it is still kept clear for `sink * pitch`.
  * @param out Receives the result; written only on success.
  * @return ::GLAYINLINE_OK, ::GLAYINLINE_ERR_INVALID (a missing argument, a number that is not finite or is out of range, a
- *   style with no face or size), ::GLAYINLINE_ERR_LIMIT (a result too large to be a number), or the font's error reading a
+ *   style with no face or a negative size), ::GLAYINLINE_ERR_LIMIT (a result too large to be a number), or the font's error reading a
  *   face.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_initial_letter_box(const GLAYINLINE_TextStyle * body,
