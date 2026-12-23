@@ -48,10 +48,10 @@ def rejects_mutant(name: str, needle: str, replacement: str, test: str) -> None:
 
 def main() -> int:
     mutants = (
-        ("band offset", "align_line(p, line, band_starts[li], available",
-         "(void)band_starts; align_line(p, line, 0, available",
+        ("band offset", "band_starts[li], available, block_extent,",
+         "0 * band_starts[li], available, block_extent,",
          "LayoutFlow.BandOffsetMovesLineBoxAndGlyphs"),
-        ("measured-height retry", "ask(&meter, top, height, act, capacity, &act_count, &act_hint, error)",
+        ("measured-height retry", "ask(&meter, top, asked, act, capacity, &act_count, &act_hint, error)",
          "ask(&meter, top, 0, act, capacity, &act_count, &act_hint, error)",
          "LayoutFlow.RebreaksWhenMeasuredHeightChangesTheBand"),
         ("clearing", "      if (act_hint > top) {\n        top = act_hint;   // a hint is never past a stopping flow's limit",
