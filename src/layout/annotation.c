@@ -50,8 +50,9 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->feature_count == b->feature_count && a->face_features == b->face_features
       && a->face_feature_counts == b->face_feature_counts && a->variation == b->variation
       && a->face_variations == b->face_variations
-      && a->line_metrics == b->line_metrics && a->metrics_step == b->metrics_step && a->letter_spacing == b->letter_spacing
-      && a->word_spacing == b->word_spacing
+      && a->line_metrics == b->line_metrics && a->metrics_step == b->metrics_step 
+      && a->letter_spacing.steps == b->letter_spacing.steps && a->letter_spacing.part == b->letter_spacing.part
+      && a->word_spacing.steps == b->word_spacing.steps && a->word_spacing.part == b->word_spacing.part
       && a->line_height.kind == b->line_height.kind
       && a->line_height.value == b->line_height.value && a->line_height.at_most == b->line_height.at_most
       && a->line_height.step == b->line_height.step
@@ -306,6 +307,7 @@ static bool annotation_text_advance(const LI_Paragraph * p, const LI_Annotation 
 /** The advance of the units a ruby's base range covers, or false when the range does not fall on units. */
 static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * a, int64_t * out) {
   size_t cp_start, cp_end;
+  int64_t part = 0;
 
   *out = 0;
   if (!glayinline_lay_annotation_byte_cp(p, a->base_start, &cp_start)
@@ -313,8 +315,10 @@ static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * 
   for (size_t u = 0; u < p->unit_count; u++) {
     if (p->units[u].cp_start >= cp_start && p->units[u].cp_end <= cp_end && !glayinline_lay_in_mark(p, u)) {
       *out += p->units[u].width;
+      part += p->units[u].part;
     }
   }
+  *out += glayinline_lay_part_steps(part);
   return true;
 }
 
@@ -691,14 +695,29 @@ size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp) {
   return annotation_divide(text, 0, n, before, base_count, false);
 }
 
+/** The length of the units [@p lo, @p hi) of a base, without a block ellipsis mark among them, to the nearest step. */
+static GFNT_F26Dot6 units_length(const LI_Paragraph * p, size_t lo, size_t hi) {
+  int64_t width = 0, part = 0;
+
+  for (size_t u = lo; u < hi; u++) {
+    if (glayinline_lay_in_mark(p, u)) continue;
+    width += p->units[u].width;
+    part += p->units[u].part;
+  }
+  return (GFNT_F26Dot6)(width + glayinline_lay_part_steps(part));
+}
+
 /** The advance of annotation @p a's text from code point @p lo to @p hi, which are its units' boundaries. */
 static GFNT_F26Dot6 annotation_piece_advance(const PAnnotation * a, size_t lo, size_t hi) {
-  int64_t sum = 0;
+  int64_t sum = 0, part = 0;
   if (!a->shaped) return 0;
   for (size_t u = 0; u < a->shaped->unit_count; u++) {
     const Unit * unit = &a->shaped->units[u];
-    if (unit->cp_start >= lo && unit->cp_end <= hi) sum += unit->width;
+    if (unit->cp_start < lo || unit->cp_end > hi) continue;
+    sum += unit->width;
+    part += unit->part;
   }
+  sum += glayinline_lay_part_steps(part);
   return sum > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)sum;
 }
 
@@ -768,8 +787,7 @@ static bool reserve_ruby_pieces(LI_Paragraph * p, const bool * is_base, size_t i
     /* The forced break itself takes no room on its line: the piece's room is spread over what is before it. */
     size_t room_hi = hi;
     while (room_hi > lo && p->units[room_hi - 1].hard) room_hi--;
-    GFNT_F26Dot6 base_width = 0, target;
-    for (size_t k = lo; k < room_hi; k++) if (!glayinline_lay_in_mark(p, k)) base_width += p->units[k].width;
+    GFNT_F26Dot6 base_width = units_length(p, lo, room_hi), target;
     base_width += base_edges(p, is_base, lo, room_hi);
     target = base_width;
     for (size_t j = i; j != SIZE_MAX; j = p->annotations[j].base_next) {
@@ -1049,9 +1067,7 @@ static void reserve_rubies(LI_Paragraph * p, const bool * is_base, const BaseLen
     }
     if (!first) continue;
     if (reserve_ruby_pieces(p, is_base, i)) continue;
-    for (size_t u = a->unit_start; u < a->unit_end; u++) {
-      if (!glayinline_lay_in_mark(p, u)) base_width += p->units[u].width;
-    }
+    base_width = units_length(p, a->unit_start, a->unit_end);
     p->annotations[i].base_edges = base_edges(p, is_base, a->unit_start, a->unit_end);
     base_width += p->annotations[i].base_edges;
     target = base_width;
@@ -1545,7 +1561,12 @@ void glayinline_lay_ruby_overhang(const LI_Paragraph * p, const PAnnotation * he
     if (head->unit_end < line_end && head->unit_end > line_start) *after = over[1];
     return;
   }
-  for (size_t u = head->unit_start; u < head->unit_end; u++) base_width += p->units[u].base_width;
+  int64_t base_part = 0;
+  for (size_t u = head->unit_start; u < head->unit_end; u++) {
+    base_width += p->units[u].base_width;
+    base_part += p->units[u].part;
+  }
+  base_width += glayinline_lay_part_steps(base_part);
   base_width += head->base_edges;
   /* Nothing stands under the annotation, so there is no base for it to overhang from: it sits between its
    * neighbors, and what it needs is room, not a claim on theirs (css-ruby-1 5.1). */

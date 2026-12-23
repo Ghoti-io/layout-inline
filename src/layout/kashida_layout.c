@@ -159,6 +159,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
       return GLAYINLINE_OK;
     }
     out[m] = gw[i];
+    out[m].unit = p->unit_count;   // none of the paragraph's
     ocp[m] = cp;
     if (cp == SIZE_MAX) {
       if (gw[i].glyph == 0 || gw[i].advance <= 0) {
@@ -177,10 +178,10 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
   }
   // Spacing was added to the paragraph's glyphs, one to a unit: do the same here.
   {
-    const GFNT_F26Dot6 spacing = p->styles[pr->span].letter_spacing;
-    const GFNT_F26Dot6 word_spacing = p->styles[pr->span].word_spacing;
+    const LI_Length spacing = p->styles[pr->span].letter_spacing;
+    const LI_Length word_spacing = p->styles[pr->span].word_spacing;
 
-    if (spacing) {
+    if (spacing.steps || spacing.part) {
       for (size_t v = pt->lo; v <= pt->hi; v++) {
         const Unit * x = &p->units[v];
         size_t pick = SIZE_MAX;
@@ -189,31 +190,24 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
           if (ocp[i] != SIZE_MAX && ocp[i] >= x->cp_start && ocp[i] < x->cp_end) pick = i;   // its rightmost glyph
         }
         if (pick != SIZE_MAX) {
-          const GFNT_F26Dot6 each = glayinline_lay_unit_spacing(p->cps, x->cp_start, x->cp_end, spacing);
-          const int64_t advance = (int64_t)out[pick].advance + each;
-          if (advance < INT32_MIN || advance > INT32_MAX) {
+          if (!glayinline_lay_space_glyph(&out[pick], glayinline_lay_unit_spacing(p->cps, x->cp_start, x->cp_end, spacing))) {
             return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, out[pick].glyph,
                 "letter spacing overflows a reshaped glyph advance");
           }
-          out[pick].advance = (GFNT_F26Dot6)advance;
-          out[pick].spacing = (GFNT_F26Dot6)((int64_t)out[pick].spacing + each);
         }
       }
     }
-    if (word_spacing) {
+    if (word_spacing.steps || word_spacing.part) {
       for (size_t v = pt->lo; v <= pt->hi; v++) {
         const Unit * x = &p->units[v];
 
         if (x->cp_end == x->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[x->cp_start])) {
           for (size_t i = 0; i < m; i++) {
             if (ocp[i] == x->cp_start) {
-              const int64_t advance = (int64_t)out[i].advance + word_spacing;
-              if (advance < INT32_MIN || advance > INT32_MAX) {
+              if (!glayinline_lay_space_glyph(&out[i], word_spacing)) {
                 return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, out[i].glyph,
                     "word spacing overflows a reshaped glyph advance");
               }
-              out[i].advance = (GFNT_F26Dot6)advance;
-              out[i].spacing = (GFNT_F26Dot6)((int64_t)out[i].spacing + word_spacing);
               break;
             }
           }
@@ -221,6 +215,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
       }
     }
   }
+  glayinline_lay_spread_parts(out, m);
   for (size_t i = 0; i < m; i++) {
     grown += out[i].advance;
   }

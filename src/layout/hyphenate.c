@@ -55,16 +55,30 @@ const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span,
   return &p->hyphen_cp[span];
 }
 
-GFNT_F26Dot6 glayinline_lay_hyphen_spacing(const LI_Paragraph * p, const Unit * last) {
+LI_Length glayinline_lay_hyphen_spacing(const LI_Paragraph * p, const Unit * last) {
   const PRun * run = &p->runs[last->run];
   size_t count;
   const uint32_t * text = glayinline_lay_hyphen_text(p, run->span, &count);
 
-  return (run->level & 1) ? glayinline_lay_unit_spacing(text, 0, count, p->styles[run->span].letter_spacing) : 0;
+  return (run->level & 1) ? glayinline_lay_unit_spacing(text, 0, count, p->styles[run->span].letter_spacing) : (LI_Length){0, 0};
 }
 
-int64_t glayinline_lay_hyphen_room(const LI_Paragraph * p, const Unit * last) {
-  return (int64_t)p->hyphen_width[p->runs[last->run].span] + glayinline_lay_hyphen_spacing(p, last);
+int64_t glayinline_lay_hyphen_room(const LI_Paragraph * p, const Unit * last, int64_t * part) {
+  const size_t span = p->runs[last->run].span;
+  const LI_Length spacing = glayinline_lay_hyphen_spacing(p, last);
+
+  *part = (int64_t)p->hyphen_part[span] + spacing.part;
+  return (int64_t)p->hyphen_width[span] + spacing.steps;
+}
+
+int64_t glayinline_lay_hyphen_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, const Unit * last,
+    LI_Part width_part) {
+  int64_t part;
+  const int64_t room = glayinline_lay_hyphen_room(p, last, &part);
+
+  if (!part) return room;
+  return room + glayinline_lay_objects_over(p, start, hang_from, end, width_part, part)
+      - glayinline_lay_room_over(p, start, hang_from, end, width_part);
 }
 
 /**
@@ -210,10 +224,11 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     return r;
   }
   p->hyphen_width = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_width);
+  p->hyphen_part = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_part);
   p->hyphen_cp = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_cp);
   p->hyphen_face = a->calloc_fn(a->ctx, p->span_count, sizeof *p->hyphen_face);
   wanted = a->calloc_fn(a->ctx, p->span_count, sizeof *wanted);
-  if (!p->hyphen_width || !p->hyphen_cp || !p->hyphen_face || !wanted) {
+  if (!p->hyphen_width || !p->hyphen_part || !p->hyphen_cp || !p->hyphen_face || !wanted) {
     a->free_fn(a->ctx, wanted);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for hyphenation");
   }
@@ -267,6 +282,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
     r = glayinline_lay_shape_string_face(p, i, p->hyphen_face[i], 0, text, length, g, &count, &width, &run,
         -1, -1, ELL_GLYPHS, error);
     p->hyphen_width[i] = width;
+    p->hyphen_part[i] = (LI_Part)glayinline_lay_glyphs_part(g, count);
     if (count > p->hyphen_glyphs) {
       p->hyphen_glyphs = count;
     }

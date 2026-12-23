@@ -163,9 +163,10 @@ GLAYINLINE_Result glayinline_lay_shape_string_face(const LI_Paragraph * p, size_
         pg->glyph = sg->glyph;
         pg->cluster = (uint32_t)sg->cluster;
       }
-      *total += pg->advance;
     }
   }
+  glayinline_lay_spread_parts(glyphs, *count);
+  for (size_t g = 0; g < *count; g++) *total += glyphs[g].advance;
   gfnt_face_runs_free(&fr);
   return r;
 }

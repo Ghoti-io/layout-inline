@@ -90,6 +90,11 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
   return any;
 }
 
+/** Whether two lengths are one, whichever steps they are rounded to. */
+static bool same_length(GFNT_F26Dot6 a, LI_Part a_part, GFNT_F26Dot6 b, LI_Part b_part) {
+  return ((int64_t)a - b) * LI_PART_ONE == (int64_t)b_part - a_part;
+}
+
 /** Whether @p glyphs are exactly the paragraph's own for the units [s, e]: then there is nothing to replace. */
 static bool window_unchanged(const LI_Paragraph * p, size_t s, size_t e, const PGlyph * glyphs, size_t count) {
   const bool rtl = (p->runs[p->units[s].run].level & 1) != 0;
@@ -102,8 +107,8 @@ static bool window_unchanged(const LI_Paragraph * p, size_t s, size_t e, const P
   for (size_t g = 0; g < count; g++) {
     const PGlyph * a = &p->glyphs[lo + g], * b = &glyphs[g];
 
-    if (a->glyph != b->glyph || a->cluster != b->cluster || a->advance != b->advance || a->dx != b->dx
-        || a->dy != b->dy || a->spacing != b->spacing) {
+    if (a->glyph != b->glyph || a->cluster != b->cluster || !same_length(a->advance, a->part, b->advance, b->part) || a->dx != b->dx
+        || a->dy != b->dy || !same_length(a->spacing, a->spacing_part, b->spacing, b->spacing_part)) {
       return false;
     }
   }
@@ -208,6 +213,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   size_t * of;
   size_t made;
   int64_t sum = 0;
+  bool unchanged = false;
 
   *ok = false;
   *width = 0;
@@ -286,22 +292,18 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
         const size_t cp = cp_lo + (fr.runs[0].run.glyphs[g].cluster < cp_hi - cp_lo
             ? fr.runs[0].run.glyphs[g].cluster : 0);
         PGlyph * last = &glyphs[h - 1];
-        const int64_t extra = p->collapsed && p->collapsed[cp] ? 0
+        const LI_Length extra = p->collapsed && p->collapsed[cp] ? (LI_Length){0, 0}
             : glayinline_lay_unit_spacing(p->cps, cp, p->units[of[g]].cp_end, p->styles[p->runs[p->units[of[g]].run].span].letter_spacing);
-        const int64_t advance = (int64_t)last->advance + extra;
 
-        if (advance < INT32_MIN || advance > INT32_MAX
-            || !glayinline_lay_space_capitals(&glyphs[g], h - 1 - g, (GFNT_F26Dot6)extra)) {
+        if (!glayinline_lay_space_glyph(last, extra) || !glayinline_lay_space_capitals(&glyphs[g], h - 1 - g, extra)) {
           r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, last->glyph,
               "letter spacing overflows a glyph advance");
-        }
-        else {
-          last->advance = (GFNT_F26Dot6)advance;
-          last->spacing = (GFNT_F26Dot6)((int64_t)last->spacing + extra);
         }
       }
       g = h;
     }
+    if (r == GLAYINLINE_OK) unchanged = window_unchanged(p, s, e, glyphs, count);
+    glayinline_lay_spread_parts(glyphs, count);
     for (size_t g = 0; g < count; g++) {
       sum += glyphs[g].advance;
     }
@@ -312,7 +314,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
         "a reshaped stretch is longer than the layout can hold");
   }
   // Where the cut changes nothing after all (the flag only says it may), the paragraph's glyphs stand.
-  if (r == GLAYINLINE_OK && !window_unchanged(p, s, e, glyphs, made)) {
+  if (r == GLAYINLINE_OK && !unchanged) {
     const size_t was = rtl ? p->units[s].g_hi - p->units[e].g_lo : p->units[e].g_hi - p->units[s].g_lo;
 
     r = add_windows(p, s, e, glyphs, of, made, out, ok, error);
@@ -384,6 +386,9 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
     for (size_t j = first[i]; j <= last[i]; j++) {
       was += p->units[j].width;
     }
+    /* The stretch has its own steps for what is left out of it, not the ones its units took on this line. */
+    was += (GFNT_F26Dot6)(glayinline_lay_part_steps(glayinline_lay_line_part(p, ua, last[i] + 1))
+        - glayinline_lay_part_steps(glayinline_lay_line_part(p, ua, first[i])));
     out->delta += width - was;
   }
   if (r != GLAYINLINE_OK) {

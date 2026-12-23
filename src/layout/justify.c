@@ -43,7 +43,7 @@
 
 /** Whether a unit is a letter of a cursive script. */
 static bool joins(const LI_Paragraph * p, const Unit * u) {
-  return !u->object && glayinline_lay_letter_spacing_for(p->cps[u->cp_start], 1) == 0;
+  return !u->object && glayinline_lay_letter_spacing_for(p->cps[u->cp_start], (LI_Length){1, 0}).steps == 0;
 }
 
 /** Mark the opportunity between unit @p j, which has glyphs, and the next: on the glyph at the edge where it opens. */

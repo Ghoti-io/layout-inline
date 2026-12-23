@@ -48,7 +48,8 @@ static bool is_space(const LI_Paragraph * p, size_t j) {
 static int64_t blank_of_mark(const LI_Paragraph * p, size_t j, bool end) {
   const Unit * u = &p->units[j];
   const TextSpacingPunctuation kind = glayinline_lay_text_spacing_punctuation(p, u);
-  const int64_t advance = (int64_t)u->base_width - p->styles[p->runs[u->run].span].letter_spacing;
+  const LI_Length spacing = p->styles[p->runs[u->run].span].letter_spacing;
+  const int64_t advance = (int64_t)u->base_width - spacing.steps + glayinline_lay_part_steps((int64_t)u->part - spacing.part);
 
   if (!glayinline_lay_text_spacing_fullwidth(p, u)) return 0;
   if (kind == TEXT_SPACING_MIDDLE) return advance / 4;
@@ -85,9 +86,13 @@ bool glayinline_lay_ruby_over_spaces(const LI_Paragraph * p, const PAnnotation *
 /** The room that ruby has made on one side of its base, as far as every annotation over the base may leave it. */
 static int64_t wanted(const LI_Paragraph * p, const PAnnotation * head, bool end) {
   GFNT_F26Dot6 lead, trail;
-  int64_t base = head->base_edges, most;
+  int64_t base = head->base_edges, part = 0, most;
 
-  for (size_t u = head->unit_start; u < head->unit_end; u++) base += p->units[u].base_width;
+  for (size_t u = head->unit_start; u < head->unit_end; u++) {
+    base += p->units[u].base_width;
+    part += p->units[u].part;
+  }
+  base += glayinline_lay_part_steps(part);
   if (base <= 0) return 0;   /* nothing stands under it for it to hang from, as in glayinline_lay_ruby_overhang() */
   glayinline_lay_ruby_unit_space(p, head, end ? head->unit_end - 1 : head->unit_start, head->break_extra, &lead, &trail);
   most = end ? trail : lead;
@@ -135,7 +140,7 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
   at->ends = 0;
   if (!p->ruby_over_spaces) return;
   if (unit <= line_start) {
-    at->blank = at->given = 0;
+    at->blank = at->blank_part = at->given = 0;
     at->after = 0;
     return;
   }
@@ -148,7 +153,7 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
 
   /* A closing mark is trimmed by what comes after it. */
   if (glayinline_lay_text_spacing_half_ic(p, unit - 1) > 0
-      && glayinline_lay_text_spacing_trim_close_pair(p, unit - 1, unit)) at->blank = 0;
+      && glayinline_lay_text_spacing_trim_close_pair(p, unit - 1, unit)) at->blank = at->blank_part = 0;
   if (at->after) {
     int64_t room = at->given;
     bool on = false;
@@ -163,7 +168,7 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
     else {
       room = at->blank + part;
       if (space && !apart && !u->tab) {
-        room += u->width;
+        room += u->width + glayinline_lay_part_steps(at->blank_part + u->part);
         on = true;
       }
       if (wants) {
@@ -222,16 +227,22 @@ void glayinline_lay_ruby_past(const LI_Paragraph * p, size_t unit, int64_t advan
   if (!p->ruby_over_spaces || u->collapsed_away) return;
   if (annotated(p, unit, false)) {
     size_t i;
-    at->blank = at->given = 0;
+    at->blank = at->blank_part = at->given = 0;
     at->after = next_head(p, 0, unit + 1, true, &i) ? unit + 1 : 0;
     return;
   }
   if (is_space(p, unit)) {
     const int64_t room = u->tab ? advance - u->edge_before - u->edge_after : u->width;
     /* A box that begins or ends at it parts it from what was before. */
-    if (at->blank && unit > 0 && parted(p, unit)) at->blank = 0;
-    if (room > 0) at->blank += room;
+    if (at->blank && unit > 0 && parted(p, unit)) at->blank = at->blank_part = 0;
+    if (room > 0) {
+      /* The blank room is the nearest step of its exact length, as the line's is, and not the sum of each space's. */
+      const int64_t rest = at->blank_part + (u->tab ? 0 : u->part), steps = glayinline_lay_part_steps(rest);
+      at->blank += room + steps;
+      at->blank_part = rest - steps * LI_PART_ONE;
+    }
     return;
   }
   at->blank = annotated(p, unit, true) ? 0 : blank_of_mark(p, unit, true);
+  at->blank_part = 0;
 }

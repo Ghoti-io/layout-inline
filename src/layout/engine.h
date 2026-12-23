@@ -97,6 +97,12 @@ typedef struct LI_LineHeight {
 typedef int32_t LI_Part;
 #define LI_PART_ONE ((int64_t)1 << 30)
 
+/** A length along the line: the nearest step, and the part of one left out. */
+typedef struct LI_Length {
+  GFNT_F26Dot6 steps;
+  LI_Part part;
+} LI_Length;
+
 /** A room along the line: the nearest step, and the part of one left out. */
 typedef struct LI_Room {
   GFNT_F26Dot6 width;
@@ -195,7 +201,7 @@ typedef struct LI_TextStyle {
    * It is added to the advance of the last glyph of each cluster, in reading
    * order. Ligatures are not switched off, as CSS does.
    */
-  GFNT_F26Dot6 letter_spacing;
+  LI_Length letter_spacing;
   LI_LineHeight line_height; ///< Zero is NORMAL; other kinds use nonnegative 16.16 or 26.6 values.
   GLAYINLINE_Alignment alignment; ///< Zero is BASELINE.
   GLAYINLINE_BaselineShift baseline_shift; ///< Zero is NONE.
@@ -204,7 +210,7 @@ typedef struct LI_TextStyle {
   /** Optional object descriptor. Non-NULL only for a span of exactly one U+FFFC. */
   const LI_InlineObject * inline_object;
   /** Extra space after U+0020 word separators, in 26.6 pixels (negative tightens it). */
-  GFNT_F26Dot6 word_spacing;
+  LI_Length word_spacing;
   /** CSS `text-transform`; zero preserves source text. */
   GLAYINLINE_TextTransform text_transform;
   /** Language-specific casing for text_transform; zero uses default Unicode rules. */

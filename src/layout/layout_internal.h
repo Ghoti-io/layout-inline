@@ -381,6 +381,7 @@ struct LI_Paragraph {
   bool ruby_over_spaces;   // some ruby wider than its base is `ruby-overhang: spaces`
   size_t * hidden_ruby; ///< The indices of the rubies that are not shown.
   size_t hidden_ruby_count;
+  LI_Part * hyphen_part;       // per span: what the grid leaves out of hyphen_width
   GFNT_F26Dot6 * hyphen_width; // per span: the hyphen's width, or 0 when no point is in the span
   uint32_t * hyphen_cp;        // per span: the character it is set with
   size_t * hyphen_face;        // per span: the face of its list that has it
@@ -689,7 +690,7 @@ bool glayinline_lay_is_ideographic(uint32_t cp);
 bool glayinline_lay_is_word_separator(uint32_t cp);
 
 /** The letter-spacing a character takes: @p spacing, or 0 for a letter that joins its neighbours (cursive scripts). */
-GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing);
+LI_Length glayinline_lay_letter_spacing_for(uint32_t cp, LI_Length spacing);
 
 /**
  * Whether the gap between units @p j and @p j + 1 is set at the start of the second, and not at the end of the first. Spacing is put in
@@ -700,12 +701,14 @@ bool glayinline_lay_gap_is_of_next(const LI_Paragraph * p, size_t j);
  * The letter-spacing after the characters [@p lo, @p hi), which are one: its first that is no formatting character (Cf) says it,
  * and there is none where all are, "as if those characters did not exist in the document" (CSS Text 3, 8.2).
  */
-GFNT_F26Dot6 glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, GFNT_F26Dot6 spacing);
+LI_Length glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, LI_Length spacing);
+/** Put @p spacing after @p glyph. False where its advance would overflow. */
+bool glayinline_lay_space_glyph(PGlyph * glyph, LI_Length spacing);
 /**
  * Put @p spacing after each capital of the @p count glyphs, which are a character's but its last: a character whose synthetic
  * small capitals are several (U+FB03 has three) is that many letters. False where an advance would overflow.
  */
-bool glayinline_lay_space_capitals(PGlyph * glyphs, size_t count, GFNT_F26Dot6 spacing);
+bool glayinline_lay_space_capitals(PGlyph * glyphs, size_t count, LI_Length spacing);
 uint32_t glayinline_lay_autospace_base_cp(const LI_Paragraph * p, const Unit * unit);
 GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right);
@@ -772,6 +775,12 @@ int64_t glayinline_lay_tab_stop(const LI_Paragraph * p, const Unit * u);
  * parts left out have added up to one, the glyph at hand takes it. Returns what the sum leaves out.
  */
 LI_Part glayinline_lay_spread_parts(PGlyph * glyphs, size_t count);
+/** What the grid leaves out of the advances of @p count glyphs, summed. */
+static inline int64_t glayinline_lay_glyphs_part(const PGlyph * glyphs, size_t count) {
+  int64_t part = 0;
+  for (size_t g = 0; g < count; g++) part += glyphs[g].part;
+  return part;
+}
 /** What the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
 int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end);
 /**
@@ -787,9 +796,12 @@ int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j);
 int64_t glayinline_lay_part_steps(int64_t part);
 /** The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. */
 int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
-/** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with something the grid leaves out, an object, an edge or a
- * tolerance. */
-int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
+/**
+ * glayinline_lay_over() and glayinline_lay_room_over() where the grid leaves something out or there is a tolerance: @p with is what it
+ * leaves out of what stands on the line besides, a hyphen or a mark.
+ */
+int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part,
+    int64_t with);
 /** glayinline_lay_room_over() for what a line fills of its room, and not for whether it fits: the tolerance is no part of it. */
 int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
 /**
@@ -799,12 +811,17 @@ int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t 
  * be too long (::GLAYINLINE_ParagraphOptions::fit_tolerance).
  */
 static inline int64_t glayinline_lay_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part) {
-  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part) : 0;
+  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part, 0) : 0;
+}
+/** The same with something on the line besides, of which the grid leaves @p with out. */
+static inline int64_t glayinline_lay_over_with(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part,
+    int64_t with) {
+  return p->objects || with || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part, with) : 0;
 }
 /** The same of a whole line, of which what is from @p hang_from on hangs, but for its edges. */
 static inline int64_t glayinline_lay_room_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end,
     LI_Part width_part) {
-  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, hang_from, end, width_part) : 0;
+  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, hang_from, end, width_part, 0) : 0;
 }
 /** Past the white space at @p at that a block ellipsis put before it takes away (css-overflow-4). */
 size_t glayinline_lay_past_ellipsis_spaces(const LI_Paragraph * p, size_t at);
@@ -870,11 +887,11 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, LI_Room room,
     size_t * starts, bool * hyphened, size_t * cand_at, GFNT_F26Dot6 * cand_fit,
     GFNT_F26Dot6 * band_starts, GFNT_F26Dot6 * band_widths);
 size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
-    LI_Room room, int64_t reserve);
+    LI_Room room, LI_Length reserve);
 void glayinline_lay_rebalance_kept(const LI_Paragraph * p, LI_Room room, size_t kept, size_t limit,
-    GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened);
+    LI_Length reserve, size_t * starts, bool * hyphened);
 size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, LI_Room room,
-    GFNT_F26Dot6 reserve);
+    LI_Length reserve);
 
 /* paragraph.c */
 GLAYINLINE_Result glayinline_lay_glyph_ink(PGlyph * pg, const GFNT_Face * face, const GFNT_Variation * variation,
@@ -1162,7 +1179,8 @@ typedef struct {
   size_t cursor;
   int phase;            // of the gives at one unit: what hangs over one neighbor, over spaces after, over spaces before
   size_t after;         // the unit after a base that hangs over the spaces which began there, or 0
-  int64_t blank;        // the blank room that ends before the unit at hand
+  int64_t blank;        // the blank room that ends before the unit at hand, to the nearest step
+  int64_t blank_part;   // what the grid leaves out of it
   int64_t given;        // how much of it the base before it hangs over
   size_t ends;          // @c after, for the gives at this unit
   int64_t given_now, before, sum;
@@ -1279,9 +1297,15 @@ const uint32_t * glayinline_lay_hyphen_text(const LI_Paragraph * p, size_t span,
  * The letter-spacing between the hyphen after unit @p last and that unit. A unit's spacing is on its right: in left-to-right
  * text it is there already, and in right-to-left text, where the hyphen is on the left, it is the hyphen's own.
  */
-GFNT_F26Dot6 glayinline_lay_hyphen_spacing(const LI_Paragraph * p, const Unit * last);
-/** What the hyphen after unit @p last takes of a line, its letter-spacing with it. */
-int64_t glayinline_lay_hyphen_room(const LI_Paragraph * p, const Unit * last);
+LI_Length glayinline_lay_hyphen_spacing(const LI_Paragraph * p, const Unit * last);
+/** What the hyphen after unit @p last takes of a line, its letter-spacing with it, and in @p part what the grid leaves out. */
+int64_t glayinline_lay_hyphen_room(const LI_Paragraph * p, const Unit * last, int64_t * part);
+/**
+ * The room the hyphen after unit @p last adds to the line [@p start, @p end), of which what is from @p hang_from on hangs, where
+ * that is held to a room that leaves @p width_part out: with glayinline_lay_room_over() of the line without it.
+ */
+int64_t glayinline_lay_hyphen_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, const Unit * last,
+    LI_Part width_part);
 
 /**
  * How far from the line's baseline (its center, in a vertical line) the content area of units

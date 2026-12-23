@@ -1052,7 +1052,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     glayinline_lay_units_of(p, p->cp_byte[base_cp_start], p->cp_byte[base_cp_end], &u, &end);
     if (u < end && !p->units[end - 1].combined && !p->units[end - 1].object) {
       const Unit * last = &p->units[end - 1];
-      hi -= glayinline_lay_unit_spacing(p->cps, last->cp_start, last->cp_end, p->styles[p->runs[last->run].span].letter_spacing);
+      hi -= glayinline_lay_unit_spacing(p->cps, last->cp_start, last->cp_end, p->styles[p->runs[last->run].span].letter_spacing).steps;
     }
   }
   target = hi - lo;

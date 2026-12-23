@@ -964,6 +964,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->annotation_ends);
   allocator->free_fn(allocator->ctx, p->hidden_ruby);
   allocator->free_fn(allocator->ctx, p->hyphen_width);
+  allocator->free_fn(allocator->ctx, p->hyphen_part);
   allocator->free_fn(allocator->ctx, p->hyphen_cp);
   allocator->free_fn(allocator->ctx, p->hyphen_face);
   allocator->free_fn(allocator->ctx, p->kpoints);
@@ -986,7 +987,8 @@ bool glayinline_lay_is_word_separator(uint32_t cp) {
       || cp == 0x1091F;
 }
 
-GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing) {
+LI_Length glayinline_lay_letter_spacing_for(uint32_t cp, LI_Length spacing) {
+  const LI_Length none = {0, 0};
   /* Letters that join are not spaced apart: a gap between them breaks the join, and CSS Text 3, 7.2.1, says a user
    * agent that cannot lengthen the joins must not space any pair of a cursive script's letters. A character that
    * connects (a letter, the tatweel, the joiner) or is of a script that joins is left alone; the space, the
@@ -997,7 +999,7 @@ GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing
 
   if (joining == GUNI_JT_DUAL_JOINING || joining == GUNI_JT_RIGHT_JOINING || joining == GUNI_JT_LEFT_JOINING
       || joining == GUNI_JT_JOIN_CAUSING) {
-    return 0;
+    return none;
   }
   switch (guni_script(cp)) {
     case GUNI_SCRIPT_ARABIC:
@@ -1014,7 +1016,7 @@ GFNT_F26Dot6 glayinline_lay_letter_spacing_for(uint32_t cp, GFNT_F26Dot6 spacing
     case GUNI_SCRIPT_OLD_SOGDIAN:
     case GUNI_SCRIPT_CHORASMIAN:
     case GUNI_SCRIPT_OLD_UYGHUR:
-      return 0;
+      return none;
     default:
       return spacing;
   }
@@ -1046,23 +1048,32 @@ static void compose_glyphs(PGlyph * glyphs, size_t count, const PRun * run) {
     }
     pg->advance = g + 1 == count ? run->size : 0;
     pg->spacing = 0;
+    pg->part = pg->spacing_part = 0;
     across += advance;
   }
 }
 
-GFNT_F26Dot6 glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, GFNT_F26Dot6 spacing) {
+LI_Length glayinline_lay_unit_spacing(const uint32_t * cps, size_t lo, size_t hi, LI_Length spacing) {
   while (lo < hi && guni_general_category(cps[lo]) == GUNI_GC_CF) lo++;
-  return lo < hi ? glayinline_lay_letter_spacing_for(cps[lo], spacing) : 0;
+  return lo < hi ? glayinline_lay_letter_spacing_for(cps[lo], spacing) : (LI_Length){0, 0};
 }
 
-bool glayinline_lay_space_capitals(PGlyph * glyphs, size_t count, GFNT_F26Dot6 spacing) {
-  for (size_t g = 0; spacing && g < count; g++) {
-    const int64_t advance = (int64_t)glyphs[g].advance + spacing;
+bool glayinline_lay_space_glyph(PGlyph * glyph, LI_Length spacing) {
+  const int64_t part = (int64_t)glyph->part + spacing.part, carry = glayinline_lay_part_steps(part);
+  const int64_t advance = (int64_t)glyph->advance + spacing.steps + carry;
 
+  if (advance < INT32_MIN || advance > INT32_MAX) return false;
+  glyph->advance = (GFNT_F26Dot6)advance;
+  glyph->part = (LI_Part)(part - carry * LI_PART_ONE);
+  glyph->spacing = (GFNT_F26Dot6)((int64_t)glyph->spacing + spacing.steps);
+  glyph->spacing_part += spacing.part;
+  return true;
+}
+
+bool glayinline_lay_space_capitals(PGlyph * glyphs, size_t count, LI_Length spacing) {
+  for (size_t g = 0; (spacing.steps || spacing.part) && g < count; g++) {
     if (!(glyphs[g].synthetic & GFNT_SYNTHETIC_SMALL_CAP) || !glyphs[g].advance) continue;
-    if (advance < INT32_MIN || advance > INT32_MAX) return false;
-    glyphs[g].advance = (GFNT_F26Dot6)advance;
-    glyphs[g].spacing = (GFNT_F26Dot6)((int64_t)glyphs[g].spacing + spacing);
+    if (!glayinline_lay_space_glyph(&glyphs[g], spacing)) return false;
   }
   return true;
 }
@@ -1141,22 +1152,14 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     if (u->g_hi > u->g_lo) {
       for (size_t g = u->g_lo; g < u->g_hi; g++) p->glyphs[g].unit = i;
       // No spacing in or after a composition (measured: Chromium 154 and Firefox 153.4 add neither).
-      const int64_t extra = u->combined ? 0
-          : (int64_t)glayinline_lay_unit_spacing(cps, u->cp_start, u->cp_end, style->letter_spacing)
-          + (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(cps[u->cp_start])
-              ? style->word_spacing : 0);
+      const bool word = !u->combined && u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(cps[u->cp_start]);
+      const LI_Length letter = u->combined ? (LI_Length){0, 0}
+          : glayinline_lay_unit_spacing(cps, u->cp_start, u->cp_end, style->letter_spacing);
       // On the right of the unit in right-to-left text too (as Chromium), so the marks beside a base stay on it.
       PGlyph * last = &p->glyphs[u->g_hi - 1];
-      const int64_t advance = (int64_t)last->advance + extra;
 
-      if (advance < INT32_MIN || advance > INT32_MAX) {
-        return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, last->glyph,
-            "letter or word spacing overflows a glyph advance");
-      }
-      last->advance = (GFNT_F26Dot6)advance;
-      last->spacing = (GFNT_F26Dot6)((int64_t)last->spacing + extra);
-      if (!u->combined && !glayinline_lay_space_capitals(&p->glyphs[u->g_lo], u->g_hi - 1 - u->g_lo,
-              glayinline_lay_unit_spacing(cps, u->cp_start, u->cp_end, style->letter_spacing))) {
+      if (!glayinline_lay_space_glyph(last, letter) || (word && !glayinline_lay_space_glyph(last, style->word_spacing))
+          || !glayinline_lay_space_capitals(&p->glyphs[u->g_lo], u->g_hi - 1 - u->g_lo, letter)) {
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, last->glyph,
             "letter or word spacing overflows a glyph advance");
       }
@@ -3463,17 +3466,17 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   unit->g_hi = p->glyph_count + 1;
   unit->object = true;
   unit->leader = glyph->leader = object->leader;
-  if ((int64_t)object->advance + style->letter_spacing < INT32_MIN
-      || (int64_t)object->advance + style->letter_spacing > INT32_MAX) {
+  if ((int64_t)object->advance + style->letter_spacing.steps < INT32_MIN
+      || (int64_t)object->advance + style->letter_spacing.steps > INT32_MAX) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, p->cp_byte[start], GFNT_GLYPH_NONE,
         "an inline object advance exceeds the supported layout range");
     return r;
   }
-  unit->width = (GFNT_F26Dot6)((int64_t)object->advance + style->letter_spacing);
+  unit->width = (GFNT_F26Dot6)((int64_t)object->advance + style->letter_spacing.steps);
   unit->base_width = unit->width;
   unit->part = p->glyphs[p->glyph_count].part = object->advance_part;
   p->glyphs[p->glyph_count].advance = unit->width;
-  p->glyphs[p->glyph_count].spacing = style->letter_spacing;
+  p->glyphs[p->glyph_count].spacing = style->letter_spacing.steps;
   p->glyph_count++;
   p->run_count++;
   return r;

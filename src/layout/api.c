@@ -676,8 +676,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   o->metrics_step = s->metrics_step * c->scale;
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = exact_in(s->size, c->scale, false, &o->exact_size)) != GLAYINLINE_OK
-      || (r = to26(letter_spacing, c->scale, true, &o->letter_spacing)) != GLAYINLINE_OK
-      || (r = to26(held_spacing(c, s->word_spacing), c->scale, true, &o->word_spacing)) != GLAYINLINE_OK
+      || (r = to26(letter_spacing, c->scale, true, &o->letter_spacing.steps)) != GLAYINLINE_OK
+      || (r = to26(held_spacing(c, s->word_spacing), c->scale, true, &o->word_spacing.steps)) != GLAYINLINE_OK
       || (r = to26(held_longest(c, s->line_padding, 2, API_ALONG, &c->along, &c->line_padding), c->scale, true,
               &o->line_padding)) != GLAYINLINE_OK
       || (r = align_in(s->baseline_shift, shift_of(c, s->baseline_shift, s->baseline_shift_value), c->scale, &o->baseline_shift_value,
@@ -3058,7 +3058,7 @@ GLAYINLINE_Result glayinline_layout_block_ellipsis_cut(const GLAYINLINE_Paragrap
   while (start < p->unit_count && p->cp_byte[p->units[start].cp_start] < l->start) start++;
   for (end = start; end < p->unit_count && p->cp_byte[p->units[end].cp_start] < l->end; end++) {}
   const int64_t room = vertical ? l->box.height : l->box.width;
-  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, l->tab_origin, (LI_Room){(GFNT_F26Dot6)room, l->width_part}, mark);
+  const size_t cut = glayinline_lay_ellipsis_cut(p, start, end, l->tab_origin, (LI_Room){(GFNT_F26Dot6)room, l->width_part}, (LI_Length){mark, 0});
   *byte = cut < p->unit_count ? p->cp_byte[p->units[cut].cp_start] : p->cp_byte[p->length];
   return GLAYINLINE_OK;
 }

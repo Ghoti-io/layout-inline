@@ -139,6 +139,15 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
             }
           }
         }
+        else if (p->objects && slice->src == p->glyphs && glyphs != &slice->src[g] && q == 0) {
+          /* The first glyph of a stroke has the steps of the units it stands for: the line is measured with them. */
+          const KPoint * point = &p->kpoints[state->gk[g] - 1];
+          const int64_t steps = glayinline_lay_part_steps(glayinline_lay_line_part(p, state->unit_start, point->hi + 1))
+              - glayinline_lay_part_steps(glayinline_lay_line_part(p, state->unit_start, point->lo));
+          advance += (GFNT_F26Dot6)steps;
+          natural += (GFNT_F26Dot6)steps;
+          part -= steps * LI_PART_ONE;
+        }
         if (slice->src == p->glyphs) advance -= state->ruby_reclaim[g];
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
             && pg->unit < p->unit_count && state->spacing_trim[pg->unit]) {

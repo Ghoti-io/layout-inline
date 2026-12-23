@@ -419,7 +419,7 @@ bool glayinline_lay_text_spacing_fullwidth(const LI_Paragraph * p, const Unit * 
   }
   /* CSS leaves proportional punctuation alone. A narrow punctuation advance therefore does not
    * acquire a synthetic half-width trim merely because its code point is fullwidth. */
-  int64_t delta = (int64_t)unit->base_width - style->letter_spacing - ic;
+  int64_t delta = (int64_t)unit->base_width - style->letter_spacing.steps - ic;
   if (delta < 0) delta = -delta;
   return delta * 8 <= ic;
 }

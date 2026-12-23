@@ -216,7 +216,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     if (must_end) fit += content_trail;
     if (j + 1 == limit && limit < p->unit_count && u->hyphen) {
       /* A stop at a hyphenation point ends the line with its hyphen, so the hyphen has to fit as at any other break. */
-      fit += glayinline_lay_hyphen_room(p, u);
+      fit += glayinline_lay_hyphen_over(p, start, j + 1, j + 1, u, room.part);
     }
     if (u->hard) {
       result.end = j + 1;
@@ -250,7 +250,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         const Unit * c = &p->units[cand_at[k - 1]];
 
         if ((!c->hyphen && !c->line_trail)
-            || cand_fit[k - 1] + (c->hyphen ? glayinline_lay_hyphen_room(p, c) : 0) <= width) {
+            || cand_fit[k - 1] + (c->hyphen ? glayinline_lay_hyphen_over(p, start, cand_at[k - 1] + 1, cand_at[k - 1] + 1, c, room.part) : 0)
+                <= width) {
           break;
         }
         k--;
@@ -526,20 +527,21 @@ static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_
 }
 
 /** Width of a candidate line, to hold to the room @p available less @p part, excluding collapsed hanging spaces and
- *  its forced break unit. */
-static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t end,
-    bool hyphenate, int64_t tab_origin, int64_t available, LI_Part part) {
-  int64_t width = 0;
+ *  its forced break unit. A mark is to stand on it too, of which the grid leaves @p with out; its steps are the caller's to add. */
+static int64_t balanced_line_width_with(const LI_Paragraph * p, size_t start, size_t end,
+    bool hyphenate, int64_t tab_origin, int64_t available, LI_Part part, int64_t with) {
+  int64_t width = 0, hyphen = 0, hyphen_part = 0;
   size_t content_end = end;
 
   if (content_end > start && p->units[content_end - 1].hard) content_end--;
   while (content_end > start && p->units[content_end - 1].space
       && glayinline_lay_spaces_hang(p, &p->units[content_end - 1])) content_end--;
-  width = units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, part);
-  if (content_end > start) width += p->units[content_end - 1].line_trail;
   if (hyphenate && content_end > start && p->units[content_end - 1].hyphen) {
-    width += glayinline_lay_hyphen_room(p, &p->units[content_end - 1]);
+    hyphen = glayinline_lay_hyphen_room(p, &p->units[content_end - 1], &hyphen_part);
   }
+  width = units_width(p, start, content_end, tab_origin) + hyphen
+      + glayinline_lay_over_with(p, start, content_end, part, with + hyphen_part);
+  if (content_end > start) width += p->units[content_end - 1].line_trail;
   if (!hyphenate) {
     size_t last;
 
@@ -562,6 +564,11 @@ static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t 
     }
   }
   return width;
+}
+
+static int64_t balanced_line_width(const LI_Paragraph * p, size_t start, size_t end,
+    bool hyphenate, int64_t tab_origin, int64_t available, LI_Part part) {
+  return balanced_line_width_with(p, start, end, hyphenate, tab_origin, available, part, 0);
 }
 
 bool glayinline_lay_zone_refuses(const LI_Paragraph * p, size_t start, size_t end, LI_Room room, int64_t tab_origin) {
@@ -675,7 +682,7 @@ typedef struct {
   size_t first_line;
   LI_Room room;
   size_t reserve_line;   ///< The line that also holds the truncation mark, or SIZE_MAX.
-  GFNT_F26Dot6 reserve;  ///< The mark's advance.
+  LI_Length reserve;     ///< The mark's advance.
 } GroupPlace;
 
 static BalanceVerdict group_line_fits(void * ctx, size_t slot, size_t start, size_t end, bool hyphenated,
@@ -684,9 +691,9 @@ static BalanceVerdict group_line_fits(void * ctx, size_t slot, size_t start, siz
   LI_Band band = measure_band(place->room);
 
   if (!glayinline_lay_indent_band(place->p, place->first_line + slot, start, &band)) band = measure_band(place->room);
-  const int64_t used = balanced_line_width(place->p, start, end, hyphenated,
-      glayinline_lay_tab_origin(place->p, start, band.start, band.width, place->room.width), band.width, band.width_part)
-      + (place->first_line + slot == place->reserve_line ? place->reserve : 0);
+  const LI_Length mark = place->first_line + slot == place->reserve_line ? place->reserve : (LI_Length){0, 0};
+  const int64_t used = balanced_line_width_with(place->p, start, end, hyphenated,
+      glayinline_lay_tab_origin(place->p, start, band.start, band.width, place->room.width), band.width, band.width_part, mark.part) + mark.steps;
   /* The space left in the line is what is balanced, and a line with the indent has less room: its width is reported
    * as the width plus the room it lacks against the full measure, which differs from the space left by a constant. */
   *width = used + ((int64_t)place->room.width - band.width);
@@ -737,7 +744,7 @@ size_t glayinline_lay_break_lines_balanced(const LI_Paragraph * p, LI_Room room,
     if (p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && auto_lines > 1 && auto_lines <= 10
         && auto_lines != SIZE_MAX && !p->any_phrase) {
       /* The greedy lines are in place; the optimum replaces them, or they stay. */
-      GroupPlace place = {p, group_first_line, room, SIZE_MAX, 0};
+      GroupPlace place = {p, group_first_line, room, SIZE_MAX, {0, 0}};
       size_t * group_starts = starts + group_first_line;
       bool * group_hyphened = hyphened + group_first_line;
       size_t group_bounds[11];
@@ -941,7 +948,7 @@ static size_t break_lines(const LI_Paragraph * p, LI_Room room,
  * The lines are the stable ones on entry; a group that cannot be balanced keeps them.
  */
 void glayinline_lay_rebalance_kept(const LI_Paragraph * p, LI_Room room, size_t kept, size_t limit,
-    GFNT_F26Dot6 reserve, size_t * starts, bool * hyphened) {
+    LI_Length reserve, size_t * starts, bool * hyphened) {
   if (p->any_phrase) return;
   for (size_t first = 0; first < kept;) {
     size_t last = first + 1;
@@ -969,13 +976,13 @@ void glayinline_lay_rebalance_kept(const LI_Paragraph * p, LI_Room room, size_t 
 /** The end of the line from @p start to @p end once a mark of @p reserve is put at its end in @p room: as many of its
  *  units as fit beside the mark. */
 size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t start, size_t end, LI_Room room,
-    GFNT_F26Dot6 reserve) {
+    LI_Length reserve) {
   LI_Band band = measure_band(room);
 
   if (!glayinline_lay_indent_band(p, line, start, &band)) band = measure_band(room);
   const int64_t tab_origin = glayinline_lay_tab_origin(p, start, band.start, band.width, room.width);
-  while (end > start && balanced_line_width(p, start, end, false, tab_origin, band.width, band.width_part) + reserve
-      > band.width) end--;
+  while (end > start && balanced_line_width_with(p, start, end, false, tab_origin, band.width, band.width_part, reserve.part)
+      + reserve.steps > band.width) end--;
   return end;
 }
 
@@ -995,7 +1002,7 @@ static size_t without_ellipsis_spaces(const LI_Paragraph * p, size_t start, size
  * no-break space or a joiner. @p start when not one of them fits beside the mark.
  */
 size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t end, int64_t tab_origin,
-    LI_Room room, int64_t reserve) {
+    LI_Room room, LI_Length reserve) {
   const GUNI_BreakOptions graphemes = {.kind = GUNI_BREAK_GRAPHEME};
   size_t best = start, last = end < p->unit_count ? end : p->unit_count;
   bool found = false;
@@ -1005,7 +1012,8 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     /* A forced break is an opportunity too: the line's content ends before it, and the mark can follow that. */
     if (!u->hard && !u->opportunity && x < p->unit_count) continue;
     const size_t content_end = without_ellipsis_spaces(p, start, x);
-    if (units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, room.part) + reserve
+    if (units_width(p, start, content_end, tab_origin)
+        + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps
         <= room.width) {
       best = content_end;
       found = true;
@@ -1021,7 +1029,8 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     /* (A cluster of the font's may be part of a grapheme cluster, as a number sign is of the one it begins.) */
     if (x < p->unit_count && !guni_break_at_codepoints(&graphemes, p->cps, p->length, p->units[x].cp_start)) continue;
     const size_t content_end = without_ellipsis_spaces(p, start, x);
-    if (units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, room.part) + reserve
+    if (units_width(p, start, content_end, tab_origin)
+        + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps
         <= room.width) return content_end;
   }
   return start;

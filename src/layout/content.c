@@ -119,15 +119,16 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     int64_t hung_part = 0;
     const int64_t hung_width = ends || last ? glayinline_lay_hung_edges(p, seg, hang_from, j + 1, &hung_part) : 0;
     // A stretch that ends at a hyphenation point ends in the hyphen; the end of the text is not one.
+    int64_t hyphen_part = 0;
     shown = fit + hung_width + (ends ? end_extra : 0) + (u->hyphen && u->opportunity && !last
-                       ? glayinline_lay_hyphen_room(p, u) : 0);
+                       ? glayinline_lay_hyphen_room(p, u, &hyphen_part) : 0);
     if (!u->hard && u->opportunity && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
       if (trim_end && shown >= trim_end) shown -= trim_end;
     }
     if (shown > INT32_MAX || shown < INT32_MIN) return GLAYINLINE_ERR_INVALID;
-    const int64_t ended = fit_part + hung_part + (ends ? end_part : 0);
+    const int64_t ended = fit_part + hung_part + hyphen_part + (ends ? end_part : 0);
     if (whole_width(shown, ended) > widest) {
       widest = whole_width(shown, ended);
     }

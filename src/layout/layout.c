@@ -188,7 +188,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
         && width != LI_LAYOUT_UNBOUNDED) {
       /* css-overflow-4: the lines were broken as `stable`; cut at the clamp, make room for the mark on the last line
        * kept, and balance what is left. */
-      GFNT_F26Dot6 mark = 0;
+      LI_Length mark = {0, 0};
       size_t limit = state->starts[kept];
 
       if (p->ell_count) {
@@ -196,10 +196,11 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
         size_t ell_n = 0;
         PRun ell_run;
         const size_t span = p->runs[p->units[limit - 1].run].span;
-        GLAYINLINE_Result r = glayinline_lay_shape_string(p, span, p->ell, p->ell_count, ell_g, &ell_n, &mark,
+        GLAYINLINE_Result r = glayinline_lay_shape_string(p, span, p->ell, p->ell_count, ell_g, &ell_n, &mark.steps,
             &ell_run, -1, error);
 
         if (r != GLAYINLINE_OK) return r;
+        mark.part = (LI_Part)glayinline_lay_glyphs_part(ell_g, ell_n);
         limit = glayinline_lay_clamp_cut(p, kept - 1, state->starts[kept - 1], limit, room, mark);
       }
       glayinline_lay_rebalance_kept(p, room, kept, limit, mark, state->starts, state->hyphened);
@@ -215,7 +216,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
         memcpy(stable_starts, state->starts, (n + 1) * sizeof *stable_starts);
         memcpy(stable_hyphened, state->hyphened, (n + 1) * sizeof *stable_hyphened);
         glayinline_lay_rebalance_kept(p, room, n + 1, n + 1 < state->line_count ? state->starts[n + 1] : p->unit_count,
-            0, state->starts, state->hyphened);
+            (LI_Length){0, 0}, state->starts, state->hyphened);
         /* A last line that would no longer hold the whole mark is not a balance of the kept text: keep the stable ones. */
         if (state->starts[n] > p->ell_box_lo) {
           memcpy(state->starts, stable_starts, (n + 1) * sizeof *stable_starts);
@@ -228,7 +229,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
       size_t n = 0;
       while (n < state->line_count && state->starts[n] < p->clamp_unit) n++;
       if (n >= 2 && n <= 10 && n < state->line_count && state->starts[n] == p->clamp_unit) {
-        glayinline_lay_rebalance_kept(p, room, n, p->clamp_unit, 0, state->starts, state->hyphened);
+        glayinline_lay_rebalance_kept(p, room, n, p->clamp_unit, (LI_Length){0, 0}, state->starts, state->hyphened);
       }
     }
     GFNT_F26Dot6 top = 0;
@@ -1556,28 +1557,30 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         goto fail;
       }
       hy_run.level = last->level;
-      const GFNT_F26Dot6 apart = glayinline_lay_hyphen_spacing(p, &p->units[ub - 1]);
-      if (hy_n && apart) {
-        const int64_t advance = (int64_t)hy_g[hy_n - 1].advance + apart, width = (int64_t)hy_w + apart;
+      const LI_Length apart = glayinline_lay_hyphen_spacing(p, &p->units[ub - 1]);
+      if (hy_n && (apart.steps || apart.part)) {
+        const GFNT_F26Dot6 own = hy_g[hy_n - 1].advance;
+        const bool spaced = glayinline_lay_space_glyph(&hy_g[hy_n - 1], apart);
+        const int64_t width = (int64_t)hy_w + hy_g[hy_n - 1].advance - own;
 
         /*
          * No spacing a caller gives comes here: one is under 2^30 steps, and with those of its line, which the caller's side
          * holds to 3/2 of 2^30 together (hold_spacing()), one more is under 2^31.
          */
-        if (advance < INT32_MIN || advance > INT32_MAX || width < INT32_MIN || width > INT32_MAX) {
+        if (!spaced || width < INT32_MIN || width > INT32_MAX) {
           r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, hy_g[hy_n - 1].glyph,
               "letter or word spacing overflows a glyph advance");
           goto fail;
         }
-        hy_g[hy_n - 1].advance = (GFNT_F26Dot6)advance;
-        hy_g[hy_n - 1].spacing += apart;
         hy_w = (GFNT_F26Dot6)width;
       }
       hy_line = true;
       natural += hy_w;
     }
+    const int64_t hy_part = hy_line ? glayinline_lay_glyphs_part(hy_g, hy_n) : 0;
     const bool too_long = bounded
-        && natural + glayinline_lay_room_over(p, ua, hang_from, ub, state->width_parts[li]) > line_width;
+        && natural + (hy_part ? glayinline_lay_objects_over(p, ua, hang_from, ub, state->width_parts[li], hy_part)
+                              : glayinline_lay_room_over(p, ua, hang_from, ub, state->width_parts[li])) > line_width;
     if (p->ell_count
         && ((p->options.max_lines && li + 1 == line_count && (more || too_long))
             || (p->options.overflow_ellipsis && too_long))) {
@@ -1592,9 +1595,10 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       }
       if (bounded) {
         GFNT_F26Dot6 room = line_width - ell_w, used = 0;
+        const int64_t ell_part = glayinline_lay_glyphs_part(ell_g, ell_n);
         size_t k = ua;
 
-        while (k < ub && used + ew[k] + glayinline_lay_over(p, ua, k + 1, state->width_parts[li]) <= room) {
+        while (k < ub && used + ew[k] + glayinline_lay_over_with(p, ua, k + 1, state->width_parts[li], ell_part) <= room) {
           used += ew[k];
           k++;
         }
