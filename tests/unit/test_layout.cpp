@@ -23737,6 +23737,64 @@ TEST(LayoutAnchor, ABoxThatEndsWithAnEmptyOneThatHoldsAPositionedOneGoesOnToTheN
       "4, 0 0+4[ | 4, 0 0+1], 1 0+0[]; 2");
 }
 
+/* The edges of boxes at white space that is removed, or hangs, take room on the line, and so in its least and its greatest width. Those
+ * of the first five are Chromium 159's; Firefox 162's are the same but at the end of the text. */
+TEST(LayoutAnchor, EdgesAfterRemovedSpaceAreInTheContentWidths) {
+  const Half half;
+  const struct {
+    const char * name, * text;
+    std::vector<GoingBox> boxes;
+    GLAYINLINE_WhiteSpaceCollapse collapse;
+    double least, greatest;
+  } cases[] = {
+      {"inside the text", "aaaa bbbb", {{0, 5, 0, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 6, 11},
+      {"at the end", "aaaa ", {{0, 5, 0, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 6, 6},
+      {"no space", "aaaa", {{0, 4, 0, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 6, 6},
+      {"an empty box", "aaa bbbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 7, 12},
+      {"an empty box at the end", "aaa ", {{3, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 7, 7},
+      {"cloned", "aaaa bbbb", {{0, 5, 0, 1, 1, false, true}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 6, 11},
+      {"a cloned box of the space alone", "aaaa bbbb", {{4, 5, 0, 1, 1, false, true}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, 6, 11},
+      {"a forced break", "aaa \nb", {{0, 5, 0, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS, 5, 5},
+      {"a break after kept space", "aaa \nb", {{4, 5, 0, 1, 1}}, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, 5, 6},
+  };
+  for (const auto & c : cases) {
+    SCOPED_TRACE(c.name);
+    GLAYINLINE_ParagraphOptions options{};
+    options.white_space_collapse = c.collapse;
+    const GLAYINLINE_TextSpan span = plain_span(half.font, std::strlen(c.text));
+    std::vector<GLAYINLINE_InlineBox> made;
+    std::set<size_t> cuts = {std::strlen(c.text)};
+    for (const GoingBox & b : c.boxes) {
+      made.push_back(box_of(span, b.parent, b.start, b.end, b.edge_start * half.ch, b.edge_end * half.ch, b.clone));
+      cuts.insert({b.start, b.end});
+    }
+    std::vector<GLAYINLINE_TextSpan> spans;
+    size_t at = 0;
+    for (size_t end : cuts) {
+      if (end == at) continue;
+      spans.push_back(span);
+      spans.back().length = end - at;
+      at = end;
+    }
+    Para para(c.text, spans, boxed(made, options));
+    double least = 0, greatest = 0;
+    ASSERT_EQ(glayinline_paragraph_min_content(para.p, &least), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &greatest), GLAYINLINE_OK);
+    EXPECT_NEAR(least / half.ch, c.least, 1e-6);
+    EXPECT_NEAR(greatest / half.ch, c.greatest, 1e-6);
+    // A line as wide as the greatest width holds each line of the text, and none is wider than it.
+    ASSERT_EQ(para.lay(greatest), GLAYINLINE_OK);
+    double widest = 0;
+    for (size_t li = 0; li < para.layout.line_count; li++) widest = std::max(widest, para.layout.lines[li].extent);
+    EXPECT_NEAR(widest, greatest, 1e-6);
+    // Right-aligned, a line's boxes end where the paragraph does: its width is that of what is on it.
+    options.align = GLAYINLINE_ALIGN_RIGHT;
+    Para right(c.text, spans, boxed(made, options));
+    ASSERT_EQ(right.lay(c.least * half.ch), GLAYINLINE_OK);
+    EXPECT_NEAR((right.layout.lines[0].offset + right.layout.lines[0].extent) / half.ch, c.least, 1e-6);
+  }
+}
+
 /* An empty box after white space that is removed at a line's end is inside the end edge of the box that holds both, and a box of that
  * white space alone is too, as in Chromium 159 and Firefox 162. */
 TEST(LayoutAnchor, ABoxAfterRemovedSpaceIsInsideTheEdgeOfTheOneAroundIt) {
@@ -23749,26 +23807,26 @@ TEST(LayoutAnchor, ABoxAfterRemovedSpaceIsInsideTheEdgeOfTheOneAroundIt) {
     double width;
     const char * lines;
   } cases[] = {
-      {"no edges", "aaaa bbbb", {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0}}, 7, "6, 0 0+6[], 1 5+0[] | 4; 5"},
-      {"edges", "aaa bbbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 0+7[], 1 4+2[] | 4; 4"},
+      {"no edges", "aaaa bbbb", {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0}}, 7, "6, 0 0+6[], 1 5+0[] | 4; 6"},
+      {"edges", "aaa bbbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 0+7[], 1 4+2[] | 4; 7"},
       {"one in the box and one after it", "aa bbbb", {{0, 3, 0, 1, 1}, {3, 3, 1, 1, 1}, {3, 3, 0, 1, 1}}, 7,
-          "8, 0 0+6[], 1 3+2[], 2 6+2[] | 4; 4"},
+          "8, 0 0+6[], 1 3+2[], 2 6+2[] | 4; 8"},
       {"two that end", "aa bbbb", {{0, 3, 0, 1, 1}, {0, 3, 1, 1, 1}, {3, 3, 2, 1, 1}, {3, 3, 1, 1, 1}}, 9,
-          "10, 0 0+10[], 1 1+6[], 2 4+2[], 3 7+2[] | 4; 4"},
-      {"the space alone in the box", "aaa bbbb", {{3, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 3+4[], 1 4+2[] | 4; 4"},
+          "10, 0 0+10[], 1 1+6[], 2 4+2[], 3 7+2[] | 4; 10"},
+      {"the space alone in the box", "aaa bbbb", {{3, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 3+4[], 1 4+2[] | 4; 7"},
       {"the space in a box of its own", "aaa bbbb", {{0, 4, 0, 1, 1}, {3, 4, 1, 1, 1}, {4, 4, 1, 1, 1}}, 7,
-          "9, 0 0+9[], 1 4+2[], 2 6+2[] | 4; 4"},
+          "9, 0 0+9[], 1 4+2[], 2 6+2[] | 4; 9"},
       {"a box of the space alone, and none after", "aaa bbbb", {{0, 4, 0, 1, 1}, {3, 4, 1, 1, 1}}, 7,
-          "7, 0 0+7[], 1 4+2[] | 4; 4"},
-      {"cloned", "aaa bbbb", {{0, 4, 0, 1, 1, false, true}, {4, 4, 1, 1, 1}}, 8, "7, 0 0+7[], 1 4+2[] | 4; 5"},
-      {"at the end of the text", "aaa ", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 0+7[], 1 4+2[]; 4"},
-      {"no box after the space", "aaaa bbbb", {{0, 5, 0, 1, 1}}, 7, "6, 0 0+6[] | 4; 5"},
+          "7, 0 0+7[], 1 4+2[] | 4; 7"},
+      {"cloned", "aaa bbbb", {{0, 4, 0, 1, 1, false, true}, {4, 4, 1, 1, 1}}, 8, "7, 0 0+7[], 1 4+2[] | 4; 7"},
+      {"at the end of the text", "aaa ", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 0+7[], 1 4+2[]; 7"},
+      {"no box after the space", "aaaa bbbb", {{0, 5, 0, 1, 1}}, 7, "6, 0 0+6[] | 4; 6"},
   };
   for (const auto & c : cases) EXPECT_EQ(going_lines(half, c.text, c.boxes, c.width, normal), c.lines) << c.name;
   /* Right to left it is inside that edge too (Chromium; in Firefox it is at the other side of the text). */
   GLAYINLINE_ParagraphOptions rtl = normal;
   rtl.direction = GFNT_BIDI_RTL;
-  EXPECT_EQ(going_lines(half, "aaa bbbb", {{0, 4, 0, 1, 2}, {4, 4, 1, 0, 0}}, 7, rtl), "6, 0 1+6[], 1 3+0[] | 4; 4");
+  EXPECT_EQ(going_lines(half, "aaa bbbb", {{0, 4, 0, 1, 2}, {4, 4, 1, 0, 0}}, 7, rtl), "6, 0 1+6[], 1 3+0[] | 4; 6");
 }
 
 /* Text of both directions on several lines, with a box around one word, empty boxes beside words and at the start and end,

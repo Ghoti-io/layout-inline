@@ -4048,6 +4048,27 @@ int64_t glayinline_lay_going_after(const LI_Paragraph * p, size_t start, size_t 
   return width;
 }
 
+int64_t glayinline_lay_hung_edges(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, int64_t * part) {
+  int64_t width = 0;
+
+  *part = 0;
+  if (hang_from >= end) return 0;
+  for (size_t j = hang_from; j < end; j++) {
+    width += (int64_t)p->units[j].edge_before + p->units[j].edge_after;
+    /* The end of a cloned box with text before what hangs is in that text's line_trail. */
+    for (size_t b = p->runs[p->units[j].run].box; b && hang_from > start && p->boxes[b - 1].last == j + 1; b = p->boxes[b - 1].parent) {
+      const PBox * box = &p->boxes[b - 1];
+      if (!box->clone || box->first > hang_from) continue;
+      width -= box->edge_end;
+      *part -= box->end_part;
+    }
+  }
+  int64_t going_part;
+  width -= glayinline_lay_going_after(p, start, hang_from, end, &going_part);
+  if (p->edge_parts) *part += p->objects[end].edges - p->objects[hang_from].edges - going_part;
+  return width;
+}
+
 /**
  * Say which unit each box without units of its own stays beside: the one that follows it, unless a box that
  * holds the one before it, and not that one, holds it too, so that it stays inside that box; or unless a line may

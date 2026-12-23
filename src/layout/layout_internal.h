@@ -399,6 +399,12 @@ static inline const BoxGoing * glayinline_lay_going(const LI_Paragraph * p, size
  * go on to the next line; @p part receives what the grid leaves out of it.
  */
 int64_t glayinline_lay_going_after(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, int64_t * part);
+/**
+ * What the edges of boxes at what hangs, the units [@p hang_from, @p end), take of a line that starts at @p start and ends at @p end:
+ * the space takes no room there and they do, but for what goes on to the next line, and for the end edge of a cloned box with
+ * text before it, which that text's line_trail has. @p part receives what the grid leaves out.
+ */
+int64_t glayinline_lay_hung_edges(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, int64_t * part);
 
 int32_t glayinline_phrase_japanese_boundary_score(const uint32_t * cps, size_t cp_count,
     size_t line_start, size_t boundary);

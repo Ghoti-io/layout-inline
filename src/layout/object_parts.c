@@ -103,9 +103,9 @@ int64_t glayinline_lay_whole_rest(const LI_Paragraph * p, size_t start, size_t h
   if (!p->edge_parts) return rest;
   if (hang_from > start) rest += p->edge_parts[hang_from - 1].trail;
   if (end <= hang_from) return rest;
-  int64_t going;
-  glayinline_lay_going_after(p, start, hang_from, end, &going);
-  return rest + p->objects[end].edges - p->objects[hang_from].edges - going;
+  int64_t hung;
+  glayinline_lay_hung_edges(p, start, hang_from, end, &hung);
+  return rest + hung;
 }
 
 int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j) {

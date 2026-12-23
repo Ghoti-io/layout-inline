@@ -1342,15 +1342,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       && (end == p->unit_count || glayinline_lay_ends_line(&p->units[end - 1]))) {
     size_t stop = end;
     while (stop > state.hang_from && glayinline_lay_unit_of_break(p, &p->units[stop - 1])) stop--;
-    int64_t solid = 0, blank = 0, edges = 0;
+    int64_t solid = 0, blank = 0, edges_part;
+    const int64_t edges = glayinline_lay_hung_edges(p, start, state.hang_from, end, &edges_part);
 
     if (stop > start && stop > state.hang_from && glayinline_lay_space_may_fit(p, &p->units[stop - 1])) {
       if (state.hang_from > start) solid = p->units[state.hang_from - 1].line_trail;
       for (size_t j = start; j < state.hang_from; j++) solid += ew[j];
-      for (size_t j = state.hang_from; j < end; j++) {
-        edges += p->units[j].edge_before + p->units[j].edge_after;
-        if (j < stop) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
-      }
+      for (size_t j = state.hang_from; j < stop; j++) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
       const int64_t room_left = width - (solid + edges + glayinline_lay_room_over(p, start, state.hang_from, end, room.part));
       if (blank > 0 && blank <= room_left) state.hang_from = stop;
       else if (blank > 0 && room_left > 0) state.held = (GFNT_F26Dot6)room_left;
@@ -1363,11 +1361,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   /* What hangs takes no room, but a box that starts or ends at it, a forced break included, keeps its edge
    * there, against the text before it (placement puts it there). */
-  for (size_t j = state.hang_from; j < end; j++) {
-    state.natural += p->units[j].edge_before + p->units[j].edge_after;
-  }
-  int64_t going_part;
-  state.natural -= glayinline_lay_going_after(p, start, state.hang_from, end, &going_part);
+  int64_t hung_part;
+  state.natural += glayinline_lay_hung_edges(p, start, state.hang_from, end, &hung_part);
   state.natural += state.held;
   /* How wide the line is, held to its room: what hangs or is trimmed where it does not fit goes by this. */
   const int64_t over = glayinline_lay_room_over(p, start, state.hang_from, end, room.part);

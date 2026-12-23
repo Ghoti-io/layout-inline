@@ -62,6 +62,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
   int64_t end_part = 0;   /* what end_extra leaves out */
+  size_t hang_from = 0;   /* past the last unit of the stretch that does not hang */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -91,6 +92,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
+      hang_from = j + 1;
       fit = total;
       if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
@@ -106,8 +108,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {
       return GLAYINLINE_ERR_INVALID;
     }
+    const bool last = j + 1 == p->unit_count;
+    int64_t hung_part = 0;
+    const int64_t hung_width = ends || last ? glayinline_lay_hung_edges(p, seg, hang_from, j + 1, &hung_part) : 0;
     // A stretch that ends at a hyphenation point ends in the hyphen; the end of the text is not one.
-    shown = fit + (ends ? end_extra : 0) + (u->hyphen && u->opportunity && j + 1 < p->unit_count
+    shown = fit + hung_width + (ends ? end_extra : 0) + (u->hyphen && u->opportunity && !last
                        ? p->hyphen_width[p->runs[u->run].span] : 0);
     if (!u->hard && u->opportunity && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
@@ -115,12 +120,13 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       if (trim_end && shown >= trim_end) shown -= trim_end;
     }
     if (shown > INT32_MAX || shown < INT32_MIN) return GLAYINLINE_ERR_INVALID;
-    const int64_t ended = fit_part + (ends ? end_part : 0);
+    const int64_t ended = fit_part + hung_part + (ends ? end_part : 0);
     if (whole_width(shown, ended) > widest) {
       widest = whole_width(shown, ended);
     }
     if (ends) {
       total = fit = fit_part = end_extra = end_part = 0;
+      hang_from = j + 1;
       line_start = true;
       seg = j + 1;
     }
@@ -147,9 +153,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     GFNT_F26Dot6 * out, LI_Part * part) {
   int64_t total = 0, fit = 0, fit_part = 0, widest = 0, end_trim = 0, end_extra = 0;
   int64_t spaced = 0;   /* `total` where only spaces that count before a forced break follow the text, else 0 */
+  size_t spaced_to = 0;    /* past the last of them */
   bool line_start = true;
   size_t seg = 0;   /* the first unit of the stretch being measured */
   int64_t end_part = 0;   /* what end_extra leaves out */
+  size_t hang_from = 0;   /* past the last unit of the stretch that does not hang */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -170,6 +178,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
+      hang_from = j + 1;
       fit = total;
       if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
@@ -183,11 +192,16 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       }
       spaced = 0;
     }
-    else if (!glayinline_lay_unit_of_break(p, u)) spaced = !p->options.annotation_text && glayinline_lay_space_may_fit(p, u) ? total : 0;
+    else if (!glayinline_lay_unit_of_break(p, u)) {
+      spaced = !p->options.annotation_text && glayinline_lay_space_may_fit(p, u) ? total : 0;
+      spaced_to = j + 1;
+    }
     /* What hangs conditionally is "taken into account for max-content sizes" (css-text-3 8.1). */
-    if (spaced > fit && (glayinline_lay_ends_line(u) || j + 1 == p->unit_count)) {
+    const bool line_ends = glayinline_lay_ends_line(u) || j + 1 == p->unit_count;
+    if (spaced > fit && line_ends) {
+      hang_from = spaced_to;
       fit = spaced;
-      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
+      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, spaced_to);
       end_extra = u->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;
@@ -203,13 +217,18 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (whole_width(fit - end_trim, fit_part) > widest) {
       widest = whole_width(fit - end_trim, fit_part);
     }
-    if ((glayinline_lay_ends_line(u) || j + 1 == p->unit_count) && whole_width(fit - end_trim + end_extra, fit_part + end_part) > widest) {
-      widest = whole_width(fit - end_trim + end_extra, fit_part + end_part);   /* the line ends here, so a cloned end edge repeats */
+    if (line_ends) {   /* so a cloned end edge repeats, and the edges at what hangs stand after the text */
+      int64_t hung_part;
+      const int64_t shown = fit - end_trim + end_extra + glayinline_lay_hung_edges(p, seg, hang_from, j + 1, &hung_part);
+
+      if (shown > INT32_MAX || shown < INT32_MIN) return GLAYINLINE_ERR_INVALID;
+      if (whole_width(shown, fit_part + end_part + hung_part) > widest) widest = whole_width(shown, fit_part + end_part + hung_part);
     }
     if (glayinline_lay_ends_line(u)) {
       end_trim = 0;
       end_extra = end_part = 0;
       total = fit = fit_part = spaced = 0;
+      hang_from = j + 1;
       line_start = true;
       seg = j + 1;
     }
