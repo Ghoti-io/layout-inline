@@ -1172,7 +1172,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     }
     u->base_width = u->width;
     for (size_t c = u->cp_start; c < u->cp_end; c++) {
-      all_space = all_space && glayinline_lay_hangs(cps[c]);
+      all_space = all_space && (glayinline_lay_hangs(cps[c]) || cps[c] == 0x09);
     }
     u->space = all_space;
     if (all_space && u->g_hi > u->g_lo) {

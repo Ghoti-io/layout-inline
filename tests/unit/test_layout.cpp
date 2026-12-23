@@ -8714,8 +8714,26 @@ TEST(LayoutTabs, TheDefaultStopIsEightSpacesAndALineBreaksAfterATab) {
   Para wrap("AB\tCD", {font.face}, o);
   ASSERT_EQ(wrap.lay(700), GLAYINLINE_OK);
   ASSERT_EQ(wrap.layout.line_count, 2u);
-  EXPECT_EQ(wrap.layout.lines[0].extent, 1000);
+  EXPECT_EQ(wrap.layout.lines[0].extent, 640);   // the tab hangs (CSS Text 3, 4.1.2)
   EXPECT_EQ(wrap.layout.lines[1].start, 3u);
+}
+
+TEST(LayoutTabs, ATabThatDoesNotFitHangsAtTheLinesEnd) {
+  // "A A" is 960 of 1100 and the stop after it is at 1600: the tab stays on the line, as a space would, and the line is as long as
+  // its letters. Where every space keeps its room (`break-spaces`) it is on the next.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions o{};
+  o.tab_width = 800;
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  Para para("A A\tB B", {font.face}, o);
+  ASSERT_EQ(para.lay(1100), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].extent, 960);
+  EXPECT_EQ(para.layout.lines[1].start, 4u);
+  o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES;
+  Para kept("A A\tB B", {font.face}, o);
+  ASSERT_EQ(kept.lay(1100), GLAYINLINE_OK);
+  EXPECT_EQ(kept.layout.lines[1].start, 2u);
 }
 
 TEST(LayoutTabs, ATabAndAForcedBreakDrawNothing) {
@@ -15789,13 +15807,13 @@ TEST(LayoutTabs, ARightToLeftLineCountsItsStopsFromTheContainersRightEdge) {
 TEST(TextWrapBalance, ABoxFlowWeighsItsLinesWithTabStopsCountedFromTheContainer) {
   // Two segments that start away from the container's edge. Where the tab goes depends on that distance, and so
   // does which of the two ways of breaking is the more even: measured with stops from each segment's own start,
-  // the search would end the first line after "A\tAAA " instead.
+  // the search would end the first line after the tab instead.
   Font font(latin(), false, 0, 0, {{' ', 500}});
   GLAYINLINE_ParagraphOptions po{};
   po.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
   po.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
   po.tabs_from_container = true;
-  Para para("A\tAAA AAAA", {font.face}, po);
+  Para para("A\tAAAA AA AAAA", {font.face}, po);
   ASSERT_EQ(para.created, GLAYINLINE_OK);
   Room room;
   room.answer = [](double top, double, double *) {
@@ -15805,9 +15823,9 @@ TEST(TextWrapBalance, ABoxFlowWeighsItsLinesWithTabStopsCountedFromTheContainer)
   GLAYINLINE_Layout layout{};
   ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
   ASSERT_EQ(layout.line_count, 2u);
-  EXPECT_EQ(layout.lines[0].end, 2u);
-  EXPECT_EQ(layout.lines[0].extent, 1120);
-  EXPECT_EQ(layout.lines[1].extent, 2560);
+  EXPECT_EQ(layout.lines[0].end, 7u);
+  EXPECT_EQ(layout.lines[0].extent, 2400);
+  EXPECT_EQ(layout.lines[1].extent, 2240);
   glayinline_layout_free(&layout);
 }
 
