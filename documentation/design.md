@@ -271,9 +271,13 @@ space where a line is broken begins the next line.
 An empty box where a line may wrap is on the line before, in Chromium 159 and Firefox 162 both; one that holds an
 absolutely positioned box is on the next, with the empty boxes in it and after it there (`holds_positioned`). CSS Text 3
 says only that neither makes a wrap opportunity (5.1), not which side of one they are on, so the browsers are followed.
-At a break inside a word Firefox keeps it on the line before, and Chromium's one rule is used. Where the box around the
-empty one ends before the text that follows, both browsers still move it, and so continue that box on the next line;
-here it stays on the line that box ends on.
+At a break inside a word Firefox keeps it on the line before, and Chromium's one rule is used. A box around the empty one
+that ends before the text that follows goes on with it, as in both browsers (`BoxGoing`): it has no end edge on the
+line its text ends on, and at the start of the next a piece of its own with the empty box and that edge, and with
+`clone` its start edge too. On one line with that text nothing of this shows. Its end is so in two places, and the
+widths say which: a unit's `line_trail` takes off what a line that ends there is without, and its `line_lead` has what
+a line that starts there gets. Where a space follows the empty box, or the box around it, the browsers differ, and
+Chromium is followed: the box goes on.
 
 A paragraph can have as many out-of-flow boxes on a line as it has characters, so `glayinline_layout_anchors()` answers
 for many at once: the line's characters are put in the order they end in and its empty boxes in the document's, with

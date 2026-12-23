@@ -209,7 +209,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       result.end = j + 1;
       break;
     }
-    if (ok && bounded && u->emergency && j + 1 < limit && fit <= width) {
+    if (ok && bounded && u->emergency && j + 1 < limit
+        && (fit <= width || (glayinline_lay_going(p, j + 1) && (int64_t)fit + u->line_trail <= width))) {
       emergency_at = j;
       emergency_fit = fit + (must_end ? 0 : u->line_trail);   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
@@ -222,6 +223,12 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         result.end = j + 1;
         break;
       }
+    }
+    if (ok && bounded && u->opportunity && fit > width && j + 1 < limit && glayinline_lay_going(p, j + 1)
+        && (int64_t)fit + u->line_trail <= width) {
+      /* It fits without the edges that go on to the next line. */
+      result.end = j + 1;
+      break;
     }
     if (bounded && fit > width && cands) {
       size_t k = cands;

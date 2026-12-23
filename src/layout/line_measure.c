@@ -340,6 +340,10 @@ void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, s
   *first = lo < n ? p->units[lo].empty_lo : p->trail_empty_lo;
   /* The unit-less last line has those that stand beside no unit; any other line stops before them. */
   *end = lo >= n ? p->empty_count : hi < n ? p->units[hi].empty_lo : p->trail_empty_lo;
+  /* Where boxes go on from one line to the next, so do the empty boxes at their end. */
+  const BoxGoing * from = glayinline_lay_going(p, lo), * to = glayinline_lay_going(p, hi);
+  if (from) *first = from->empty_lo;
+  if (to && hi > lo) *end = to->empty_lo;
 }
 
 /** Whether unit @p j is collapsible white space that CSS Text 3 section 4.1.2 removes where it begins or ends a line. */
@@ -1362,6 +1366,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   for (size_t j = state.hang_from; j < end; j++) {
     state.natural += p->units[j].edge_before + p->units[j].edge_after;
   }
+  int64_t going_part;
+  state.natural -= glayinline_lay_going_after(p, start, state.hang_from, end, &going_part);
   state.natural += state.held;
   /* How wide the line is, held to its room: what hangs or is trimmed where it does not fit goes by this. */
   const int64_t over = glayinline_lay_room_over(p, start, state.hang_from, end, room.part);
@@ -1517,8 +1523,9 @@ bool glayinline_lay_index_boxes(LI_Paragraph * p) {
         : p->empty_count;
     for (; e < end; e++) {
       PBox * box = &p->boxes[p->empties[e].box];
-      if (box->empty_unit_lo > j) box->empty_unit_lo = j;
-      box->empty_unit_hi = j + 1;
+      const size_t on = box->goes_on ? box->goes_on - 1 : j;   // where a line is broken before it, it is on the next
+      if (box->empty_unit_lo > on) box->empty_unit_lo = on;
+      if (box->empty_unit_hi < on + 1) box->empty_unit_hi = on + 1;
     }
   }
   for (size_t i = p->box_count; i--;) {

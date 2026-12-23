@@ -883,7 +883,8 @@ typedef struct GLAYINLINE_InlineBox {
    * The box holds an absolutely positioned box, which is no part of the paragraph (::glayinline_layout_anchor() says where
    * it stands). An empty box where a line may wrap is on the line before, but for one that holds such a box, directly or in
    * an empty box inside it: that one, all the empty boxes in it and those after it there are on the line of the text that
-   * follows, unless the box they are in ends before that text. Ignored on a box with text.
+   * follows. A box they are in that ends before that text has a piece there for them, with its end edge. Ignored on a box
+   * with text.
    */
   bool holds_positioned;
   /** CSS `white-space-trim` on the box: GLAYINLINE_WhiteSpaceTrim bits; zero is `none`. */

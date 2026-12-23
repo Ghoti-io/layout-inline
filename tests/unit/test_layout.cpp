@@ -23355,8 +23355,8 @@ struct EmptyCase {
 
 /** A font whose letters are all half an em, and the advance of one at the span's size. */
 struct Half {
-  Font font{{'a', 'b', ' ', 0x5D0, 0x5D1, 0x5D2}, false, 0, 0,
-      {{'a', 500}, {'b', 500}, {' ', 500}, {0x5D0, 500}, {0x5D1, 500}, {0x5D2, 500}}};
+  Font font{{'a', 'b', ' ', 0x5D0, 0x5D1, 0x5D2, '-'}, false, 0, 0,
+      {{'a', 500}, {'b', 500}, {' ', 500}, {0x5D0, 500}, {0x5D1, 500}, {0x5D2, 500}, {'-', 500}}};
   double ch = 0;
 
   Half() {
@@ -23482,8 +23482,11 @@ TEST(LayoutAnchor, AnEmptyBoxThatHoldsAPositionedOneIsWithTheTextAfterIt) {
       {"on one line", "aaaa bbbb", {{5, 5, 0}}, 5, 1, 1, 20, 0, 6, {0}},
       {"on one line, after a space that went", "aa  bb", {{3, 3, 0}}, 3, 1, 1, 20, 0, 4, {0}},
       {"after one that holds one and a space that went", "aaaa  bbbb", {{5, 5, 0}}, 6, 0, 1, 5, 1, 2, {0}},
-      // One in a box that ends before the text stays in it. (The browsers continue that box on the next line.)
-      {"in a box that ends there", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 2, 2, 9, 0, 7, {1}},
+      // The box around it, which ends there, goes on with it.
+      {"in a box that ends there", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 2, 2, 9, 1, 1, {1}},
+      {"in that box, after it", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 1, 2, 9, 1, 2, {1}},
+      {"in that box, before it", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 1, 1, 9, 0, 5, {1}},
+      {"after that box", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 0, 2, 9, 1, 3, {1}},
       // One that does not hold one (Chromium; in Firefox it is on the next line with the one after it).
       {"in an empty box before it", "aaaa bbbb", {{5, 5, 0}, {5, 5, 0}}, 5, 2, 2, 5, 1, 1, {1}},
   }, normal);
@@ -23515,6 +23518,223 @@ TEST(LayoutAnchor, AnEmptyBoxThatHoldsAPositionedOneIsWithTheTextAfterIt) {
       ASSERT_EQ(para.layout.lines[li].box_count, (li == 1) == holds ? 1u : 0u);
     }
   }
+}
+
+
+namespace {
+
+/** A box of a case below: its text, its holder, its edges in characters, and whether it holds a positioned box itself. */
+struct GoingBox {
+  size_t start, end, parent;
+  double edge_start, edge_end;
+  bool holds = false, clone = false;
+};
+
+/** Every line of @p text in @p width characters as its extent and its boxes' pieces, "box place+size" in characters, `[` and `]` the
+ * edges a piece has; then the least width. */
+std::string going_lines(const Half & half, const std::string & text, const std::vector<GoingBox> & boxes, double width,
+    GLAYINLINE_ParagraphOptions options) {
+  const GLAYINLINE_TextSpan span = plain_span(half.font, text.size());
+  std::vector<GLAYINLINE_InlineBox> made;
+  std::set<size_t> cuts = {text.size()};
+  std::vector<GLAYINLINE_TextSpan> spans;
+  std::ostringstream out;
+  size_t at = 0;
+
+  for (const GoingBox & b : boxes) {
+    made.push_back(box_of(span, b.parent, b.start, b.end, b.edge_start * half.ch, b.edge_end * half.ch, b.clone));
+    made.back().holds_positioned = b.holds;
+    if (options.direction == GFNT_BIDI_RTL) made.back().direction = GFNT_BIDI_RTL;
+    cuts.insert(b.start);
+    cuts.insert(b.end);
+  }
+  for (size_t end : cuts) {
+    if (end == at) continue;
+    spans.push_back(span);
+    spans.back().length = end - at;
+    at = end;
+  }
+  Para para(text, spans, boxed(made, options));
+  if (para.lay(width * half.ch) != GLAYINLINE_OK) return "refused";
+  for (size_t li = 0; li < para.layout.line_count; li++) {
+    const GLAYINLINE_Line & line = para.layout.lines[li];
+    out << (li ? " | " : "") << line.extent / half.ch;
+    for (size_t b = 0; b < line.box_count; b++) {
+      const GLAYINLINE_BoxPiece & piece = line.boxes[b];
+      out << ", " << piece.box << ' ' << piece.pos / half.ch << '+' << piece.size / half.ch << (piece.start_edge ? "[" : "")
+          << (piece.end_edge ? "]" : "");
+    }
+  }
+  double least = 0;
+  EXPECT_EQ(glayinline_paragraph_min_content(para.p, &least), GLAYINLINE_OK);
+  out << "; " << least / half.ch;
+  return out.str();
+}
+
+}  // namespace
+
+/* Places and sizes are those of Chromium 159; Firefox 162 agrees but where a space follows the empty box. */
+TEST(LayoutAnchor, ABoxThatEndsWithAnEmptyOneThatHoldsAPositionedOneGoesOnToTheNextLine) {
+  GLAYINLINE_ParagraphOptions normal{};
+  normal.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  const Half half;
+  const struct {
+    const char * name, * text;
+    std::vector<GoingBox> boxes;
+    double width;
+    const char * lines;
+  } cases[] = {
+      {"no edges", "aaaa bbbb", {{0, 5, 0, 0, 0}, {5, 5, 1, 0, 0, true}}, 7, "4, 0 0+4[ | 4, 0 0+0], 1 0+0[]; 4"},
+      {"edges of both", "aaaa bbbb", {{0, 5, 0, 1, 1}, {5, 5, 1, 1, 1, true}}, 7, "5, 0 0+5[ | 7, 0 0+3], 1 0+2[]; 7"},
+      {"cloned", "aaaa bbbb", {{0, 5, 0, 1, 1, false, true}, {5, 5, 1, 1, 1, true}}, 8,
+          "6, 0 0+6[] | 8, 0 0+4[], 1 1+2[]; 8"},
+      {"two that end", "aaa bbbb", {{0, 4, 0, 1, 1}, {0, 4, 1, 1, 1}, {4, 4, 2, 0, 0, true}}, 7,
+          "5, 0 0+5[, 1 1+4[ | 6, 0 0+2], 1 0+1], 2 0+0[]; 6"},
+      {"the outer goes on", "aaa bbbb", {{0, 8, 0, 1, 1}, {0, 4, 1, 1, 1}, {4, 4, 2, 0, 0, true}}, 7,
+          "5, 0 0+5[, 1 1+4[ | 6, 0 0+6], 1 0+1], 2 0+0[]; 6"},
+      {"an empty one after it", "aaaa bbbb", {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0, true}, {5, 5, 1, 1, 1}}, 7,
+          "5, 0 0+5[ | 7, 0 0+3], 2 0+2[], 1 0+0[]; 7"},
+      {"another such box after it", "aaaa bbbb",
+          {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0, true}, {5, 5, 0, 1, 1}, {5, 5, 3, 0, 0, true}}, 7,
+          "5, 0 0+5[ | 7, 0 0+1], 1 0+0[], 2 1+2[], 3 2+0[]; 7"},
+      {"a space after the empty box", "aaaa  bbbb", {{0, 6, 0, 1, 1}, {5, 5, 1, 0, 0, true}}, 7,
+          "5, 0 0+5[ | 5, 0 0+1], 1 0+0[]; 5"},
+      {"the same, cloned", "aaaa  bbbb", {{0, 6, 0, 1, 1, false, true}, {5, 5, 1, 0, 0, true}}, 7,
+          "6, 0 0+6[] | 6, 0 0+2[], 1 1+0[]; 6"},
+      {"no room for the end edge, and no space", "aaa-bbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 0, 0, true}}, 5,
+          "5, 0 0+5[ | 4, 0 0+1], 1 0+0[]; 5"},
+      {"no room for the end edge, and an earlier break", "a a-bbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 0, 0, true}}, 5,
+          "5, 0 0+5[ | 4, 0 0+1], 1 0+0[]; 4"},
+      {"the end edge has no room on the first line", "aaaa bb", {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0, true}}, 5,
+          "5, 0 0+5[ | 3, 0 0+1], 1 0+0[]; 5"},
+      {"no space to break at", "aaaa bbbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 0, 0, true}}, 7,
+          "6, 0 0+6[], 1 5+0[] | 4; 6"},
+      {"one line", "aaaa bbbb", {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0, true}}, 20, "11, 0 0+7[], 1 6+0[]; 5"},
+  };
+  for (const auto & c : cases) EXPECT_EQ(going_lines(half, c.text, c.boxes, c.width, normal), c.lines) << c.name;
+  GLAYINLINE_ParagraphOptions rtl = normal;
+  rtl.direction = GFNT_BIDI_RTL;
+  EXPECT_EQ(going_lines(half, "aaaa bbbb", {{0, 5, 0, 1, 2}, {5, 5, 1, 0, 0, true}}, 7, rtl),
+      "5, 0 2+5[ | 6, 0 1+2], 1 3+0[]; 6");
+  /* What the edges that go on leave of a whole step goes with them: a line set to the right ends where the paragraph does. */
+  {
+    GLAYINLINE_ParagraphOptions right = normal;
+    right.align = GLAYINLINE_ALIGN_RIGHT;
+    for (const double edge : {0.3, 0.5, 0.7}) {
+      const double step = 1.0 / 64;
+      const GLAYINLINE_TextSpan span = plain_span(half.font, 5);
+      GLAYINLINE_TextSpan rest = span;
+      rest.length = 4;
+      std::vector<GLAYINLINE_InlineBox> made = {box_of(span, 0, 0, 5, 0, edge * step), box_of(span, 1, 5, 5, edge * step, 0)};
+      made[1].holds_positioned = true;
+      Para para("aaaa bbbb", {span, rest}, boxed(made, right));
+      ASSERT_EQ(para.lay(5 * half.ch), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 2u);
+      for (size_t li : {0u, 1u}) {
+        const GLAYINLINE_Line & line = para.layout.lines[li];
+        EXPECT_NEAR(line.extent, 4 * half.ch + (li ? 2 * edge * step : 0), 1e-9) << edge << " line " << li;
+        EXPECT_NEAR(line.offset + line.extent, 5 * half.ch, 1e-9) << edge << " line " << li;
+      }
+      // And a line as wide as its room is not too long for it, though the edge is there where the line ends.
+      GLAYINLINE_ParagraphOptions cut = normal;
+      cut.ellipsis = "-";
+      cut.overflow_ellipsis = true;
+      rest.length = 2;
+      Para tight("aaaa bb", {span, rest}, boxed(made, cut));
+      ASSERT_EQ(tight.lay(4 * half.ch), GLAYINLINE_OK);
+      ASSERT_EQ(tight.layout.line_count, 2u);
+      EXPECT_FALSE(tight.layout.lines[0].truncated) << edge;
+    }
+  }
+  /* The line they go on to is as tall as they are, whatever they are aligned to, and the one before it is not for what is in them. */
+  {
+    const GLAYINLINE_TextSpan span = plain_span(half.font, 5);
+    GLAYINLINE_TextSpan rest = span;
+    rest.length = 4;
+    Para plain("aaaa bbbb", {span, rest}, normal);
+    ASSERT_EQ(plain.lay(7 * half.ch), GLAYINLINE_OK);
+    const double one = plain.layout.lines[0].box.height;
+    const GLAYINLINE_BaselineShift none = GLAYINLINE_BASELINE_SHIFT_NONE, top = GLAYINLINE_BASELINE_SHIFT_TOP,
+        bottom = GLAYINLINE_BASELINE_SHIFT_BOTTOM;
+    const struct {
+      const char * name;
+      GLAYINLINE_BaselineShift shift[3];
+      double size[3], first, second;   // of the outer box, the one in it and the empty one; the lines' heights
+    } tall[] = {
+        {"the box that ends", {none, none, none}, {3, 1, 1}, 3, 3},
+        {"the empty box", {none, none, none}, {1, 1, 3}, 1, 3},
+        {"the box that ends, at the bottom", {bottom, none, none}, {3, 1, 1}, 3, 3},
+        {"the empty box, at the bottom with it", {bottom, none, none}, {1, 1, 3}, 1, 3},
+        {"the empty box, at the top by itself", {none, none, top}, {1, 1, 3}, 1, 3},
+        {"one between them, at the bottom, the empty one at the top", {bottom, none, top}, {1, 3, 1}, 3, 3},
+        {"one between them, at the top, the empty one at the bottom", {top, none, bottom}, {1, 3, 1}, 3, 3},
+    };
+    for (const auto & c : tall) {
+      std::vector<GLAYINLINE_InlineBox> made = {box_of(span, 0, 0, 5), box_of(span, 1, 0, 5), box_of(span, 2, 5, 5)};
+      made[2].holds_positioned = true;
+      for (size_t i = 0; i < 3; i++) {
+        made[i].style.baseline_shift = c.shift[i];
+        made[i].style.size = c.size[i] * kSize;
+      }
+      Para para("aaaa bbbb", {span, rest}, boxed(made, normal));
+      ASSERT_EQ(para.lay(7 * half.ch), GLAYINLINE_OK) << c.name;
+      ASSERT_EQ(para.layout.line_count, 2u) << c.name;
+      EXPECT_NEAR(para.layout.lines[0].box.height, c.first * one, 1e-6) << c.name;
+      EXPECT_NEAR(para.layout.lines[1].box.height, c.second * one, 1e-6) << c.name;
+      // All that moves with a box at the line's bottom or top is within it: the text keeps the foot or the head it has alone.
+      const GLAYINLINE_Line & line = para.layout.lines[1], & usual = plain.layout.lines[1];
+      if (c.shift[0] == bottom) {
+        EXPECT_NEAR(line.descent, usual.descent, 1e-6) << c.name;
+      }
+      if (c.shift[0] == top) {
+        EXPECT_NEAR(line.ascent, usual.ascent, 1e-6) << c.name;
+      }
+    }
+  }
+  /* A float after the empty box is met on that line, before the end edge or after it as it is in the box or not. */
+  for (const bool in : {true, false}) {
+    const GLAYINLINE_TextSpan span = plain_span(half.font, 5);
+    GLAYINLINE_TextSpan rest = span;
+    rest.length = 4;
+    std::vector<GLAYINLINE_InlineBox> made = {box_of(span, 0, 0, 5, half.ch, half.ch), box_of(span, 1, 5, 5, half.ch, half.ch)};
+    made[1].holds_positioned = true;
+    Para para("aaaa bbbb", {span, rest}, boxed(made, normal));
+    struct Met {
+      double width;
+      size_t boxes = 0;   // asked for so far
+      std::vector<std::pair<size_t, double>> used;
+    } met{7 * half.ch, 0, {}};
+    GLAYINLINE_FlowOptions flow{};
+    flow.ctx = &met;
+    flow.boxes = [](void * c, double, double, GLAYINLINE_Segment * segments, size_t, size_t * count, double *) {
+      Met * m = static_cast<Met *>(c);
+      m->boxes++;
+      segments[0] = {0, m->width};
+      *count = 1;
+      return GLAYINLINE_OK;
+    };
+    flow.on_event = [](void * c, const GLAYINLINE_FlowEvent * event, GLAYINLINE_FlowAnswer * answer) {
+      Met * m = static_cast<Met *>(c);
+      if (event->kind == GLAYINLINE_FLOW_EVENT_MET) {
+        m->used.push_back({m->boxes, event->used});
+        answer->placed = true;
+      }
+      return GLAYINLINE_OK;
+    };
+    const GLAYINLINE_FlowAnchor anchor{5, in ? 1u : 0u, 2};
+    flow.anchors = &anchor;
+    flow.anchor_count = 1;
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &flow, &para.layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    ASSERT_EQ(met.used.size(), 1u);
+    EXPECT_GE(met.used[0].first, 2u) << "on the second line";
+    EXPECT_NEAR(met.used[0].second, (in ? 2 : 3) * half.ch, 1e-6) << in;
+  }
+  /* A break inside a word leaves the edges to the next line too, and what is before them has the room they had. */
+  GLAYINLINE_ParagraphOptions any = normal;
+  any.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
+  EXPECT_EQ(going_lines(half, "aaaabbb", {{0, 4, 0, 0, 1}, {4, 4, 1, 0, 0, true}}, 4, any),
+      "4, 0 0+4[ | 4, 0 0+1], 1 0+0[]; 2");
 }
 
 /* Text of both directions on several lines, with a box around one word, empty boxes beside words and at the start and end,

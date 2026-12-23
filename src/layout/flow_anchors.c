@@ -151,7 +151,8 @@ GLAYINLINE_Result glayinline_lay_flow_anchors_init(FlowAnchors * out, const LI_P
     // Past a forced break, whatever white space collapsed after it, is the next line.
     at->stays = !(live && p->units[live - 1].hard) && !glayinline_lay_anchor_goes_on(p, anchor)
         && !begins_after(p, live, anchor)
-        && (at->empty_split == at->empty_lo || p->empties[at->empty_split - 1].after);
+        && (at->empty_split == at->empty_lo || (p->empties[at->empty_split - 1].after
+            && !p->boxes[p->empties[at->empty_split - 1].box].goes_on));
   }
   // The anchors that lines laid before this flow had are theirs.
   while (out->first < out->count && spec->start_unit
@@ -189,7 +190,8 @@ bool glayinline_lay_flow_anchor_on(const FlowAnchors * a, size_t i, size_t from,
 static int64_t edges_before(const FlowAnchors * a, size_t i, size_t from, bool held, int64_t * part) {
   const LI_Paragraph * p = a->paragraph;
   const FlowAnchorAt * at = &a->at[i];
-  const bool text = at->live > from;   // the line has text before it
+  // The line has text before it, or the end of boxes that go on from the line before, whose edges its lead has.
+  const bool text = at->live > from || glayinline_lay_going(p, from);
   const size_t lo = at->empty_lo, hi = at->empty_split;
   int64_t edges = 0;
 

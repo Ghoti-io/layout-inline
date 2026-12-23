@@ -642,10 +642,17 @@ static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const AnchorLine * lin
   rtl = before && after ? (before->rtl == after->rtl ? before->rtl : line_rtl)
       : before ? (before->rtl == line_rtl ? before->rtl : line_rtl)
       : after ? (after->rtl == line_rtl ? after->rtl : line_rtl) : line_rtl;
+  // In what goes on from the line before it is where that is: beside the text, by the way that reads.
+  if (!before && after && box && (p->boxes[box - 1].continues || p->boxes[box - 1].goes_on)) {
+    rtl = after->rtl;
+  }
   // The inline boxes' edges between the neighbor it is measured from and itself.
   for (size_t b = box; b; b = p->boxes[b - 1].parent) {
     if (p->boxes[b - 1].end_byte == offset && p->boxes[b - 1].start_byte < offset) {
-      back += p->boxes[b - 1].edge_end;
+      const PBox * around = &p->boxes[b - 1];
+      // One that goes on from the line before has its end edge where its own direction puts it.
+      const bool turned = !before && around->continues && around->rtl != rtl;
+      back += !turned ? around->edge_end : around->clone ? around->edge_start : 0;
     }
     if (p->boxes[b - 1].start_byte == offset && p->boxes[b - 1].end_byte > offset) {
       edges_in += p->boxes[b - 1].edge_start;

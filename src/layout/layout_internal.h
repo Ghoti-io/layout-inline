@@ -118,6 +118,7 @@ typedef struct {
   GFNT_F26Dot6 edge_left, edge_right;   // edge_before and edge_after again, by the side each box's direction puts them on
   GFNT_F26Dot6 empty_before, empty_after;  // the part of edge_before and edge_after that is empty boxes'
   size_t empty_lo;                         // the first of the empties beside this unit or a later one
+  size_t going;                            // 1 + the BoxGoing of a line that starts at it, or 0
   bool space;                  // hangs at the end of a line
   bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it
@@ -249,6 +250,7 @@ typedef struct {
   size_t base_around;                  // 1 + the nearest ruby base box at or around it, or 0
   bool holds_positioned;               // it is empty, and a positioned box is in it or an empty box in it
   size_t goes_on;                      // 1 + the unit after it that it is on the line of for that, or 0
+  bool continues;                      // its text ends before such a box in it: BoxGoing
 } PBox;
 
 /** A box with no unit of its own (empty, or holding only empty boxes), kept beside the unit it stays with. */
@@ -257,6 +259,19 @@ typedef struct {
   size_t unit;       // the unit it stands beside, or unit_count for the unit-less last line
   bool after;        // after that unit rather than before it
 } PEmpty;
+
+/**
+ * Boxes whose text ends at a unit, with an empty box in them after it that holds a positioned one. Where the line is broken
+ * there they go on to the next: their end edges and those empty boxes are at its start, before its text. On one line with
+ * that text all of it stands after the unit, as any end of a box does.
+ */
+typedef struct {
+  size_t unit;               // the last with text of them
+  size_t inner, outer;       // 1 + the innermost box that holds the first of the empty ones, and the outermost that ends
+  size_t empty_lo, empty_hi; // the empty boxes, of those beside `unit`
+  int64_t empty_width, empty_part;
+  int64_t width, part;       // all there is at the start of the next line, cloned start edges included
+} BoxGoing;
 
 /** What the grid leaves out of the edges of inline boxes at a unit (object_parts.c). */
 typedef struct {
@@ -290,6 +305,8 @@ struct LI_Paragraph {
   PEmpty * empties;  // by unit, and in document order within one
   size_t empty_count;
   bool any_goes_on;                // whether a box has PBox.goes_on
+  BoxGoing * going;                // in the order of the text
+  size_t going_count;
   size_t trail_empty_lo;           // the first of those on the unit-less last line
   GFNT_F26Dot6 trail_empty_width;  // their edges, summed
   const GLAYINLINE_Allocator * allocator;
@@ -371,6 +388,17 @@ struct LI_Paragraph {
   LI_TextStyle strut_style;    // the strut's own style, when the options gave one
   bool has_strut_style;
 };
+
+/** The boxes that go on from one line to the next at unit @p at, which starts the next, or NULL. */
+static inline const BoxGoing * glayinline_lay_going(const LI_Paragraph * p, size_t at) {
+  return at < p->unit_count && p->units[at].going ? &p->going[p->units[at].going - 1] : NULL;
+}
+
+/**
+ * What the widths of the units [@p start, @p end) hold, past those before @p hang_from and that one's line_trail, of the edges that
+ * go on to the next line; @p part receives what the grid leaves out of it.
+ */
+int64_t glayinline_lay_going_after(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, int64_t * part);
 
 int32_t glayinline_phrase_japanese_boundary_score(const uint32_t * cps, size_t cp_count,
     size_t line_start, size_t boundary);

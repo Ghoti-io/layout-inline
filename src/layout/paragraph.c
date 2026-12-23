@@ -972,6 +972,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->group_children);
   allocator->free_fn(allocator->ctx, p->span_box);
   allocator->free_fn(allocator->ctx, p->empties);
+  allocator->free_fn(allocator->ctx, p->going);
   allocator->free_fn(allocator->ctx, p);
 }
 
@@ -3979,12 +3980,80 @@ static bool opens_around(const LI_Paragraph * p, const size_t * path, size_t dep
   return box_holds_unit(box, unit) && !box_holds_unit(box, unit - 1);
 }
 
+/** What the boxes that go on to a next line take there and leave on the line before, once each empty box has its place. */
+static void set_going(LI_Paragraph * p) {
+  for (size_t g = 0; g < p->going_count; g++) {
+    BoxGoing * going = &p->going[g];
+    Unit * unit = &p->units[going->unit];
+    int64_t left = 0, left_part = 0;   // of what stands after the unit, that a line that ends at it is without
+
+    going->empty_hi = going->unit + 1 < p->unit_count ? p->units[going->unit + 1].empty_lo : p->trail_empty_lo;
+    going->empty_lo = going->empty_hi;
+    while (going->empty_lo > unit->empty_lo && p->empties[going->empty_lo - 1].after
+        && p->boxes[p->empties[going->empty_lo - 1].box].goes_on) going->empty_lo--;
+    for (size_t e = going->empty_lo; e < going->empty_hi; e++) {
+      const PBox * box = &p->boxes[p->empties[e].box];
+      going->empty_width += (int64_t)box->edge_start + box->edge_end;
+      going->empty_part += (int64_t)box->start_part + box->end_part;
+    }
+    going->width = left = going->empty_width;
+    going->part = left_part = going->empty_part;
+    unit->box_edge = false;
+    for (size_t b = going->inner; b; b = b == going->outer ? 0 : p->boxes[b - 1].parent) {
+      PBox * box = &p->boxes[b - 1];
+      box->continues = true;
+      going->width += (int64_t)box->edge_end + (box->clone ? box->edge_start : 0);
+      going->part += (int64_t)box->end_part + (box->clone ? box->start_part : 0);
+      if (box->clone) continue;
+      left += box->edge_end;
+      left_part += box->end_part;
+    }
+    /* A line may start at white space that collapsed away before the text, whatever box that is in: at its lead, not its own. */
+    size_t text = going->unit + 1;
+    while (text + 1 < p->unit_count && p->units[text + 1].going == g + 1) text++;
+    const int64_t lead = p->units[text].line_lead + going->width;
+    const int64_t lead_part = p->edge_parts ? p->edge_parts[text].lead + going->part : 0;
+    for (size_t u = going->unit + 1; u <= text; u++) {
+      p->units[u].line_lead = saturate26(lead);
+      if (p->edge_parts) p->edge_parts[u].lead = lead_part;
+    }
+    /* Edges after a space that hangs are not in a line's trail: glayinline_lay_going_after() has them. */
+    if (unit->space && glayinline_lay_spaces_hang(p, unit)) continue;
+    unit->line_trail = saturate26(unit->line_trail - left);
+    if (p->edge_parts) p->edge_parts[going->unit].trail -= left_part;
+  }
+  for (size_t b = 0; p->going_count && b < p->box_count; b++) {
+    const PBox * box = &p->boxes[b];
+    if (!box->first) continue;
+    if (box->start_edged) p->units[box->first - 1].box_edge = true;
+    if (box->end_edged && (!box->continues || box->clone)) p->units[box->last - 1].box_edge = true;
+  }
+}
+
+int64_t glayinline_lay_going_after(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, int64_t * part) {
+  const BoxGoing * going = glayinline_lay_going(p, end);
+  int64_t width;
+
+  *part = 0;
+  if (!going || end <= start || going->unit < hang_from) return 0;
+  width = going->empty_width;
+  *part = going->empty_part;
+  for (size_t b = going->inner; b; b = b == going->outer ? 0 : p->boxes[b - 1].parent) {
+    const PBox * box = &p->boxes[b - 1];
+    /* A cloned box's is on the line too, once: in the trail of its text, where it has any that does not hang. */
+    if (box->clone && !(hang_from > start && box->first <= hang_from)) continue;
+    width += box->edge_end;
+    *part += box->end_part;
+  }
+  return width;
+}
+
 /**
  * Say which unit each box without units of its own stays beside: the one that follows it, unless a box that
  * holds the one before it, and not that one, holds it too, so that it stays inside that box; or unless a line may
  * wrap between the two, when it stays on the line before, as browsers set it, but for one a box starting at the
  * following unit holds, and for one that holds a positioned box and those after it there, which browsers set with the text
- * after them (CSS Text says nothing of either). At the end of the text it follows the last unit, or after a forced break it is alone on the
+ * after them (CSS Text says nothing of either), a box that ends between the two going on to that line with them (BoxGoing). At the end of the text it follows the last unit, or after a forced break it is alone on the
  * last line.
  */
 static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
@@ -4000,7 +4069,11 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
   size_t * at = cs->allocator->calloc_fn(cs->allocator->ctx, n + 2, sizeof *at);
   /* The boxes with units around the one at hand, outermost first: the further in, the earlier each ends. */
   size_t * path = cs->allocator->calloc_fn(cs->allocator->ctx, p->box_count, sizeof *path);
-  if (!p->empties || !found || !at || !path) {
+  for (size_t i = 0; i < p->box_count; i++) p->going_count += p->boxes[i].holds_positioned && !p->boxes[i].first;
+  if (p->going_count) p->going = cs->allocator->calloc_fn(cs->allocator->ctx, p->going_count, sizeof *p->going);
+  const bool going_fits = !p->going_count || p->going;
+  p->going_count = 0;
+  if (!p->empties || !found || !at || !path || !going_fits) {
     cs->allocator->free_fn(cs->allocator->ctx, path);
     cs->allocator->free_fn(cs->allocator->ctx, found);
     cs->allocator->free_fn(cs->allocator->ctx, at);
@@ -4045,7 +4118,22 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     }
     const bool inside = around && before && box_holds_unit(around, prev - 1) && !box_holds_unit(around, next);
     PBox * box = &p->boxes[i];
-    if (before && !inside && next < n && (box->holds_positioned || on == next)) {
+    if (inside && next < n && wraps && !before->hard && (box->holds_positioned || on == next)) {
+      empty->unit = prev - 1;
+      empty->after = true;
+      box->goes_on = next + 1;
+      p->any_goes_on = true;
+      if (on != next) {
+        size_t outer = holder;
+        while (p->boxes[outer - 1].parent && !box_holds_unit(&p->boxes[p->boxes[outer - 1].parent - 1], next)) {
+          outer = p->boxes[outer - 1].parent;
+        }
+        p->going[p->going_count++] = (BoxGoing){.unit = prev - 1, .inner = holder, .outer = outer};
+        for (size_t u = prev; u <= next; u++) p->units[u].going = p->going_count;
+      }
+      on = next;
+    }
+    else if (before && !inside && next < n && (box->holds_positioned || on == next)) {
       empty->unit = on = next;
       box->goes_on = next + 1;
       p->any_goes_on = true;
@@ -4091,6 +4179,7 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     *seen = saturate26((int64_t)*seen + width);
   }
   p->trail_empty_width = saturate26(trail);
+  set_going(p);
   return GLAYINLINE_OK;
 }
 
