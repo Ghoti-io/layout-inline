@@ -1168,6 +1168,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
       p->tab_width = -1;   // to be resolved once the text is shaped
     }
     u->width = 0;
+    u->part = glayinline_lay_spread_parts(&p->glyphs[u->g_lo], u->g_hi - u->g_lo);
     for (size_t g = u->g_lo; g < u->g_hi; g++) {
       u->width += p->glyphs[g].advance;
     }
@@ -2065,15 +2066,21 @@ static GLAYINLINE_Result blank_unit(LI_Paragraph * p, const Unit * u, BlankGlyph
   return GLAYINLINE_OK;
 }
 
+/** Leave a glyph of white space that is not there no room, its spacing's neither. */
+static void no_advance(PGlyph * glyph) {
+  glyph->advance = glyph->spacing = 0;
+  glyph->part = glyph->spacing_part = 0;
+}
+
 /** Remove a unit of white space: it stays in the text, and takes no room. */
 static void take_away(LI_Paragraph * p, Unit * u) {
   u->collapsed_away = true;
   u->width = 0;
   u->base_width = 0;
+  u->part = 0;
   u->tab = false;
   for (size_t g = u->g_lo; g < u->g_hi; g++) {
-    p->glyphs[g].advance = 0;
-    p->glyphs[g].spacing = 0;
+    no_advance(&p->glyphs[g]);
     p->glyphs[g].tab = false;
   }
 }
@@ -3464,6 +3471,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   }
   unit->width = (GFNT_F26Dot6)((int64_t)object->advance + style->letter_spacing);
   unit->base_width = unit->width;
+  unit->part = p->glyphs[p->glyph_count].part = object->advance_part;
   p->glyphs[p->glyph_count].advance = unit->width;
   p->glyphs[p->glyph_count].spacing = style->letter_spacing;
   p->glyph_count++;
@@ -4238,10 +4246,8 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       if (u->hard) {
         /* A kept segment break ends the line and is nothing else: no advance, whatever the font has for it. */
         u->width = u->base_width = 0;
-        for (size_t g = u->g_lo; g < u->g_hi; g++) {
-          p->glyphs[g].advance = 0;
-          p->glyphs[g].spacing = 0;
-        }
+        u->part = 0;
+        for (size_t g = u->g_lo; g < u->g_hi; g++) no_advance(&p->glyphs[g]);
       }
       /* The first half of a CR LF is no break of its own, and no more to be seen than the second. */
       /* A vertical tab, a form feed and a next line break the line too and keep their glyph: of the control characters,
@@ -4287,12 +4293,10 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       const GFNT_F26Dot6 gap = glayinline_lay_autospace_replace(p, &p->units[i - 2], space, &p->units[i]);
 
       if (gap > 0 && space->g_hi > space->g_lo) {
-        for (size_t g = space->g_lo; g < space->g_hi; g++) {
-          p->glyphs[g].advance = 0;
-          p->glyphs[g].spacing = 0;
-        }
+        for (size_t g = space->g_lo; g < space->g_hi; g++) no_advance(&p->glyphs[g]);
         p->glyphs[space->g_lo].advance = gap;
         space->width = space->base_width = gap;
+        space->part = 0;
         space->replaced = true;
       }
     }

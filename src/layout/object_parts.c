@@ -28,22 +28,23 @@
 #include "layout_internal.h"
 
 /*
- * What the grid leaves out of inline objects' advances and of boxes' edges.
+ * What the grid leaves out of the advances of glyphs and inline objects, and of boxes' edges.
  *
- * The engine's coordinates are whole steps, and an object's advance is the caller's. Rounded one by one, a line of n
- * objects would be up to n halves of a step off. So a unit's width is its nearest step, and:
+ * The engine's coordinates are whole steps. An object's advance is the caller's, and a glyph's is one of its font's units at
+ * its size, which are whole steps for the font and the size the grid was made for. Rounded one by one, a line of n of them
+ * would be up to n halves of a step off. So a unit's width is its nearest step, and:
  *
  * - The widths of the units from a line's start to any place in it add up to the nearest step of their exact sum: where
- *   the parts left out have added up to one, the object at hand takes it (glayinline_lay_unit_steps()).
+ *   the parts left out have added up to one, the unit at hand takes it (glayinline_lay_unit_steps()).
  * - Where a sum is held to a room, what both leave out decides (glayinline_lay_over()).
  * - The parts themselves go back in when the layout is given to the caller (glayinline_lay_along_exact()).
  *
  * An edge of an inline box is its nearest step wherever it is, on each line and fragment that repeats it too, so n of them are up
- * to n halves of a step off, and an object after them takes none of that: it is only counted (glayinline_lay_line_rest()), held to
+ * to n halves of a step off, and a unit after them takes none of that: it is only counted (glayinline_lay_line_rest()), held to
  * the room and put back in.
  *
- * The text's advances and spacing are on the grid, and line-padding is; a tab ends at a stop, which is on it too, and goes there
- * from the exact place of what is before it.
+ * Line-padding is on the grid, and so is what the layout puts between units (autospace, trims, the room of ruby); a tab ends at
+ * a stop, which is on it too, and goes there from the exact place of what is before it.
  */
 
 /** What an exact length may be off by, the caller's having come through a product of doubles. */
@@ -54,7 +55,7 @@ bool glayinline_lay_index_objects(LI_Paragraph * p) {
 
   for (size_t j = 0; !any && j < p->unit_count; j++) {
     const Unit * u = &p->units[j];
-    any = u->object || u->edge_before || u->edge_after || u->line_lead != u->line_pad || u->line_trail != u->line_pad;
+    any = u->object || u->part || u->edge_before || u->edge_after || u->line_lead != u->line_pad || u->line_trail != u->line_pad;
   }
   if (!any && !p->edge_parts) return true;
   p->objects = p->allocator->calloc_fn(p->allocator->ctx, p->unit_count + 1, sizeof *p->objects);
@@ -67,13 +68,11 @@ bool glayinline_lay_index_objects(LI_Paragraph * p) {
 
     sum.objects += u->object || u->edge_before || u->edge_after || edges.before || edges.after;
     sum.edges += edges.before;
-    if (u->object) {
-      sum.parts += p->runs[u->run].object->advance_part;
-    }
-    else if (glayinline_lay_tab_stop(p, u) > 0) {
+    if (glayinline_lay_tab_stop(p, u) > 0) {
       sum.tab = j + 1;
       sum.tab_edges = sum.edges;
     }
+    else sum.parts += u->part;
     sum.edges += edges.after;
     p->objects[j + 1] = sum;
   }
@@ -121,8 +120,21 @@ int64_t glayinline_lay_part_steps(int64_t part) {
   return up >= 0 ? up / LI_PART_ONE : -((LI_PART_ONE - 1 - up) / LI_PART_ONE);
 }
 
+LI_Part glayinline_lay_spread_parts(PGlyph * glyphs, size_t count) {
+  int64_t part = 0, taken = 0;
+
+  for (size_t g = 0; g < count; g++) {
+    part += glyphs[g].part;
+    const int64_t steps = glayinline_lay_part_steps(part) - taken;
+    glyphs[g].advance += (GFNT_F26Dot6)steps;
+    glyphs[g].part = (LI_Part)(glyphs[g].part - steps * LI_PART_ONE);
+    taken += steps;
+  }
+  return (LI_Part)(part - taken * LI_PART_ONE);
+}
+
 int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j) {
-  if (!p->units[j].object) return 0;
+  if (!p->objects) return 0;
   return glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j + 1))
       - glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j));
 }
@@ -243,7 +255,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
     const LI_LineRun * run = &s->runs[i];
 
     held += steps_of(run->before_part + run->after_part);   /* a box's edge does not hang with what it holds */
-    if (!run->hanging) {   /* what hangs is on the grid: spaces and punctuation */
+    if (!run->hanging) {
       held += steps_of(run->part);
       extent += (double)run->advance;
       leaders += run->leader_width > 0;
@@ -287,6 +299,8 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
 
   /* Right to left, what follows the spaces that fill the line ends at its right edge. */
   if (s->filled && s->rtl) d += longer - held - spread;
+  /* Nor do the spaces that hang at a line's left move the text after them. */
+  for (size_t i = 0; i < s->run_count && s->runs[i].hanging; i++) d -= steps_of(s->runs[i].part);
 
   for (size_t i = 0; i < s->run_count; i++) {
     const LI_LineRun * run = &s->runs[i];
@@ -304,6 +318,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
         before = share - s->share - (expanded++ < (size_t)s->share_rest ? 1 : 0);
       }
       own = steps_of(run->glyphs[g].part);
+      const double spacing = steps_of(run->glyphs[g].spacing_part);
       if (marks & LI_GLYPH_EXPANDS_AFTER && s->share_count) {
         after = share - s->share - (expanded++ < (size_t)s->share_rest ? 1 : 0);
       }
@@ -320,9 +335,9 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
         glyph->x += by;
       }
       glyph->advance += (before + own + after) / scale;
-      glyph->natural_advance += own / scale;
+      glyph->natural_advance += (own - spacing) / scale;
       glyph->space_before += before / scale;
-      glyph->space_after += after / scale;
+      glyph->space_after += (after + spacing) / scale;
     }
     r->pos += ((turned ? ends - d : at) + column) / scale;
     r->advance += (d - at) / scale;
@@ -376,7 +391,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
   }
 }
 
-/** What a line leaves out of its extent, and whether it has an object or an edge of a box on it. */
+/** What a line leaves out of its extent, and whether something on it can: a part, an object or an edge of a box. */
 static double line_held(const LI_Line * line, bool * object) {
   int64_t part = line->run_count ? 0 : line->empty_part;
 
@@ -385,11 +400,19 @@ static double line_held(const LI_Line * line, bool * object) {
   for (size_t i = 0; i < line->run_count; i++) {
     const LI_LineRun * run = &line->runs[i];
 
-    *object = *object || run->placed || run->edge_before || run->edge_after || run->before_part || run->after_part;
+    *object = *object || run->placed || run->parted || run->edge_before || run->edge_after || run->before_part || run->after_part;
     part += run->before_part + run->after_part;
     if (!line->runs[i].hanging) part += line->runs[i].part;
   }
   return steps_of(part);
+}
+
+/** Whether a glyph on it has a part. */
+static bool parted(const LI_Line * line) {
+  for (size_t i = 0; i < line->run_count; i++) {
+    if (line->runs[i].parted) return true;
+  }
+  return false;
 }
 
 /**
@@ -406,7 +429,7 @@ void glayinline_lay_along_exact(const LI_Paragraph * p, const LI_Layout * engine
   double room = steps_of(engine->width_part);
   bool ink = false, any = p->objects != NULL;
 
-  for (size_t i = 0; !any && i < engine->line_count; i++) any = spread_unevenly(&engine->lines[i]);
+  for (size_t i = 0; !any && i < engine->line_count; i++) any = spread_unevenly(&engine->lines[i]) || parted(&engine->lines[i]);
   if (!any) return;   /* text alone, on the grid already */
   if (unbounded) {
     /* The room is the widest line's length. */

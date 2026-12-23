@@ -637,6 +637,7 @@ typedef struct LI_PlacedGlyph {
   GFNT_F26Dot6 space_before;    ///< Room justification put before it; advance = before + natural + after.
   GFNT_F26Dot6 space_after;     ///< Everything else spacing, trimming and justification added after it.
   int64_t part;                 ///< What the grid leaves out of @p advance, in LI_PART_ONE to the step.
+  int64_t spacing_part;         ///< How much of that is letter and word spacing's, which @p space_after has and not @p natural_advance.
 } LI_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
@@ -673,6 +674,7 @@ typedef struct LI_LineRun {
   double exact_ascent, exact_descent; ///< What it reaches over and under its baseline, not rounded.
   double raised_rest;           ///< How much further over its line's baseline it is than its glyphs' pens are placed.
   int64_t part;                 ///< What @p advance leaves out: its glyphs' LI_PlacedGlyph::part, summed.
+  bool parted;                  ///< One of them has one.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   int64_t before_part, after_part; ///< What they leave out, in LI_PART_ONE to the step.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.

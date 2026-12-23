@@ -41,6 +41,16 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
+/** Of @p glyphs [@p lo, @p hi), the one that is the furthest from its exact advance on the side that @p steps go to. */
+static size_t furthest_part(const PGlyph * glyphs, size_t lo, size_t hi, int64_t steps) {
+  size_t at = lo;
+
+  for (size_t g = lo + 1; g < hi; g++) {
+    if (steps > 0 ? glyphs[g].part > glyphs[at].part : glyphs[g].part < glyphs[at].part) at = g;
+  }
+  return at;
+}
+
 /** Place the visual slices of a measured line, including glyph ink and justification. */
 void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t slice_count) {
   const LI_Paragraph * p = state->paragraph;
@@ -85,6 +95,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     }
     state->cursor += run->edge_before;
     run->pos = state->cursor;
+    int64_t unit_steps = 0;       /* what the unit at hand takes for the parts of those before it, */
+    size_t steps_at = SIZE_MAX;   /* on which of its glyphs */
     for (size_t g = slice->g_lo; g < slice->g_hi; g++) {
       const PGlyph * glyphs = &slice->src[g];
       size_t glyph_count = 1;
@@ -106,17 +118,25 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         GFNT_F26Dot6 trim_before = 0, trim_here = 0;
         double raised = 0;
         uint8_t marks = 0;
-        int64_t part = 0;
-        if (p->objects && slice->src == p->glyphs && pg->unit < p->unit_count) {
-          const int64_t steps = pr->object ? glayinline_lay_unit_steps(p, state->unit_start, pg->unit) : 0;
+        int64_t part = pg->part, spacing_part = pg->spacing_part;
+        if (p->objects && slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count) {
+          const Unit * unit = &p->units[pg->unit];
 
-          advance += (GFNT_F26Dot6)steps;
-          natural += (GFNT_F26Dot6)steps;
-          if (pr->object) part = pr->object->advance_part - steps * LI_PART_ONE;
-          else if (glayinline_lay_tab_stop(p, &p->units[pg->unit]) > 0) {
-            /* A tab goes to its stop from where the objects and the edges before it end. */
-            const int64_t rest = glayinline_lay_tab_rest(p, state->unit_start, pg->unit);
-            part = -rest;
+          if (glayinline_lay_tab_stop(p, unit) > 0) {
+            /* A tab goes to its stop from where what is before it ends. */
+            part = -glayinline_lay_tab_rest(p, state->unit_start, pg->unit);
+            spacing_part = 0;
+          }
+          else {
+            if (g == unit->g_lo) {
+              unit_steps = glayinline_lay_unit_steps(p, state->unit_start, pg->unit);
+              steps_at = unit_steps ? furthest_part(p->glyphs, unit->g_lo, unit->g_hi, unit_steps) : SIZE_MAX;
+            }
+            if (g == steps_at) {
+              advance += (GFNT_F26Dot6)unit_steps;
+              natural += (GFNT_F26Dot6)unit_steps;
+              part -= unit_steps * LI_PART_ONE;
+            }
           }
         }
         if (slice->src == p->glyphs) advance -= state->ruby_reclaim[g];
@@ -131,7 +151,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
            * advance reduction, preserving their shaped positions. */
           for (size_t q = unit->g_hi; q > unit->g_lo && remaining > 0;) {
             size_t candidate = --q;
-            int64_t available = (int64_t)p->glyphs[candidate].advance
+            int64_t available = (int64_t)p->glyphs[candidate].advance + (candidate == steps_at ? unit_steps : 0)
                 - state->ruby_reclaim[candidate];
             int64_t reduction = available > 0
                 ? (available < remaining ? available : remaining) : 0;
@@ -200,11 +220,13 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         if (slice->gone) {
           advance = 0;
           natural = 0;   /* collapsed: the space is not there */
+          part = spacing_part = 0;
         }
         /* A space that hangs past the line's end takes no room back: negative word spacing leaves it
          * zero wide at the pen, as Chromium draws it. */
         if (slice->hang && advance < 0) {
           advance = 0;
+          part = spacing_part = 0;
         }
         if (!glayinline_lay_inline_shift(p, pr, state->unit_start, state->unit_end,
                 state->line_ascent, state->line_descent, &kept, &raised)) {
@@ -258,7 +280,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         placed->space_before = before;
         placed->space_after = placed->advance - before - natural;
         placed->part = part;
+        placed->spacing_part = spacing_part;
         run->part += part;
+        run->parted = run->parted || part || spacing_part;
         if (!state->vertical) {
           placed->pen_x = state->cursor;
           placed->pen_y = line->baseline - shift;

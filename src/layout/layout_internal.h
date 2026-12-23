@@ -62,9 +62,11 @@ typedef struct {
   bool leader;        // a leader: its advance is its share of the line's room
   bool has_ink;
   uint8_t synthetic;  // GFNT_SYNTHETIC_*: a synthetic small capital or sub- or superscript
+  bool unsafe;        // font's GFNT_GLYPH_UNSAFE_TO_BREAK: a cut just before its cluster changes the shaping
   GFNT_F26Dot6 spacing; // the letter- and word-spacing folded into advance (advance less this is the shaper's)
   GFNT_F26Dot6 ix0, iy0, ix1, iy1;   // the outline's box in pixels from the pen, y up
-  bool unsafe;        // font's GFNT_GLYPH_UNSAFE_TO_BREAK: a cut just before its cluster changes the shaping
+  LI_Part part;       // what the grid leaves out of advance, the spacing's with it: under two steps
+  LI_Part spacing_part; // what it leaves out of spacing
 } PGlyph;
 
 /** What a unit's glyphs were shaped with. */
@@ -108,6 +110,7 @@ typedef struct {
   size_t run;                  // index into the paragraph's runs
   size_t g_lo, g_hi;           // its glyphs in the paragraph's glyph array
   GFNT_F26Dot6 width, base_width, ruby_added;
+  LI_Part part;                // what the grid leaves out of width: its glyphs' PGlyph::part, summed
   /** The part of ruby_added before the unit's content, logically; the rest is after it. */
   GFNT_F26Dot6 ruby_lead;
   GFNT_F26Dot6 inter_after;    // of ruby_added: the inter-character annotations' columns right of it
@@ -282,9 +285,9 @@ typedef struct {
   int64_t empty_before, empty_after; // of Unit.empty_before and Unit.empty_after
 } EdgeParts;
 
-/** What the units before a boundary hold of what the grid leaves out of inline objects' advances and boxes' edges. */
+/** What the units before a boundary hold of what the grid leaves out of them and of boxes' edges. */
 typedef struct {
-  int64_t parts;     // the objects' LI_InlineObject::advance_part, summed
+  int64_t parts;     // the units' Unit.part, summed
   int64_t edges;     // the edges', summed
   int64_t tab_edges; // `edges` where the last tab begins, after its own edge before it
   size_t objects;    // how many objects there are, and units with an edge
@@ -292,7 +295,7 @@ typedef struct {
 } ObjectSum;
 
 struct LI_Paragraph {
-  ObjectSum * objects;   // per unit boundary, unit_count + 1; NULL where there is no inline object and no edge of a box
+  ObjectSum * objects;   // per unit boundary, unit_count + 1; NULL where the grid holds all of the text, with no object and no edge
   EdgeParts * edge_parts; // per unit; NULL where no edge leaves anything out
   int64_t trail_empty_part; // of trail_empty_width
   PBox * boxes;
@@ -759,12 +762,17 @@ bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t 
 void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool line_start, bool pair_allowed,
     int64_t * current, int64_t * previous);
 
-/* object_parts.c: what the grid leaves out of inline objects' advances and of the edges of inline boxes */
+/* object_parts.c: what the grid leaves out of advances and of the edges of inline boxes */
 /** Sum the parts, when the units are made. Returns false when memory runs out. */
 bool glayinline_lay_index_objects(LI_Paragraph * p);
 /** The stops a tab goes to, apart by this; 0 for what is no tab, or has none. */
 int64_t glayinline_lay_tab_stop(const LI_Paragraph * p, const Unit * u);
-/** What the objects of the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
+/**
+ * Round the advances of @p count glyphs beside each other so that they add up to the nearest step of their exact sum: where the
+ * parts left out have added up to one, the glyph at hand takes it. Returns what the sum leaves out.
+ */
+LI_Part glayinline_lay_spread_parts(PGlyph * glyphs, size_t count);
+/** What the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
 int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end);
 /**
  * What the grid's width of the units [start, end) of a line that starts at @p start is short of their exact one, in LI_PART_ONE to
@@ -779,7 +787,8 @@ int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j);
 int64_t glayinline_lay_part_steps(int64_t part);
 /** The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. */
 int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
-/** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with objects, edges or a tolerance. */
+/** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with something the grid leaves out, an object, an edge or a
+ * tolerance. */
 int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
 /** glayinline_lay_room_over() for what a line fills of its room, and not for whether it fits: the tolerance is no part of it. */
 int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
@@ -815,11 +824,11 @@ static inline int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, size_t
   const Unit * u = &p->units[j];
   if (u->tab) {
     /* It goes to its stop from where what is before it ends, to the nearest step. */
-    const int64_t by = p->objects && glayinline_lay_tab_stop(p, u) > 0
-        ? glayinline_lay_part_steps(glayinline_lay_tab_rest(p, start, j)) : 0;
+    if (glayinline_lay_tab_stop(p, u) <= 0) return glayinline_lay_tab_width_at(p, j, pos, origin) + glayinline_lay_unit_steps(p, start, j);
+    const int64_t by = p->objects ? glayinline_lay_part_steps(glayinline_lay_tab_rest(p, start, j)) : 0;
     return glayinline_lay_tab_width_at(p, j, pos + by, origin) - by;
   }
-  return (int64_t)u->width + u->edge_before + u->edge_after + (u->object ? glayinline_lay_unit_steps(p, start, j) : 0);
+  return (int64_t)u->width + u->edge_before + u->edge_after + (p->objects ? glayinline_lay_unit_steps(p, start, j) : 0);
 }
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
 /** Whether a line after @p run successive lines ended at hyphenation points may end at one (hyphenate-limit-lines). */
