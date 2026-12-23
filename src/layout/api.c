@@ -1046,7 +1046,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
   }
   memset(&c, 0, sizeof c);
   c.allocator = allocator;
-  c.scale = choose_scale(reference, upem, lo, hi);
+  c.scale = options->unit_of && hi * options->unit_of->scale <= 4.0 * API_MAX_EM ? options->unit_of->scale : choose_scale(reference, upem, lo, hi);
   c.no_wrap = options->no_wrap;
   c.breaks = options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE
       || options->white_space_collapse == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS

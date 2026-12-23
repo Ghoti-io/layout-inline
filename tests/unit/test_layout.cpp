@@ -18921,6 +18921,42 @@ TEST(LayoutScale, ALengthOfWholeCallerUnitsIsExactOnAnyEmSize) {
   }
 }
 
+TEST(LayoutScale, AParagraphCanBeLaidOutInTheUnitOfAnother) {
+  // 7.333 px is no whole number of the steps a 30 px em gives, so the letters after one are not 3.6665 px wide.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  const auto lay = [&](const std::vector<double> & sizes, const GLAYINLINE_Paragraph * unit_of, GLAYINLINE_Paragraph ** p, double * last) {
+    std::vector<GLAYINLINE_TextSpan> spans(sizes.size());
+    const std::string text(sizes.size(), 'A');
+    for (size_t i = 0; i < sizes.size(); ++i) {
+      spans[i].length = 1;
+      spans[i].style.faces = faces;
+      spans[i].style.face_count = 1;
+      spans[i].style.size = sizes[i];
+    }
+    GLAYINLINE_ParagraphOptions o{};
+    o.unit_of = unit_of;
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinline_paragraph_create(text.c_str(), text.size(), spans.data(), spans.size(), &o, nullptr, p, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(*p, GLAYINLINE_UNBOUNDED, &l, nullptr), GLAYINLINE_OK);
+    const GLAYINLINE_LineRun & run = l.lines[0].runs[l.lines[0].run_count - 1];
+    *last = run.glyphs[run.glyph_count - 1].advance;
+    glayinline_layout_free(&l);
+  };
+  GLAYINLINE_Paragraph * line = nullptr, * own = nullptr, * shared = nullptr, * large = nullptr;
+  double there = 0, alone = 0, here = 0, big = 0;
+  ASSERT_NO_FATAL_FAILURE(lay({30, 7.333}, nullptr, &line, &there));
+  ASSERT_NO_FATAL_FAILURE(lay({7.333}, nullptr, &own, &alone));
+  ASSERT_NO_FATAL_FAILURE(lay({7.333}, line, &shared, &here));
+  ASSERT_NO_FATAL_FAILURE(lay({100000}, line, &large, &big));
+  EXPECT_NE(there, alone) << "or the test sees nothing";
+  EXPECT_EQ(there, here);
+  EXPECT_EQ(big, 50000) << "too large for that unit: laid out in its own";
+  for (GLAYINLINE_Paragraph * p : {line, own, shared, large}) {
+    glayinline_paragraph_free(p);
+  }
+}
+
 TEST(LayoutRubyOverhang, AnnotationOverNothingHangsOverNothing) {
   // The base is a character with no advance: nothing stands under the ruby, so it needs room, and takes none from
   // its neighbors (Chromium puts the next letter a whole annotation away, not half of it).

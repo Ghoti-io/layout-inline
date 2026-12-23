@@ -1947,6 +1947,8 @@ segments by a box, in §2.11 and §2.12. This is what is left.
   factor of 16 of each other has its smallest em at 1024 to 2048 units; one with a span far smaller than the
   rest (0.001 beside 16) keeps the large ems' range and rounds the small span on its grid instead. *j* is
   negative only for a face of more than 16,384 units per em at 256 px, which then is not exact.
+  Text of its own that stands on another paragraph's line, as a `text-overflow` mark does, can take that paragraph's
+  scale (`unit_of`), so that its glyphs are as far apart as the same text would be there.
   **A whole number of units to the caller's unit.** *s* is as above when upem × 2^*j* / *size* is whole already
   (every power-of-two size on a 1000 or 2048 face). Otherwise (a 30 px em on 1000 units is 66.67 to the pixel, so a
   2 px spacing would be 133 and five of them 0.025 px short of 10) the scale is upem × *k* / *size* for the first

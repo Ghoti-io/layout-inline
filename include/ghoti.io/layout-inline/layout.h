@@ -1746,6 +1746,14 @@ typedef struct GLAYINLINE_ParagraphOptions {
   bool hyphenate_limit_lines_given; ///< See ::GLAYINLINE_ParagraphOptions::hyphenate_limit_lines.
   /** CSS `hyphenate-limit-last`; see ::GLAYINLINE_HyphenateLimitLast. */
   GLAYINLINE_HyphenateLimitLast hyphenate_limit_last;
+  /**
+   * A paragraph whose unit this one is laid out in, or NULL (the default) for one of its own. Lengths are kept as whole
+   * numbers of a unit chosen for the paragraph's fonts, so the same text can be a small part of a pixel longer in one
+   * paragraph than in another. Text of its own that stands on a line of that paragraph (a `text-overflow` mark) takes that
+   * paragraph's, and its glyphs are then as far apart as they would be there. Not used where a size in this paragraph is
+   * too large for it. Read during creation only.
+   */
+  const struct GLAYINLINE_Paragraph * unit_of;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */
