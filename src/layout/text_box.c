@@ -31,7 +31,7 @@
 #include "layout_internal.h"
 
 /**
- * An ideographic baseline from the face's BASE table, in font units above the alphabetic baseline (CSS Inline 3 takes the
+ * An ideographic baseline from the face's BASE table, in font units above the origin of its glyphs (CSS Inline 3 takes the
  * `ideographic` edges from the ideographic em box's `idtp` and `ideo` and the `ideographic-ink` ones from the character
  * face's `icft` and `icfb`). The table's own entry for the script that CJK text is set in, or its default script's.
  */
@@ -54,7 +54,7 @@ bool glayinline_lay_ideographic_baseline(const GFNT_Face * face, const GFNT_Vari
 }
 
 /**
- * How far a text box edge of @p face at @p size is above (@p over) or below the alphabetic baseline, given the line
+ * How far a text box edge of @p face at @p size is above (@p over) or below the origin of its glyphs, given the line
  * metrics' @p ascent or descent in @p height, which TEXT, AUTO and LEADING keep. The ideographic edges are the table's
  * baselines where the face has them. Where it does not, CSS Inline 3's Appendix A lets the ascent and descent stand in
  * for them (they "typically match" in a CJK face); Firefox 158.0.1 does the same for `ideographic` and ignores BASE
@@ -72,7 +72,10 @@ GLAYINLINE_Result glayinline_lay_text_edge(const GFNT_Face * face, const GFNT_Va
     *height = ratio * size;
   }
   else if (edge == GLAYINLINE_TEXT_EDGE_ALPHABETIC) {
-    *height = 0;
+    LI_FaceBaselines table;
+
+    glayinline_lay_face_baselines(face, variation, 0, upem, &table);
+    *height = (over ? 1.0 : -1.0) * table.alphabetic * size / upem;
   }
   else if (edge == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC || edge == GLAYINLINE_TEXT_EDGE_IDEOGRAPHIC_INK) {
     double coordinate;
@@ -217,7 +220,7 @@ static GLAYINLINE_Result text_box_trim_inner(const GLAYINLINE_Layout * layout, c
   last = &layout->lines[layout->line_count - 1];
   if (!vertical) {
     // `leading` is the line box's own edge: nothing is trimmed on that side.
-    /* The edges are measured from the root's alphabetic baseline, under the line's (dominant) one by the root's height. */
+    /* The edges are measured from the origin of the root's glyphs, under the line's (dominant) one by the root's height. */
     const double lift = layout->dominant_baseline_height;
     *trim_start = over == GLAYINLINE_TEXT_EDGE_LEADING ? 0 : (first->baseline + lift - first->box.y) - over_height;
     *trim_end = under == GLAYINLINE_TEXT_EDGE_LEADING ? 0

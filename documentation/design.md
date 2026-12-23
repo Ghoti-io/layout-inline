@@ -794,11 +794,14 @@ leaves the stand-in to the UA: this is the chosen one, as the axis maths is set 
 one an em from the other where only one is given, and the ascent and descent where neither is (A.2's third rule).
 Chromium instead centres a column's upright glyphs between the ascent and descent whatever the BASE table says, which
 differs where a face's ideographic box is not centred on its ascent and descent; the text's definition is followed, and
-upright glyphs are centred on that central baseline; and BASE values are taken above `romn` where the table moves that off the origin (Appendix A.2).
+upright glyphs are centred on that central baseline.
+The alphabetic baseline is BASE `romn`, to which A.2 assigns it, and the glyphs' origin where the table has none: in a face whose
+`romn` is not 0 the runs are aligned by it, as in Firefox, and every baseline is held as its height above the origin. Chromium
+takes the origin for it whatever the table says.
 An inline object's ascent and descent are the caller's, measured from its parent's dominant baseline (Appendix A.3
 says where for one with no baselines of its own). A line's `baseline` is the block's dominant baseline, and the
-layout's `dominant_baseline_height` says how far that is above the root face's alphabetic one, which decorations are
-offset from; a glyph's `pen_y` and `y` are on its own run's alphabetic baseline.
+layout's `dominant_baseline_height` says how far that is above the origin of the root face's glyphs, which decorations are
+offset from; a glyph's `pen_y` and `y` are at the origin of its own run's glyphs.
 
 `alignment-baseline` (`GLAYINLINE_Alignment`, 4.2) takes every value too: `baseline` is the parent's dominant baseline,
 and `alphabetic`, `ideographic`, `central`, `mathematical` and `hanging` put the box's baseline of that kind on the

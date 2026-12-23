@@ -82,8 +82,8 @@ typedef struct {
   double inline_ascent, inline_descent, shift;
   double x_height; // parent baseline to x-height, from OS/2 or half ascent fallback
   double middle;   // twice the height over the dominant baseline at which `middle` puts a child's midpoint
-  /* The baselines the face has, above its alphabetic one, with css-inline-3 Appendix A.2's stand-ins. */
-  double ideographic, central, hanging, math;
+  /* The baselines the face has, above the origin of its glyphs, with css-inline-3 Appendix A.2's stand-ins. */
+  double alphabetic, ideographic, central, hanging, math;
   /* The dominant baseline its metrics are measured from (resolved, never auto; alphabetic for an object, whose
    * caller measures it from its parent's), and its height above the alphabetic baseline. */
   uint8_t kind;
@@ -863,10 +863,13 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GLAYINLINE_Allocator * allo
  */
 /** The multiple of @p step at or below @p metric; @p metric where the step is not more than zero (glayinline_metric_on_grid()). */
 double glayinline_lay_metric_below(double metric, double step);
-/** A face's BASE baselines in font units above its alphabetic one, for @p script (0 for none) or the usual one. */
+/**
+ * A face's BASE baselines in font units above the origin of its glyphs, for @p script (0 for none) or the usual one. The
+ * alphabetic one is the origin itself where the table does not say (`romn`).
+ */
 typedef struct {
   bool have_ideographic, have_central, have_hanging, have_math;
-  int32_t ideographic, central, hanging, math;
+  int32_t alphabetic, ideographic, central, hanging, math;
 } LI_FaceBaselines;
 void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation * variation, GFNT_Tag script,
     uint16_t upem, LI_FaceBaselines * out);

@@ -176,7 +176,7 @@ typedef struct {
   GFNT_F26Dot6 l, t, r, b;
 } InkBox;
 
-/** @p run's face's baseline @p kind (resolved) above its alphabetic baseline; `middle` as the run's own resolved. */
+/** @p run's face's baseline @p kind (resolved) above the origin of its glyphs; `middle` as the run's own resolved. */
 static double baseline_of(const PRun * run, uint8_t kind) {
   switch ((GLAYINLINE_DominantBaseline)kind) {
     case GLAYINLINE_DOMINANT_BASELINE_TEXT_TOP: return run->ascent;
@@ -186,7 +186,7 @@ static double baseline_of(const PRun * run, uint8_t kind) {
     case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC: return run->ideographic;
     case GLAYINLINE_DOMINANT_BASELINE_HANGING: return run->hanging;
     case GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL: return run->math;
-    default: return 0;
+    default: return run->alphabetic;
   }
 }
 
@@ -1126,7 +1126,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     const LI_TextStyle * style = &p->styles[run->span];
     if (style->line_height.kind != GLAYINLINE_LINE_HEIGHT_NORMAL
         || run->alignment != GLAYINLINE_ALIGNMENT_BASELINE
-        || run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE) inline_mode = true;
+        || run->baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE
+        || (run->kind == GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC && run->base != 0)) inline_mode = true;   /* off its glyphs' origin */
   }
   for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, start, end, &i)) != 0;) {
     if (p->annotations[i].unit_end > start && p->annotations[i].unit_start < end) {

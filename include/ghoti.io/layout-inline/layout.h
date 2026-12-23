@@ -2111,9 +2111,10 @@ typedef struct GLAYINLINE_Layout {
    */
   GLAYINLINE_DominantBaseline dominant_baseline;
   /**
-   * How far that baseline is above the root inline box's face's alphabetic baseline (negative below it): the root's
-   * alphabetic baseline, which a decoration's offset is measured from, is this far from each line's baseline toward
-   * its glyphs' feet (down in a row).
+   * How far that baseline is above the origin of the glyphs of the root inline box's face (negative below it): the
+   * origin, which its ascent and descent and a decoration's offset are measured from, is this far from each line's baseline
+   * toward its glyphs' feet (down in a row). It is the alphabetic baseline of all but a face whose `BASE` table moves that one
+   * (`romn`), and there this is not 0 under an alphabetic dominant baseline.
    */
   double dominant_baseline_height;
   /**

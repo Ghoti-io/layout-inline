@@ -828,7 +828,7 @@ typedef struct LI_Layout {
   GLAYINLINE_WritingMode writing_mode; ///< What the paragraph was made with.
   GLAYINLINE_TextOrientation text_orientation; ///< What the paragraph was made with.
   GLAYINLINE_DominantBaseline dominant_baseline; ///< The paragraph's, resolved.
-  double dominant_baseline_height; ///< Its height above the root's alphabetic baseline.
+  double dominant_baseline_height; ///< Its height above the origin of the root's glyphs.
   /**
    * The typographic box. For a row layout the width is the room laid out to (or the widest line
    * when unbounded) and the height the lines stacked. For a column layout the height is the room

@@ -390,14 +390,14 @@ void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation 
     uint16_t upem, LI_FaceBaselines * out) {
   static const GFNT_Tag hanging_scripts[] = {GFNT_TAG('d', 'e', 'v', 'a'), GFNT_TAG('b', 'e', 'n', 'g'),
       GFNT_TAG('g', 'u', 'r', 'u'), GFNT_TAG('t', 'i', 'b', 't')};
-  int32_t value, romn = 0, under = 0, over = 0;
+  int32_t value, under = 0, over = 0;
   bool have_under, have_over;
 
   memset(out, 0, sizeof *out);
-  /* Above the alphabetic baseline, which the table can put off the origin (`romn`). */
-  if (!(script && gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, script, variation, 0, &romn))
-      && !gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, GFNT_TAG('l', 'a', 't', 'n'), variation, 0, &romn)) {
-    romn = 0;
+  /* css-inline-3 A.2 assigns the alphabetic baseline to `romn`, which can be off the origin. */
+  if (!(script && gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, script, variation, 0, &out->alphabetic))
+      && !gfnt_face_baseline(face, GFNT_TAG('r', 'o', 'm', 'n'), 0, GFNT_TAG('l', 'a', 't', 'n'), variation, 0, &out->alphabetic)) {
+    out->alphabetic = 0;
   }
   have_under = (script && gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, script, variation, 0, &under))
       || gfnt_face_baseline(face, GFNT_TAG('i', 'd', 'e', 'o'), 0, GFNT_TAG('h', 'a', 'n', 'i'), variation, 0, &under);
@@ -409,17 +409,17 @@ void glayinline_lay_face_baselines(const GFNT_Face * face, const GFNT_Variation 
   if (have_over && !have_under) under = over - (int32_t)upem;
   if (have_under || have_over) {
     out->have_ideographic = out->have_central = true;
-    out->ideographic = under - romn;
-    out->central = (int32_t)(((int64_t)under + over) / 2) - romn;
+    out->ideographic = under;
+    out->central = (int32_t)(((int64_t)under + over) / 2);
   }
   out->have_hanging = script && gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, script, variation, 0, &value);
   for (size_t i = 0; !out->have_hanging && i < sizeof hanging_scripts / sizeof hanging_scripts[0]; i++) {
     out->have_hanging = gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0, hanging_scripts[i], variation, 0, &value);
   }
-  if (out->have_hanging) out->hanging = value - romn;
+  if (out->have_hanging) out->hanging = value;
   out->have_math = (script && gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, script, variation, 0, &value))
       || gfnt_face_baseline(face, GFNT_TAG('m', 'a', 't', 'h'), 0, GFNT_TAG('m', 'a', 't', 'h'), variation, 0, &value);
-  if (out->have_math) out->math = value - romn;
+  if (out->have_math) out->math = value;
 }
 
 double glayinline_lay_metric_below(double metric, double step) {
@@ -508,11 +508,12 @@ GLAYINLINE_Result glayinline_lay_scale_metrics(const GLAYINLINE_Allocator * allo
     /* css-inline-3 Appendix A.2's stand-ins where the face's BASE table has none. */
     LI_FaceBaselines b;
     glayinline_lay_face_baselines(face, glayinline_lay_face_variation(style, run->face_index), run->script, upem, &b);
+    run->alphabetic = b.alphabetic ? (double)gfnt_units_to_pixels(b.alphabetic, scale) : 0;
     run->ideographic = b.have_ideographic ? (double)gfnt_units_to_pixels(b.ideographic, scale) : -run->exact_descent;
     /* Without them the ascent and descent stand for the ideographic baselines (A.2's third rule). */
     run->central = b.have_central ? (double)gfnt_units_to_pixels(b.central, scale)
         : glayinline_lay_metric_below((run->exact_ascent - run->exact_descent) / 2, style->metrics_step);
-    run->hanging = b.have_hanging ? (double)gfnt_units_to_pixels(b.hanging, scale) : (double)run->size * 3 / 5;
+    run->hanging = b.have_hanging ? (double)gfnt_units_to_pixels(b.hanging, scale) : run->alphabetic + (double)run->size * 3 / 5;
     /* No numeric stand-in is suggested for the math baseline: the axis maths is set on is about halfway to the x-height. */
     run->math = b.have_math ? (double)gfnt_units_to_pixels(b.math, scale) : run->x_height / 2;
   }
@@ -558,7 +559,7 @@ static GLAYINLINE_Result fit_run_bounds(const GLAYINLINE_Allocator * allocator, 
     if (r != GLAYINLINE_OK) return r;
     over = ratio * (double)run->size;
   }
-  if (style->line_fit_under == GLAYINLINE_TEXT_EDGE_ALPHABETIC) under = 0;
+  if (style->line_fit_under == GLAYINLINE_TEXT_EDGE_ALPHABETIC) under = -run->alphabetic;
   for (int side = 0; side < 2; side++) {
     const GLAYINLINE_TextEdge edge = side ? style->line_fit_under : style->line_fit_over;
     double coordinate;

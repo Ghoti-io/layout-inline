@@ -14458,6 +14458,41 @@ TEST(DominantBaseline, TheFacesBaseTableGivesTheIdeographicHangingAndMathBaselin
   }
 }
 
+TEST(DominantBaseline, TheAlphabeticBaselineIsWhereTheFacesBaseTableHasIt) {
+  // css-inline-3 A.2 assigns it to `romn`: 250 per mille is 160 at kSize and 80 at half of it. The glyphs are drawn from
+  // their origin, that far under it, and the other baselines of the table are above the origin too.
+  Font font(latin(), false, 500, 0, {}, {base_table({{"hang", 700}, {"romn", 250}}, "DFLT")});
+  const GFNT_Face * faces[1] = {font.face};
+  const auto automatic = GLAYINLINE_DOMINANT_BASELINE_AUTO;
+  for (const bool hanging : {false, true}) {
+    SCOPED_TRACE(hanging);
+    GLAYINLINE_TextSpan small = dominant_span(faces, 1, kSize / 2, automatic);
+    GLAYINLINE_InlineObject object{};
+    GLAYINLINE_TextSpan holder = dominant_span(faces, 3, kSize, automatic);
+    if (hanging) small.style.alignment = GLAYINLINE_ALIGNMENT_HANGING;
+    object.advance = 400;
+    object.ascent = 300;
+    holder.style.inline_object = &object;
+    Para para("AB\xEF\xBF\xBC", {dominant_span(faces, 1, kSize, automatic), small, holder});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.dominant_baseline_height, 160);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_EQ(line.ascent, 512 - 160);
+    const std::vector<double> lifts = run_lifts(para.layout);
+    ASSERT_EQ(lifts.size(), 3u);
+    EXPECT_EQ(lifts[0], -160);
+    // On the other's hanging baseline: 448 above its origin and 288 above the line's baseline, less its own 224.
+    EXPECT_EQ(lifts[1], hanging ? 448 - 160 - 224 : -80);
+    EXPECT_EQ(lifts[2], 0) << "an object stands on the baseline";
+    double s = 0, e = 0;
+    const GLAYINLINE_TextStyle root = dominant_span(faces, 1, kSize, automatic).style;
+    ASSERT_EQ(glayinline_text_box_trim(&para.layout, &root, GLAYINLINE_TEXT_EDGE_TEXT, GLAYINLINE_TEXT_EDGE_ALPHABETIC,
+                  &s, &e, nullptr), GLAYINLINE_OK);
+    EXPECT_NEAR(e, line.box.y + line.box.height - line.baseline, 1e-9) << "the edge is the baseline";
+  }
+}
+
 TEST(DominantBaseline, TheCentralBaselineIsHalfwayBetweenTheIdeographicBaselines) {
   // css-inline-3 4.1: central is halfway between ideographic-under and -over. An ideographic box of -150 to 950 per
   // mille is not centered on the ascent and descent (800 and 200: their middle is 300, 192 at kSize): its middle, 400,

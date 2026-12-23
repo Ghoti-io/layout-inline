@@ -62,8 +62,8 @@ static double halfway_ratio(double ascent, double descent, double size, double s
 }
 
 /**
- * Where a style's alignment points for @p align lie, per em: the over point's height above the alphabetic baseline and the
- * under point's depth below it. `alphabetic` is the cap height and the baseline; `ideographic` the ideographic character
+ * Where a style's alignment points for @p align lie, per em: the over point's height above the origin of the glyphs and
+ * the under point's depth below it. `alphabetic` is the cap height and the baseline; `ideographic` the ideographic character
  * face's edges (BASE `icft` and `icfb`; the ascent and descent where the face has none, as CSS Inline 3's Appendix A allows);
  * `hanging` the BASE `hang` baseline (the .6em that the Appendix suggests without one) and the baseline; `leading` the
  * ascent and descent, which the caller adds a body's half-leading to. The ascent and descent are on the style's
@@ -76,14 +76,11 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   GFNT_LineMetrics metrics;
   GFNT_Error font_error;
   GFNT_Result got;
+  LI_FaceBaselines table;
   uint16_t upem = 0;
   double coordinate;
   int32_t value;
 
-  if (align == GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC) {
-    *under = 0;
-    return cap_ratio(style, "a style has no face", over, error);
-  }
   gfnt_error_clear(&font_error);
   if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
@@ -93,6 +90,11 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   }
   if ((got = gfnt_face_line_metrics(face, style->line_metrics, variation, &metrics, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's line metrics");
+  }
+  glayinline_lay_face_baselines(face, variation, 0, upem, &table);
+  if (align == GLAYINLINE_INITIAL_LETTER_ALIGN_ALPHABETIC) {
+    *under = -(double)table.alphabetic / upem;
+    return cap_ratio(style, "a style has no face", over, error);
   }
   *over = metric_ratio(metrics.ascent, upem, size, style->metrics_step);
   *under = metric_ratio(-metrics.descent, upem, size, style->metrics_step);
@@ -107,8 +109,8 @@ static GLAYINLINE_Result align_ratios(const GLAYINLINE_TextStyle * style, GLAYIN
   else if (align == GLAYINLINE_INITIAL_LETTER_ALIGN_HANGING) {
     static const char scripts[][5] = {"deva", "beng", "guru", "gujr", "orya", "taml", "telu", "knda", "mlym", "sinh", "tibt"};
 
-    *over = 0.6;
-    *under = 0;
+    *over = (double)table.alphabetic / upem + 0.6;
+    *under = -(double)table.alphabetic / upem;
     for (size_t i = 0; i < sizeof scripts / sizeof scripts[0]; i++) {
       if (gfnt_face_baseline(face, GFNT_TAG('h', 'a', 'n', 'g'), 0,
               GFNT_TAG(scripts[i][0], scripts[i][1], scripts[i][2], scripts[i][3]), variation, 0, &value)) {
@@ -221,7 +223,7 @@ static GLAYINLINE_Result frame_in(const GLAYINLINE_InitialLetterFrame * in, Fram
 }
 
 /**
- * How far a style's first face's baseline @p kind is above its alphabetic baseline, per em (css-inline-3 Appendix A.2), its
+ * How far a style's first face's baseline @p kind is above the origin of its glyphs, per em (css-inline-3 Appendix A.2), its
  * ascent and descent at @p size as align_ratios() has them.
  */
 static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAYINLINE_DominantBaseline kind, bool upright,
@@ -238,7 +240,6 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
   LI_FaceBaselines table;
 
   *out = 0;
-  if (kind == GLAYINLINE_DOMINANT_BASELINE_ALPHABETIC) return GLAYINLINE_OK;
   gfnt_error_clear(&font_error);
   if ((got = gfnt_face_units_per_em(face, &upem, &font_error)) != GFNT_OK) {
     return glayinline_lay_error_font(error, got, &font_error, 0, "could not read a face's units per em");
@@ -262,7 +263,7 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
     case GLAYINLINE_DOMINANT_BASELINE_IDEOGRAPHIC:
       *out = table.have_ideographic ? (double)table.ideographic / upem : -descent;
       break;
-    case GLAYINLINE_DOMINANT_BASELINE_HANGING: *out = table.have_hanging ? (double)table.hanging / upem : 0.6; break;
+    case GLAYINLINE_DOMINANT_BASELINE_HANGING: *out = table.have_hanging ? (double)table.hanging / upem : (double)table.alphabetic / upem + 0.6; break;
     case GLAYINLINE_DOMINANT_BASELINE_MIDDLE:
     case GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL:
       if (kind == GLAYINLINE_DOMINANT_BASELINE_MATHEMATICAL && table.have_math) {
@@ -278,7 +279,7 @@ static GLAYINLINE_Result baseline_ratio(const GLAYINLINE_TextStyle * style, GLAY
           != GLAYINLINE_OK) return r;
       *out = ex / 2;
       break;
-    default: break;
+    default: *out = (double)table.alphabetic / upem; break;
   }
   return GLAYINLINE_OK;
 }
