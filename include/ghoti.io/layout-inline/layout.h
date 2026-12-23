@@ -1784,6 +1784,12 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * first one, since that indents the first line of each block container. False, the default: it is the element's first.
    */
   bool first_line_is_later;
+  /**
+   * A forced break adds to its line's height, by its own style and through the struts of the boxes it is in, only where the inline box
+   * it is directly in holds nothing else on the line that does. Off by default, where a break is measured as any character. Both
+   * browsers measure `<br>` so under the Quirks Mode Standard's line height calculation quirk (section 3.3).
+   */
+  bool lone_break_height;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */

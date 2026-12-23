@@ -369,33 +369,44 @@ static bool removable_space(const LI_Paragraph * p, size_t j) {
   return !unit->box_edge;
 }
 
-/** The units of a line that add nothing to its height: removed white space at its start and end, under the option. */
+/** The units of a line that add nothing to its height: removed white space at its start and end, and a forced break beside other
+ * content, each under its option. */
 typedef struct {
   size_t lead_end, trail_lo, trail_hi;
+  size_t still_break; ///< The forced break that does not count; SIZE_MAX for none.
 } HeightSpan;
-
-static HeightSpan height_span(const LI_Paragraph * p, size_t lo, size_t hi) {
-  HeightSpan s = {lo, hi, hi};
-
-  if (!p->options.removed_space_no_height) return s;
-  while (s.lead_end < hi && removable_space(p, s.lead_end)) s.lead_end++;
-  /* A forced break is not white space, and keeps its height; the spaces before it are at the line's end. */
-  if (s.trail_hi > s.lead_end && p->units[s.trail_hi - 1].hard) s.trail_hi--;
-  s.trail_lo = s.trail_hi;
-  while (s.trail_lo > s.lead_end && removable_space(p, s.trail_lo - 1)) s.trail_lo--;
-  return s;
-}
 
 /** Whether unit @p j counts toward its line's height, and makes its boxes' struts count. */
 static bool has_height(const LI_Paragraph * p, const HeightSpan * s, size_t j) {
   const PRun * run = &p->runs[p->units[j].run];
 
-  if (j < s->lead_end || (j >= s->trail_lo && j < s->trail_hi)) return false;
+  if (j < s->lead_end || (j >= s->trail_lo && j < s->trail_hi) || j == s->still_break) return false;
   /* White space that collapsing removed, wherever it is on the line: the quirk counts only what stays. */
   if (p->options.removed_space_no_height && p->units[j].collapsed_away) return false;
   return !(run->object && run->object->no_line_height);
 }
 
+static HeightSpan height_span(const LI_Paragraph * p, size_t lo, size_t hi) {
+  HeightSpan s = {lo, hi, hi, SIZE_MAX};
+  const bool hard = hi > lo && p->units[hi - 1].hard;
+
+  if (p->options.removed_space_no_height) {
+    while (s.lead_end < hi && removable_space(p, s.lead_end)) s.lead_end++;
+    /* A forced break is not white space; the spaces before it are at the line's end. */
+    if (s.trail_hi > s.lead_end && hard) s.trail_hi--;
+    s.trail_lo = s.trail_hi;
+    while (s.trail_lo > s.lead_end && removable_space(p, s.trail_lo - 1)) s.trail_lo--;
+  }
+  if (p->options.lone_break_height && hard) {
+    const size_t in = p->runs[p->units[hi - 1].run].box;
+    for (size_t j = hi - 1; j-- > lo && s.still_break == SIZE_MAX;) {
+      size_t at = p->runs[p->units[j].run].box;
+      while (at > in) at = p->boxes[at - 1].parent;   // a box comes before what it holds
+      if (at == in && has_height(p, &s, j)) s.still_break = hi - 1;
+    }
+  }
+  return s;
+}
 
 /** The first of @p list from @p from to @p to that is not below @p at; the list is in order. */
 static size_t list_from(const size_t * list, size_t from, size_t to, size_t at) {

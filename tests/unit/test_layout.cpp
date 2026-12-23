@@ -23496,6 +23496,41 @@ TEST(LayoutQuirks, ASpaceRemovedAtALinesEndOrStartAddsNothingToItsHeight) {
   }
 }
 
+TEST(LayoutQuirks, AForcedBreakCountsWhereItsBoxHoldsNothingElse) {
+  Font font(latin());
+  for (GLAYINLINE_WritingMode mode : kQuirkModes) {
+    const auto small = first_line_extents("AB", {plain_span(font, 2)}, {}, mode);
+    const auto big = first_line_extents(" ", {plain_span(font, 1, 3 * kSize)}, {}, mode);
+    GLAYINLINE_ParagraphOptions plain{};
+    plain.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+    GLAYINLINE_ParagraphOptions quirk = plain;
+    quirk.removed_space_no_height = quirk.lone_break_height = true;
+    // "AB", then a break three times the size, then "CD".
+    const auto after_text = [&] {
+      return std::vector<GLAYINLINE_TextSpan>{plain_span(font, 2), plain_span(font, 1, 3 * kSize), plain_span(font, 2)};
+    };
+    EXPECT_EQ(first_line_extents("AB\nCD", after_text(), plain, mode), big) << mode;
+    EXPECT_EQ(first_line_extents("AB\nCD", after_text(), quirk, mode), small) << mode;
+    // Alone on its line, and with a space there that is removed, it counts.
+    const auto alone = [&](size_t before) {
+      return std::vector<GLAYINLINE_TextSpan>{plain_span(font, before), plain_span(font, 1, 3 * kSize), plain_span(font, 2)};
+    };
+    EXPECT_EQ(first_line_extents(" \nCD", alone(1), quirk, mode), big) << mode;
+    // In a box of its own beside the text, it counts too: that box holds nothing else.
+    GLAYINLINE_InlineBox box{};
+    box.start = 2;
+    box.end = 3;
+    box.style = plain_span(font, 1, 3 * kSize).style;
+    box.no_strut = true;
+    quirk.boxes = &box;
+    quirk.box_count = 1;
+    EXPECT_EQ(first_line_extents("AB\nCD", after_text(), quirk, mode), big) << mode;
+    // And not where the box holds the text before it.
+    box.start = 0;
+    EXPECT_EQ(first_line_extents("AB\nCD", after_text(), quirk, mode), small) << mode;
+  }
+}
+
 TEST(LayoutQuirks, ASpaceCollapsedAwayInsideALineAddsNothingToItsHeight) {
   Font font(latin());
   for (GLAYINLINE_WritingMode mode : kQuirkModes) {

@@ -399,6 +399,7 @@ typedef struct LI_ParagraphOptions {
   /** Include the first span's inline box as a paragraph strut on every line; off by default. */
   bool strut;
   bool removed_space_no_height; ///< As ::GLAYINLINE_ParagraphOptions::removed_space_no_height.
+  bool lone_break_height;       ///< As ::GLAYINLINE_ParagraphOptions::lone_break_height.
   double line_height_step; ///< As ::GLAYINLINE_ParagraphOptions::line_height_step, in 26.6 pixels, not rounded.
   /** The strut's own style in place of the first span's, or NULL; copied during creation. */
   const LI_TextStyle * strut_style;

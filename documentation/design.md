@@ -438,7 +438,7 @@ walk every box, per stretch of text: a box centered in the line that is taller t
 reordering divides, and what hangs at a line's end, each at most once for each place where the walk changes. A caller
 that takes untrusted documents should still bound the number of boxes.
 
-**The line height quirks.** Three switches let a caller give the Quirks Mode Standard's line height calculation quirk
+**The line height quirks.** Four switches let a caller give the Quirks Mode Standard's line height calculation quirk
 (section 3.3), in rows and in columns alike; which boxes it applies to is the caller's to decide.
 `GLAYINLINE_ParagraphOptions.removed_space_no_height` makes collapsible white space removed at a line's start or end
 (before a forced break included) add nothing to the line's height, neither its own nor its boxes' struts, so only
@@ -447,6 +447,9 @@ no part in the height of its line, nor makes its boxes' struts count there (an e
 `GLAYINLINE_InlineBox.no_strut` is a box whose strut never counts but whose alignment and shift are kept for what it
 holds: one the quirk sets aside but `vertical-align` moves, which leaving out of the tree would lose. Aligned to the
 line's top or bottom, such a box is aligned by its content alone, or by its baseline where it holds nothing on the line.
+`GLAYINLINE_ParagraphOptions.lone_break_height` counts a forced break only where the inline box it is directly in holds
+nothing else on the line that counts, so that a `<br>` after a word does not stretch the line by its own line height, and one
+alone on a line gives the line its height.
 A line on which nothing has a height has none (and only what `strut` and its empty boxes give it).
 
 **Lines in multiples of a step.** `GLAYINLINE_ParagraphOptions.line_height_step` is CSS Rhythmic Sizing 1's

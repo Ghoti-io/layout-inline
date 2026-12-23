@@ -1095,6 +1095,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.dominant_baseline = options->dominant_baseline;
     o.strut = options->strut;
     o.removed_space_no_height = options->removed_space_no_height;
+    o.lone_break_height = options->lone_break_height;
     if (options->strut_style) {
       r = style_in(&c, options->strut_style, &li_strut);
       o.strut_style = &li_strut;
