@@ -2719,13 +2719,35 @@ static bool face_maps_all(const GFNT_Face * face, const uint32_t * cps, size_t l
   return true;
 }
 
+/** The first of @p count faces that has a glyph for every character of [lo, hi), or @p count. */
+static size_t face_for_all(const GFNT_Face * const * faces, size_t count, const uint32_t * cps, size_t lo, size_t hi) {
+  size_t k = 0;
+
+  while (k < count && !face_maps_all(faces[k], cps, lo, hi)) k++;
+  return k;
+}
+
+/** Whether one face can set all of [lo, hi) of a span: one of its own, or the one the provider gives for the first character. */
+static bool one_face_sets(const CreateState * cs, const LI_TextStyle * st, size_t lo, size_t hi) {
+  const LI_Paragraph * p = cs->p;
+
+  if (face_for_all(st->faces, st->face_count, cs->cps, lo, hi) < st->face_count) return true;
+  if (!p->provider.font_for || provider_skips(cs->cps[lo])) return false;
+  for (size_t k = 0; k < st->face_count; k++) {
+    if (glayinline_lay_face_maps(st->faces[k], cs->cps[lo])) return false;
+  }
+  const GFNT_Face * f = p->provider.font_for(p->provider.ctx, cs->cps[lo], gfnt_shape_script_of(cs->cps + lo, hi - lo),
+      st->language, st->faces[glayinline_lay_first_face(st)]);
+  return f && face_maps_all(f, cs->cps, lo, hi);
+}
+
 /**
  * Where `text-combine-upright` composes text (CSS Writing Modes 4, 9.1), in vertical text with upright
  * characters (not the sideways modes). `all` composes the whole span, as both pinned browsers do, each span on
  * its own. `digits n` composes each maximal run of ASCII digits of at most n that lies wholly in the span: a
  * run that goes on past the box's edge is not "part of an otherwise-combinable sequence that begins or ends
- * outside the box" (neither pinned browser applies `digits` at all). A composition is one face run, so the
- * span's first face must have every character, and it holds no line or paragraph break or tab.
+ * outside the box" (neither pinned browser applies `digits` at all). A composition is one face run, so one
+ * face must have every character (one_face_sets()), and it holds no line or paragraph break or tab.
  */
 static GLAYINLINE_Result mark_combinations(CreateState * cs) {
   const LI_Paragraph * p = cs->p;
@@ -2773,7 +2795,7 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
           break;
         }
       }
-      if (b <= a || !face_maps_all(st->faces[0], cs->cps, a, b)) {
+      if (b <= a || !one_face_sets(cs, st, a, b)) {
         continue;
       }
       if (!cs->comb) {
@@ -3597,14 +3619,24 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
 
           const bool * removed = cs->collapsed ? cs->collapsed + start : NULL;
           size_t past = 0;
+          // A composition is set in one face, the first that has all of it, whatever an earlier one has of it.
+          const size_t of_all = combined ? face_for_all(flist, fcount, cs->cps, start, end) : 0;
+          const size_t from = of_all < fcount ? of_all : 0;
+
+          if (from && so.face_variations) so.face_variations += from;
+          if (from && so.face_features) {
+            so.face_features += from;
+            so.face_feature_counts += from;
+          }
           const size_t more = upright || combined ? 0 : past_mark(cs, span, start, end, &past);
 
           if (!more || !shape_before(flist, fcount, cs->cps + start, removed, end - start, cs->cps + past,
                            cs->collapsed ? cs->collapsed + past : NULL, more, &so, style->font_variant_emoji, prefer, allocator, &fr,
                            &shaped, &font_error)) {
-            shaped = glayinline_lay_shape_collapsed(flist, fcount, cs->cps + start, removed, end - start, &so,
+            shaped = glayinline_lay_shape_collapsed(flist + from, fcount - from, cs->cps + start, removed, end - start, &so,
                 style->font_variant_emoji, prefer, allocator, &fr, &font_error);
           }
+          for (size_t k = 0; from && shaped == GFNT_OK && k < fr.count; k++) fr.runs[k].face += from;
           r = shaped == GFNT_OK ? GLAYINLINE_OK
                                 : glayinline_lay_error_font(error, shaped, &font_error,
                                       p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");

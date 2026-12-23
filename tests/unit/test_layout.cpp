@@ -8776,6 +8776,45 @@ const GFNT_Face * provide(void * ctx, uint32_t cp, GFNT_Tag, GFNT_Tag,
   return a->answer;
 }
 
+const GFNT_Face * the_answer(void * ctx, uint32_t, GFNT_Tag, GFNT_Tag, const GFNT_Face *) {
+  return static_cast<const GFNT_Face *>(ctx);
+}
+
+// A composition is of one face: the first of the span's that has all of it, or the one found for it where none has any.
+TEST(LayoutProvider, ACompositionsFaceIsTheFirstThatHasAllOfTheText) {
+  Font some({'A'}), all({'A', 'B', 'C'});
+  for (const bool found : {false, true}) {
+    SCOPED_TRACE(found);
+    const std::string text = found ? "BC" : "AB";
+    const GFNT_Face * faces[] = {some.face, all.face};
+    GLAYINLINE_ParagraphOptions o{};
+    o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+    o.font_provider.ctx = const_cast<GFNT_Face *>(all.face);
+    o.font_provider.font_for = the_answer;
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = found ? 1 : 2;
+    span.style.size = kSize;
+    span.style.text_combine_upright = GLAYINLINE_TEXT_COMBINE_ALL;
+    GLAYINLINE_Paragraph * paragraph = nullptr;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, &o, nullptr, &paragraph, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.lines[0].run_count, 1u);
+    const GLAYINLINE_LineRun & run = layout.lines[0].runs[0];
+    EXPECT_TRUE(run.combined);
+    EXPECT_EQ(run.face, all.face);
+    EXPECT_EQ(run.face_index, 1u);
+    ASSERT_EQ(run.glyph_count, 2u);
+    EXPECT_EQ(run.glyphs[0].glyph, found ? 2u : 1u);
+    EXPECT_EQ(run.glyphs[1].glyph, found ? 3u : 2u);
+    EXPECT_EQ(layout.lines[0].extent, kSize);
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(paragraph);
+  }
+}
+
 TEST(LayoutProvider, AFaceTheProviderAddsIsAtTheSpansLocation) {
   // The list's one face is given its own location (its default); B is in no face of it, and the provider
   // answers with a variable face, which the per-face list has no entry for: it is shaped at the span's

@@ -821,8 +821,9 @@ justification it counts as an ideograph. Measured in Chromium 154 and Firefox 15
 `letter-spacing` nor `word-spacing` reaches it, inside or after; the sideways modes and horizontal text are
 unaffected; neither browser applies `digits` at all, in any form, so it follows CSS Writing Modes 4: each
 maximal run of ASCII digits of at most the count, lying wholly in the span and not part of a longer run beyond its
-edge. A composition is one face run, so it is made only if the span's first face has every character and the text
-has no tab or segment break; otherwise the text is set as it would be without it. The tab and segment-break guard
+edge. A composition is one face run: it is set in the first of the span's faces that has every character, or else in the
+provider's face for its first one if that has them all. Where no one face has, or the text has a tab or segment break, the
+text is set as it would be without it (a composition of two faces is not made). The tab and segment-break guard
 is not exercised by the fixture font, which maps neither.
 
 A span's `unicode-bidi` and `direction` (`GLAYINLINE_TextStyle::unicode_bidi`, `direction`) are carried out as
