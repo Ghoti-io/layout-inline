@@ -24379,6 +24379,14 @@ TEST(LayoutAnchor, ItIsInsideTheEdgesOfTheBoxThatHoldsItAndOutsideTheOthers) {
       2, 1, 1);
   expect_anchors({{"first in a box on the next line", "aaaa bbb", 5, 1, 5, 1, 1},
       {"before a box on the next line", "aaaa bbb", 5, 0, 5, 0, 4}}, normal, 5, 8, 1, 0);
+  /* Where white space at the line's end, or its start, is removed too: before the box's edge there as after the space. */
+  expect_anchors({{"before removed space in a box", "ab ", 2, 1, 20, 0, 3}, {"after that space", "ab ", 3, 1, 20, 0, 3},
+      {"after the box", "ab ", 3, 0, 20, 0, 4}, {"in the text of the box", "ab ", 1, 1, 20, 0, 2}}, normal, 1, 3, 1, 1);
+  expect_anchors({{"before removed space of two boxes", "ab  ", 2, 1, 20, 0, 3}}, normal, 1, 3, 1, 1);
+  expect_anchors({{"before removed space in a box that takes room back", "ab ", 2, 1, 20, 0, 3}}, normal, 1, 3, 1, -1);
+  expect_anchors({{"before removed space a line is broken at", "ab cccc", 2, 1, 5, 0, 3}}, normal, 1, 3, 1, 1);
+  expect_anchors({{"before leading space in a box", " ab", 0, 1, 20, 0, 1}, {"after that space", " ab", 1, 1, 20, 0, 1},
+      {"before the box", " ab", 0, 0, 20, 0, 0}}, normal, 0, 2, 1, 1);
 }
 
 TEST(LayoutAnchor, ItIsNotShownWhereTheTextWasCutOffAndRefusesWhatIsNotAPlace) {

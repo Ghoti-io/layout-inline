@@ -47,6 +47,7 @@ typedef struct {
    * they are, and geometry uses box_left() and box_right(). */
   GFNT_F26Dot6 x0, x1;
   bool rtl;
+  bool past;            // removed white space outside the end edges of the boxes that hold it
 } Box;
 
 static GFNT_F26Dot6 box_left(const Box * b) {
@@ -202,6 +203,7 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
   }
   for (size_t k = 0; k < line->run_count; k++) {
     const LI_LineRun * run = &line->runs[k];
+    const size_t made = n;
     bool rtl = (run->level & 1) != 0;
     size_t g = 0;
 
@@ -239,6 +241,9 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
         n = add_group(p, layout, run, g, e, lo, hi, boxes, n);
       }
       g = e;
+    }
+    for (size_t i = made; i < n; i++) {
+      boxes[i].past = run->hanging;
     }
   }
   *out = boxes;
@@ -510,6 +515,7 @@ typedef struct {
   size_t count;
   Beside * empties;  // empty_count of them in document order, and one past them for the sum
   size_t empty_count;
+  size_t solid_end, end; // the bytes past the last of its text that is not removed at its end, and past the line
 } AnchorLine;
 
 static int near_order(const void * a, const void * b) {
@@ -551,7 +557,11 @@ static GLAYINLINE_Result anchor_line_make(AnchorLine * out, const LI_Paragraph *
   if (!out->near || !out->empties) {
     return GLAYINLINE_ERR_OOM;
   }
+  out->end = line->end;
   for (size_t i = 0; i < out->count; i++) {
+    if (!out->boxes[i].past && out->solid_end < out->boxes[i].hi) {
+      out->solid_end = out->boxes[i].hi;
+    }
     out->near[i].hi = out->boxes[i].hi;
     out->near[i].box = i;
   }
@@ -608,6 +618,17 @@ static size_t empties_before(const AnchorLine * line, size_t at, size_t box) {
 }
 
 /**
+ * The end edge of box @p b (1 + its index) where it lies between the box's text on the line and the removed white space after that, which
+ * is drawn past it though the box holds it; else 0.
+ */
+static int64_t edge_before_removed(const LI_Paragraph * p, const AnchorLine * line, size_t b) {
+  const PBox * box = &p->boxes[b - 1];
+
+  return box->first && box->start_byte < line->solid_end && (box->clone || (box->end_byte <= line->end && !box->continues))
+      ? box->edge_end : 0;
+}
+
+/**
  * Where @p place stands along one line of text: the text runs from @p from to @p to in the frame it reads toward larger
  * values in.
  */
@@ -654,6 +675,12 @@ static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const AnchorLine * lin
       const bool turned = !before && around->continues && around->rtl != rtl;
       back += !turned ? around->edge_end : around->clone ? around->edge_start : 0;
     }
+    else if (after && after->past && p->boxes[b - 1].end_byte > offset) {
+      back += edge_before_removed(p, line, b);
+    }
+    if (before && before->past) {
+      on -= edge_before_removed(p, line, b);
+    }
     if (p->boxes[b - 1].start_byte == offset && p->boxes[b - 1].end_byte > offset) {
       edges_in += p->boxes[b - 1].edge_start;
     }
@@ -667,7 +694,7 @@ static GFNT_F26Dot6 place_on_line(const LI_Paragraph * p, const AnchorLine * lin
   }
   if (before) {
     for (size_t b = box_at_byte(p, before->lo); b; b = p->boxes[b - 1].parent) {
-      if (p->boxes[b - 1].end_byte == offset && !holds(p, b, box)) {
+      if (p->boxes[b - 1].end_byte == offset && !holds(p, b, box) && !(before->past && edge_before_removed(p, line, b))) {
         on += p->boxes[b - 1].edge_end;
       }
     }
