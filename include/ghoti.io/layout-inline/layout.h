@@ -695,8 +695,8 @@ typedef struct GLAYINLINE_TextStyle {
   /**
    * Extra space after every character (negative tightens it, and past a glyph's
    * advance takes the pen back; documentation/design.md section 2.8).
-   * It is added to the advance of the last glyph of each cluster, in reading
-   * order. Ligatures are not switched off, as CSS does.
+   * It is added to the advance of the rightmost glyph of each cluster, so that
+   * marks stay on their base in both directions. Ligatures are not switched off, as CSS does.
    */
   double letter_spacing;
   GLAYINLINE_LineHeight line_height; ///< Zero is NORMAL; other kinds take a nonnegative value.

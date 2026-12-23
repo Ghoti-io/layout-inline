@@ -7443,6 +7443,26 @@ TEST(LayoutSpacing, EachCharacterIsFollowedByTheExtraSpace) {
   EXPECT_EQ(tight.layout.lines[0].extent, 3 * (kLetter - 32));
 }
 
+TEST(LayoutSpacing, InRightToLeftTextAMarkStaysOnItsBase) {
+  Font font({0x5D0, 0x5D1, 0x301});
+  std::vector<double> apart[2];
+  for (int k = 0; k < 2; k++) {
+    GLAYINLINE_TextSpan span = plain_span(font, 6);
+    span.style.letter_spacing = k ? 64 : 0;
+    Para para("א\u0301ב", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[0];
+    ASSERT_EQ(run.glyph_count, 3u);
+    for (size_t g = 0; g < 3; g++) apart[k].push_back(run.glyphs[g].pen_x);
+    apart[k].push_back(para.layout.lines[0].extent);
+  }
+  // Visually: the second letter, then the mark and the first.
+  EXPECT_EQ(apart[1][1], apart[0][1] + 64);
+  EXPECT_EQ(apart[1][2] - apart[1][1], apart[0][2] - apart[0][1]);
+  EXPECT_EQ(apart[1][3], apart[0][3] + 2 * 64);
+}
+
 // CSS Text 3, 1.4 and 2.1.1: a word's first letter is its first letter or number, and nothing after it is changed.
 TEST(LayoutTransform, CapitalizeChangesAWordsFirstLetterOrNumberOnly) {
   const std::vector<uint32_t> chars = {'1', 's', 'S', 't', 'T', 0x2171, 0x2161, 0x2B0, 'b', 'B', 0x24D0, ' '};

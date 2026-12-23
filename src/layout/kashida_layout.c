@@ -186,13 +186,7 @@ static GLAYINLINE_Result kashida_reshape(const LI_Paragraph * p, const KPoint * 
         size_t pick = SIZE_MAX;
 
         for (size_t i = 0; i < m; i++) {
-          if (ocp[i] != SIZE_MAX && ocp[i] >= x->cp_start && ocp[i] < x->cp_end
-              && (pick == SIZE_MAX || !rtl)) {
-            pick = i;
-            if (rtl) {
-              break;
-            }
-          }
+          if (ocp[i] != SIZE_MAX && ocp[i] >= x->cp_start && ocp[i] < x->cp_end) pick = i;   // its rightmost glyph
         }
         if (pick != SIZE_MAX) {
           const GFNT_F26Dot6 each = glayinline_lay_letter_spacing_for(p->cps[x->cp_start], spacing);

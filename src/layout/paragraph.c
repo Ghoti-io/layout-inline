@@ -1126,7 +1126,8 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
           : (int64_t)glayinline_lay_letter_spacing_for(cps[u->cp_start], style->letter_spacing)
           + (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(cps[u->cp_start])
               ? style->word_spacing : 0);
-      PGlyph * last = &p->glyphs[rtl ? u->g_lo : u->g_hi - 1];
+      // On the right of the unit in right-to-left text too (as Chromium), so the marks beside a base stay on it.
+      PGlyph * last = &p->glyphs[u->g_hi - 1];
       const int64_t advance = (int64_t)last->advance + extra;
 
       if (advance < INT32_MIN || advance > INT32_MAX) {

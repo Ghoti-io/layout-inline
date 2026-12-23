@@ -275,7 +275,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
       glyphs[g].cluster = (uint32_t)p->cp_byte[cp];
       glyphs[g].unit = p->unit_count;
     }
-    // Letter-spacing, once to each cluster, on the glyph that ends it in reading order (as for the paragraph's own).
+    // Letter-spacing, once to each cluster, on its rightmost glyph (as for the paragraph's own).
     for (size_t g = 0; g < count && r == GLAYINLINE_OK;) {
       size_t h = g + 1;
 
@@ -285,7 +285,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
       {
         const size_t cp = cp_lo + (fr.runs[0].run.glyphs[g].cluster < cp_hi - cp_lo
             ? fr.runs[0].run.glyphs[g].cluster : 0);
-        PGlyph * last = &glyphs[rtl ? g : h - 1];
+        PGlyph * last = &glyphs[h - 1];
         const int64_t extra = p->collapsed && p->collapsed[cp] ? 0
             : glayinline_lay_letter_spacing_for(p->cps[cp], p->styles[p->runs[p->units[of[g]].run].span].letter_spacing);
         const int64_t advance = (int64_t)last->advance + extra;
