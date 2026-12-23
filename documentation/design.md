@@ -715,7 +715,15 @@ eight spaces of the first span's first face), or to the one after it when that i
 than 0.5ch of the tab's own text ("then the subsequent tab stop is used instead", CSS Text 3,
 4.1.2: one stop is passed and no more, where Firefox 162 passes stops until one is far enough); stops restart on each line, a tab
 is a break opportunity, and `min_content` measures from the start of the
-unbreakable stretch, which is an approximation. A `GFNT_FontProvider` is asked
+unbreakable stretch, which is an approximation. A right-to-left line's stops are counted from its container's right edge
+(`GLAYINLINE_FlowOptions::container_width`, where the line's own is narrower). A tab at a line's end hangs with the spaces there
+(CSS Text 3, 4.1.3, and Chromium; Firefox breaks before one that does not fit), and white space that does not hang
+(`pre`, `break-spaces`) is held to the line's room as a letter is. Only what is after a line's last tab is justified: what is
+before it is placed by the stop.
+A line that is longer than its room by no more than `GLAYINLINE_ParagraphOptions::fit_tolerance` fits; nothing else
+reads the tolerance.
+White space that would hang between a line's text and a block ellipsis is removed (CSS Overflow 4, 4.2): it stays in the
+text, takes no room and draws nothing. A `GFNT_FontProvider` is asked
 once per character of an item that none of the span's faces maps (spaces and
 controls excepted) and a face it returns is appended to that item's list, so the
 run is flagged as a fallback and the item is split at face boundaries by the
