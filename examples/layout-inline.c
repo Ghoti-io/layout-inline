@@ -130,8 +130,9 @@ static int decoration_length(const char * text, double * out) {
 
 /*
  * The unit lengths are printed in: 1 (whole caller units, here 1/64 px), or with --grid the paragraph's own
- * grid step (glayinline_paragraph_resolution()), on which every length the library returns lies exactly, so a
- * comparison that wants exact sums (tools/oracle/layout_diff.py) gets whole numbers that add up.
+ * grid step (glayinline_paragraph_resolution()), on which every length along a line lies exactly, so a comparison that
+ * wants exact sums (tools/oracle/layout_diff.py) gets whole numbers that add up. A place across the lines is the exact sum
+ * of the ascents and half-leadings above it, half a step at times, and is rounded here.
  */
 static double out_step = 1.0;
 static int out_grid = 0;

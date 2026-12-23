@@ -446,15 +446,17 @@ def reference_lines(units, width):
 
 
 def content_widths(units):
+    """The spaces that end a line hang, and count in neither width; those before a forced break or the text's
+    end, which is all a line of the max-content width ends at, hang only where they do not fit, and count in the
+    second (CSS Text 3 section 8.1)."""
     chunks = chunks_of(units)
     minimum = max((fit_of(c) for c in chunks), default=0)
-    maximum, line = 0, []
-    for c in chunks:
-        line.extend(c)
-        if c[-1].hard:
-            maximum = max(maximum, fit_of(line))
-            line = []
-    maximum = max(maximum, fit_of(line))
+    maximum, line = 0, 0
+    for u in units:
+        line += u.width
+        maximum = max(maximum, line)
+        if u.hard:
+            line = 0
     return minimum, maximum
 
 
@@ -478,11 +480,17 @@ def reference_layout(cps, info, units, width, align, runs_for_line, upem):
     out = []
     widest = 0
     for k, line in enumerate(lines):
+        # The spaces at a line's end hang: they are placed and not counted. Before a forced break or at the text's
+        # end they hang only as far as they do not fit, so what fits of them counts (CSS Text 3 sections 4.1.3, 8.1).
         hang_from = len(line)
         while hang_from > 0 and line[hang_from - 1].space:
             hang_from -= 1
-        hang = set(id(u) for u in line[hang_from:])
         text_width = sum(u.width for u in line[:hang_from])
+        blank = sum(u.width for u in line[hang_from:])
+        if line and (line[-1].hard or line[-1].b == len(cps)):
+            fits = blank if width is None else min(blank, max(0, width - text_width))
+            text_width += fits
+            blank -= fits
         widest = max(widest, text_width)
         if line:
             a, b = line[0].a, line[-1].b
@@ -492,10 +500,10 @@ def reference_layout(cps, info, units, width, align, runs_for_line, upem):
         else:
             visual = []
             start_byte = end_byte = byte_of[len(cps)]
-        out.append((start_byte, end_byte, text_width, visual, hang))
+        out.append((start_byte, end_byte, text_width, visual, blank))
     avail = width if width is not None else widest
     result = []
-    for (s, e, w, visual, hang) in out:
+    for (s, e, w, visual, blank) in out:
         slack = avail - w
         eff = align
         if eff == "start":
@@ -510,13 +518,8 @@ def reference_layout(cps, info, units, width, align, runs_for_line, upem):
             off = int(slack / 2)
         else:
             off = 0
-        lead = 0
-        for u in visual:
-            if id(u) in hang:
-                lead += u.width
-            else:
-                break
-        x = off - lead
+        # What hangs is at the paragraph's level (UAX #9, L1), so past the line's end: on its left in rtl alone.
+        x = off - (blank if rtl_para else 0)
         glyphs = []
         for u in visual:
             for (gid, adv) in u.glyphs:
@@ -595,7 +598,9 @@ def consistency(mine, text_bytes, newline_bytes, boundaries):
         # A selection rectangle is as thick as the text it covers, the ascent and descent of the
         # line's text without the line gap, as a DOM Range's is, so it sits at the baseline less
         # the ascent and not at the top of the line box.
-        rects = [r for r in mine["rects"] if r[1] == line["baseline"] - line["ascent"]]
+        # The rectangle is on the grid and the baseline is the exact sum of what is above it, which may be
+        # half a step between; the driver prints both in whole steps, so they may part by one.
+        rects = [r for r in mine["rects"] if abs(r[1] - (line["baseline"] - line["ascent"])) <= 1]
         total = sum(r[2] for r in rects)
         if line["runs"] and total != covered:
             diffs.append("selection of the line at %d is %d wide, glyphs %d" % (

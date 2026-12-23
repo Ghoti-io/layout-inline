@@ -2038,7 +2038,8 @@ segments by a box, in §2.11 and §2.12. This is what is left.
 
 `make test` runs the unit suites (`testLayout`, `testLayout_vertical`, `testKashida`, `testExclusions`,
 `testProvider`), the unit snapshot (`check-layout-unit-snapshot`: every unit case's layout, field by field, against
-`tests/data/golden/unit-layout-snapshot.jsonl`), that the phrase model matches its labels and trainer (`check-phrase-model`), the
+`tests/data/golden/unit-layout-snapshot.jsonl`), that the phrase model matches its labels and trainer (`check-phrase-model`), that the
+line model of `check-oracle-layout` gives the lines worked out by hand (`check-oracle-model`), the
 committed fuzz seeds (`fuzz-replay`, seen to fail first on a planted crash, and `check-seeds`), and the symbol,
 aliasing and flag-stamp checks. It needs no container.
 

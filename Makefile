@@ -232,7 +232,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 #
 # coverage clears this: --coverage links the gcov runtime, whose mangle_path
 # check-symbols is right to reject in a shipping library.
-TEST_GATES ?= check-symbols check-aliasing check-stamps examples check-layout-unit-snapshot check-phrase-model check-seeds fuzz-replay check-arch-flags check-fp-contract check-edges check-libm check-no-x87 check-gates check-sanitizer-build
+TEST_GATES ?= check-symbols check-aliasing check-stamps examples check-layout-unit-snapshot check-oracle-model check-phrase-model check-seeds fuzz-replay check-arch-flags check-fp-contract check-edges check-libm check-no-x87 check-gates check-sanitizer-build
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1
 
@@ -356,7 +356,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing check-layout-unit-snapshot check-hyphen
 .PHONY: libver-gen
 .PHONY: oracle-build oracle-build-firefox oracle-version oracle-corpus oracle-corpus-clean check-oracle check-oracle-layout check-oracle-css check-oracle-css-l1 check-oracle-pango check-oracle-orientation check-oracle-flow check-oracle-layout-l2 check-oracle-layout-l3b check-oracle-layout-l4 check-oracle-kashida check-layout check-layout-l1 check-layout-l1-mutations check-layout-l2 check-layout-l2-mutations check-layout-l3 check-layout-l3-mutations check-layout-l3b check-layout-l3b-mutations check-layout-l4 check-layout-l4-mutations
-.PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model check-fp-contract check-edges check-libm check-no-x87 check-gates
+.PHONY: fuzz fuzz-clean fuzz-layout fuzz-run-layout fuzz-replay check-seeds check-phrase-model check-oracle-model check-fp-contract check-edges check-libm check-no-x87 check-gates
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch check-sanitizer-build
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
 
@@ -406,6 +406,9 @@ check-no-x87: $(APP_DIR)/$(STATIC_TARGET) ## Fail if an x86 object holds an x87 
 
 check-phrase-model: ## Check that the Japanese phrase model was made from the committed labels and trainer
 	@python3 tools/layout/train_phrase_model.py --check
+
+check-oracle-model: ## Hold the line model of check-oracle-layout to lines worked out by hand (needs no image)
+	@python3 -B $(CURDIR)/tools/oracle/layout_model_test.py
 
 check-layout-unit-snapshot: $(APP_DIR)/testLayout$(EXE_EXTENSION) ## Compare unit layout cases field by field with their baseline snapshot
 	@mkdir -p build/oracle/layout
