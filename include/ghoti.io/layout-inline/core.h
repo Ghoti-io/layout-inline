@@ -42,8 +42,8 @@ extern "C" {
  *
  * Zero is success.  ::GLAYINLINE_RESULT_COUNT closes the enum so that a test
  * can check the string table is complete.  This is the vocabulary the Ghoti.io
- * libraries share; no function of this library returns one yet, because none of
- * them can fail.
+ * libraries share, so some of these no function of this library returns. Each
+ * function's own description says which it does.
  */
 typedef enum {
   GLAYINLINE_OK = 0,          ///< Operation succeeded.
