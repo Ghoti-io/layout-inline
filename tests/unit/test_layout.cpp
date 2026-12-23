@@ -23737,6 +23737,40 @@ TEST(LayoutAnchor, ABoxThatEndsWithAnEmptyOneThatHoldsAPositionedOneGoesOnToTheN
       "4, 0 0+4[ | 4, 0 0+1], 1 0+0[]; 2");
 }
 
+/* An empty box after white space that is removed at a line's end is inside the end edge of the box that holds both, and a box of that
+ * white space alone is too, as in Chromium 159 and Firefox 162. */
+TEST(LayoutAnchor, ABoxAfterRemovedSpaceIsInsideTheEdgeOfTheOneAroundIt) {
+  GLAYINLINE_ParagraphOptions normal{};
+  normal.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  const Half half;
+  const struct {
+    const char * name, * text;
+    std::vector<GoingBox> boxes;
+    double width;
+    const char * lines;
+  } cases[] = {
+      {"no edges", "aaaa bbbb", {{0, 5, 0, 1, 1}, {5, 5, 1, 0, 0}}, 7, "6, 0 0+6[], 1 5+0[] | 4; 5"},
+      {"edges", "aaa bbbb", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 0+7[], 1 4+2[] | 4; 4"},
+      {"one in the box and one after it", "aa bbbb", {{0, 3, 0, 1, 1}, {3, 3, 1, 1, 1}, {3, 3, 0, 1, 1}}, 7,
+          "8, 0 0+6[], 1 3+2[], 2 6+2[] | 4; 4"},
+      {"two that end", "aa bbbb", {{0, 3, 0, 1, 1}, {0, 3, 1, 1, 1}, {3, 3, 2, 1, 1}, {3, 3, 1, 1, 1}}, 9,
+          "10, 0 0+10[], 1 1+6[], 2 4+2[], 3 7+2[] | 4; 4"},
+      {"the space alone in the box", "aaa bbbb", {{3, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 3+4[], 1 4+2[] | 4; 4"},
+      {"the space in a box of its own", "aaa bbbb", {{0, 4, 0, 1, 1}, {3, 4, 1, 1, 1}, {4, 4, 1, 1, 1}}, 7,
+          "9, 0 0+9[], 1 4+2[], 2 6+2[] | 4; 4"},
+      {"a box of the space alone, and none after", "aaa bbbb", {{0, 4, 0, 1, 1}, {3, 4, 1, 1, 1}}, 7,
+          "7, 0 0+7[], 1 4+2[] | 4; 4"},
+      {"cloned", "aaa bbbb", {{0, 4, 0, 1, 1, false, true}, {4, 4, 1, 1, 1}}, 8, "7, 0 0+7[], 1 4+2[] | 4; 5"},
+      {"at the end of the text", "aaa ", {{0, 4, 0, 1, 1}, {4, 4, 1, 1, 1}}, 7, "7, 0 0+7[], 1 4+2[]; 4"},
+      {"no box after the space", "aaaa bbbb", {{0, 5, 0, 1, 1}}, 7, "6, 0 0+6[] | 4; 5"},
+  };
+  for (const auto & c : cases) EXPECT_EQ(going_lines(half, c.text, c.boxes, c.width, normal), c.lines) << c.name;
+  /* Right to left it is inside that edge too (Chromium; in Firefox it is at the other side of the text). */
+  GLAYINLINE_ParagraphOptions rtl = normal;
+  rtl.direction = GFNT_BIDI_RTL;
+  EXPECT_EQ(going_lines(half, "aaa bbbb", {{0, 4, 0, 1, 2}, {4, 4, 1, 0, 0}}, 7, rtl), "6, 0 1+6[], 1 3+0[] | 4; 4");
+}
+
 /* Text of both directions on several lines, with a box around one word, empty boxes beside words and at the start and end,
  * one in another, and every place in it. */
 TEST(LayoutAnchor, ManyAreAnsweredAsEachIs) {

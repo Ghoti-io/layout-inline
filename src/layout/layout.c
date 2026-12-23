@@ -481,7 +481,8 @@ static void take_places(size_t * left, size_t * right, size_t from, size_t to) {
  * Put each inline box's edges beside the slices of this line, in visual order (CSS 2 8.6): the left edge outside
  * the leftmost piece of the box, the right edge outside the rightmost. Which of them is the start edge, and so on
  * which line it is drawn, follows the box's own direction. A space that hangs is inside its box (css-text-3 8.1); a
- * box with text on the line keeps its edges against that, not against a removed space or a break.
+ * box with text on the line keeps its edges against that, not against a removed space or a break, unless a box in it is
+ * beside those (past_boxes()).
  */
 static void place_box_edges(LineBuildState * state, size_t ns) {
   const LI_Paragraph * p = state->paragraph;
@@ -503,7 +504,7 @@ static void place_box_edges(LineBuildState * state, size_t ns) {
       on->used = true;
       boxes[found++] = b - 1;
     }
-    if (slice->gone) take_places(&on->hang_left, &on->hang_right, v + 1, v + 1);
+    if (slice->past) take_places(&on->hang_left, &on->hang_right, v + 1, v + 1);
     else take_places(&on->solid_left, &on->solid_right, v + 1, v + 1);
   }
   for (size_t i = 0; i < found; i++) {
@@ -636,7 +637,7 @@ typedef struct {
   /* The boxes the things just taken are in, outermost first. Those from `base` on have a piece that goes on; those
    * outside `base` are passed over by a removed space or a break, since they have text on the line. */
   size_t base, depth;
-  bool hanging;     // the slice at hand is a removed space or a break
+  bool hanging;     // the slice at hand is a removed space or a break with nothing of a box after it
   bool failed;
   LI_PieceEnd at;   // where the next thing begins
 } Pieces;
@@ -1051,7 +1052,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
       if (on->piece && frag != on->piece_frag) on->broken = true;
       on->piece_frag = frag;
     }
-    out.hanging = slice->gone;
+    out.hanging = slice->past;
     /* line-padding is inside the innermost box: its piece covers it, and the box's edges are outside it. */
     const int64_t pad_left = at == state->pad_left_at ? state->pad_left : 0;
     const int64_t pad_right = at == state->pad_right_at ? state->pad_right : 0;
@@ -1129,6 +1130,25 @@ static GFNT_F26Dot6 half_gap(const LI_Paragraph * p, const LayoutLineState * m) 
   return m->gap < 0 ? 0 : (GFNT_F26Dot6)glayinline_lay_unit(exact_half_gap(p, m->exact_gap));
 }
 
+/**
+ * The first unit from @p gone_from on, of a line's end that takes no room, with nothing of an inline box after it: before it is a
+ * box with none of the line's text, or an empty one. Those have a place on the line, inside the end edges of the boxes that hold
+ * them, and so has what is before them.
+ */
+static size_t past_boxes(const LineBuildState * state, size_t gone_from) {
+  const LI_Paragraph * p = state->paragraph;
+  const BoxGoing * to = glayinline_lay_going(p, state->unit_end);
+
+  for (size_t j = state->unit_end; p->box_count && j > gone_from; j--) {
+    const size_t b = p->runs[p->units[j - 1].run].box, first = p->units[j - 1].empty_lo;
+    size_t end = j < p->unit_count ? p->units[j].empty_lo : p->trail_empty_lo;
+
+    if (to && to->unit == j - 1) end = to->empty_lo;
+    if (first < end || (b && p->boxes[b - 1].first > gone_from)) return j;
+  }
+  return gone_from;
+}
+
 /** Assemble logical units into bidi-reordered visual run slices and establish the line box. */
 static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Error * error) {
   const LI_Paragraph * p = state->paragraph;
@@ -1139,12 +1159,13 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
 
   while (gone_from > state->hang_from
       && (glayinline_lay_unit_of_break(p, &p->units[gone_from - 1]) || glayinline_lay_space_goes(p, &p->units[gone_from - 1]))) gone_from--;
+  const size_t past_from = past_boxes(state, gone_from);
   size_t next_window = 0;
 
   for (size_t j = ua; j < ub; j++) {
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
-    const bool hang = j >= state->hang_from, gone = j >= gone_from;
+    const bool hang = j >= state->hang_from, gone = j >= gone_from, past = j >= past_from;
     uint8_t level = hang || j >= state->measured->solid_end ? glayinline_lay_level_at(p, unit->cp_start) : run->level;
     Slice * slice = ns ? &state->slices[ns - 1] : NULL;
 
@@ -1158,7 +1179,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->ellipsis = false;
       slice->hyphen = false;
       slice->level = level;
-      slice->hang = slice->gone = false;
+      slice->hang = slice->gone = slice->past = false;
       slice->g_lo = 0;
       slice->g_hi = w->count;
       slice->b_lo = p->cp_byte[p->units[w->first].cp_start];
@@ -1174,7 +1195,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       continue;
     }
     if (!slice || slice->src != p->glyphs || slice->pr != run || slice->level != level || slice->hang != hang
-        || slice->gone != gone) {
+        || slice->gone != gone || slice->past != past) {
       slice = &state->slices[ns++];
       slice->pr = run;
       slice->src = p->glyphs;
@@ -1183,6 +1204,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
       slice->level = level;
       slice->hang = hang;
       slice->gone = gone;
+      slice->past = past;
       slice->g_lo = unit->g_lo;
       slice->g_hi = unit->g_hi;
       slice->b_lo = p->cp_byte[unit->cp_start];
@@ -1212,7 +1234,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->hyphen = true;
     slice->u_lo = slice->u_hi = SIZE_MAX;
     slice->level = state->hyphen_run->level;
-    slice->hang = slice->gone = false;
+    slice->hang = slice->gone = slice->past = false;
     slice->g_lo = 0;
     slice->g_hi = state->hyphen_count;
     slice->b_lo = slice->b_hi = at;
@@ -1234,7 +1256,7 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->u_lo = slice->u_hi = SIZE_MAX;
     slice->hyphen = false;
     slice->level = glayinline_lay_level_at(p, ua < p->unit_count ? p->units[ua].cp_start : p->length);
-    slice->hang = slice->gone = false;
+    slice->hang = slice->gone = slice->past = false;
     slice->g_lo = 0;
     slice->g_hi = state->ellipsis_count;
     slice->b_lo = slice->b_hi = at;

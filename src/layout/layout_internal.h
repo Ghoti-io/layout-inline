@@ -457,6 +457,7 @@ typedef struct {
   uint8_t level;
   bool hang;
   bool gone;           // it hangs and takes no room: a removed space, or a forced break
+  bool past;           // it is gone, and outside the end edges of the boxes that hold it
   bool ellipsis;
   bool hyphen;
   size_t g_lo, g_hi;
