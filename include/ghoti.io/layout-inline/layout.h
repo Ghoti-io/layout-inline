@@ -623,7 +623,13 @@ typedef struct GLAYINLINE_TextStyle {
    */
   double size;
   GFNT_Tag language;               ///< The OpenType language system tag, or 0.
-  GLAYINLINE_ContentLanguage content_language; ///< Content language, independent of OpenType `language`.
+  /**
+   * Content language, independent of OpenType `language`: the writing system the text is in, so not Japanese for
+   * Japanese written in Latin letters. Chinese and Japanese have line breaks of their own (css-text-3 5.3), and where a
+   * line may break between two characters is by the innermost ::GLAYINLINE_InlineBox that holds both, or outside every
+   * box by ::GLAYINLINE_ParagraphOptions::strut_style (without one, by the first character's span).
+   */
+  GLAYINLINE_ContentLanguage content_language;
   /**
    * When not 0, what ::GLAYINLINE_Hyphenator::points is given as this span's language, in place of @p language: a
    * caller with several dictionaries that one OpenType language system stands for (two languages, or

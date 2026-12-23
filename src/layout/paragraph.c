@@ -1723,6 +1723,7 @@ static size_t first_at(const size_t * span_byte, size_t n, size_t byte) {
 }
 
 static bool collapses_here(const CreateState * cs, size_t i);
+static GLAYINLINE_ContentLanguage break_language(const CreateState * cs, size_t cp);
 static size_t cp_at_span_edge(const CreateState * cs, size_t byte);
 
 /** The first place from @p i on that @p next has not passed over. */
@@ -1734,13 +1735,21 @@ static size_t unfilled(size_t * next, size_t i) {
   return i;
 }
 
+/** The language of what is in no box, at character @p at: the root's own style's, or without one the character's span's. */
+static GLAYINLINE_ContentLanguage root_language(const CreateState * cs, size_t at) {
+  return cs->options->strut_style ? cs->options->strut_style->content_language : break_language(cs, at);
+}
+
 /* The text properties of each box, and which each character and boundary takes. */
 static GLAYINLINE_Result create_text_rules(CreateState * cs) {
   const LI_ParagraphOptions * options = cs->options;
   LI_Paragraph * p = cs->p;
   bool own = false;
 
-  for (size_t b = 0; b < options->box_count; b++) own = own || options->boxes[b].has_text_rules;
+  /* (A box in a language of its own has the breaks its writing system allows: break_ways().) */
+  for (size_t b = 0; b < options->box_count; b++) {
+    own = own || options->boxes[b].has_text_rules || options->boxes[b].style.content_language != root_language(cs, 0);
+  }
   p->rules = cs->allocator->calloc_fn(cs->allocator->ctx, (own ? options->box_count : 0) + 1, sizeof *p->rules);
   if (!p->rules) {
     return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
@@ -1802,6 +1811,28 @@ static GUNI_LineBreakTailoring rules_tailoring(const GLAYINLINE_TextRules * r) {
   return r->line_break == GLAYINLINE_LINE_BREAK_STRICT ? GUNI_LINE_BREAK_STRICT
       : r->line_break == GLAYINLINE_LINE_BREAK_LOOSE ? GUNI_LINE_BREAK_LOOSE
       : r->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE ? GUNI_LINE_BREAK_ANYWHERE : GUNI_LINE_BREAK_NORMAL;
+}
+
+/**
+ * How the boundary before character @p at is broken, below BREAK_WAYS: the `line-break` value, whether a word list is
+ * asked (`word-break: manual` does no lexical breaking: SA is broken as AL), and the writing system, for Chinese and
+ * Japanese have breaks of their own (css-text-3 5.3). All three are the innermost box's that holds both its
+ * characters; after a space, the box's that holds the space.
+ */
+#define BREAK_WAYS (2u * GUNI_LINE_BREAK_TAILORING_COUNT * GUNI_WRITING_SYSTEM_COUNT)
+static unsigned break_way(const CreateState * cs, size_t at) {
+  const LI_Paragraph * p = cs->p;
+  const bool space = p->cp_rules && at > 0 && cs->cps[at - 1] == 0x20;
+  const size_t box = !p->bound_rules ? 0 : space ? p->cp_rules[at - 1] : p->bound_rules[at];
+  const GLAYINLINE_TextRules * rules = &p->rules[box];
+  const GLAYINLINE_ContentLanguage language = box ? cs->options->boxes[box - 1].style.content_language
+                                                  : root_language(cs, at ? at - 1 : 0);
+  const unsigned system = language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE ? GUNI_WRITING_SYSTEM_JAPANESE
+      : language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED || language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
+      ? GUNI_WRITING_SYSTEM_CHINESE : GUNI_WRITING_SYSTEM_NEUTRAL;
+
+  return (system * GUNI_LINE_BREAK_TAILORING_COUNT + rules_tailoring(rules)) * 2
+      + (rules->word_break == GLAYINLINE_WORD_BREAK_MANUAL);
 }
 
 enum { WRAP_EDGE_FORCED = 1, WRAP_EDGE_AVOID = 2 };
@@ -3028,22 +3059,15 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       }
       allocator->free_fn(allocator->ctx, skip);
     }
-    /* One pass for each way of breaking the boundaries are under: a tailoring, and whether a word list is asked
-     * (`word-break: manual` does no lexical breaking: SA is broken as AL). */
-    for (unsigned way = 0; way < 8; way++) {
-      const GUNI_LineBreakTailoring tailoring = (GUNI_LineBreakTailoring[]){GUNI_LINE_BREAK_NORMAL,
-          GUNI_LINE_BREAK_STRICT, GUNI_LINE_BREAK_LOOSE, GUNI_LINE_BREAK_ANYWHERE}[way / 2];
-      const bool manual = way % 2;
-      bool used = false;
-
-      for (size_t at = 0; !used && at <= cs->n; at++) {
-        const GLAYINLINE_TextRules * r = boundary_rules(p, at);
-        used = rules_tailoring(r) == tailoring && (r->word_break == GLAYINLINE_WORD_BREAK_MANUAL) == manual;
-      }
-      if (!used) continue;
-      bo.tailoring = tailoring;
+    /* One pass for each way of breaking the boundaries are under. */
+    bool used[BREAK_WAYS] = {false};
+    for (size_t at = 0; at <= cs->n; at++) used[break_way(cs, at)] = true;
+    for (unsigned way = 0; way < BREAK_WAYS; way++) {
+      if (!used[way]) continue;
+      bo.tailoring = (GUNI_LineBreakTailoring)(way / 2 % GUNI_LINE_BREAK_TAILORING_COUNT);
+      bo.writing_system = (GUNI_WritingSystem)(way / 2 / GUNI_LINE_BREAK_TAILORING_COUNT);
       memset(&bo.provider, 0, sizeof bo.provider);
-      if (options->sa_break_provider.sa_break_at && !manual) bo.provider = &options->sa_break_provider;
+      if (options->sa_break_provider.sa_break_at && way % 2 == 0) bo.provider = &options->sa_break_provider;
       (void)guni_break_all_codepoints(&bo, bcps, bn, NULL, 0, &break_count);
       if (!break_count) continue;
       cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
@@ -3061,12 +3085,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           const size_t at = to_full && cs->breaks[i] <= bn ? to_full[cs->breaks[i]] : cs->breaks[i];
 
           if (at > cs->n || (at > 0 && at < cs->n && p->cp_byte[at] == p->cp_byte[at - 1])) continue;
-          const GLAYINLINE_TextRules * r = boundary_rules(p, at);
-          /* After a space, its own box decides. */
-          if (p->cp_rules && at > 0 && cs->cps[at - 1] == 0x20) r = glayinline_lay_cp_rules(p, at - 1);
-          if (rules_tailoring(r) == tailoring && (r->word_break == GLAYINLINE_WORD_BREAK_MANUAL) == manual) {
-            cs->opp[at] = true;
-          }
+          if (break_way(cs, at) == way) cs->opp[at] = true;
         }
       }
     }

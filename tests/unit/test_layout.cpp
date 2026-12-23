@@ -17743,6 +17743,67 @@ TEST(LayoutTextRules, ABoxBreaksItsOwnTextByItsOwnRules) {
   EXPECT_EQ(Para("AB", {span}, boxed(boxes)).created, GLAYINLINE_ERR_INVALID);
 }
 
+TEST(LayoutTextRules, ChineseAndJapaneseHaveBreaksOfTheirOwn) {
+  Font font({0x4E00, 0x301C, 'A', ' '});
+  using V = std::vector<size_t>;
+  // Two ideographs, a wave dash and one more in two letters' room: the dash begins a line only where it may.
+  const std::string text = "\xE4\xB8\x80\xE4\xB8\x80\xE3\x80\x9C\xE4\xB8\x80";
+  const V dash = {0, 6}, kept = {0, 3, 9};
+  auto lines = [&](GLAYINLINE_LineBreak value, GLAYINLINE_ContentLanguage root, GLAYINLINE_ContentLanguage box,
+                   size_t start, size_t end, bool boxes_given, bool strut_given) {
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (size_t at : {start, end - start, text.size() - end}) {
+      if (!at) continue;
+      spans.push_back(plain_span(font, at));
+      spans.back().style.content_language = root;
+    }
+    if (boxes_given) spans[start ? 1 : 0].style.content_language = box;
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[start ? 1 : 0], 0, start, end)};
+    GLAYINLINE_TextStyle strut = spans[0].style;
+    strut.content_language = root;
+    GLAYINLINE_ParagraphOptions o{};
+    o.line_break = value;
+    if (boxes_given) o = boxed(boxes, o);
+    if (strut_given) o.strut_style = &strut;
+    Para para(text, spans, o);
+    V starts;
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    if (para.created != GLAYINLINE_OK) return starts;
+    EXPECT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);
+    for (size_t i = 0; i < para.layout.line_count; i++) starts.push_back(para.layout.lines[i].start);
+    return starts;
+  };
+  const auto normal = GLAYINLINE_LINE_BREAK_NORMAL, loose = GLAYINLINE_LINE_BREAK_LOOSE, strict = GLAYINLINE_LINE_BREAK_STRICT;
+  const auto none = GLAYINLINE_CONTENT_LANGUAGE_UNSPECIFIED, ja = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+  for (const bool strut : {false, true}) {
+    SCOPED_TRACE(strut);
+    for (const auto language : {ja, GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED, GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL}) {
+      EXPECT_EQ(lines(normal, language, none, 0, 12, false, strut), dash) << language;
+      EXPECT_EQ(lines(loose, language, none, 0, 12, false, strut), dash) << language;
+      EXPECT_EQ(lines(strict, language, none, 0, 12, false, strut), kept) << language;
+    }
+    for (const auto language : {none, GLAYINLINE_CONTENT_LANGUAGE_KOREAN}) {
+      EXPECT_EQ(lines(normal, language, none, 0, 12, false, strut), kept) << language;
+      EXPECT_EQ(lines(loose, language, none, 0, 12, false, strut), kept) << language;
+    }
+  }
+  // The language is the innermost box's that holds both characters, as the rules are.
+  EXPECT_EQ(lines(normal, none, ja, 0, 12, true, true), dash);
+  EXPECT_EQ(lines(normal, ja, none, 0, 12, true, true), kept);
+  EXPECT_EQ(lines(normal, none, ja, 3, 9, true, true), dash);
+  EXPECT_EQ(lines(normal, none, ja, 6, 9, true, true), kept);
+  EXPECT_EQ(lines(normal, ja, none, 6, 9, true, true), dash);
+}
+
+TEST(LayoutTextRules, ASpaceAloneInABoxOfItsOwnRulesIsStillBrokenAfter) {
+  Font font(latin());
+  GLAYINLINE_TextRules manual{}, strict{};
+  manual.word_break = GLAYINLINE_WORD_BREAK_MANUAL;
+  strict.line_break = GLAYINLINE_LINE_BREAK_STRICT;
+  EXPECT_EQ(ruled_lines(font, "AA AA", 3 * kLetter, 2, 3, &manual), (std::vector<size_t>{0, 3}));
+  EXPECT_EQ(ruled_lines(font, "AA AA", 3 * kLetter, 2, 3, &strict), (std::vector<size_t>{0, 3}));
+}
+
 // ---- leaders
 
 TEST(LayoutLeader, ALeaderTakesTheLinesRoomAndShowsWholeCopies) {

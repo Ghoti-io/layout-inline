@@ -1077,6 +1077,13 @@ space among them. Those lines may be many paragraphs', so the minimum is the cal
 own remaining space if less, so no line is ever too narrow for what it holds and line breaking does not change.
 Justification and `text-align` then work within the room left.
 
+The same language decides the breaks css-text-3 5.3 gives to Chinese and Japanese alone: before U+301C and U+30A0
+under `line-break: normal` and `loose`, before centered punctuation and around the prefix and postfix symbols under
+`loose`. `unicode` has the rules; what is passed to it for the boundary between two characters is the writing system
+of the innermost inline box that holds both, as `line-break` itself is taken, and of the root outside every box. The
+two pinned browsers agree on the pages of `line-break-normal` and `line-break-loose`; for a language with a stated
+script only one of them follows the text's Appendix F on each page, and the text is followed.
+
 `line-padding` (CSS Text 4 8.4) is a span's: the computed value of the innermost inline box it is in, or of the
 block. It is room a line takes where it starts or ends at that span's content. So it joins a unit's `line_lead` and
 `line_trail` (the room cloned edges take), and every breaker and measure counts it as it counts those. The greedy
