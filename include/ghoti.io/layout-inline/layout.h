@@ -975,7 +975,7 @@ typedef enum GLAYINLINE_Justify {
    */
   GLAYINLINE_JUSTIFY_AUTO = 0,
   GLAYINLINE_JUSTIFY_INTER_WORD,       ///< Spaces only: a gap in a script written without them stays closed.
-  GLAYINLINE_JUSTIFY_INTER_CHARACTER,  ///< After every character (every cluster), spaces included.
+  GLAYINLINE_JUSTIFY_INTER_CHARACTER,  ///< After every character (every cluster), spaces included; a run of objects counts as one.
   /**
    * Arabic-script words are lengthened inside, by whole tatweels (U+0640) drawn where the word is
    * stretched, and the rest of the slack goes to the spaces. One place per word is chosen by the

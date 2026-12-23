@@ -82,7 +82,8 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
       continue;
     }
     if (own == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
-      if (more) {
+      // A run of atomic inlines is one typographic character unit, as for letter-spacing (CSS Text 4, `inter-character`).
+      if (more && !(u->object && p->units[j + 1].object)) {
         // After the unit in the text: its far edge as the glyphs are placed.
         gjf[rtl ? first : last] |= rtl ? 1 : 2;
         n++;

@@ -5309,6 +5309,43 @@ TEST(LayoutInlineObject, GapAfterObjectJustifiesOnlyInterCharacter) {
   }
 }
 
+// CSS Text 3 and 4: a consecutive run of atomic inlines is one typographic character unit, so `inter-character` puts no space in it.
+TEST(LayoutInlineObject, ARunOfObjectsIsOneCharacterToInterCharacter) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject objects[2]{};
+  std::vector<GLAYINLINE_TextSpan> spans(4);
+  const std::string text = "A\xEF\xBF\xBC\xEF\xBF\xBC" "A";
+  for (size_t i = 0; i < 4; i++) {
+    spans[i].length = i == 0 || i == 3 ? 1 : 3;
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  for (size_t i = 0; i < 2; i++) {
+    objects[i].advance = 400;
+    objects[i].ascent = 320;
+    spans[i + 1].style.inline_object = &objects[i];
+  }
+  GLAYINLINE_ParagraphOptions options{};
+  options.align = GLAYINLINE_ALIGN_JUSTIFY;
+  options.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
+  options.justify_last = true;
+  Para para(text, spans, options);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  const double natural = 2 * 400 + 2 * kLetter;
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, natural + 200, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  ASSERT_TRUE(line.justified);
+  std::vector<double> widths;
+  for (size_t i = 0; i < line.run_count; i++) {
+    widths.push_back(line.runs[i].advance);
+  }
+  // Two gaps, of 100 each: after the first letter, and after the second object.
+  EXPECT_EQ(widths, (std::vector<double>{kLetter + 100, 400, 400 + 100, kLetter}));
+}
+
 TEST(Layout, LinesBreakAfterSpacesAndTheSpacesHang) {
   Font font(latin());
   Para para("AB CD EF", {font.face});
