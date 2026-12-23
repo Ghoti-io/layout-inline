@@ -871,6 +871,7 @@ check-oracle-orientation: ## Set every BMP character as Pango does in vertical t
 check-oracle-orientation: $(EXAMPLES)
 	@GHOTI_LAYOUT_SNAPSHOT_MODE=check $(ORACLE_RUN) fonttools,pango -- python3 $(ORACLE)/orientation_survey.py --pango
 
+# Each builds its mutants in a copy of the tree (tools/oracle/mutants.py), so that they run beside any other target.
 check-layout-l1-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
 	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l1_mutation_check.py
 
@@ -908,7 +909,7 @@ check-layout-l3b-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
 check-layout-l3b: check-layout-unit-snapshot check-layout-l3b-mutations check-oracle-layout-l3b $(APP_DIR)/testLayout$(EXE_EXTENSION)
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(APP_DIR)/testLayout$(EXE_EXTENSION) --gtest_filter='LayoutColumns.*' --gtest_brief=1
 
-check-layout-l4-mutations: $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION)
+check-layout-l4-mutations: $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION) $(APP_DIR)/testLayout$(EXE_EXTENSION)
 	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l4_mutation_check.py
 
 check-layout-l4: check-layout-unit-snapshot check-layout-l4-mutations check-oracle-layout-l4 $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION)

@@ -31,8 +31,3 @@ def source_with(root: Path, *needles: str) -> Path:
         raise RuntimeError(
             f"expected one layout file holding the mutation site, found {len(hits)}: {needles[0]!r}")
     return hits[0]
-
-
-def object_of(root: Path, build: str, source: Path) -> Path:
-    """The object file the Makefile builds from a layout source."""
-    return root / "build" / build / "objects/layout" / (source.stem + ".o")
