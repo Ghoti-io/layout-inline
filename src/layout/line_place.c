@@ -165,12 +165,16 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
             && pg->unit >= state->unit_start
             && pg->unit + 1 < state->unit_end) {
-          GFNT_F26Dot6 gap = p->units[pg->unit].autospace_after;
+          /* The unit's own, once however many glyphs it has: after it in the text, so before its first glyph where it is right to left. */
+          const Unit * unit = &p->units[pg->unit];
+          const bool rtl = (p->runs[unit->run].level & 1) != 0;
+          const GFNT_F26Dot6 gap = g == (rtl ? unit->g_lo : unit->g_hi - 1) ? unit->autospace_after : 0;
           if (gap > 0 && advance > INT32_MAX - gap) {
             state->failed = true;
             return;
           }
-          advance += gap;
+          if (rtl) before += gap;
+          else advance += gap;
         }
         if (slice->gone) {
           advance = 0;

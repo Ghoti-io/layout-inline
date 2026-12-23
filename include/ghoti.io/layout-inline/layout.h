@@ -1896,7 +1896,7 @@ typedef struct GLAYINLINE_PlacedGlyph {
    * leaves out what the layout adds around it: @p advance is @p space_before + this + @p space_after.
    */
   double natural_advance;
-  double space_before; ///< The room justification puts before the glyph (its pen is before that room).
+  double space_before; ///< The room justification, ruby or, in right-to-left text, `text-autospace` puts before the glyph (its pen is before that room).
   /**
    * What the layout adds after the glyph: letter- and word-spacing, `text-autospace`, a
    * `text-spacing-trim` reduction or a ruby overhang's (both negative), and justification's room.

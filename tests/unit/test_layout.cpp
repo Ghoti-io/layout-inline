@@ -7966,6 +7966,35 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   EXPECT_EQ(disabled.layout.lines[0].extent, 2 * kLetter);
 }
 
+// The gap is the character's, however many glyphs it has, and stands after it in the text: at its left in right-to-left text.
+TEST(LayoutSpacing, TextAutospaceIsAddedOnceToACharacterOfTwoGlyphs) {
+  Font font({0x6C34, 0x65E5, 'A', 0x301, 0x202E}, false, 0, 0, {{0x301, 0}, {0x202E, 0}});
+  for (const char * text : {"A\xCC\x81日", "日\xCC\x81" "A"}) {
+    SCOPED_TRACE(text);
+    Para para(text, {font.face});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    ASSERT_EQ(line.run_count, 2u);
+    ASSERT_EQ(line.runs[0].glyph_count, 2u);
+    EXPECT_EQ(line.extent, 2 * kLetter + kLetter / 8);
+    EXPECT_EQ(line.runs[0].glyphs[1].pen_x, kLetter) << "the mark is at its letter";
+    EXPECT_EQ(line.runs[1].glyphs[0].pen_x, kLetter + kLetter / 8);
+  }
+  Para rtl("\xE2\x80\xAE日A", {font.face});
+  ASSERT_EQ(rtl.created, GLAYINLINE_OK);
+  ASSERT_EQ(rtl.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(rtl.layout.lines[0].extent, 2 * kLetter + kLetter / 8);
+  std::vector<std::tuple<double, double, double>> at;   // pen, room before the glyph, room after it
+  for (size_t r = 0; r < rtl.layout.lines[0].run_count; r++) {
+    const GLAYINLINE_LineRun & run = rtl.layout.lines[0].runs[r];
+    for (size_t g = 0; g < run.glyph_count; g++) {
+      if (run.glyphs[g].natural_advance > 0) at.emplace_back(run.glyphs[g].pen_x, run.glyphs[g].space_before, run.glyphs[g].space_after);
+    }
+  }
+  EXPECT_EQ(at, (std::vector<std::tuple<double, double, double>>{{0, 0, 0}, {kLetter, kLetter / 8, 0}}));
+}
+
 // Pinned CSS Text 4, text-autospace-size: the gap is 0.125 ic, and ic is the advance of U+6C34, not of the ideograph
 // beside it; a face without it gives 1em.
 TEST(LayoutSpacing, TextAutospaceGapIsAnEighthOfTheWaterAdvance) {
