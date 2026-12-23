@@ -1769,6 +1769,13 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * too large for it. Read during creation only.
    */
   const struct GLAYINLINE_Paragraph * unit_of;
+  /**
+   * How much longer than its room a line may be and still fit, that much itself not included. 0 (the default): not at all. It is for a
+   * caller that keeps its widths as whole steps of a unit: a room as wide as some text comes to it up to a step too narrow, and
+   * with that step here the text still fits it. Whatever a line is held to its room by goes by it; nothing is moved or aligned
+   * by it. Finite, not negative.
+   */
+  double fit_tolerance;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */

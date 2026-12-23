@@ -8730,6 +8730,34 @@ TEST(LayoutTabs, ATabGoesToTheNextStopFromTheStartOfTheLine) {
   EXPECT_EQ(max, 3000 + kLetter);
 }
 
+TEST(LayoutFit, ALineMayBeLongerThanItsRoomByLessThanTheTolerance) {
+  // "AB CD" is 1440 long, however it is broken: the line keeps both words down to a room that is short by the tolerance.
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_RIGHT;
+  for (GLAYINLINE_TextWrapStyle style : {GLAYINLINE_TEXT_WRAP_AUTO, GLAYINLINE_TEXT_WRAP_BALANCE, GLAYINLINE_TEXT_WRAP_PRETTY}) {
+    o.text_wrap_style = style;
+    for (double tolerance : {0.0, 1.0, 4.0}) {
+      o.fit_tolerance = tolerance;
+      Para para("AB CD", {font.face}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      for (double room : {1441.0, 1440.0, 1439.5, 1439.0, 1437.0, 1436.0}) {
+        ASSERT_EQ(para.lay(room), GLAYINLINE_OK);
+        const bool fits = room >= 1440 || room > 1440 - tolerance;
+        EXPECT_EQ(para.layout.line_count, fits ? 1u : 2u) << style << " " << tolerance << " " << room;
+        if (fits) {
+          EXPECT_EQ(para.layout.lines[0].extent, 1440) << "nothing is moved by it";
+        }
+      }
+    }
+  }
+  for (double bad : {-1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+    o.fit_tolerance = bad;
+    Para para("A", {font.face}, o);
+    EXPECT_EQ(para.created, GLAYINLINE_ERR_INVALID);
+  }
+}
+
 TEST(LayoutTabs, TheDefaultStopIsEightSpacesAndALineBreaksAfterATab) {
   Font font(latin());
   Para para("A\tB", {font.face});
@@ -9826,8 +9854,10 @@ TEST(LayoutHyphen, HyphenateLimitZoneKeepsAWordWholeWhereTheLineIsFullEnough) {
   Font font(latin_hyphen_ascii_only());
   const std::string text = "AB CD\xC2\xAD" "EFG";
   using Lines = std::vector<std::pair<size_t, bool>>;
+  double tolerance = 0;
   auto lay = [&](double zone, double fraction) {
     GLAYINLINE_ParagraphOptions o{};
+    o.fit_tolerance = tolerance;
     o.hyphenate_limit_zone = zone;
     o.hyphenate_limit_zone_fraction = fraction;
     Para para(text, {font.face}, o);
@@ -9843,6 +9873,10 @@ TEST(LayoutHyphen, HyphenateLimitZoneKeepsAWordWholeWhereTheLineIsFullEnough) {
   EXPECT_EQ(lay(0, 0.6), hyphenated) << "60% is 1170";
   EXPECT_EQ(lay(10, 0.67), whole) << "a length and a percentage together: 10 + 1306.5";
   EXPECT_EQ(lay(10, 0.66), hyphenated) << "10 + 1287";
+  tolerance = 5;
+  EXPECT_EQ(lay(1300, 0), hyphenated);
+  EXPECT_EQ(lay(1310, 0), whole) << "the tolerance is no room left unfilled";
+  tolerance = 0;
   {
     // min(1310, 80%) and min(1300, 80%): the callback is told the line's width and gives the zone.
     struct Min {

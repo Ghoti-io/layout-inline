@@ -771,20 +771,21 @@ int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j);
 int64_t glayinline_lay_part_steps(int64_t part);
 /** The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. */
 int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
-/** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with objects or edges. */
+/** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with objects, edges or a tolerance. */
 int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
 /**
  * What the width of the units [start, end) with the cloned end edge after them, summed on the grid, is short of when it is held to a
  * room that leaves @p width_part out: the least number of steps with which one is no wider than the other exactly when their
- * lengths are. 0 for a line without an object and without an edge, whose text and whose room are on the grid.
+ * lengths are. 0 for a line without an object and without an edge, whose text and whose room are on the grid. Less by what a line may
+ * be too long (::GLAYINLINE_ParagraphOptions::fit_tolerance).
  */
 static inline int64_t glayinline_lay_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part) {
-  return p->objects ? glayinline_lay_objects_over(p, start, end, end, width_part) : 0;
+  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part) : 0;
 }
 /** The same of a whole line, of which what is from @p hang_from on hangs, but for its edges. */
 static inline int64_t glayinline_lay_room_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end,
     LI_Part width_part) {
-  return p->objects ? glayinline_lay_objects_over(p, start, hang_from, end, width_part) : 0;
+  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, hang_from, end, width_part) : 0;
 }
 /** Whether line @p line, which starts at unit @p start_unit, takes the paragraph's indent. */
 bool glayinline_lay_line_indented(const LI_Paragraph * p, size_t line, size_t start_unit);

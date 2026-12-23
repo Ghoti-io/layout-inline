@@ -255,7 +255,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       if (k && p->units[cand_at[k - 1]].hyphen && has_zone(p)) {
         /* css-text-4 hyphenate-limit-zone: a line whose last break before the hyphenation point leaves no more room
          * than the zone unfilled ends there, and the word is not pulled back up. */
-        const int64_t zone = zone_of(p, width);
+        /* (What fits is measured with the tolerance off it, which is no part of what is left unfilled.) */
+        const int64_t zone = zone_of(p, width) + (p->options.fit_tolerance + LI_PART_ONE - 1) / LI_PART_ONE;
         for (size_t c = k - 1; c-- > 0;) {
           if (p->units[cand_at[c]].hyphen) continue;
           if ((int64_t)width - cand_fit[c] <= zone) k = c + 1;

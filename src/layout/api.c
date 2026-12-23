@@ -1127,6 +1127,12 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
       r = GLAYINLINE_ERR_INVALID;
     }
     o.tabs_from_container = options->tabs_from_container;
+    /* (Past the longest line there is no more to allow.) */
+    if (not_finite(options->fit_tolerance) || !(options->fit_tolerance >= 0)) r = GLAYINLINE_ERR_INVALID;
+    else {
+      const double tolerance = options->fit_tolerance * c.scale;
+      o.fit_tolerance = (int64_t)((tolerance < INT32_MAX ? tolerance : INT32_MAX) * (double)LI_PART_ONE);
+    }
     o.annotation_count = options->annotation_count;
     o.align_last = options->align_last;
     o.text_group_align = options->text_group_align;

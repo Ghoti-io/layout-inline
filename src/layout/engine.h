@@ -419,8 +419,9 @@ typedef struct LI_ParagraphOptions {
   bool indent_each_line;
   /** A ::GLAYINLINE_HangingPunctuation bit set, checked. */
   unsigned hanging_punctuation;
-  /** Measure tab stops from the paragraph origin instead of each line's start. */
+  /** Measure tab stops from the container's start edge instead of each line's start. */
   bool tabs_from_container;
+  int64_t fit_tolerance; ///< As the public option, in LI_PART_ONE to the step.
   const LI_Annotation * annotations; ///< Optional nested ruby and emphasis descriptors.
   size_t annotation_count;
   GLAYINLINE_AlignLast align_last; ///< CSS `text-align-last`; zero preserves the default `auto` behavior.
