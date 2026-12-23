@@ -1509,7 +1509,9 @@ typedef struct GLAYINLINE_ParagraphOptions {
   bool overflow_ellipsis;
   /**
    * The distance between tab stops, from the start of each line, in the caller's unit
-   * pixels; 0 for eight spaces of the first span's first face.
+   * pixels; 0 for eight spaces of the first span's first face. A tab nearer to its stop than half the advance of the
+   * zero of its own text goes to the next one (CSS Text 3, 4.1.2). For a CSS `tab-size` of 0 give the least positive
+   * length: the tab then takes no more than two steps of the grid.
    */
   double tab_width;
   GFNT_FontProvider font_provider; ///< Or zeroed for none.

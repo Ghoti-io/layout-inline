@@ -194,6 +194,14 @@ static GLAYINLINE_Result to26(double v, double scale, bool sign, GFNT_F26Dot6 * 
   return GLAYINLINE_OK;
 }
 
+/** The distance between tab stops in: 0 asks for the paragraph's or the default, so a length that rounds to 0 is one unit. */
+static GLAYINLINE_Result tab_in(double v, double scale, GFNT_F26Dot6 * out) {
+  const GLAYINLINE_Result r = to26(v, scale, false, out);
+
+  if (r == GLAYINLINE_OK && *out == 0 && v > 0) *out = 1;
+  return r;
+}
+
 /** A length across the line in, in engine units and not rounded to one. */
 static GLAYINLINE_Result exact_in(double v, double scale, bool sign, double * out) {
   GFNT_F26Dot6 n = 0;
@@ -743,7 +751,7 @@ static GLAYINLINE_Result box_in(Convert * c, const GLAYINLINE_InlineBox * in, LI
   if (in->text_rules) {
     GFNT_F26Dot6 tab = 0;
     out->text_rules = *in->text_rules;
-    if ((r = to26(held_tab(c, in->text_rules->tab_width), c->scale, false, &tab)) != GLAYINLINE_OK) return r;
+    if ((r = tab_in(held_tab(c, in->text_rules->tab_width), c->scale, &tab)) != GLAYINLINE_OK) return r;
     out->text_rules.tab_width = tab;   /* 26.6 from here on */
   }
   out->wrap_before = in->wrap_before;
@@ -1163,7 +1171,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
         o.device_pixel_ratio = options->device_pixel_ratio;
       }
     }
-    if (r == GLAYINLINE_OK && (r = to26(held_tab(&c, options->tab_width), c.scale, false, &o.tab_width)) == GLAYINLINE_OK
+    if (r == GLAYINLINE_OK && (r = tab_in(held_tab(&c, options->tab_width), c.scale, &o.tab_width)) == GLAYINLINE_OK
         && (r = exact_in(held_longest(&c, options->line_height_step, 1, API_ACROSS, &c.across, &c.line_step),
                 c.scale, false, &o.line_height_step)) == GLAYINLINE_OK
         && (r = along_in(indent, c.scale, true, &o.text_indent, &o.text_indent_part)) == GLAYINLINE_OK

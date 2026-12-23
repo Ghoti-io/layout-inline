@@ -130,6 +130,7 @@ typedef struct {
   bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
   uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
   bool tab;                    // one tab character
+  GFNT_F26Dot6 tab_least;      // of a tab: a stop nearer than this is passed for the next one
   bool leader;                 // a leader: see GLAYINLINE_InlineObject::leader
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool object;                 // one synthetic glyph stands for a caller-owned object

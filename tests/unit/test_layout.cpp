@@ -5955,6 +5955,43 @@ TEST(LayoutTabs, TextWrapAvoidShortLastLineReflowsAroundPositionedTabs) {
   }
 }
 
+TEST(LayoutTabs, AStopNearerThanHalfAZeroIsPassed) {
+  // A letter is 320 wide and the zero 160, so 0.5ch is 80: where no face has one, 0.5ch is a quarter of the size, 160.
+  Font zero({'A', 'B', '0', ' '}, false, 0, 0, {{'0', 250}});
+  Font none(latin());
+  const struct {
+    const char * name;
+    std::vector<const GFNT_Face *> faces;
+    double tab_width, b;
+  } rows[] = {
+      {"80 to go", {zero.face}, 400, 400},
+      {"79 to go", {zero.face}, 399, 798},
+      {"at a stop", {zero.face}, 320, 640},
+      {"one stop is passed, though the next is near too", {zero.face}, 41, 369},
+      {"no zero: 160 to go", {none.face}, 480, 480},
+      {"no zero: 159 to go", {none.face}, 479, 958},
+      {"the first face with a zero", {none.face, zero.face}, 400, 400},
+  };
+  for (const auto & row : rows) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.tab_width = row.tab_width;
+    Para para("A\tB", row.faces, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << row.name;
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK) << row.name;
+    const GLAYINLINE_LineRun & last = para.layout.lines[0].runs[para.layout.lines[0].run_count - 1];
+    EXPECT_NEAR(last.glyphs[last.glyph_count - 1].pen_x, row.b, 3 * glayinline_paragraph_resolution(para.p)) << row.name;
+  }
+}
+
+TEST(LayoutTabs, ALengthThatRoundsToNothingIsNoTabAndNotTheDefault) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.tab_width = 1e-6;
+  Para para("A\tB", {font.face}, options);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_NEAR(para.layout.lines[0].extent, 2 * kLetter, 2.5 * glayinline_paragraph_resolution(para.p));
+}
+
 TEST(LayoutTabs, TextWrapBalanceMeasuresTabStopsAtEachCandidatePosition) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};

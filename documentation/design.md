@@ -688,7 +688,9 @@ hangs at a line's end is zero wide rather than negative. The CSS oracle holds si
 (both properties, three alignments, right-to-left, wrapping and not).
 A tab advances to the next multiple of `tab_width`
 from the start of its line (0 means
-eight spaces of the first span's first face); stops restart on each line, a tab
+eight spaces of the first span's first face), or to the one after it when that is nearer
+than 0.5ch of the tab's own text ("then the subsequent tab stop is used instead", CSS Text 3,
+4.1.2: one stop is passed and no more, where Firefox 162 passes stops until one is far enough); stops restart on each line, a tab
 is a break opportunity, and `min_content` measures from the start of the
 unbreakable stretch, which is an approximation. A `GFNT_FontProvider` is asked
 once per character of an item that none of the span's faces maps (spaces and

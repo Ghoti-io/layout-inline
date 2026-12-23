@@ -4517,6 +4517,36 @@ oom:
   return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline boxes");
 }
 
+/**
+ * Half the `ch` of the text of @p span: half the advance of the zero of its first face that has one, and where none has,
+ * of 0.5em, or 1em for upright text (CSS Values 4, 6.1.1).
+ */
+static GLAYINLINE_Result half_ch(const LI_Paragraph * p, size_t span, GFNT_F26Dot6 * out, GLAYINLINE_Error * error) {
+  const LI_TextStyle * style = &p->styles[span];
+  uint32_t zero = 0x30;
+  uint8_t orient = GLAYINLINE_ORIENT_RUN_HORIZONTAL;
+
+  for (size_t f = 0; f < style->face_count; f++) {
+    PGlyph g[ELL_GLYPHS];
+    size_t count = 0;
+    GFNT_F26Dot6 w = 0;
+    PRun run;
+    GLAYINLINE_Result r = glayinline_lay_shape_string_face(p, span, f, &zero, 1, g, &count, &w, &run, -1, -1,
+        ELL_GLYPHS, error);
+
+    if (r != GLAYINLINE_OK) {
+      return r;
+    }
+    orient = run.orient;
+    if (count == 1 && g[0].glyph != 0) {
+      *out = (GFNT_F26Dot6)((g[0].advance - g[0].spacing + 1) / 2);
+      return GLAYINLINE_OK;
+    }
+  }
+  *out = orient == GLAYINLINE_ORIENT_RUN_UPRIGHT ? style->size / 2 : style->size / 4;
+  return GLAYINLINE_OK;
+}
+
 /** Hyphenation points, annotations, kashida, the tab width and the fallback metrics. */
 static GLAYINLINE_Result create_finish(CreateState * cs) {
   const char * text = cs->text;
@@ -4562,6 +4592,16 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
         return r;
       }
       p->tab_width = w > 0 ? 8 * w : 2 * spans[0].style.size;
+    }
+    size_t measured = SIZE_MAX;
+    GFNT_F26Dot6 least = 0;
+    for (size_t j = 0; j < p->unit_count; j++) {
+      if (!p->units[j].tab) continue;
+      if (p->runs[p->units[j].run].span != measured) {
+        measured = p->runs[p->units[j].run].span;
+        if ((r = half_ch(p, measured, &least, error)) != GLAYINLINE_OK) return r;
+      }
+      p->units[j].tab_least = least;
     }
   }
   {

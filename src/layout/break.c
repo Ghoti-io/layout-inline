@@ -62,7 +62,10 @@ int64_t glayinline_lay_tab_width_at(const LI_Paragraph * p, size_t j, int64_t po
   /* The tab's glyph starts after its start edge, and goes to the next stop from there. */
   int64_t remainder = (pos + u->edge_before + origin) % stop;
   if (remainder < 0) remainder += stop;
-  return stop - remainder + u->ruby_added + edges;
+  int64_t way = stop - remainder;
+  /* "If this distance is less than 0.5ch, then the subsequent tab stop is used instead" (CSS Text 3, 4.1.2). */
+  if (way < u->tab_least) way += stop;
+  return way + u->ruby_added + edges;
 }
 
 /** Past the spaces at @p at that would hang at a line's end: what css-overflow-4 removes before a block ellipsis. */
