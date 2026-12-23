@@ -192,7 +192,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       while (glayinline_lay_ruby_giveback(p, start, j, &reach, &ruby)) total -= ruby.amount;
       glayinline_lay_ruby_past(p, j, unit_width, &reach);
     }
-    if (!u->space || glayinline_lay_unit_collapse(p, u) == GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES) {
+    if (!u->space || !glayinline_lay_spaces_hang(p, u)) {
       fit = total + glayinline_lay_over(p, start, j + 1, room.part);
       content_trail = u->line_trail;
       if (bounded && !u->space

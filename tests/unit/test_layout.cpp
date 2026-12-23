@@ -19436,6 +19436,17 @@ constexpr GLAYINLINE_WhiteSpaceCollapse kPreserve = GLAYINLINE_WHITE_SPACE_COLLA
 
 }  // namespace
 
+TEST(LayoutBoxWhiteSpace, WhiteSpaceThatDoesNotHangHasToFit) {
+  // Four spaces or a tab in a `pre` box do not hang (CSS Text 3, 4.1.2), so the line ends before the box, and after it before the last
+  // letter. Where the box wraps its white space hangs, and the line ends after it.
+  const auto preserve = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  using Lines = std::vector<std::string>;
+  EXPECT_EQ(boxed_lines("a      b", {{0, 2, 6, preserve, true}}, 3), (Lines{"a ", "     ", "b"}));
+  EXPECT_EQ(boxed_lines("a      b", {{0, 2, 6, preserve, false}}, 3), (Lines{"a      ", "b"}));
+  EXPECT_EQ(boxed_lines("a \t b", {{0, 2, 3, preserve, true}}, 3), (Lines{"a ", "\t ", "b"}));
+  EXPECT_EQ(boxed_lines("a \t b", {{0, 2, 3, preserve, false}}, 3), (Lines{"a \t ", "b"}));
+}
+
 TEST(LayoutBoxWhiteSpace, ALineBreaksAfterASpaceOnlyIfTheBoxThatHoldsTheSpaceWraps) {
   EXPECT_EQ(boxed_lines("aaa bbb", {{0, 3, 4, kCollapse, true}}, 4), (Lines{"aaa bbb"}));
   EXPECT_EQ(boxed_lines("aaa bbb", {{0, 0, 4, kCollapse, true}}, 4), (Lines{"aaa bbb"}));
