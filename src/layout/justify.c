@@ -46,6 +46,22 @@ static bool joins(const LI_Paragraph * p, const Unit * u) {
   return !u->object && glayinline_lay_letter_spacing_for(p->cps[u->cp_start], 1) == 0;
 }
 
+/** Mark the opportunity between unit @p j, which has glyphs, and the next: on the glyph at the edge where it opens. */
+static void open_after(const LI_Paragraph * p, size_t j, uint8_t * gjf) {
+  const Unit * u = &p->units[j], * v = u + 1;
+
+  if (v->g_hi > v->g_lo && glayinline_lay_gap_is_of_next(p, j)) {
+    const bool rtl = (p->runs[v->run].level & 1) != 0;
+
+    gjf[rtl ? v->g_hi - 1 : v->g_lo] |= rtl ? 2 : 1;
+  }
+  else {
+    const bool rtl = (p->runs[u->run].level & 1) != 0;
+
+    gjf[rtl ? u->g_lo : u->g_hi - 1] |= rtl ? 1 : 2;
+  }
+}
+
 /**
  * The justification opportunities of the units [ua, hang_from) of a line, as flags on the glyphs
  * that take the space (bit 0: before the glyph, bit 1: after it, in the order the glyphs are
@@ -60,16 +76,13 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     for (size_t j = ua; j + 1 < hang_from; j++) {
       const Unit * u = &p->units[j];
       if (u->g_hi <= u->g_lo || !glayinline_lay_ruby_opportunity(p, j, GLAYINLINE_JUSTIFY_RUBY)) continue;
-      const bool rtl = (p->runs[u->run].level & 1) != 0;
-      gjf[rtl ? u->g_lo : u->g_hi - 1] |= rtl ? 1 : 2;
+      open_after(p, j, gjf);
       n++;
     }
     return n;
   }
   for (size_t j = ua; j < hang_from; j++) {
     const Unit * u = &p->units[j];
-    const size_t first = u->g_lo, last = u->g_hi - 1;
-    const bool rtl = (p->runs[u->run].level & 1) != 0;
     const bool more = j + 1 < hang_from;
 
     /* The unit's own `text-justify`, which a box may give. */
@@ -81,7 +94,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     }
     if (own == GLAYINLINE_JUSTIFY_RUBY) {
       if (more && glayinline_lay_ruby_opportunity(p, j, own)) {
-        gjf[rtl ? first : last] |= rtl ? 1 : 2;
+        open_after(p, j, gjf);
         n++;
       }
       continue;
@@ -91,7 +104,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
       // Two letters that join are not spaced apart either ("Cursive Scripts" there), as they are not by letter-spacing.
       if (more && !(u->object && p->units[j + 1].object) && !(joins(p, u) && joins(p, &p->units[j + 1]))) {
         // After the unit in the text: its far edge as the glyphs are placed.
-        gjf[rtl ? first : last] |= rtl ? 1 : 2;
+        open_after(p, j, gjf);
         n++;
       }
       continue;
@@ -101,7 +114,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     }
     if (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]))) {
       // A space, or another word separator such as the no-break space (both browsers widen it, as CSS Text 3 says).
-      gjf[last] |= 2;
+      gjf[u->g_hi - 1] |= 2;
       n++;
       continue;
     }
@@ -110,7 +123,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
 
       if (u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start])) {
         // After an ideograph, whatever follows (a space included).
-        gjf[rtl ? first : last] |= rtl ? 1 : 2;
+        open_after(p, j, gjf);
         n++;
       }
       else if (!u->object && !v->space && !v->tab && v->g_hi > v->g_lo

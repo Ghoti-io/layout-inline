@@ -11448,6 +11448,28 @@ TEST(LayoutReshape, AJustifiedLineWhoseEdgeChangesWidthStillFillsItsRoom) {
   EXPECT_NEAR(para.layout.lines[0].extent, room, 1.0);
 }
 
+// The room between the last character of a right-to-left run and what follows is where the two stand side by side: at the run's other end.
+TEST(LayoutJustify, InterCharacterSpaceIsBetweenWhatStandsSideBySide) {
+  Font font({0x5D0, 0x5D1, 'a', 'b'});
+  GLAYINLINE_ParagraphOptions o{};
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
+  o.justify_last = true;
+  for (const char * text : {"\xD7\x90\xD7\x91" "ab", "ab\xD7\x90\xD7\x91", "a\xD7\x90\xD7\x91" "b"}) {
+    SCOPED_TRACE(text);
+    o.direction = GFNT_BIDI_LTR;
+    Para para(text, {font.face}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(para.p, 4 * kLetter + 300, &para.layout, nullptr), GLAYINLINE_OK);
+    std::vector<double> at;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) at.push_back(run.glyphs[g].pen_x + run.glyphs[g].space_before);
+    }
+    EXPECT_EQ(at, (std::vector<double>{0, kLetter + 100, 2 * (kLetter + 100), 3 * (kLetter + 100)}));
+  }
+}
+
 // CSS Text 4, "Cursive Scripts" of justification: there is no opportunity between two letters of a cursive script, joined or not.
 TEST(LayoutJustify, InterCharacterSpacesNoLettersOfACursiveScriptApart) {
   ArabicFixture font;
