@@ -1810,7 +1810,8 @@ typedef struct GLAYINLINE_Paragraph GLAYINLINE_Paragraph;
 typedef struct GLAYINLINE_PlacedGlyph {
   /**
    * The glyph ID in the run's face, or ::GFNT_GLYPH_NONE for one that draws nothing. A preserved tab, a forced line break and a
-   * character that white space processing removed draw nothing: they have the face's space, or that where it has none.
+   * character that white space processing removed draw nothing: they have the face's space, or that where it has none or
+   * its space has an outline.
    */
   uint32_t glyph;
   uint32_t cluster;      ///< The byte offset in the text of the first character it stands for.

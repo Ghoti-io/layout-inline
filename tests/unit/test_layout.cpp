@@ -110,7 +110,7 @@ struct Font {
       const std::map<uint32_t, uint16_t> & widths = {},
       const std::vector<glayinlinetest::Table> & more = {},
       const std::vector<uint8_t> & variation_sequences = {},
-      int16_t ascender = 800, int16_t descender = -200) {
+      int16_t ascender = 800, int16_t descender = -200, bool inked_space = false) {
     std::vector<glayinlinetest::Segment4> segments;
     std::vector<std::pair<uint32_t, uint16_t>> order;
     for (size_t i = 0; i < chars.size(); ++i) {
@@ -160,7 +160,7 @@ struct Font {
       std::vector<std::vector<uint8_t>> shapes;
       shapes.push_back({});
       for (uint32_t c : chars) {
-        shapes.push_back(c == ' ' ? std::vector<uint8_t>{}
+        shapes.push_back(c == ' ' && !inked_space ? std::vector<uint8_t>{}
             : glayinlinetest::build_glyf_glyph({{{50, 0, true}, {50, 700, true},
                                            {450, 700, true}, {450, 0, true}}}));
       }
@@ -8180,6 +8180,35 @@ TEST(LayoutTabs, ATabAndAForcedBreakDrawNothing) {
       EXPECT_EQ(blanks, text[3] == '\r' ? 3u : 2u) << "every character keeps its glyph";
     }
   }
+}
+
+TEST(LayoutTabs, ATabAndAForcedBreakDrawNothingWhereTheFacesSpaceIsDrawn) {
+  // A face that rules the line under its letters has an outline for the space. Chromium 159 and Firefox 162 draw it for a
+  // space, and nothing for a tab, a line feed or white space that was removed.
+  Font font({'A', ' '}, true, 0, 0, {}, {}, {}, 800, -200, true);
+  Para para("A \tA\nA", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  std::map<uint32_t, uint32_t> glyph_of;
+  for (size_t k = 0; k < para.layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[k];
+    for (size_t g = 0; g < run.glyph_count; g++) glyph_of[run.glyphs[g].cluster] = run.glyphs[g].glyph;
+  }
+  const std::map<uint32_t, uint32_t> want = {{0, 1}, {1, 2}, {2, GFNT_GLYPH_NONE}, {3, 1}, {4, GFNT_GLYPH_NONE}};
+  EXPECT_EQ(glyph_of, want);
+
+  GLAYINLINE_ParagraphOptions options{};
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  Para collapsed("A  A", {font.face}, options);
+  ASSERT_EQ(collapsed.created, GLAYINLINE_OK);
+  ASSERT_EQ(collapsed.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  size_t spaces = 0;
+  for (size_t k = 0; k < collapsed.layout.lines[0].run_count; k++) {
+    const GLAYINLINE_LineRun & run = collapsed.layout.lines[0].runs[k];
+    for (size_t g = 0; g < run.glyph_count; g++) spaces += run.glyphs[g].glyph == 2;
+  }
+  EXPECT_EQ(spaces, 1u) << "the one that is kept";
 }
 
 TEST(LayoutTabs, OtherControlCharactersThatBreakTheLineAreSeen) {
