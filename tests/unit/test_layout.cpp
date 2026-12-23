@@ -18753,6 +18753,42 @@ TEST(LayoutBoxWhiteSpace, SpacesAreCollapsedAsTheirBoxSaysAndAcrossBoxes) {
   }
 }
 
+/* As in Chromium 159 and Firefox 162: a space that collapsed after one that may not wrap still lets the line end. */
+TEST(LayoutBoxWhiteSpace, ASpaceThatCollapsedAfterOneThatMayNotWrapLetsTheLineEnd) {
+  Font font({'a', 'b', ' '});
+  const struct {
+    const char * name, * text;
+    size_t start, end;   // of the box that does not wrap
+    std::vector<size_t> glyphs;
+  } cases[] = {
+      {"the second space after the box", "aa  bb", 0, 3, {2, 2}},
+      {"the third", "aa   bb", 0, 4, {2, 2}},
+      {"no second space", "aa bb", 0, 3, {5}},
+      {"both in the box", "aa  bb", 0, 4, {5}},
+      {"the first before the box", "aa  bb", 3, 6, {2, 2}},
+  };
+  for (const auto & c : cases) {
+    const GLAYINLINE_TextSpan whole = plain_span(font, std::string(c.text).size());
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (const auto & [from, to] : {std::pair<size_t, size_t>{0, c.start}, {c.start, c.end}, {c.end, whole.length}}) {
+      if (from == to) continue;
+      spans.push_back(whole);
+      spans.back().length = to - from;
+    }
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(whole, 0, c.start, c.end)};
+    boxes[0].has_white_space = true;
+    boxes[0].white_space_collapse = kCollapse;
+    boxes[0].no_wrap = true;
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = kCollapse;
+    Para para(c.text, spans, boxed(boxes, o));
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK) << c.name;
+    ASSERT_EQ(para.layout.line_count, c.glyphs.size()) << c.name;
+    for (size_t i = 0; i < c.glyphs.size(); ++i) EXPECT_EQ(visible_glyphs(para.layout.lines[i]), c.glyphs[i]) << c.name << " line " << i;
+  }
+}
+
 TEST(LayoutBoxWhiteSpace, ABoxWithoutItsOwnPairHasItsParentsAndAnUnknownValueIsRefused) {
   Font font(latin());
   const GLAYINLINE_TextSpan span = plain_span(font, 3);

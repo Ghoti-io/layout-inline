@@ -2015,6 +2015,11 @@ static void create_wrapping(CreateState * cs) {
       }
       ws = a ? p->boxes[a - 1].ws : glayinline_lay_ws_pack(p->options.white_space_collapse, p->options.no_wrap);
     }
+    /* White space that collapsed away after it "retains its soft wrap opportunity" (CSS Text 3, 4.1.1): one that may wrap lets the
+     * line end here though this space may not. */
+    for (size_t k = i + 1; u->space && (ws & GLAYINLINE_WS_NO_WRAP) && k < p->unit_count && p->units[k].collapsed_away; k++) {
+      ws = p->cp_ws[p->units[k].cp_start];
+    }
     if (ws & GLAYINLINE_WS_NO_WRAP) u->opportunity = u->emergency = u->hyphen = false;
   }
 }
