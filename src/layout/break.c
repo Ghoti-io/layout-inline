@@ -342,12 +342,13 @@ BreakResult glayinline_lay_break_one_line(const LI_Paragraph * p, size_t start,
 /**
  * The paragraph's first-line or hanging indent of a line, which glayinline_lay_indent_band() applies to a callback band:
  * @p line is the line's number and @p start_unit the unit it starts at. With `indent_each_line` the lines that count as first are the paragraph's
- * first and each that follows a forced break (CSS Text 3, `text-indent: each-line`).
+ * first and each that follows a forced break (CSS Text 3, `text-indent: each-line`); without it, only the paragraph's first is one,
+ * where that is its element's first formatted line.
  */
 bool glayinline_lay_line_indented(const LI_Paragraph * p, size_t line, size_t start_unit) {
   const bool first = p->options.indent_each_line
       ? (start_unit == 0 || (start_unit <= p->unit_count && glayinline_lay_ends_line(&p->units[start_unit - 1])))
-      : line == 0;
+      : line == 0 && !p->options.first_line_is_later;
 
   return first != p->options.hanging_indent;
 }

@@ -1778,6 +1778,12 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * by it. Finite, not negative.
    */
   double fit_tolerance;
+  /**
+   * The paragraph's first line is not the first formatted line of its element, as that of an anonymous block box after a block
+   * is not: `text_indent` treats it as a later line (CSS Text 3, 8.1). With @p indent_each_line it still counts as a
+   * first one, since that indents the first line of each block container. False, the default: it is the element's first.
+   */
+  bool first_line_is_later;
 } GLAYINLINE_ParagraphOptions;
 
 /** @brief The one inline band available to a line at a given block position. */

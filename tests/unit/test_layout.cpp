@@ -2541,6 +2541,29 @@ TEST(LayoutFlow, FirstAndHangingIndentsChangeTheBandsAndBreaks) {
   EXPECT_EQ(hung.layout.lines[1].box.width, 600);
 }
 
+TEST(LayoutFlow, AFirstLineThatIsNotItsElementsIsIndentedAsALaterOne) {
+  Font font(latin());
+  auto starts = [&](bool later, bool hanging, bool each) {
+    GLAYINLINE_ParagraphOptions options{};
+    options.text_indent = 200;
+    options.hanging_indent = hanging;
+    options.indent_each_line = each;
+    options.first_line_is_later = later;
+    Para para("AB AB\nAB", {font.face}, options);
+    EXPECT_EQ(para.lay(600), GLAYINLINE_OK);
+    std::vector<double> x;
+    for (size_t i = 0; i < para.layout.line_count; i++) x.push_back(para.layout.lines[i].box.x);
+    return x;
+  };
+  using X = std::vector<double>;
+  EXPECT_EQ(starts(false, false, false), (X{200, 0, 0}));
+  EXPECT_EQ(starts(true, false, false), (X{0, 0, 0}));
+  EXPECT_EQ(starts(false, true, false), (X{0, 200, 200}));
+  EXPECT_EQ(starts(true, true, false), (X{200, 200, 200}));
+  EXPECT_EQ(starts(true, false, true), (X{200, 0, 200})) << "each-line: the first line of each block container";
+  EXPECT_EQ(starts(true, true, true), (X{0, 200, 0}));
+}
+
 TEST(LayoutFlow, EachLineIndentsTheLinesAfterForcedBreaksUnderAConstraintToo) {
   // The same paragraph laid out under a constraint of the same width gives the lines, and their indents, that
   // plain layout does, with each of the wrap styles (balance re-measures the lines it considers).

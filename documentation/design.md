@@ -126,7 +126,7 @@ field by field with their recorded baseline).
 | Lines, bidi, fallback, ink box, hit testing | `glayinline_paragraph_create()`, `_layout()`, `_min_content()`, `_max_content()`, `glayinline_layout_hit_test()`, `_caret()`, `_range_rects()` | ICU, HarfBuzz, fontTools (`check-oracle-layout`) |
 | Vertical writing modes | `writing_mode`, `text_orientation`, a span's own `GLAYINLINE_TextStyle.text_orientation` | Chromium, Pango (`check-oracle-css`, `-pango`, `-orientation`) |
 | Line height, baseline shift, strut | `GLAYINLINE_TextStyle.line_height`, `alignment`, `baseline_shift`, `GLAYINLINE_ParagraphOptions.strut` | Chromium (`check-layout-l1`) |
-| Indent | `text_indent`, `hanging_indent` | Chromium, either direction (`check-oracle-css`) |
+| Indent | `text_indent`, `hanging_indent`, `indent_each_line`, `first_line_is_later` | Chromium, either direction (`check-oracle-css`) |
 | Inline objects | a one-character U+FFFC span with `GLAYINLINE_InlineObject` | Chromium, Pango, Firefox (`check-layout-l2`) |
 | Flow around boxes | `glayinline_paragraph_layout_flow()`, `GLAYINLINE_LineConstraint`, `GLAYINLINE_Exclusions` | Chromium (`check-layout-l3`, `check-oracle-flow`) |
 | Columns | `glayinline_paragraph_layout_columns()` | Chromium (`check-layout-l3b`) |
