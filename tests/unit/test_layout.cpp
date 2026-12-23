@@ -20942,8 +20942,8 @@ TEST(LayoutBlockEllipsis, AnAnnotationIsNotGivenTheBaseTextsMark) {
 TEST(LayoutBlockEllipsis, TheSpacesBeforeTheMarkAreRemovedNotMeasured) {
   // Layout's "aaaa bbbb cccc" at line-clamp 2: in 1600, "XXXX" and "…" (1280 and 320) fill line 2 exactly. Measured
   // with the space after "XXXX" (160), they would not fit, and the mark would stand alone. The space is removed
-  // (it would hang), so the mark follows "XXXX"; the space then hangs after the mark, and the next line starts at
-  // "XXXX", with no space left to begin it.
+  // (it would hang), so the mark follows "XXXX"; the space is after the mark on its line and takes no room, and the next line starts
+  // at "XXXX", with no space left to begin it.
   Font font({'X', ' ', 0x2026});
   std::unique_ptr<Para> para;
   const size_t cut = clamp_with_mark(font, "XXXX XXXX XXXX", kSize, kSize, 1600, 1, {}, para, "\xE2\x80\xA6", 1);
@@ -20956,6 +20956,24 @@ TEST(LayoutBlockEllipsis, TheSpacesBeforeTheMarkAreRemovedNotMeasured) {
   EXPECT_EQ(l.lines[1].extent, 1600);
   EXPECT_EQ(l.lines[2].start, 13u);
   EXPECT_EQ(l.lines[2].extent, 1280);
+  const auto taken = [](const GLAYINLINE_Line & line) {
+    double sum = 0;
+    for (size_t r = 0; r < line.run_count; r++) sum += line.runs[r].advance;
+    return sum;
+  };
+  EXPECT_EQ(taken(l.lines[1]), 1600) << "nothing of the space is painted beside the mark";
+  // The other space separators would hang too, however this library lets them stand at a line's end.
+  Font wide({'X', ' ', 0x2003, 0x2026});   // (a face with no U+1680 would show its box)
+  for (const char * space : {"\xE1\x9A\x80", "\xE2\x80\x83"}) {
+    const std::string s = std::string("XXX") + space;
+    EXPECT_EQ(clamp_with_mark(wide, s + "XXXX XXX", kSize, kSize, 1600, 0, {}, para, "\xE2\x80\xA6", 1), 3u);
+    EXPECT_EQ(para->layout.lines[0].end, 9u);
+    EXPECT_EQ(taken(para->layout.lines[0]), 1280);
+    for (size_t r = 0; r < para->layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para->layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) EXPECT_NE(run.glyphs[g].glyph, 0u) << "the box of a character the face lacks";
+    }
+  }
 }
 
 TEST(LayoutBlockEllipsis, APreservedSpaceThatDoesNotHangIsMeasuredAndKept) {
@@ -23315,7 +23333,9 @@ TEST(LayoutBlockEllipsis, AMarkInsideADividedRubyBaseCutsTheAnnotationToTheKeptP
     const GLAYINLINE_Line & line = para.layout.lines[0];
     EXPECT_EQ(line.end, 8u) << annotation << ": the forced break or hanging space ends the mark's line";
     EXPECT_EQ(para.layout.lines[1].start, 8u) << annotation;
-    EXPECT_EQ(mark_pos(line, cut), first.layout.lines[0].extent) << annotation << " " << c.size;
+    // The space after "bb" is removed with the mark in, so a piece that widens the base stands over that much less, half of it before "bb".
+    const bool wider = c.width == 7.5;
+    EXPECT_EQ(mark_pos(line, cut), first.layout.lines[0].extent + (wider ? kSpace / 2 : 0)) << annotation << " " << c.size;
     ASSERT_EQ(line.annotation_count, 1u) << annotation;
     const GLAYINLINE_LineAnnotation & a = line.annotations[0];
     EXPECT_EQ(annotation_glyphs(a), kept) << annotation << " " << c.size << ": divided as without the mark";

@@ -2022,6 +2022,55 @@ static size_t unit_at_byte(const LI_Paragraph * p, size_t byte) {
   return byte == p->cp_byte[p->length] ? u : SIZE_MAX;
 }
 
+/** A face's glyph that draws nothing, kept from one unit to the next. */
+typedef struct {
+  const GFNT_Face * face;
+  const GFNT_Variation * variation;
+  uint32_t glyph;
+} BlankGlyph;
+
+/**
+ * Give @p u glyphs that draw nothing: its face's space, or no glyph where it has none or has one with an outline, as a
+ * handwriting face that rules its lines does. A kept tab is an advance, a kept break the end of a line, and a removed
+ * character is not there (CSS Text 4.1): the shaper has no rule for them, and gives the glyph for a character the face
+ * lacks, a box in most. The clusters and the places stay.
+ */
+static GLAYINLINE_Result blank_unit(LI_Paragraph * p, const Unit * u, BlankGlyph * blank) {
+  const PRun * run = &p->runs[u->run];
+  const GFNT_Variation * variation = glayinline_lay_face_variation(&p->styles[run->span], run->face_index);
+
+  if (!blank->glyph || blank->face != run->face || blank->variation != variation) {
+    PGlyph space;
+
+    memset(&space, 0, sizeof space);
+    if (run->face && gfnt_face_glyph_for_codepoint(run->face, 0x20, &space.glyph, NULL) == GFNT_OK && space.glyph) {
+      GLAYINLINE_Result r = glayinline_lay_glyph_ink(&space, run->face, variation, 65536, p->allocator);
+      if (r != GLAYINLINE_OK) return r;
+    }
+    blank->face = run->face;
+    blank->variation = variation;
+    blank->glyph = space.glyph && !space.has_ink ? space.glyph : GFNT_GLYPH_NONE;
+  }
+  for (size_t g = u->g_lo; g < u->g_hi; g++) {
+    p->glyphs[g].glyph = blank->glyph;
+    p->glyphs[g].has_ink = false;
+  }
+  return GLAYINLINE_OK;
+}
+
+/** Remove a unit of white space: it stays in the text, and takes no room. */
+static void take_away(LI_Paragraph * p, Unit * u) {
+  u->collapsed_away = true;
+  u->width = 0;
+  u->base_width = 0;
+  u->tab = false;
+  for (size_t g = u->g_lo; g < u->g_hi; g++) {
+    p->glyphs[g].advance = 0;
+    p->glyphs[g].spacing = 0;
+    p->glyphs[g].tab = false;
+  }
+}
+
 /** Find the block ellipsis box's units and its line's (ParagraphOptions.block_ellipsis_box); lines are then stable. */
 static GLAYINLINE_Result create_block_ellipsis(CreateState * cs) {
   LI_Paragraph * p = cs->p;
@@ -2050,6 +2099,14 @@ static GLAYINLINE_Result create_block_ellipsis(CreateState * cs) {
   p->ell_box_lo = lo;
   p->ell_box_hi = hi;
   p->ell_line_unit = line;
+  /* "Sequences of white space, other space separators and/or preserved tabs" that would hang before the mark "get removed" (its 4.2):
+   * the cut has them after it. */
+  BlankGlyph blank = {0};
+  for (size_t u = hi, end = glayinline_lay_past_ellipsis_spaces(p, hi); u < end; u++) {
+    take_away(p, &p->units[u]);
+    const GLAYINLINE_Result r = blank_unit(p, &p->units[u], &blank);
+    if (r != GLAYINLINE_OK) return glayinline_error_set(cs->error, r, 0, GFNT_GLYPH_NONE, "no memory for the space's outline");
+  }
   /* css-overflow-4: under a clamp the lines are first laid out as stable; balance is applied after the cut. */
   p->ell_balance = p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE;
   if (p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_AUTO) p->options.text_wrap_style = GLAYINLINE_TEXT_WRAP_STABLE;
@@ -4006,42 +4063,6 @@ static GLAYINLINE_Result measure_ic(LI_Paragraph * p, GLAYINLINE_Error * error) 
   return GLAYINLINE_OK;
 }
 
-/** A face's glyph that draws nothing, kept from one unit to the next. */
-typedef struct {
-  const GFNT_Face * face;
-  const GFNT_Variation * variation;
-  uint32_t glyph;
-} BlankGlyph;
-
-/**
- * Give @p u glyphs that draw nothing: its face's space, or no glyph where it has none or has one with an outline, as a
- * handwriting face that rules its lines does. A kept tab is an advance, a kept break the end of a line, and a removed
- * character is not there (CSS Text 4.1): the shaper has no rule for them, and gives the glyph for a character the face
- * lacks, a box in most. The clusters and the places stay.
- */
-static GLAYINLINE_Result blank_unit(LI_Paragraph * p, const Unit * u, BlankGlyph * blank) {
-  const PRun * run = &p->runs[u->run];
-  const GFNT_Variation * variation = glayinline_lay_face_variation(&p->styles[run->span], run->face_index);
-
-  if (!blank->glyph || blank->face != run->face || blank->variation != variation) {
-    PGlyph space;
-
-    memset(&space, 0, sizeof space);
-    if (run->face && gfnt_face_glyph_for_codepoint(run->face, 0x20, &space.glyph, NULL) == GFNT_OK && space.glyph) {
-      GLAYINLINE_Result r = glayinline_lay_glyph_ink(&space, run->face, variation, 65536, p->allocator);
-      if (r != GLAYINLINE_OK) return r;
-    }
-    blank->face = run->face;
-    blank->variation = variation;
-    blank->glyph = space.glyph && !space.has_ink ? space.glyph : GFNT_GLYPH_NONE;
-  }
-  for (size_t g = u->g_lo; g < u->g_hi; g++) {
-    p->glyphs[g].glyph = blank->glyph;
-    p->glyphs[g].has_ink = false;
-  }
-  return GLAYINLINE_OK;
-}
-
 /**
  * What each full-width mark gives up where `text-spacing-trim` sets it half-width, and how far its ink moves back along
  * the line for it: the difference its face's `halt` makes, or `vhal` where the mark is upright in vertical text. A mark
@@ -4138,17 +4159,9 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
           all_collapsed = all_collapsed && cs->collapsed[c];
         }
         if (all_collapsed) {
-          u->collapsed_away = true;
-          u->width = 0;
-          u->base_width = 0;
-          u->tab = false;
+          take_away(p, u);
           u->opportunity = false;
           u->emergency = false;
-          for (size_t g = u->g_lo; g < u->g_hi; g++) {
-            p->glyphs[g].advance = 0;
-            p->glyphs[g].spacing = 0;
-            p->glyphs[g].tab = false;
-          }
         }
       }
       if (cs->collapsed && u->space && u->cp_start < cs->n && !cs->collapsed[u->cp_start]

@@ -787,6 +787,8 @@ static inline int64_t glayinline_lay_room_over(const LI_Paragraph * p, size_t st
     LI_Part width_part) {
   return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, hang_from, end, width_part) : 0;
 }
+/** Past the white space at @p at that a block ellipsis put before it takes away (css-overflow-4). */
+size_t glayinline_lay_past_ellipsis_spaces(const LI_Paragraph * p, size_t at);
 /** Whether line @p line, which starts at unit @p start_unit, takes the paragraph's indent. */
 bool glayinline_lay_line_indented(const LI_Paragraph * p, size_t line, size_t start_unit);
 /** Move annotations, and all that is in them, by @p d along the line. */

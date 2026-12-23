@@ -68,11 +68,18 @@ int64_t glayinline_lay_tab_width_at(const LI_Paragraph * p, size_t j, int64_t po
   return way + u->ruby_added + edges;
 }
 
-/** Past the spaces at @p at that would hang at a line's end: what css-overflow-4 removes before a block ellipsis. */
-static size_t past_hanging_spaces(const LI_Paragraph * p, size_t at) {
-  while (at < p->unit_count && !p->units[at].hard && p->units[at].space && glayinline_lay_spaces_hang(p, &p->units[at])) {
-    at++;
-  }
+/** Whether a unit is white space that a block ellipsis after it takes away (css-overflow-4): what would hang at a line's end, of every
+ *  space separator but the no-break space. */
+static bool ellipsis_takes(const LI_Paragraph * p, const Unit * u) {
+  const uint32_t cp = p->cps[u->cp_start];
+
+  if (u->hard || !glayinline_lay_spaces_hang(p, u)) return false;
+  return u->space || (u->cp_end == u->cp_start + 1 && cp != 0xA0 && !u->object
+      && (guni_general_category_mask(cp) & GUNI_GC_MASK(GUNI_GC_SPACE_SEPARATOR)));
+}
+
+size_t glayinline_lay_past_ellipsis_spaces(const LI_Paragraph * p, size_t at) {
+  while (at < p->unit_count && ellipsis_takes(p, &p->units[at])) at++;
   return at;
 }
 
@@ -140,7 +147,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     /* The block ellipsis: its line ends exactly after the box, and the lines before it end by that line's start. */
     if (start == p->ell_line_unit || (start > p->ell_line_unit && start < p->ell_box_hi)) {
       /* The spaces the cut put after the mark hang at this line's end, which removes them (css-text-4 phase II). */
-      result.end = past_hanging_spaces(p, p->ell_box_hi);
+      result.end = glayinline_lay_past_ellipsis_spaces(p, p->ell_box_hi);
       /* The forced break that ended the line the cut was made on still ends it: the mark goes before it, and the
        * text after it stays on the next line, not after an empty one. */
       if (result.end < p->unit_count && p->units[result.end].hard && p->units[result.end].space) result.end++;
@@ -972,8 +979,8 @@ size_t glayinline_lay_clamp_cut(const LI_Paragraph * p, size_t line, size_t star
 }
 
 /** Where the content that ends before unit @p x ends without the spaces that would hang there. */
-static size_t without_hanging_spaces(const LI_Paragraph * p, size_t start, size_t x) {
-  while (x > start && p->units[x - 1].space && (p->units[x - 1].hard || glayinline_lay_spaces_hang(p, &p->units[x - 1]))) x--;
+static size_t without_ellipsis_spaces(const LI_Paragraph * p, size_t start, size_t x) {
+  while (x > start && ((p->units[x - 1].hard && p->units[x - 1].space) || ellipsis_takes(p, &p->units[x - 1]))) x--;
   return x;
 }
 
@@ -996,7 +1003,7 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     const Unit * u = &p->units[x - 1];
     /* A forced break is an opportunity too: the line's content ends before it, and the mark can follow that. */
     if (!u->hard && !u->opportunity && x < p->unit_count) continue;
-    const size_t content_end = without_hanging_spaces(p, start, x);
+    const size_t content_end = without_ellipsis_spaces(p, start, x);
     if (units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, room.part) + reserve
         <= room.width) {
       best = content_end;
@@ -1012,7 +1019,7 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
   for (size_t x = last; x > start; x--) {
     /* (A cluster of the font's may be part of a grapheme cluster, as a number sign is of the one it begins.) */
     if (x < p->unit_count && !guni_break_at_codepoints(&graphemes, p->cps, p->length, p->units[x].cp_start)) continue;
-    const size_t content_end = without_hanging_spaces(p, start, x);
+    const size_t content_end = without_ellipsis_spaces(p, start, x);
     if (units_width(p, start, content_end, tab_origin) + glayinline_lay_over(p, start, content_end, room.part) + reserve
         <= room.width) return content_end;
   }
