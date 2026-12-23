@@ -85,11 +85,13 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     const Unit * u = &p->units[j];
     const bool more = j + 1 < hang_from;
 
-    /* The unit's own `text-justify`, which a box may give. */
+    /* The unit's own `text-justify`, which a box may give, says what the unit offers by itself, and that of the innermost box round it and
+     * the next what the two offer between them. */
     const GLAYINLINE_Justify own = p->cp_rules ? glayinline_lay_cp_rules(p, u->cp_start)->justify : mode;
+    const GLAYINLINE_Justify between = more && p->bound_rules ? p->rules[p->bound_rules[u->cp_end]].justify : own;
 
     /* White space that collapsing removed is not there to be widened: the space it left is. */
-    if (u->collapsed_away || u->g_hi <= u->g_lo || u->tab || own == GLAYINLINE_JUSTIFY_NONE) {
+    if (u->collapsed_away || u->g_hi <= u->g_lo || u->tab) {
       continue;
     }
     if (own == GLAYINLINE_JUSTIFY_RUBY) {
@@ -99,7 +101,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
       }
       continue;
     }
-    if (own == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
+    if (between == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
       // A run of atomic inlines is one typographic character unit, as for letter-spacing (CSS Text 4, `inter-character`).
       // Two letters that join are not spaced apart either ("Cursive Scripts" there), as they are not by letter-spacing.
       if (more && !(u->object && p->units[j + 1].object) && !(joins(p, u) && joins(p, &p->units[j + 1]))) {
@@ -112,13 +114,13 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     if (u->replaced) {
       continue;   // the autospace gap, not a space to widen
     }
-    if (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]))) {
+    if (own != GLAYINLINE_JUSTIFY_NONE && own != GLAYINLINE_JUSTIFY_INTER_CHARACTER && (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start])))) {
       // A space, or another word separator such as the no-break space (both browsers widen it, as CSS Text 3 says).
       gjf[u->g_hi - 1] |= 2;
       n++;
       continue;
     }
-    if (own == GLAYINLINE_JUSTIFY_AUTO && more) {
+    if (between == GLAYINLINE_JUSTIFY_AUTO && more) {
       const Unit * v = &p->units[j + 1];
 
       if (u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start])) {
@@ -126,7 +128,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
         open_after(p, j, gjf);
         n++;
       }
-      else if (!u->object && !v->space && !v->tab && v->g_hi > v->g_lo
+      else if (!u->object && !u->space && !v->space && !v->tab && v->g_hi > v->g_lo
           && (v->combined || glayinline_lay_is_ideographic(p->cps[v->cp_start]))) {
         // Before an ideograph that follows something else but a space.
         const bool vrtl = (p->runs[v->run].level & 1) != 0;

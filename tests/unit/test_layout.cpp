@@ -18516,6 +18516,33 @@ TEST(LayoutTextRules, ABoxBreaksItsOwnTextByItsOwnRules) {
   EXPECT_EQ(Para("AB", {span}, boxed(boxes)).created, GLAYINLINE_ERR_INVALID);
 }
 
+// CSS Text 4, "Expanding and Compressing Text": whether there is an opportunity between two characters is their nearest common ancestor's to say.
+TEST(LayoutJustify, TheRoomBetweenTwoCharactersIsTheirCommonAncestorsToGive) {
+  Font font(latin());
+  auto pens = [&](GLAYINLINE_Justify paragraph, GLAYINLINE_Justify box) {
+    std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, 1), plain_span(font, 2), plain_span(font, 1)};
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, 1, 3)};
+    GLAYINLINE_TextRules rules{};
+    rules.justify = box;
+    boxes[0].text_rules = &rules;
+    GLAYINLINE_ParagraphOptions o{};
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+    o.justify = paragraph;
+    Para para("ABCD", spans, boxed(boxes, o));
+    EXPECT_EQ(para.lay(5 * kLetter), GLAYINLINE_OK);
+    std::vector<double> at;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) at.push_back(run.glyphs[g].x / kLetter);
+    }
+    return at;
+  };
+  using Pens = std::vector<double>;
+  EXPECT_EQ(pens(GLAYINLINE_JUSTIFY_INTER_CHARACTER, GLAYINLINE_JUSTIFY_NONE), (Pens{0, 1.5, 2.5, 4}));
+  EXPECT_EQ(pens(GLAYINLINE_JUSTIFY_NONE, GLAYINLINE_JUSTIFY_INTER_CHARACTER), (Pens{0, 1, 3, 4}));
+}
+
 TEST(LayoutTextRules, ChineseAndJapaneseHaveBreaksOfTheirOwn) {
   Font font({0x4E00, 0x301C, 'A', ' '});
   using V = std::vector<size_t>;
