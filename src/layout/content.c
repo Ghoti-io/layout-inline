@@ -63,6 +63,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
   size_t seg = 0;   /* the first unit of the stretch being measured */
   int64_t end_part = 0;   /* what end_extra leaves out */
   size_t hang_from = 0;   /* past the last unit of the stretch that does not hang */
+  LI_RubyReach reach = {0};
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -91,6 +92,12 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
+    if (p->annotation_count) {
+      LI_RubyGive ruby;
+      glayinline_lay_ruby_reach(p, seg, j, &reach);
+      while (glayinline_lay_ruby_giveback(p, seg, j, &reach, &ruby)) total -= ruby.amount;
+      glayinline_lay_ruby_past(p, j, unit_width, &reach);
+    }
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       hang_from = j + 1;
       fit = total;
@@ -158,6 +165,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
   size_t seg = 0;   /* the first unit of the stretch being measured */
   int64_t end_part = 0;   /* what end_extra leaves out */
   size_t hang_from = 0;   /* past the last unit of the stretch that does not hang */
+  LI_RubyReach reach = {0};
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -177,6 +185,12 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, unit_width);
     total += unit_width - trim_current;
+    if (p->annotation_count) {
+      LI_RubyGive ruby;
+      glayinline_lay_ruby_reach(p, seg, j, &reach);
+      while (glayinline_lay_ruby_giveback(p, seg, j, &reach, &ruby)) total -= ruby.amount;
+      glayinline_lay_ruby_past(p, j, unit_width, &reach);
+    }
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       hang_from = j + 1;
       fit = total;

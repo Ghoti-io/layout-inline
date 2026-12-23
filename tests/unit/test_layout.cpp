@@ -19069,6 +19069,9 @@ TEST(LayoutRubyOverhang, HangsOverEachNeighborNoMoreThanHalfACharacterOfTheRuby)
   // The width breaking counts is the width placed: the line holds in exactly that.
   ASSERT_EQ(para.lay(3.5 * kLetter), GLAYINLINE_OK);
   EXPECT_EQ(para.layout.line_count, 1u);
+  double content = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(para.p, &content), GLAYINLINE_OK);
+  EXPECT_EQ(content, 3.5 * kLetter);
 
   // A neighbor that reaches further than the base would be written over, so nothing hangs over it.
   GLAYINLINE_TextSpan spans[3] = {plain_span(font, 3, 2 * kSize), plain_span(font, 3), plain_span(font, 3, 2 * kSize)};
@@ -19126,6 +19129,9 @@ TEST(LayoutRubyOverhang, SpacesAreHungOverAndNothingElse) {
     EXPECT_EQ(none.layout.lines[0].extent - extent, c.given * kLetter);
     EXPECT_GE(para.layout.lines[0].annotations[0].box.x, 0);
     EXPECT_LE(para.layout.lines[0].annotations[0].box.x + c.letters * kLetter, extent);
+    double content = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &content), GLAYINLINE_OK);
+    EXPECT_EQ(content, extent);
     // Breaking counts what is placed: the line holds in exactly its width, and not in less.
     ASSERT_EQ(para.lay(extent), GLAYINLINE_OK);
     EXPECT_EQ(para.layout.line_count, 1u);

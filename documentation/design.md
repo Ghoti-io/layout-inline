@@ -616,7 +616,9 @@ sides of a character cannot meet. It does not hang past a line's start or end, o
 text, across a change of bidirectional level, or over a neighbor whose content area reaches further toward the ruby
 than the base's does (CSS Ruby 1 section 5.1 allows no collision). The base gives back the room it hung, in line
 breaking and in placement alike, and the annotation stays aligned over its base. Chromium 154 limits overhang the same
-way; Firefox 153 does not overhang.
+way; Firefox 153 does not overhang. The min-content and max-content widths
+count the line the same way, so that a box of its max-content width holds the
+line and has no room left over.
 
 With SPACES overhang (`ruby-overhang: spaces`) the ruby hangs over all the blank room next to its base, as much of it as
 it needs, and over nothing else: white space that is kept, tabs, U+00A0 and the other space separators, and where
