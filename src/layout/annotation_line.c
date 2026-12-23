@@ -783,8 +783,8 @@ static GLAYINLINE_Result place_inter_character(const LI_Paragraph * p, const PAn
     if (i < index) before += glayinline_lay_inter_character_width(other);
   }
   glayinline_lay_units_of(p, base_line->start, base_line->end, &line_lo, &line_hi);
-  if (!glayinline_lay_inter_character_span(p, source, line_lo, line_hi, glayinline_lay_line_over(base_line),
-          glayinline_lay_line_under(base_line), &top, &bottom)) return GLAYINLINE_ERR_LIMIT;
+  if (!glayinline_lay_inter_character_span(p, source, line_lo, line_hi, glayinline_lay_aligned_over(base_line),
+          glayinline_lay_aligned_under(base_line), &top, &bottom)) return GLAYINLINE_ERR_LIMIT;
   const int64_t left = (int64_t)hi - total + before;
   /* Its under edges are on the column's left (it is vertical-rl, whose line-over side is the right). */
   const int64_t inner = left + glayinline_lay_unit(source->descriptor.edge_under);
@@ -1079,7 +1079,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     double edge;
     glayinline_lay_units_of(p, p->cp_byte[base_cp_start], p->cp_byte[base_cp_end], &unit_lo, &unit_hi);
     if (!glayinline_lay_base_edge(p, source, unit_lo, unit_hi, glayinline_lay_annotation_over(p, source),
-            line_lo, line_hi, glayinline_lay_line_over(base_line), glayinline_lay_line_under(base_line), &edge)) {
+            line_lo, line_hi, glayinline_lay_aligned_over(base_line), glayinline_lay_aligned_under(base_line), &edge)) {
       r = GLAYINLINE_ERR_LIMIT;
       goto done;
     }
@@ -1088,8 +1088,8 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
         : glayinline_lay_annotation_inside(p, index, unit_lo, unit_hi, line_lo, line_hi, false);
     if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
       double row;
-      if (!glayinline_lay_annotation_edge(p, index, unit_lo, unit_hi, line_lo, line_hi, glayinline_lay_line_over(base_line),
-              glayinline_lay_line_under(base_line), &row)) {
+      if (!glayinline_lay_annotation_edge(p, index, unit_lo, unit_hi, line_lo, line_hi, glayinline_lay_aligned_over(base_line),
+              glayinline_lay_aligned_under(base_line), &row)) {
         r = GLAYINLINE_ERR_LIMIT;
         goto done;
       }

@@ -821,6 +821,19 @@ static inline double glayinline_lay_line_under(const LI_Line * line) {
   return (double)line->descent + line->descent_rest;
 }
 
+/**
+ * What it reaches over its baseline without what annotations add: what `vertical-align` puts at an edge of the line is at the edge
+ * of this, for "any alignment ... and line-height calculations are performed using only the ruby base container" (CSS Ruby 1, 3.6).
+ */
+static inline double glayinline_lay_aligned_over(const LI_Line * line) {
+  return glayinline_lay_line_over(line) - line->annotation_over;
+}
+
+/** What it reaches under it without them. */
+static inline double glayinline_lay_aligned_under(const LI_Line * line) {
+  return glayinline_lay_line_under(line) - line->annotation_under;
+}
+
 /** @brief A paragraph laid out at one width. Free with ::glayinline_engine_layout_free(). */
 typedef struct LI_Layout {
   LI_Line * lines;     ///< The lines in reading order: top to bottom, or by writing mode.

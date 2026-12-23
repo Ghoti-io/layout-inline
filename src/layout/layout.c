@@ -1089,7 +1089,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
       piece->high = out.extents[k].high;
     }
     const double raised = glayinline_lay_box_shift(p, piece->box + 1, state->unit_start, state->unit_end,
-        state->measured->exact_ascent, state->measured->exact_descent, &kept);
+        state->measured->exact_ascent - state->measured->marks_over, state->measured->exact_descent - state->measured->marks_under, &kept);
     const int64_t shift = glayinline_lay_held(raised) ? glayinline_lay_unit(raised) : raised < 0 ? INT32_MIN : INT32_MAX;
 
     /* A column's baseline is across from its center, which alignment adds. */
@@ -1663,8 +1663,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     placement.extra_rem = extra_rem;
     placement.vertical = vertical;
     placement.inline_mode = line_state.gap < 0;
-    placement.line_ascent = line_state.exact_ascent;
-    placement.line_descent = line_state.exact_descent;
+    placement.line_ascent = line_state.exact_ascent - line_state.marks_over;
+    placement.line_descent = line_state.exact_descent - line_state.marks_under;
     glayinline_lay_place_line(&placement, line, ns);
     if (p->box_count && !placement.failed) {
       build.reshape = NULL;

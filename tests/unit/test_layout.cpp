@@ -21237,7 +21237,7 @@ TEST(LayoutRubyShifted, TheLineHoldsTheRubyOfAShiftedOrAlignedBase) {
   // Layout's case (28.3): Y<ruby style='vertical-align: ...'>XX<rt>pp</rt></ruby>Y. The ruby moves with its base, and
   // the line holds it: what the base leaves on its other side is filled by the Y beside it, so it is no room the ruby
   // may stand in (a line beside this one would be crossed); and a base aligned to the line's top or bottom is aligned
-  // with its ruby, or no growth of the line would hold it.
+  // to the line without what its ruby adds, or no growth of the line would hold it.
   Font font({'X', 'Y', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 1), two = plain_span(font, 2);
   struct Case { GLAYINLINE_BaselineShift shift; double value; GLAYINLINE_AnnotationPosition position; double height; };
@@ -21893,10 +21893,9 @@ TEST(LayoutRubyBaseBox, AColumnIsAsWideAsItsBaseBoxsMarginBox) {
   EXPECT_EQ(lay("pppppp", kLetter, kLetter), (std::vector<double>{6 * kLetter, 0, 2 * kLetter}));
 }
 
-TEST(LayoutRubyBaseBox, ABaseAlignedToTheLinesTopIsAlignedWithTheAnnotationOnItsBox) {
+TEST(LayoutRubyBaseBox, TheLineHoldsTheAnnotationOnABaseBoxAtItsTop) {
   // <rb style='vertical-align: top'><span style='vertical-align: -15px'>XX</span></rb><rt>pp</rt>: the annotation
-  // stands on the rb, not on its lowered text, and the rb is aligned to the line's top by all that moves with it, its
-  // ruby too, so the line holds the ruby.
+  // stands on the rb, not on its lowered text, and the line grows over the rb by it, so the line holds the ruby.
   Font font({'X', 'Y', 'p'});
   const GLAYINLINE_TextSpan one = plain_span(font, 1), two = plain_span(font, 2);
   std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two, 0, 1, 3), box_of(two, 1, 1, 3)};
@@ -21915,6 +21914,138 @@ TEST(LayoutRubyBaseBox, ABaseAlignedToTheLinesTopIsAlignedWithTheAnnotationOnIts
   const GLAYINLINE_Line & l = para.layout.lines[0];
   ASSERT_EQ(l.annotation_count, 1u);
   EXPECT_EQ(l.annotations[0].box.y, l.box.y);
+}
+
+TEST(LayoutRubyShifted, WhatIsAlignedToTheLineIsAlignedWithoutTheRoomForItsRuby) {
+  // "any alignment (see 'vertical-align') and line-height calculations are performed using only the ruby base container,
+  // exactly as if it were a normal inline", and "additional leading is added on the appropriate side(s)" (CSS Ruby 1, 3.6). So a
+  // box 2000 high at the line's top in a base is under its ruby, which is in the line, and so is what else is at the line's top.
+  // Chromium 159 has these values, for boxes of 75 and 100 px and a ruby of 25; Firefox 162 makes no room.
+  Font font({'X', 'p'});
+  const auto top = GLAYINLINE_BASELINE_SHIFT_TOP, bottom = GLAYINLINE_BASELINE_SHIFT_BOTTOM;
+  const auto over = GLAYINLINE_ANNOTATION_OVER, under = GLAYINLINE_ANNOTATION_UNDER;
+  struct Case {
+    GLAYINLINE_BaselineShift base, other;
+    GLAYINLINE_AnnotationPosition position;
+    double height, base_y, other_y, ruby_y;
+  };
+  const Case cases[] = {
+      {top, top, over, 3320, 320, 320, 0},
+      {top, bottom, over, 3320, 320, 320, 0},
+      {top, top, under, 3000, 0, 0, 2000},
+      {bottom, bottom, over, 3000, 1000, 0, 680},
+      {bottom, top, over, 3000, 1000, 0, 680},
+      {bottom, bottom, under, 3320, 1000, 0, 3000},
+      {bottom, top, under, 3320, 1000, 0, 3000},
+  };
+  for (const auto mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_SIDEWAYS_RL}) {
+    for (const Case & c : cases) {
+      GLAYINLINE_InlineObject objects[2]{};
+      GLAYINLINE_TextSpan spans[2] = {plain_span(font, 3), plain_span(font, 3)};
+      for (int i = 0; i < 2; i++) {
+        objects[i].advance = 900;
+        objects[i].ascent = i ? 3000 : 2000;
+        objects[i].baseline_shift = i ? c.other : c.base;
+        objects[i].user = &objects[i];
+        spans[i].style.inline_object = &objects[i];
+      }
+      GLAYINLINE_Annotation ruby = ruby_over(plain_span(font, 2), 0, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+      ruby.style.size = kSize / 2;
+      ruby.position = c.position;
+      GLAYINLINE_ParagraphOptions o{};
+      o.writing_mode = mode;
+      o.annotations = &ruby;
+      o.annotation_count = 1;
+      Para para("\xEF\xBF\xBC\xEF\xBF\xBC", {spans[0], spans[1]}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & l = para.layout.lines[0];
+      const std::string what = std::to_string(mode) + " " + std::to_string(c.base) + " " + std::to_string(c.other) + " " + std::to_string(c.position);
+      const bool column = mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
+      // From the line's over edge, which is a column's right.
+      const auto from_over = [&](double at, double size) { return column ? l.box.x + l.box.width - at - size : at - l.box.y; };
+      EXPECT_EQ(column ? l.box.width : l.box.height, c.height) << what;
+      ASSERT_EQ(l.annotation_count, 1u);
+      const GLAYINLINE_Rect & a = l.annotations[0].box;
+      EXPECT_EQ(from_over(column ? a.x : a.y, column ? a.width : a.height), c.ruby_y) << what;
+      ASSERT_EQ(l.run_count, 2u);
+      for (size_t i = 0; i < 2; i++) {
+        const GLAYINLINE_PlacedGlyph & g = l.runs[i].glyphs[0];
+        const double high = l.runs[i].object == &objects[1] ? 3000 : 2000, want = high == 3000 ? c.other_y : c.base_y;
+        EXPECT_EQ(column ? from_over(g.x, 0) + high : g.y - l.box.y - high, want + (column ? 2 * high : 0)) << what << " " << i;
+      }
+    }
+  }
+}
+
+TEST(LayoutRubyShifted, ABoxAlignedToTheLineIsWhereItsTextIsUnderTheRoomForRuby) {
+  // What is reported of the box moves with its text, whichever side the ruby is on. Beside it is text without ruby, taller.
+  Font font({'X', 'Y', 'p'});
+  const GLAYINLINE_TextSpan two = plain_span(font, 2);
+  GLAYINLINE_TextSpan tall = plain_span(font, 1);
+  tall.style.size = 3 * kSize;
+  for (const auto shift : {GLAYINLINE_BASELINE_SHIFT_TOP, GLAYINLINE_BASELINE_SHIFT_BOTTOM}) {
+    for (const auto position : {GLAYINLINE_ANNOTATION_OVER, GLAYINLINE_ANNOTATION_UNDER}) {
+      std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two, 0, 1, 3)};
+      boxes[0].style.baseline_shift = shift;
+      GLAYINLINE_Annotation ruby = ruby_over(two, 1, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+      ruby.style.size = kSize / 2;
+      ruby.position = position;
+      GLAYINLINE_ParagraphOptions o = boxed(boxes);
+      o.annotations = &ruby;
+      o.annotation_count = 1;
+      Para para("YXX", {tall, two}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & l = para.layout.lines[0];
+      const bool over = position == GLAYINLINE_ANNOTATION_OVER, top = shift == GLAYINLINE_BASELINE_SHIFT_TOP;
+      EXPECT_EQ(over ? l.annotation_over : l.annotation_under, over == top ? kSize / 2 : 0) << shift << " " << position;
+      ASSERT_EQ(l.box_count, 1u);
+      ASSERT_EQ(l.run_count, 2u);
+      EXPECT_EQ(l.boxes[0].baseline, l.runs[1].glyphs[0].y) << shift << " " << position;
+    }
+  }
+}
+
+TEST(LayoutRubyShifted, AnInterCharacterAnnotationKeepsToItsLineAlignedBase) {
+  // The base is an object at the line's top. The room for the ruby over what is beside it moves the two together.
+  Font font({'X', 'Y', 'p'});
+  const GLAYINLINE_TextSpan text = plain_span(font, 1);
+  for (const auto shift : {GLAYINLINE_BASELINE_SHIFT_TOP, GLAYINLINE_BASELINE_SHIFT_BOTTOM}) {
+    double from_base[2] = {}, growth[2] = {};
+    for (int with = 0; with < 2; with++) {
+      const bool top = shift == GLAYINLINE_BASELINE_SHIFT_TOP;
+      GLAYINLINE_InlineObject objects[2]{};
+      GLAYINLINE_TextSpan spans[2] = {plain_span(font, 3), plain_span(font, 3)};
+      for (int i = 0; i < 2; i++) {
+        objects[i].advance = 900;
+        objects[i].ascent = i ? 3000 : 2000;
+        objects[i].baseline_shift = shift;
+        spans[i].style.inline_object = &objects[i];
+      }
+      GLAYINLINE_Annotation both[2] = {ruby_over(text, 0, 3, "pp", GLAYINLINE_ANNOTATION_ALIGN_START),
+          ruby_over(text, 3, 6, "pp", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+      both[0].position = GLAYINLINE_ANNOTATION_INTER_CHARACTER;
+      both[1].position = top ? GLAYINLINE_ANNOTATION_OVER : GLAYINLINE_ANNOTATION_UNDER;
+      GLAYINLINE_ParagraphOptions o{};
+      o.annotations = both;
+      o.annotation_count = with ? 2 : 1;
+      Para para("\xEF\xBF\xBC\xEF\xBF\xBC", {spans[0], spans[1]}, o);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & l = para.layout.lines[0];
+      growth[with] = l.annotation_over + l.annotation_under;
+      const GLAYINLINE_LineAnnotation * inter = nullptr;
+      for (size_t i = 0; i < l.annotation_count; i++) {
+        if (l.annotations[i].annotation_index == 0) inter = &l.annotations[i];
+      }
+      ASSERT_NE(inter, nullptr);
+      from_base[with] = inter->box.y - l.runs[0].glyphs[0].y;
+    }
+    EXPECT_EQ(growth[0], 0) << shift;
+    EXPECT_GT(growth[1], 0) << shift;
+    EXPECT_EQ(from_base[0], from_base[1]) << shift;
+  }
 }
 
 TEST(LayoutRubyBaseBox, ALineAlignedBoxMakesTheRoomItsRubyIsPlacedInOnAMetricsStep) {

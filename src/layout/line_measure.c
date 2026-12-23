@@ -396,9 +396,6 @@ static bool has_height(const LI_Paragraph * p, const HeightSpan * s, size_t j) {
   return !(run->object && run->object->no_line_height);
 }
 
-static bool mark_on_unit(const LI_Paragraph * p, const PAnnotation * annotation, size_t j);
-static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t anchor, size_t lo,
-    size_t hi, bool over, double * out);
 
 /** The first of @p list from @p from to @p to that is not below @p at; the list is in order. */
 static size_t list_from(const size_t * list, size_t from, size_t to, size_t at) {
@@ -422,51 +419,6 @@ static void ruby_units(const LI_Paragraph * p, const PAnnotation * annotation, s
   if (end > hi) end = hi;
   *from = first < hi ? first : hi;
   *to = end > *from ? end : *from;
-}
-
-/**
- * Take into @p top and @p bottom the marks on text that moves with box @p anchor on the line [lo, hi), from the
- * anchor's baseline: a box aligned to the line's top or bottom is aligned by all that moves with it, its ruby and
- * emphasis marks too, or the line could not hold them however it grew.
- */
-static void anchored_marks(const LI_Paragraph * p, size_t anchor, size_t lo, size_t hi, double * top,
-    double * bottom) {
-  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, lo, hi, &i)) != 0;) {
-    const PAnnotation * annotation = &p->annotations[i];
-    size_t from = annotation->unit_start > lo ? annotation->unit_start : lo;
-    size_t to = annotation->unit_end < hi ? annotation->unit_end : hi;
-    if (annotation->descriptor.position == GLAYINLINE_ANNOTATION_INTER_CHARACTER || from >= to) continue;
-    /* The row of a ruby's level stands past every base of the ruby, the ones it has no annotation over among them. */
-    const size_t own_from = from, own_to = to;
-    ruby_units(p, annotation, lo, hi, &from, &to);
-    const bool over = glayinline_lay_annotation_over(p, annotation);
-    /* In a column the over side is the ascent's, but in sideways-lr, which is placed mirrored. */
-    const bool at_top = over != (p->vertical && p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
-    const PBox * root = &p->boxes[anchor - 1];
-    for (size_t g = list_from(p->group_units, root->group_lo, root->group_hi, from);
-        g < root->group_hi && p->group_units[g] < to; g++) {
-      const size_t j = p->group_units[g];
-      const PRun * run = &p->runs[p->units[j].run];
-      if (line_relative(run) || (!annotation->track_ruby && !mark_on_unit(p, annotation, j))) continue;
-      const double at = run_offset(p, run);
-      const double lead = em_base(p, annotation) ? em_excess(run) : 0;
-      const double lead_over = em_excess_over(p, lead);
-      const double edge = (at_top ? run->exact_ascent - run->base + at + lead_over
-              : run->exact_descent + run->base - at + lead - lead_over)
-          + glayinline_lay_annotation_inside(p, i, from, to, lo, hi, false)
-          + glayinline_lay_annotation_thickness(p, i, lo, hi);
-      double * side = at_top ? top : bottom;
-      if (edge > *side) *side = edge;
-    }
-    double reach = NO_EXTENT;
-    anchored_base_edge(p, annotation, anchor, own_from, own_to, over, &reach);
-    if (reach > NO_EXTENT) {
-      const double edge = reach + glayinline_lay_annotation_inside(p, i, own_from, own_to, lo, hi, false)
-          + glayinline_lay_annotation_thickness(p, i, lo, hi);
-      double * side = at_top ? top : bottom;
-      if (edge > *side) *side = edge;
-    }
-  }
 }
 
 /** Whether anything in box @p box counts on the line [lo, hi): a unit with height, or an empty box of it. */
@@ -520,7 +472,6 @@ static void anchored_extent(const LI_Paragraph * p, size_t anchor, size_t lo, si
     if (box->strut_ascent > *top) *top = box->strut_ascent;
     if (box->strut_descent > *bottom) *bottom = box->strut_descent;
   }
-  anchored_marks(p, anchor, lo, hi, top, bottom);
   if (*top <= NO_EXTENT) *top = 0;
   if (*bottom <= NO_EXTENT) *bottom = 0;
 }
@@ -803,17 +754,6 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
     if (edge > *out) *out = edge;
   }
   return true;
-}
-
-/** As glayinline_lay_base_edge for what moves with top- or bottom-aligned box @p anchor, from its baseline. */
-static void anchored_base_edge(const LI_Paragraph * p, const PAnnotation * annotation, size_t anchor, size_t lo,
-    size_t hi, bool over, double * out) {
-  for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
-    const size_t b = base_box_on(p, annotation, k, lo, hi);
-    if (!b || (b != anchor && p->boxes[b - 1].anchor != anchor)) continue;
-    const double edge = box_edge(p, b, over, b == anchor ? 0 : p->boxes[b - 1].offset, em_base(p, annotation));
-    if (edge > *out) *out = edge;
-  }
 }
 
 void glayinline_lay_annotation_track(const LI_Paragraph * p, size_t index, size_t line_lo, size_t line_hi,

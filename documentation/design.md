@@ -453,7 +453,7 @@ A line on which nothing has a height has none (and only what `strut` and its emp
 `line-height-step`: a line box's height, with its ruby and emphasis marks, is rounded up to a multiple of it. The text has
 the added space "assuming that there is an inline-level box that has adjusted A' and D' in the line box", so it is put half
 over and half under before anything is aligned to the line box, and what `vertical-align` puts at the line's top or bottom
-is at the edges of the taller line. The rounding comes last in measuring a line, so line breaking, a flow's question for
+is at the edges of the taller line, less what marks add. The rounding comes last in measuring a line, so line breaking, a flow's question for
 room and the stacking of lines all see the rounded height. Lines that share a line box, in segments beside one another,
 are rounded once, over the tallest of them. Annotations are lines of their own that the step does not reach. A line of no
 height is a multiple already.
@@ -571,7 +571,11 @@ against the base's text: base text moved toward the annotation takes it along an
 box. The box's margin, border and padding across the line do not move the annotation. This is a departure: the base
 container holds its bases' margin boxes (css-ruby-1 "Block-axis Interlinear Layout"), and Chromium 159 and Firefox 162
 stand the annotation on the content area. A
-merged track clears each sibling's box, and a box aligned to the line's top or bottom is aligned by the ruby on it.
+merged track clears each sibling's box. What is aligned to the line's top, bottom or middle, a box or an object, is aligned
+to the line as it is without what ruby and emphasis marks add to it, and the room for them is outside that: "any alignment
+(see `vertical-align`) and line-height calculations are performed using only the ruby base container, exactly as if it were
+a normal inline" (CSS Ruby 1, "Line Spacing"). So the ruby on such a box is in the line. Chromium 159 does this; Firefox 162
+stands a ruby on its base's text alone, whatever object is in it, and makes no room for one over a box at the line's top.
 `ruby-position: alternate`
 (`GLAYINLINE_ANNOTATION_ALTERNATE`, `_ALTERNATE_UNDER`) is resolved at creation for each level, the siblings with one
 base range in order: the first interlinear level is over (under for `alternate under`), a later one is the opposite
@@ -625,8 +629,8 @@ no text, which a caller gives where it removed the line breaks the white space w
 (`LayoutRubyWhiteSpace`). A base moved by `vertical-align` (an alignment or a baseline shift on its style) takes
 its annotation with it: the annotation is placed against its base's glyphs where they are, which is one answer to
 css-ruby-1 3.3's open issue on how far `vertical-align` moves ruby boxes (`LayoutRubyShifted`). The line holds it
-where it goes; a box aligned to the line's top or bottom is aligned by its extent with the marks on its text, so its
-ruby is at the line's edge rather than past it. An annotation's own `vertical-align` (on its style) moves it from
+where it goes; a box aligned to the line's top or bottom is so without the room for the marks on its text, which is past
+that, so its ruby is in the line. An annotation's own `vertical-align` (on its style) moves it from
 the baseline of its annotation container's strut, the annotation's style unmoved. The annotations of one level of
 one ruby (the bases' `base_box`es have one parent; a level is an annotation's place outward on its side over its
 base) are one row, past the tallest of the ruby's bases and of what is nested in any of them, and share one track as
