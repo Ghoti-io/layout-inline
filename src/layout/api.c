@@ -2890,6 +2890,7 @@ static bool each_cluster(const GLAYINLINE_Line * line, GLAYINLINE_WritingMode mo
 }
 
 typedef struct {
+  const LI_Paragraph * paragraph;
   const GLAYINLINE_TextOverflowOptions * o;
   bool low_over, high_over;
   size_t first_byte;           /* the line's first character, which is clipped rather than hidden */
@@ -2898,6 +2899,19 @@ typedef struct {
   GLAYINLINE_HiddenCluster * out;
   size_t capacity, count;
 } OverflowScan;
+
+/** Whether the text at byte @p start is white space that collapsing removed: no character of the line. */
+static bool collapsed_at(const LI_Paragraph * p, size_t start) {
+  size_t lo = 0, hi = p->unit_count;
+
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+
+    if (p->cp_byte[p->units[mid].cp_start] <= start) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo && p->units[lo - 1].collapsed_away;
+}
 
 /** @p cluster where it is seen to be, which the caller's extents say for some. */
 static OverflowCluster overflow_seen(const OverflowScan * s, const OverflowCluster * cluster) {
@@ -2917,6 +2931,7 @@ static bool overflow_measure(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
   const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
 
+  if (collapsed_at(s->paragraph, cluster->start)) return true;
   s->low_over = s->low_over || c->lo < s->o->low;
   s->high_over = s->high_over || c->hi > s->o->high;
   if (c->start < s->first_byte) s->first_byte = c->start;
@@ -2929,6 +2944,7 @@ static bool overflow_hide(void * ctx, const OverflowCluster * cluster) {
   const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
   const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
 
+  if (collapsed_at(s->paragraph, cluster->start)) return true;
   if ((by_low || by_high) && c->start != s->first_byte) {
     if (s->out && s->count < s->capacity) {
       GLAYINLINE_HiddenCluster * h = &s->out[s->count];
@@ -2955,6 +2971,7 @@ static bool overflow_place(void * ctx, const OverflowCluster * cluster) {
   const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
   const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
 
+  if (collapsed_at(s->paragraph, cluster->start)) return true;
   if ((by_low || by_high) && c->start != s->first_byte) return true;
   if (s->low_hidden == -INFINITY || c->hi > s->low_hidden) s->low_keep = least(s->low_keep, c->lo);
   if (s->high_hidden == INFINITY || c->lo < s->high_hidden) s->high_keep = most(s->high_keep, c->hi);
@@ -2982,6 +2999,7 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
 
   memset(&s, 0, sizeof s);
   s.o = options;
+  s.paragraph = paragraph->engine;
   s.first_byte = SIZE_MAX;
   s.low_keep = s.high_hidden = INFINITY;
   s.high_keep = s.low_hidden = -INFINITY;

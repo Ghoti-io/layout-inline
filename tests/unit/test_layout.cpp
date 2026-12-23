@@ -20007,6 +20007,16 @@ TEST(LayoutTextOverflow, TheFirstCharacterIsClippedAndTheLowEdgeHidesFromItsSide
   EXPECT_EQ(r.hidden[0].start, 1u);
   EXPECT_EQ(r.high.mark_pos, kLetter);   // past the edge: the caller clips it
 
+  // White space that collapsed at the line's start is no character of it.
+  GLAYINLINE_ParagraphOptions collapse{};
+  collapse.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  Para after("  ABABAB", {font.face}, collapse);
+  ASSERT_EQ(after.created, GLAYINLINE_OK);
+  ASSERT_EQ(after.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  r = text_overflow(after, 0, o);
+  ASSERT_EQ(r.result, GLAYINLINE_OK);
+  EXPECT_EQ(r.high.mark_pos, kLetter);
+
   // Scrolled to 700..1920 with a mark at the low edge: letters starting before 1100 are hidden except the first, and
   // the mark ends against the first letter left past them, at 1280.
   o = {};
