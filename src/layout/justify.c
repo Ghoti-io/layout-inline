@@ -119,6 +119,17 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
   return n;
 }
 
+/**
+ * Where justifying the line of the units [ua, ub) may begin: after its last tab, one that hangs at the end included. Widening
+ * anything before a tab would move the text off its tab stop, which CSS Text 3 does not let justification do.
+ */
+static size_t after_tabs(const LI_Paragraph * p, size_t ua, size_t ub) {
+  size_t from = ub;
+
+  while (from > ua && !(p->units[from - 1].tab && !p->units[from - 1].collapsed_away)) from--;
+  return from;
+}
+
 /** Distribute line slack through spaces and any eligible Arabic joining strokes. */
 GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Line * line,
     size_t ua, size_t ub, size_t hang_from, GFNT_F26Dot6 natural, GFNT_F26Dot6 width,
@@ -137,15 +148,16 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
       && bounded && !truncated
       && ub > ua && ((align_last && last_justify)
           || (!align_last && !hard_last))) {
-    const size_t opportunities = mark_justification(p, ua, hang_from, state->gjf);
+    const size_t from = after_tabs(p, ua, ub);
+    const size_t opportunities = mark_justification(p, from, hang_from, state->gjf);
     GFNT_F26Dot6 slack = width - natural;
     size_t strokes = 0;
 
     if (p->kcount && slack > 0) {
-      for (size_t j = ua; j + 1 < hang_from; j++) {
+      for (size_t j = from; j + 1 < hang_from; j++) {
         const Unit * unit = &p->units[j];
 
-        if (unit->kashida && p->kpoints[unit->kashida - 1].lo >= ua
+        if (unit->kashida && p->kpoints[unit->kashida - 1].lo >= from
             && p->kpoints[unit->kashida - 1].hi < hang_from) {
           strokes++;
         }
@@ -162,7 +174,7 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
         GFNT_F26Dot6 rem = want % (GFNT_F26Dot6)strokes;
         GFNT_F26Dot6 carry = 0;
 
-        for (size_t j = ua; j + 1 < hang_from; j++) {
+        for (size_t j = from; j + 1 < hang_from; j++) {
           const Unit * unit = &p->units[j];
           const KPoint * point;
           GFNT_F26Dot6 share;
@@ -173,7 +185,7 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
 
           if (!unit->kashida) continue;
           point = &p->kpoints[unit->kashida - 1];
-          if (point->lo < ua || point->hi >= hang_from) continue;
+          if (point->lo < from || point->hi >= hang_from) continue;
           share = each + (rem > 0 ? 1 : 0) + carry;
           if (rem > 0) rem--;
           r = glayinline_lay_kashida_fit(p, point, share, fit_glyphs, &fit, &fits, error);
@@ -219,7 +231,7 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
       line->justified = true;
     }
     else {
-      for (size_t j = ua; j < hang_from; j++) {
+      for (size_t j = from; j < hang_from; j++) {
         for (size_t g = p->units[j].g_lo; g < p->units[j].g_hi; g++) state->gjf[g] = 0;
       }
     }

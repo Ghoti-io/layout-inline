@@ -6578,6 +6578,32 @@ TEST(LayoutJustify, SpacesGrowSoAFullLineFillsTheWidth) {
   EXPECT_EQ(l1.extent, 2 * kLetter);
 }
 
+TEST(LayoutJustify, WhatIsBeforeATabIsNotWidened) {
+  // Rows of letters 320 wide, spaces 160 and stops every 800; each has to fill 4000. The text after the tab keeps its stop.
+  Font font(latin(), false, 0, 0, {{' ', 500}});
+  GLAYINLINE_ParagraphOptions po{};
+  po.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  po.tab_width = 800;
+  po.align = GLAYINLINE_ALIGN_JUSTIFY;
+  po.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  const struct {
+    const char * text;
+    double extent;
+  } rows[] = {{"A A\tB B", 4000}, {"A A\tBB", 1600 + 640}, {"A\tA A\tB", 2400 + 320}, {"A A B", 4000}};
+  for (const auto & row : rows) {
+    Para para(row.text, {font.face}, po);
+    ASSERT_EQ(para.lay(4000), GLAYINLINE_OK) << row.text;
+    ASSERT_EQ(para.layout.line_count, 1u) << row.text;
+    EXPECT_EQ(para.layout.lines[0].extent, row.extent) << row.text;
+  }
+  // A tab that hangs at the line's end is a tab of the line too.
+  Para hanging("A A\tB B", {font.face}, po);
+  ASSERT_EQ(hanging.lay(1100), GLAYINLINE_OK);
+  ASSERT_EQ(hanging.layout.line_count, 2u);
+  EXPECT_FALSE(hanging.layout.lines[0].justified);
+  EXPECT_TRUE(hanging.layout.lines[1].justified);
+}
+
 TEST(LayoutJustify, RubyTakesAutosOpportunitiesButNoneAtASpaceOrBetweenBopomofo) {
   // 日本 ㄅㄆ日 set justified wider than it is: which glyphs widen.
   Font font({0x65e5, 0x672c, 0x3105, 0x3106, 0x20});
