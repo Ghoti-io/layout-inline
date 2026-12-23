@@ -1,40 +1,31 @@
 # Ghoti.io Layout Inline
 
-Line and paragraph layout: breaking shaped text into lines and placing what is
-on each line. It is shared by a box layout engine, by a vector graphics library
-that sets text, and by programs that set text with no document tree at all. It
-is part of the [Ghoti.io suite](https://github.com/Ghoti-io/suite).
+Break text into lines and find out where every glyph goes. You give it text, some
+fonts and a width. It gives you back lines, with the position of each glyph on
+them. It handles mixed fonts and sizes, right-to-left scripts, vertical text,
+justification, hyphenation, and text that flows around shapes.
 
-The paragraph layout here was built in
-[font](https://github.com/Ghoti-io/font) and moved to this library with its
-tests, gates and differentials; the names changed (`gfnt_paragraph_*` is
-`glayinline_paragraph_*`) and the behaviour did not. Nothing is released yet.
+It measures and places text but does not draw it, and it needs no HTML or CSS.
 
-## What is implemented
+It is written in C17, works from C++, and is part of the
+[Ghoti.io suite](https://github.com/Ghoti-io/suite).
 
-`glayinline_paragraph_create()` itemises UTF-8 text by span, script and bidirectional level, shapes it with each span's fallback list of faces, and keeps it; `glayinline_paragraph_layout(width)` breaks it into lines at UAX #14 opportunities, orders each line visually, aligns it and returns positioned glyphs with line metrics, so a resize does not shape again. Lengths in and out are `double`s in the caller's own unit (pixels, user units, points); the library keeps them exact on a grid of its own, `glayinline_paragraph_resolution()` says how fine, and a width it returns, given back, breaks the same way (design §3). `glayinline_paragraph_min_content()`/`_max_content()` give the constraint widths, and `glayinline_layout_hit_test()`, `_caret()` and `_range_rects()` map between points and byte offsets. Beyond that, all built, each with an option whose zero is the older behaviour:
-  - **Line box:** `line-height`, `vertical-align`, an optional strut, `text-indent` (first line or hanging), tab stops from the line or the container, `max_lines` with an ellipsis, and the ink box.
-  - **Inline objects:** an atomic U+FFFC with a caller-given advance, ascent, descent and alignment; the library places it and returns the caller's pointer, and never paints it.
-  - **Flow and columns:** `glayinline_paragraph_layout_flow()` asks a caller's callback for the room on each line, and `GLAYINLINE_Exclusions` supplies it for rectangles, circles and polygons; `glayinline_paragraph_layout_columns()` fills equal columns with orphans, widows and a resume offset.
-  - **Ruby and emphasis marks:** nested and double-sided ruby, group breaking, overhang, and dot, circle, double-circle, triangle, sesame or string marks, over, under or (vertical) inter-character.
-  - **Decorations:** underline, overline and line-through rectangles for a byte range, with skip-ink; the caller gives the offset and thickness and paints.
-  - **Line breaking and spacing:** `white-space-collapse` (all six values) with `text-wrap-mode`, `word-break`, `overflow-wrap`, `line-break`, soft and automatic hyphenation through a caller's dictionary, `text-wrap-style` (`balance`, `stable`, `pretty`, `avoid-short-last-line`), Japanese `auto-phrase` from a first-party model, `text-autospace`, `text-spacing-trim`, `word-spacing`, `letter-spacing`, `text-transform` and `text-align-last`.
-  - **Justification:** spaces, ideograph gaps, every character, or Arabic **kashida** by reshaping the word with tatweels.
-  - **Vertical writing:** `vertical-rl`, `vertical-lr`, `sideways-rl` and `sideways-lr`, with `text-orientation` mixed, upright or sideways.
+**Contents:** [Which layout library do I want?](#which-layout-library-do-i-want) · [A first look](#a-first-look) · [Get it](#get-it) · [What's in the box](#whats-in-the-box) · [Good to know](#good-to-know) · [Learn more](#learn-more) · [Platforms](#platforms-and-status) · [Working on Layout Inline](#working-on-layout-inline)
 
-  Held to Chromium, Firefox, Pango, ICU and HarfBuzz by `make check-oracle-layout`, `check-oracle-css`, `check-oracle-pango`, `check-oracle-flow` and the `check-layout-l*` gates. The library parses no markup or CSS and paints nothing: it takes resolved values and returns geometry. See [documentation/design.md](documentation/design.md) §2 for the details and what is not built (§2.7), and §4 for the oracle coverage.
+## Which layout library do I want?
 
-**Not built**, stated rather than approximated: lines split into several segments by a box in the middle, `initial-letter`, `text-combine-upright`, `font-optical-sizing`, synthesised bold and oblique, optimal (Knuth–Plass) breaking, reshaping the glyphs at a line break (a kerning pair or Arabic joining form split by a break keeps its unbroken form), ruby beyond the subset `GLAYINLINE_Annotation` documents, decoration offsets derived from a face, and kashida in vertical text (design §2.7).
+Three libraries turn text and pages into something you can draw. Each builds on
+the one before it, so take only as many as you need:
 
-- Results in the suite's vocabulary, and a diagnostic (`GLAYINLINE_Error`) that keeps
-  font's own when a failure began there. A length that is NaN, infinite (other than an unbounded width) or
-  negative where a negative has no meaning is `GLAYINLINE_ERR_INVALID`, and one beyond the paragraph's
-  range is `GLAYINLINE_ERR_LIMIT`, never a wrapped value.
+1. **Layout Inline** (this one) sets paragraphs: text in, positioned glyphs out.
+2. [**Layout**](https://github.com/Ghoti-io/layout) arranges whole pages: a styled
+   HTML document in, positioned boxes out. It uses this library for the text.
+3. [**Layout Paint**](https://github.com/Ghoti-io/layout-paint) turns a page from
+   Layout into a list of things to draw.
 
-[documentation/design.md](documentation/design.md) is the design, and
-`layout.h` the reference.
+## A first look
 
-## Example
+This program, `lines.c`, breaks a sentence into lines at most 120 units wide:
 
 ```c
 #include <ghoti.io/font/font.h>
@@ -43,89 +34,181 @@ tests, gates and differentials; the names changed (`gfnt_paragraph_*` is
 #include <string.h>
 
 int main(int argc, char ** argv) {
+  if (argc < 2) {
+    fprintf(stderr, "usage: lines FONT-FILE\n");
+    return 2;
+  }
+
   GFNT_Blob * blob = NULL;
   GFNT_Face * face = NULL;
-  GLAYINLINE_Paragraph * paragraph = NULL;
-  GLAYINLINE_Layout layout = {0};
-  GLAYINLINE_TextSpan span = {0};
-  const char * text = "Line layout over shaped text.";
-
-  if (argc < 2 || gfnt_blob_create_file(argv[1], NULL, NULL, &blob, NULL) != GFNT_OK
+  if (gfnt_blob_create_file(argv[1], NULL, NULL, &blob, NULL) != GFNT_OK
       || gfnt_face_load(blob, 0, NULL, NULL, &face, NULL) != GFNT_OK) {
+    fprintf(stderr, "could not open the font\n");
+    gfnt_blob_destroy(blob);
     return 1;
   }
-  const GFNT_Face * faces[1] = {face};
+
+  // One span: all of the text in one font at one size.
+  const char * text = "The quick brown fox jumps over the lazy dog.";
+  const GFNT_Face * faces[] = {face};
+  GLAYINLINE_TextSpan span = {0};
   span.length = strlen(text);
   span.style.faces = faces;
   span.style.face_count = 1;
-  span.style.size = 16; /* 16 px: lengths are in whatever unit the caller uses */
-  if (glayinline_paragraph_create(text, span.length, &span, 1, NULL, NULL, &paragraph, NULL)
-          == GLAYINLINE_OK
-      && glayinline_paragraph_layout(paragraph, 120, &layout, NULL) == GLAYINLINE_OK) {
-    printf("%zu lines\n", layout.line_count);
-    glayinline_layout_free(&layout);
+  span.style.size = 16;
+
+  int status = 0;
+  GLAYINLINE_Error err = {0};
+  GLAYINLINE_Paragraph * paragraph = NULL;
+  GLAYINLINE_Layout layout = {0};
+  if (glayinline_paragraph_create(
+          text, strlen(text), &span, 1, NULL, NULL, &paragraph, &err)
+          != GLAYINLINE_OK
+      || glayinline_paragraph_layout(paragraph, 120, &layout, &err)
+          != GLAYINLINE_OK) {
+    glayinline_error_dump(&err, stderr);
+    status = 1;
   }
+
+  for (size_t i = 0; i < layout.line_count; i++) {
+    const GLAYINLINE_Line * line = &layout.lines[i];
+    printf("baseline %5.1f: %.*s\n", line->baseline,
+        (int)(line->end - line->start), text + line->start);
+  }
+
+  glayinline_layout_free(&layout);
   glayinline_paragraph_free(paragraph);
   gfnt_face_free(face);
   gfnt_blob_destroy(blob);
-  return 0;
+  return status;
 }
 ```
 
-Once the library is installed, pkg-config carries the include path, the
-library and its dependencies:
+With DejaVu Sans it prints:
+
+```
+baseline  14.9: The quick
+baseline  33.5: brown fox
+baseline  52.1: jumps over
+baseline  70.7: the lazy dog.
+```
+
+To draw a line, walk its `runs`. Each run names a font and a size, and lists its
+glyphs with their `x` and `y`.
+
+## Get it
+
+Layout Inline comes with the Ghoti.io suite. Follow the
+[suite's instructions](https://github.com/Ghoti-io/suite) to build and install
+the libraries, then compile your program with:
 
 ```bash
 cc -o lines lines.c $(pkg-config --cflags --libs ghoti.io-layout-inline-0)
 ```
 
-The module name ends in the major version.
+The suite's "Use a library in your program" section covers the setup this
+command needs.
 
-## Building
+## What's in the box
 
-[cutil](https://github.com/Ghoti-io/cutil),
-[unicode](https://github.com/Ghoti-io/unicode) and
-[font](https://github.com/Ghoti-io/font), with what font depends on, must
-already be installed where pkg-config can see them. A dependency it cannot
-find is a hard error naming the fix.
+Everything is in [`layout.h`](include/ghoti.io/layout-inline/layout.h). Results
+and errors are in [`core.h`](include/ghoti.io/layout-inline/core.h).
+
+| I want to... | Start with |
+| --- | --- |
+| Prepare text for layout | `glayinline_paragraph_create()` |
+| Break it into lines at a width | `glayinline_paragraph_layout()` |
+| Find the narrowest and widest a paragraph can be | `glayinline_paragraph_min_content()`, `glayinline_paragraph_max_content()` |
+| Flow text around shapes | `glayinline_paragraph_layout_flow()` with `GLAYINLINE_Exclusions` |
+| Fill columns | `glayinline_paragraph_layout_columns()` |
+| Find which character was clicked | `glayinline_layout_hit_test()` |
+| Place a text cursor | `glayinline_layout_caret()` |
+| Highlight a selection | `glayinline_layout_range_rects()` |
+| Underline or strike through text | `glayinline_paragraph_decoration_layout()` |
+| Hyphenate with TeX patterns | `glayinline_pattern_hyphenator_create()` |
+
+Alignment, justification, vertical writing, line limits with an ellipsis, tabs
+and indents are fields of `GLAYINLINE_ParagraphOptions`. Size, spacing, line height and fonts
+are fields of `GLAYINLINE_TextStyle`. In both, a field left at zero is the default.
+
+The programs in [`examples/`](examples) show
+[a paragraph drawn to an image](examples/layout-inline-paragraph.c),
+[columns](examples/layout-inline-columns.c),
+[ruby and emphasis marks](examples/layout-inline-annotation.c) and
+[hyphenation](examples/layout-inline-hyphenate.c).
+
+## Good to know
+
+- **Resizing is cheap.** The slow part, shaping the text, happens once in
+  `glayinline_paragraph_create()`. Lay the same paragraph out again for each new width.
+- **Lengths are in your own units.** Pixels, points, anything, as long as you use the
+  same one everywhere. Positions run down the page from the top left corner.
+- **Text is UTF-8, and offsets are bytes.** The lengths of the spans must add up to
+  the length of the text.
+- **Keep the fonts alive.** A paragraph uses your fonts without copying them, so free
+  them after the paragraph and its layouts.
+- **A newline ends a line** unless you ask for white space to be collapsed. Use one
+  paragraph object per paragraph of your document.
+- **For text that never wraps,** pass `GLAYINLINE_UNBOUNDED` as the width.
+- **Threads:** use a paragraph from one thread at a time. Separate paragraphs need
+  no lock.
+
+## Learn more
+
+[Design](documentation/design.md) explains how lines are built, the decisions
+behind the options, and [what is left out](documentation/design.md#27-deliberately-not-here).
+For the full reference, run `make docs` and open `docs/html/index.html`.
+
+## Platforms and status
+
+Layout Inline has not had its first release, so its API can still change.
+
+What it does not do:
+
+- It can balance lines and avoid a short last line, but it does not choose the breaks
+  of a whole paragraph at once the way TeX does.
+- It carries no hyphenation patterns. You supply them.
+- It breaks Thai, Lao, Khmer and Burmese between words only if you set
+  `sa_break_provider`. Ghoti.io Unicode has a dictionary you can use
+  (`guni_sa_dictionary_create()`).
+- It does not make up bold or italic when a font has none.
+- For underlines, you choose the offset and the thickness.
+- `GLAYINLINE_Exclusions` works for horizontal text only. For vertical text, write your
+  own function that says how much room each line has.
+
+| Platform | State |
+| --- | --- |
+| Linux | The main platform, tested with every change |
+| Windows | Built with MinGW and tested under Wine, less often than Linux |
+| macOS | Has build support, but no confirmed test results |
+
+## Working on Layout Inline
+
+Layout Inline needs [CUtil](https://github.com/Ghoti-io/cutil) (memory),
+[Unicode](https://github.com/Ghoti-io/unicode) (line breaks, text direction and
+scripts) and [Font](https://github.com/Ghoti-io/font) (font files and shaping). The
+suite installs them for you. The tests also need
+[GoogleTest](https://github.com/google/googletest), and the fuzzer needs Clang.
+
+From the directory that holds `suite/` and `libs/`, after a local install:
 
 ```bash
-make
-make test
-sudo make install
+export PKG_CONFIG_PATH="$PWD/.local/share/pkgconfig"
+make -C libs/layout-inline test PREFIX="$PWD/.local"
 ```
 
-Pass `PREFIX=` to every `make` command to build against, and install into, a
-prefix of your own.
-
-On Linux the install holds a second archive, which the `.pc` file names in its
-variable `work_library`: the same library with a call of
-`__sanitizer_cov_trace_pc` in every basic block, for a program that measures
-how much work a text takes. Nothing links it unless it asks for it.
-
-| Target | What it does |
+| Command | What it does |
 | --- | --- |
-| `make test` | The unit tests, the unit-layout snapshot, that the phrase model was made from its committed labels and trainer, the committed fuzz seeds, and the symbol and build checks |
-| `make test-asan` | The unit tests under AddressSanitizer and UBSan |
-| `make test-valgrind` | The unit tests under Valgrind |
-| `make coverage` | Line coverage, per file |
-| `make examples` | The four drivers in `examples/` (`layout-inline`, `-paragraph`, `-annotation`, `-columns`) |
-| `make check-oracle` | Every differential against the pinned references (needs a container engine) |
-| `make check-layout` | Each feature stage's mutation check and differentials |
-| `make fuzz-run-layout` | The libFuzzer harness (needs clang) |
-| `make docs` | The Doxygen manual, into `./docs` |
+| `make test` | Runs the tests |
+| `make test-asan` | Runs them with memory and undefined-behavior checks |
+| `make examples` | Builds the programs in `examples/` |
+| `make check-oracle` | Compares the results with other text engines and with browsers (needs containers) |
+| `make fuzz` | Builds and runs the fuzzer |
+| `make help` | Lists everything else |
 
-`make help` lists the rest.
-
-## Dependencies
-
-Found through pkg-config and named in the installed `.pc` file.
-
-- [ghoti.io-cutil](https://github.com/Ghoti-io/cutil): the allocator.
-- [ghoti.io-unicode](https://github.com/Ghoti-io/unicode): bidirectional
-  levels, line and grapheme breaks, scripts, case mapping and normalisation.
-- [ghoti.io-font](https://github.com/Ghoti-io/font): faces, shaping, line
-  metrics, outlines for ink, and the fallback provider.
+On Linux, `make install` also installs a second archive that counts the basic blocks a
+program runs, for measuring how much work a text takes. The `work_library` variable of the
+`.pc` file names it. Nothing links it unless you ask.
 
 ## License
 
