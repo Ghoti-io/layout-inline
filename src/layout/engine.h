@@ -615,7 +615,6 @@ typedef struct LI_Paragraph LI_Paragraph;
 
 #define LI_GLYPH_EXPANDS_BEFORE 1 ///< Justification put a share of the line's room before the glyph.
 #define LI_GLYPH_EXPANDS_AFTER 2  ///< It put one after it.
-#define LI_GLYPH_TAKES_PART 4     ///< The glyph, a tab or an object, is what its run's LI_LineRun::part is about.
 
 /**
  * @brief One glyph, placed.
@@ -637,6 +636,7 @@ typedef struct LI_PlacedGlyph {
   GFNT_F26Dot6 natural_advance; ///< The shaper's advance (a tab's distance to its stop), before any spacing.
   GFNT_F26Dot6 space_before;    ///< Room justification put before it; advance = before + natural + after.
   GFNT_F26Dot6 space_after;     ///< Everything else spacing, trimming and justification added after it.
+  int64_t part;                 ///< What the grid leaves out of @p advance, in LI_PART_ONE to the step.
 } LI_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
@@ -672,7 +672,7 @@ typedef struct LI_LineRun {
   GFNT_F26Dot6 advance;         ///< The run's length along the line: its width, or its height.
   double exact_ascent, exact_descent; ///< What it reaches over and under its baseline, not rounded.
   double raised_rest;           ///< How much further over its line's baseline it is than its glyphs' pens are placed.
-  int64_t part;                 ///< What @p advance leaves out, in LI_PART_ONE to the step.
+  int64_t part;                 ///< What @p advance leaves out: its glyphs' LI_PlacedGlyph::part, summed.
   GFNT_F26Dot6 edge_before, edge_after; ///< An inline box's room just before and after the run, outside pos and advance.
   int64_t before_part, after_part; ///< What they leave out, in LI_PART_ONE to the step.
   void * object; ///< Caller identity for an inline object; NULL for text. Object pixels are not ink.

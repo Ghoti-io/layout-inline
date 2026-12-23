@@ -303,7 +303,7 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
       if (marks & LI_GLYPH_EXPANDS_BEFORE && s->share_count) {
         before = share - s->share - (expanded++ < (size_t)s->share_rest ? 1 : 0);
       }
-      if (marks & LI_GLYPH_TAKES_PART) own = steps_of(run->part);
+      own = steps_of(run->glyphs[g].part);
       if (marks & LI_GLYPH_EXPANDS_AFTER && s->share_count) {
         after = share - s->share - (expanded++ < (size_t)s->share_rest ? 1 : 0);
       }

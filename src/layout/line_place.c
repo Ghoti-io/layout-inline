@@ -106,21 +106,18 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         GFNT_F26Dot6 trim_before = 0, trim_here = 0;
         double raised = 0;
         uint8_t marks = 0;
+        int64_t part = 0;
         if (p->objects && slice->src == p->glyphs && pg->unit < p->unit_count) {
           const int64_t steps = pr->object ? glayinline_lay_unit_steps(p, state->unit_start, pg->unit) : 0;
 
           advance += (GFNT_F26Dot6)steps;
           natural += (GFNT_F26Dot6)steps;
-          if (pr->object) run->part = pr->object->advance_part - steps * LI_PART_ONE;
+          if (pr->object) part = pr->object->advance_part - steps * LI_PART_ONE;
           else if (glayinline_lay_tab_stop(p, &p->units[pg->unit]) > 0) {
             /* A tab goes to its stop from where the objects and the edges before it end. */
             const int64_t rest = glayinline_lay_tab_rest(p, state->unit_start, pg->unit);
-            if (rest) {
-              run->part = -rest;
-              marks |= LI_GLYPH_TAKES_PART;
-            }
+            part = -rest;
           }
-          if (pr->object) marks |= LI_GLYPH_TAKES_PART;
         }
         if (slice->src == p->glyphs) advance -= state->ruby_reclaim[g];
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
@@ -260,6 +257,8 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         placed->natural_advance = natural;
         placed->space_before = before;
         placed->space_after = placed->advance - before - natural;
+        placed->part = part;
+        run->part += part;
         if (!state->vertical) {
           placed->pen_x = state->cursor;
           placed->pen_y = line->baseline - shift;
