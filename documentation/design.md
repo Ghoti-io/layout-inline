@@ -915,7 +915,7 @@ against Pango's differ in 2 of them.
 
 **Justification** (`GLAYINLINE_ParagraphOptions::justify`, CSS `text-justify`): `AUTO` (the default) widens
 the spaces of a line and the gaps next to ideographs, `INTER_WORD` the spaces only, `INTER_CHARACTER`
-every gap but one between two objects, `NONE` nothing. `AUTO` is Chromium's rule, measured on a font made for the purpose: a space
+every gap but one between two objects or between two letters of a cursive script, `NONE` nothing. `AUTO` is Chromium's rule, measured on a font made for the purpose: a space
 is one opportunity, whatever stands beside it; the gap after an ideograph, kana, bopomofo, CJK
 symbol or punctuation, or full- or half-width form is one, and so is the gap before one that follows
 something other than a space; there is none after the last character of the line; the slack is shared

@@ -41,6 +41,11 @@
 #include "kashida.h"
 #include "layout_internal.h"
 
+/** Whether a unit is a letter of a cursive script. */
+static bool joins(const LI_Paragraph * p, const Unit * u) {
+  return !u->object && glayinline_lay_letter_spacing_for(p->cps[u->cp_start], 1) == 0;
+}
+
 /**
  * The justification opportunities of the units [ua, hang_from) of a line, as flags on the glyphs
  * that take the space (bit 0: before the glyph, bit 1: after it, in the order the glyphs are
@@ -83,7 +88,8 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     }
     if (own == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
       // A run of atomic inlines is one typographic character unit, as for letter-spacing (CSS Text 4, `inter-character`).
-      if (more && !(u->object && p->units[j + 1].object)) {
+      // Two letters that join are not spaced apart either ("Cursive Scripts" there), as they are not by letter-spacing.
+      if (more && !(u->object && p->units[j + 1].object) && !(joins(p, u) && joins(p, &p->units[j + 1]))) {
         // After the unit in the text: its far edge as the glyphs are placed.
         gjf[rtl ? first : last] |= rtl ? 1 : 2;
         n++;

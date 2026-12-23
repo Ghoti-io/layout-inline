@@ -11377,6 +11377,48 @@ TEST(LayoutReshape, AJustifiedLineWhoseEdgeChangesWidthStillFillsItsRoom) {
   EXPECT_NEAR(para.layout.lines[0].extent, room, 1.0);
 }
 
+// CSS Text 4, "Cursive Scripts" of justification: there is no opportunity between two letters of a cursive script, joined or not.
+TEST(LayoutJustify, InterCharacterSpacesNoLettersOfACursiveScriptApart) {
+  ArabicFixture font;
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_InlineObject object{};
+  object.advance = 400;
+  object.ascent = 320;
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  spans[0].length = 6;
+  spans[1].length = 3;
+  for (GLAYINLINE_TextSpan & span : spans) {
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  spans[1].style.inline_object = &object;
+  GLAYINLINE_ParagraphOptions o{};
+  o.direction = GFNT_BIDI_RTL;
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
+  o.justify_last = true;
+  const std::string letters = "\xD8\xA8\xD8\xB3\xD9\x85";   // beh seen meem
+  Para alone(letters, {spans[0]}, o);
+  ASSERT_EQ(alone.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(alone.p, 20000, &alone.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(alone.layout.line_count, 1u);
+  EXPECT_FALSE(alone.layout.lines[0].justified) << "nothing to widen";
+  Para para(letters + "\xEF\xBF\xBC", spans, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_layout(para.p, 20000, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  EXPECT_TRUE(para.layout.lines[0].justified);
+  EXPECT_EQ(para.layout.lines[0].extent, 20000);
+  // All of the slack is between the last letter and the object.
+  size_t spaced = 0;
+  for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+    for (size_t g = 0; g < run.glyph_count; g++) spaced += run.glyphs[g].space_before + run.glyphs[g].space_after > 0;
+  }
+  EXPECT_EQ(spaced, 1u);
+}
+
 TEST(LayoutReshape, AnEdgeWhereJustificationWouldSpaceEveryCharacterIsLeftAsTheParagraphShapedIt) {
   // Spacing between every character puts room on glyphs that a reshaped stretch does not carry the flags of, so
   // such a line is not reshaped: its first line keeps the form the letter had in the word.
