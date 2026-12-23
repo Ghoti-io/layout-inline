@@ -2841,6 +2841,77 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
 }
 
 /**
+ * The bidirectional levels inside the composition [@p lo, @p hi) of span @p sp, whose text is isolated and composed as an
+ * inline block's is (CSS Writing Modes 4, 9.1.2): in the direction of the innermost box round it, or the paragraph's
+ * where there is none, and as the innermost `unicode-bidi` has it.
+ */
+static GUNI_Result composition_levels(const CreateState * cs, size_t sp, size_t lo, size_t hi, uint8_t * levels) {
+  const LI_ParagraphOptions * options = cs->options;
+  const LI_TextStyle * style = &cs->spans[sp].style;
+  const bool para_rtl = (cs->p->para_level & 1) != 0;
+  GFNT_BidiDirection own = GFNT_BIDI_AUTO;   // the box's
+  bool found = false;
+
+  for (size_t b = options->box_count; style->unicode_bidi == GLAYINLINE_UNICODE_BIDI_NORMAL && b-- > 0;) {
+    const LI_InlineBox * box = &options->boxes[b];   // a box comes after the one that holds it
+    if (cp_at_span_edge(cs, box->start) > lo || cp_at_span_edge(cs, box->end) < hi) continue;
+    if (!found) own = box->direction;
+    found = true;
+    if (box->style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL) style = &box->style;
+  }
+  const GLAYINLINE_UnicodeBidi bidi = style->unicode_bidi;
+  const bool stated = style->direction == GLAYINLINE_SPAN_DIRECTION_PARAGRAPH ? para_rtl
+                                                                              : style->direction == GLAYINLINE_SPAN_DIRECTION_RTL;
+  if (bidi == GLAYINLINE_UNICODE_BIDI_OVERRIDE || bidi == GLAYINLINE_UNICODE_BIDI_ISOLATE_OVERRIDE) {
+    memset(levels, stated, hi - lo);
+    return GUNI_OK;
+  }
+  const bool rtl = own != GFNT_BIDI_AUTO ? own == GFNT_BIDI_RTL : bidi != GLAYINLINE_UNICODE_BIDI_NORMAL ? stated : para_rtl;
+  uint8_t base;
+  return guni_bidi_levels_with_allocator(cs->cps + lo, hi - lo, bidi == GLAYINLINE_UNICODE_BIDI_PLAINTEXT
+      ? GUNI_BIDI_AUTO : rtl ? GUNI_BIDI_RTL : GUNI_BIDI_LTR, NULL, levels, hi - lo, &base, NULL);
+}
+
+/**
+ * Put the glyphs of a composition of both directions, shaped right to left, in the visual order of @p levels. A character's
+ * own glyphs keep their order: a mark stays beside its base, whose advance it is placed from.
+ */
+static GLAYINLINE_Result order_composition(const GLAYINLINE_Allocator * allocator, GFNT_ShapedRun * run, const uint8_t * levels,
+    size_t count, GLAYINLINE_Error * error) {
+  const size_t n = run->count;
+  uint8_t * of = allocator->calloc_fn(allocator->ctx, n ? n : 1, 1);
+  size_t * order = allocator->calloc_fn(allocator->ctx, n ? n : 1, sizeof *order);
+  GFNT_ShapedGlyph * was = allocator->calloc_fn(allocator->ctx, n ? n : 1, sizeof *was);
+  const bool room = of && order && was;
+
+  if (room && n) {
+    for (size_t g = n, at = 0; g > 0;) {   // the characters in the text's order
+      size_t from = g - 1;
+
+      while (from > 0 && run->glyphs[from - 1].cluster == run->glyphs[g - 1].cluster) from--;
+      for (size_t k = from; k < g; k++) was[at++] = run->glyphs[k];
+      g = from;
+    }
+    for (size_t g = 0; g < n; g++) {
+      of[g] = levels[was[g].cluster < count ? was[g].cluster : count - 1];
+    }
+    if (guni_bidi_reorder(of, n, order, n) == GUNI_OK) {
+      for (size_t g = 0; g < n;) {
+        size_t h = g + 1;
+
+        while (h < n && was[order[h]].cluster == was[order[g]].cluster) h++;
+        for (size_t k = g; k < h; k++) run->glyphs[k] = was[order[g] < order[h - 1] ? order[k] : order[g + h - 1 - k]];
+        g = h;
+      }
+    }
+  }
+  allocator->free_fn(allocator->ctx, of);
+  allocator->free_fn(allocator->ctx, order);
+  allocator->free_fn(allocator->ctx, was);
+  return room ? GLAYINLINE_OK : glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for a composition");
+}
+
+/**
  * The script of marks that stand on a character of none: the marks' own, where Script_Extensions names one (UAX #24,
  * 5.2). @p around and @p next are the scripts of the run the characters fell into and of the one after it, which are
  * taken where the marks belong to them.
@@ -3651,7 +3722,7 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       }
       {
         GFNT_Error font_error;
-        GFNT_Result shaped;
+        GFNT_Result shaped = GFNT_OK;
         const GFNT_Variation ** located = NULL;
         void * by_face = NULL;
 
@@ -3708,17 +3779,44 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
             so.face_feature_counts += from;
           }
           const size_t more = upright || combined ? 0 : past_mark(cs, span, start, end, &past);
+          const uint32_t * text = cs->cps + start;
+          uint8_t * inner = combined ? allocator->calloc_fn(allocator->ctx, end - start, 1) : NULL;
+          uint32_t * mirrored = NULL;
+          bool mixed = false;
 
-          if (!more || !shape_before(flist, fcount, cs->cps + start, removed, end - start, cs->cps + past,
+          if (combined) {
+            const GUNI_Result levelled = inner ? composition_levels(cs, span, start, end, inner) : GUNI_ERR_OOM;
+
+            for (size_t c = 1; levelled == GUNI_OK && c < end - start; c++) mixed = mixed || ((inner[c] ^ inner[0]) & 1);
+            /* Text of both directions is shaped right to left, as Arabic letters join, and put in order afterwards. */
+            if (levelled == GUNI_OK) so.direction = mixed || (inner[0] & 1) ? GFNT_DIRECTION_RTL : GFNT_DIRECTION_LTR;
+            if (mixed) mirrored = allocator->calloc_fn(allocator->ctx, end - start, sizeof *mirrored);
+            for (size_t c = 0; mirrored && c < end - start; c++) mirrored[c] = inner[c] & 1 ? text[c] : guni_bidi_mirror(text[c]);
+            if (mirrored) text = mirrored;
+            if (levelled != GUNI_OK || (mixed && !mirrored)) {
+              r = levelled == GUNI_OK || levelled == GUNI_ERR_OOM
+                  ? glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for a composition")
+                  : glayinline_error_set(error, GLAYINLINE_ERR_INTERNAL, 0, GFNT_GLYPH_NONE, "could not order a composition");
+            }
+          }
+          if (r == GLAYINLINE_OK && (!more || !shape_before(flist, fcount, cs->cps + start, removed, end - start, cs->cps + past,
                            cs->collapsed ? cs->collapsed + past : NULL, more, &so, style->font_variant_emoji, prefer, allocator, &fr,
-                           &shaped, &font_error)) {
-            shaped = glayinline_lay_shape_collapsed(flist + from, fcount - from, cs->cps + start, removed, end - start, &so,
+                           &shaped, &font_error))) {
+            shaped = glayinline_lay_shape_collapsed(flist + from, fcount - from, text, removed, end - start, &so,
                 style->font_variant_emoji, prefer, allocator, &fr, &font_error);
           }
           for (size_t k = 0; from && shaped == GFNT_OK && k < fr.count; k++) fr.runs[k].face += from;
-          r = shaped == GFNT_OK ? GLAYINLINE_OK
-                                : glayinline_lay_error_font(error, shaped, &font_error,
-                                      p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");
+          if (r == GLAYINLINE_OK) {
+            r = shaped == GFNT_OK ? GLAYINLINE_OK
+                                  : glayinline_lay_error_font(error, shaped, &font_error,
+                                        p->cp_byte ? p->cp_byte[start] : 0, "could not shape an item of the text");
+          }
+          if (r == GLAYINLINE_OK && mixed && fr.count == 1
+              && (r = order_composition(allocator, &fr.runs[0].run, inner, end - start, error)) != GLAYINLINE_OK) {
+            gfnt_face_runs_free(&fr);
+          }
+          allocator->free_fn(allocator->ctx, mirrored);
+          allocator->free_fn(allocator->ctx, inner);
         }
         allocator->free_fn(allocator->ctx, located);
         allocator->free_fn(allocator->ctx, by_face);

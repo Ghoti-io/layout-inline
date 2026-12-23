@@ -8874,6 +8874,66 @@ TEST(LayoutProvider, ACompositionsFaceIsTheFirstThatHasAllOfTheText) {
   }
 }
 
+// CSS Writing Modes 4, 9.1.2: a composition's text is isolated and composed as an inline block's is: in its own order, whatever
+// the text round it, for which it is one character of the column.
+TEST(LayoutProvider, ACompositionIsInItsOwnBidirectionalOrder) {
+  Font font({'(', ')', '1', '2', 0x5D0, 0x5D1});   // glyphs 1 to 6
+  const auto normal = GLAYINLINE_UNICODE_BIDI_NORMAL, over = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+  const auto ltr = GLAYINLINE_SPAN_DIRECTION_LTR, rtl = GLAYINLINE_SPAN_DIRECTION_RTL;
+  const struct {
+    const char * text;
+    GFNT_BidiDirection paragraph;
+    GLAYINLINE_UnicodeBidi bidi;
+    GLAYINLINE_SpanDirection direction;
+    std::vector<uint32_t> glyphs;
+  } cases[] = {
+      {"\u05D0\u05D1", GFNT_BIDI_LTR, normal, ltr, {6, 5}}, {"\u05D0\u05D1", GFNT_BIDI_LTR, over, ltr, {5, 6}},
+      {"12", GFNT_BIDI_RTL, normal, ltr, {3, 4}}, {"12", GFNT_BIDI_LTR, over, rtl, {4, 3}},
+      {"(\u05D0", GFNT_BIDI_RTL, normal, ltr, {5, 2}},
+      // Of both directions.
+      {"12\u05D0\u05D1", GFNT_BIDI_LTR, normal, ltr, {3, 4, 6, 5}}, {"12\u05D0\u05D1", GFNT_BIDI_RTL, normal, ltr, {6, 5, 3, 4}},
+      {"12(", GFNT_BIDI_RTL, normal, ltr, {2, 3, 4}},
+  };
+  for (const auto & k : cases) {
+    for (int box = 0; box < 3; box++) {   // the `unicode-bidi` is the span's, a box's, or a box's with a direction of its own
+      SCOPED_TRACE(std::string(k.text) + " " + std::to_string(box));
+      const GFNT_Face * faces[] = {font.face};
+      GLAYINLINE_ParagraphOptions o{};
+      o.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+      o.direction = box == 2 ? GFNT_BIDI_LTR : k.paragraph;
+      GLAYINLINE_TextSpan span{};
+      span.length = std::strlen(k.text);
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+      span.style.text_combine_upright = GLAYINLINE_TEXT_COMBINE_ALL;
+      GLAYINLINE_InlineBox around{};
+      around.end = span.length;
+      around.direction = box == 2 ? k.paragraph : GFNT_BIDI_AUTO;
+      around.style = span.style;
+      (box ? around.style : span.style).unicode_bidi = k.bidi;
+      (box ? around.style : span.style).direction = k.direction;
+      if (box) {
+        o.boxes = &around;
+        o.box_count = 1;
+      }
+      GLAYINLINE_Paragraph * paragraph = nullptr;
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinlinetest::create_in_64ths(k.text, span.length, &span, 1, &o, nullptr, &paragraph, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+      ASSERT_EQ(layout.lines[0].run_count, 1u);
+      const GLAYINLINE_LineRun & run = layout.lines[0].runs[0];
+      EXPECT_TRUE(run.combined);
+      std::vector<uint32_t> glyphs;
+      for (size_t g = 0; g < run.glyph_count; g++) glyphs.push_back(run.glyphs[g].glyph);
+      EXPECT_EQ(glyphs, k.glyphs);
+      EXPECT_EQ(layout.lines[0].extent, kSize);
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(paragraph);
+    }
+  }
+}
+
 // Hiragana and Katakana are one script to a font, and kern with each other.
 TEST(LayoutProvider, HiraganaAndKatakanaAreShapedTogether) {
   Font font({0x3042, 0x30A2, 0x6C34});

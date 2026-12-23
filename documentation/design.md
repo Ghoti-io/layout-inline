@@ -816,8 +816,10 @@ is `SIDEWAYS_RL` turned half a turn about the paragraph box, and hit testing tur
 `text-combine-upright` (`GLAYINLINE_TextStyle::text_combine_upright`, `combine_digits`) composes text into the space
 of one upright character, in the vertical writing modes (not the sideways ones, nor horizontal text, where it has
 no effect in either browser). A composition is one unit and one run (`GLAYINLINE_LineRun::combined`): one em long
-(the last glyph's advance carries it), strong left to right and upright for the bidirectional algorithm, its glyphs
-shaped left to right by `font` with `combine_upright`, which fits them into the em with the face's width variants or,
+(the last glyph's advance carries it), strong left to right and upright for the bidirectional algorithm of the text round
+it. Its own text is isolated and has levels of its own, in the direction of the innermost box round it, or the
+paragraph's, and as the innermost `unicode-bidi` has it. Its glyphs are shaped by `font`, in the one direction of its
+text, or right to left and then put in visual order where it has both, with `combine_upright`, which fits them into the em with the face's width variants or,
 failing those, a squeeze (`combine_scale`, the factor the outlines are drawn at about their origins, which `font`
 has applied to the advances and offsets). The glyphs sit side by side across the column, centred on its axis, with
 their em box centred along the line, as in `vector`. The line may break before and after it as the characters it
