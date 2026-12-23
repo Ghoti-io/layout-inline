@@ -13946,6 +13946,27 @@ struct BoxText {
 };
 }  // namespace
 
+TEST(LayoutInlineObject, WhiteSpaceCollapsesAcrossATransparentObject) {
+  auto width = [](const std::string & before, const std::string & after, bool transparent, bool text) {
+    BoxText box(before, after, transparent);
+    box.object.as_text = text;
+    GLAYINLINE_ParagraphOptions options{};
+    options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    Para para(box.text, box.spans, options);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    double max = 0;
+    EXPECT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+    return max;
+  };
+  const double none = width("", "CD", true, false), space = width("", " CD", false, false) - none;
+  EXPECT_GT(space, 0) << "after an image the space is kept";
+  EXPECT_EQ(width("", " CD", true, false), none) << "the space is the text's first";
+  EXPECT_EQ(width("  ", " CD", true, false), none);
+  EXPECT_EQ(width("", " CD", true, true), none + space) << "an empty base is text";
+  EXPECT_EQ(width("AB ", " CD", true, false), width("AB ", "CD", true, false)) << "one space of the two is kept";
+  EXPECT_EQ(width("AB", " CD", true, false), width("AB ", "CD", true, false));
+}
+
 TEST(LayoutInlineObject, ATransparentObjectAddsNoBreakOpportunity) {
   for (bool transparent : {false, true}) {
     BoxText box("AB", "CD", transparent);

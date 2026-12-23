@@ -270,7 +270,9 @@ typedef struct GLAYINLINE_InlineObject {
    * The object takes no part in line breaking: the opportunities are those of the text with it left out, as if it
    * were not between its neighbours (UAX #14 would otherwise make U+FFFC an object, with a break on each side). So
    * `a<obj>b` has none at the object, and a break there before it (after a space) is still taken, with the object
-   * going to the next line with the text that follows it. For an empty inline box. Added to `break_before` and
+   * going to the next line with the text that follows it. White space collapses across it, too, unless it
+   * is `as_text`: where one begins the text, a collapsible space after it is removed as the text's first would be. For an
+   * empty inline box. Added to `break_before` and
    * `break_after`, which still add their opportunities.
    */
   bool break_transparent;

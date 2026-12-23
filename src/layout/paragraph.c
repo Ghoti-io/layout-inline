@@ -2171,6 +2171,13 @@ static bool forced_break_in_annotation(const LI_Paragraph * p, const CreateState
       || !glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i])));
 }
 
+/** Whether the character at @p i is an object that white space collapses across as if it were not there: an empty inline box. */
+static bool collapses_across(const CreateState * cs, size_t i) {
+  const LI_InlineObject * o = cs->cps[i] == 0xFFFC ? cs->spans[span_of(cs, 0, i)].style.inline_object : NULL;
+
+  return o && o->break_transparent && !o->as_text;
+}
+
 static GLAYINLINE_Result create_collapse(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * options = cs->options;
@@ -2237,7 +2244,10 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
       if (kept == SIZE_MAX) kept = end;
     }
     /* Nothing collapsible starts a line: not the text's, and not one after a break that is kept, whatever kept it. */
-    discard = i == 0 || glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[i - 1]), cs->cps[i - 1]);
+    size_t before = i;
+    while (before > 0 && collapses_across(cs, before - 1)) before--;
+    discard = before == 0 || glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[before - 1]), cs->cps[before - 1])
+        || (before < i && collapses_here(cs, before - 1));
     if (kept != SIZE_MAX && has_segment_break && i > 0 && end < cs->n
         && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, kept))) {
       discard = true;
