@@ -5174,37 +5174,37 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   return edges;
 }
 
-/** The first face's metrics of each span with emphasis marks whose text falls to another face (glayinline_lay_base_edge()). */
+/**
+ * The first face's metrics of each span with text in another face, in a paragraph with annotations: what an annotation stands by, and
+ * what the text beside it is measured by (content_edge()).
+ */
 static GLAYINLINE_Result create_mark_metrics(CreateState * cs) {
   LI_Paragraph * p = cs->p;
 
-  for (size_t i = 0; i < p->annotation_count; i++) {
-    const PAnnotation * a = &p->annotations[i];
-    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_EMPHASIS) continue;
-    for (size_t j = a->unit_start; j < a->unit_end; j++) {
-      const PRun * run = &p->runs[p->units[j].run];
-      const LI_TextStyle * style = &p->styles[run->span];
-      GLAYINLINE_Result r;
-      if (run->object || !run->face) continue;
-      const size_t first = glayinline_lay_first_face(style);
-      if (run->face_index == first || (p->mark_metrics && p->mark_metrics[run->span].face)) continue;
-      if (!p->mark_metrics
-          && !(p->mark_metrics = cs->allocator->calloc_fn(cs->allocator->ctx, cs->span_count, sizeof *p->mark_metrics))) {
-        return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the emphasis marks");
-      }
-      PRun * m = &p->mark_metrics[run->span];
-      m->face_index = (uint32_t)first;
-      if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], 0, &m->size, cs->error)) != GLAYINLINE_OK
-          || (r = glayinline_lay_scale_metrics(cs->allocator, style->faces[first], style, m, NULL, 0, cs->error))
-              != GLAYINLINE_OK) {
-        return r;
-      }
-      if (!glayinline_lay_set_inline_metrics(p, m, style)) {
-        return glayinline_error_set(cs->error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
-            "a span has an invalid line-height or vertical alignment");
-      }
-      m->face = style->faces[first];
+  if (!p->annotation_count) return GLAYINLINE_OK;
+  for (size_t i = 0; i < p->run_count; i++) {
+    const PRun * run = &p->runs[i];
+    const LI_TextStyle * style = &p->styles[run->span];
+    GLAYINLINE_Result r;
+    if (run->object || !run->face) continue;
+    const size_t first = glayinline_lay_first_face(style);
+    if (run->face_index == first || (p->mark_metrics && p->mark_metrics[run->span].face)) continue;
+    if (!p->mark_metrics
+        && !(p->mark_metrics = cs->allocator->calloc_fn(cs->allocator->ctx, cs->span_count, sizeof *p->mark_metrics))) {
+      return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the annotations");
     }
+    PRun * m = &p->mark_metrics[run->span];
+    m->face_index = (uint32_t)first;
+    if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], 0, &m->size, cs->error)) != GLAYINLINE_OK
+        || (r = glayinline_lay_scale_metrics(cs->allocator, style->faces[first], style, m, NULL, 0, cs->error))
+            != GLAYINLINE_OK) {
+      return r;
+    }
+    if (!glayinline_lay_set_inline_metrics(p, m, style)) {
+      return glayinline_error_set(cs->error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+          "a span has an invalid line-height or vertical alignment");
+    }
+    m->face = style->faces[first];
   }
   return GLAYINLINE_OK;
 }

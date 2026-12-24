@@ -1721,18 +1721,19 @@ TEST(LayoutAnnotation, EmphasisMarksLeaveOutTheLetterSpacing) {
 }
 
 // The marks of a text stand in one row whatever face each character falls to: as far from the baseline as the style's first face
-// has the text reach.
-TEST(LayoutAnnotation, EmphasisMarksStandByTheFirstFaceOfTheirText) {
+// has the text reach. Ruby too.
+TEST(LayoutAnnotation, AnnotationsStandByTheFirstFaceOfTheirBase) {
   Font first({'A', 'M'}, false, 0, 0, {}, {}, {}, 800, -200), tall({'B'}, false, 0, 0, {}, {}, {}, 1100, -500);
   const GFNT_Face * faces[] = {first.face};
-  for (const bool under : {false, true}) {
+  for (const int k : {0, 1, 2, 3}) {
+    const bool under = k & 1, ruby = k & 2;
     for (const std::string text : {"AB", "BB"}) {
       GLAYINLINE_Annotation mark{};
       mark.base_start = 0;
       mark.base_end = 2;
-      mark.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+      mark.kind = ruby ? GLAYINLINE_ANNOTATION_RUBY : GLAYINLINE_ANNOTATION_EMPHASIS;
       mark.position = under ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
-      mark.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+      if (!ruby) mark.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
       mark.style.faces = faces;
       mark.style.face_count = 1;
       mark.style.size = kSize;
@@ -1745,8 +1746,8 @@ TEST(LayoutAnnotation, EmphasisMarksStandByTheFirstFaceOfTheirText) {
       ASSERT_EQ(para.created, GLAYINLINE_OK);
       ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
       const GLAYINLINE_Line & line = para.layout.lines[0];
-      ASSERT_EQ(line.annotation_count, 2u);
-      for (size_t i = 0; i < 2; i++) {
+      ASSERT_EQ(line.annotation_count, ruby ? 1u : 2u);
+      for (size_t i = 0; i < line.annotation_count; i++) {
         const GLAYINLINE_Rect box = line.annotations[i].box;
         if (under) EXPECT_NEAR(box.y - line.baseline, 0.2 * kSize, 1) << text << i;
         else EXPECT_NEAR(line.baseline - (box.y + box.height), 0.8 * kSize, 1) << text << i;

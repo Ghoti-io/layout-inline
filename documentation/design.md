@@ -545,8 +545,8 @@ ranges are clipped to the fragment and a nested ruby whose reading text maps to
 no codepoints on that fragment is also omitted. A point hit on a
 top-level track maps to an edge of its base range; range rectangles cover selected
 base text and exclude annotation text, matching DOM Range selection geometry.
-Emphasis marks stand by the first face of their text's style, whatever face a character falls to, so that the marks of one text are in
-one row (`LayoutAnnotation`); no text says it, and both browsers do so. Ruby stands by the faces its base is in, there too.
+Ruby and emphasis marks stand by the first face of their base's style, whatever face a character falls to, so that the marks of one
+text are in one row (`LayoutAnnotation`); no text says it, and both browsers do so.
 A mark is centered on its character without the letter spacing after it, as in both browsers; the room that justification adds between
 characters counts (Chromium has the mark over half of it, Firefox over none).
 Preset emphasis marks

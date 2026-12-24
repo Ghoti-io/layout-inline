@@ -387,7 +387,7 @@ struct LI_Paragraph {
   GFNT_F26Dot6 kmin_adv;       // the shortest tatweel among the points
   double metrics_step;         // that style's LI_TextStyle::metrics_step
   PRun fallback_metrics;       // the strut style's (the first span's when none) first face, for an empty text
-  PRun * mark_metrics;         // per span, its first face's where emphasis marks stand by text in another; `face` NULL elsewhere. NULL: nowhere
+  PRun * mark_metrics;         // per span, its first face's where text is in another, in a paragraph with annotations; `face` NULL elsewhere. NULL: nowhere
   double root_offset;     ///< What LI_ParagraphOptions::root_shift raises every baseline by.
   LI_TextStyle strut_style;    // the strut's own style, when the options gave one
   bool has_strut_style;

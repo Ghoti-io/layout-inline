@@ -711,10 +711,10 @@ static double content_reach(const LI_Paragraph * p, const PRun * m, bool over, d
   return over ? ascent : descent;
 }
 
-/** @p marks: the edge is emphasis marks', which stand by the first face of the text's style whatever face the text is in. */
+/** How far units reach: text as far as the first face of its style does, whatever face it is in. */
 static bool content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
     size_t line_lo, size_t line_hi,
-    double line_ascent, double line_descent, bool em, bool marks, double * out) {
+    double line_ascent, double line_descent, bool em, double * out) {
   bool found = false;
   AnchorExtent kept = {0, 0, 0};
   *out = 0;
@@ -722,7 +722,7 @@ static bool content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi,
     const PRun * run = &p->runs[p->units[j].run];
     double shift, edge;
     if (!glayinline_lay_inline_shift(p, run, line_lo, line_hi, line_ascent, line_descent, &kept, &shift)) return false;
-    if (marks && p->mark_metrics && !run->object && p->mark_metrics[run->span].face) run = &p->mark_metrics[run->span];
+    if (p->mark_metrics && !run->object && p->mark_metrics[run->span].face) run = &p->mark_metrics[run->span];
     edge = content_reach(p, run, over, shift, em);
     if (!found || edge > *out) *out = edge;
     found = true;
@@ -733,7 +733,7 @@ static bool content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi,
 bool glayinline_lay_content_edge(const LI_Paragraph * p, size_t unit_lo, size_t unit_hi, bool over,
     size_t line_lo, size_t line_hi,
     double line_ascent, double line_descent, double * out) {
-  return content_edge(p, unit_lo, unit_hi, over, line_lo, line_hi, line_ascent, line_descent, false, false, out);
+  return content_edge(p, unit_lo, unit_hi, over, line_lo, line_hi, line_ascent, line_descent, false, out);
 }
 
 /** How far box @p index's content area reaches on side @p over from a baseline @p shift above the one measured from. */
@@ -755,8 +755,7 @@ bool glayinline_lay_base_edge(const LI_Paragraph * p, const PAnnotation * annota
     size_t unit_hi, bool over, size_t line_lo, size_t line_hi,
     double line_ascent, double line_descent, double * out) {
   const bool em = em_base(p, annotation);
-  if (!content_edge(p, unit_lo, unit_hi, over, line_lo, line_hi, line_ascent, line_descent, em,
-          annotation->descriptor.kind == GLAYINLINE_ANNOTATION_EMPHASIS, out)) {
+  if (!content_edge(p, unit_lo, unit_hi, over, line_lo, line_hi, line_ascent, line_descent, em, out)) {
     return false;
   }
   for (size_t k = 0; k < (annotation->part_count ? annotation->part_count : 1); k++) {
@@ -843,7 +842,7 @@ bool glayinline_lay_annotation_edge(const LI_Paragraph * p, size_t index, size_t
   ruby_units(p, a, line_lo, line_hi, &lo, &hi);
   double base = 0;
   if (lo < hi) {
-    if (!content_edge(p, lo, hi, over, line_lo, line_hi, line_ascent, line_descent, em_base(p, a), false, &base)) {
+    if (!content_edge(p, lo, hi, over, line_lo, line_hi, line_ascent, line_descent, em_base(p, a), &base)) {
       return false;
     }
     const size_t from = p->cp_byte[p->units[lo].cp_start], to = p->cp_byte[p->units[hi - 1].cp_end];
