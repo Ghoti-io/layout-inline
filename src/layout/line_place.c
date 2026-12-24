@@ -185,6 +185,21 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           before += left;
           advance += right;
         }
+        else if (slice->src != p->glyphs && slice->u_lo != SIZE_MAX && slice->u_lo > state->unit_start
+            && p->units[slice->u_lo - 1].autospace_after && glayinline_lay_gap_is_of_next(p, slice->u_lo - 1)) {
+          /* A stretch shaped again has the gap before its first unit on the glyph at that edge; it is not one with a gap after it. */
+          const GFNT_F26Dot6 gap = p->units[slice->u_lo - 1].autospace_after;
+          const bool rtl = (pr->level & 1) != 0;
+
+          if (!rtl && g == slice->g_lo) before += gap;
+          if (rtl && g + 1 == slice->g_hi) {
+            if (gap > 0 && advance > INT32_MAX - gap) {
+              state->failed = true;
+              return;
+            }
+            advance += gap;
+          }
+        }
         if (slice->gone) {
           advance = 0;
           natural = 0;   /* collapsed: the space is not there */

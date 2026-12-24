@@ -25753,6 +25753,27 @@ GLAYINLINE_ParagraphOptions collapsing(GLAYINLINE_WhiteSpaceCollapse how = GLAYI
 
 }  // namespace
 
+TEST(LayoutSpacing, TextAutospaceBeforeALettersShapedAgainAtTheLinesEndStays) {
+  // The gap after an ideograph in a deeper embedding is the letter's after it, which is shaped again where the line ends at it.
+  for (const bool kerns : {false, true}) {
+    Font font = kerns ? kerned_font(1, 2) : kerned_font(4, 5);   // 'A' before 'V', or letters that are not there
+    const std::string text = "\u4E00" "AV";
+    std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, 3), plain_span(font, 2)};
+    spans[0].style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_ISOLATE;
+    spans[0].style.direction = GLAYINLINE_SPAN_DIRECTION_RTL;
+    GLAYINLINE_ParagraphOptions o{};
+    o.word_break = GLAYINLINE_WORD_BREAK_BREAK_ALL;
+    Para para(text, spans, o);
+    ASSERT_EQ(para.lay(2.5 * kLetter), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    const GLAYINLINE_PlacedGlyph & letter = line.runs[line.run_count - 1].glyphs[0];
+    SCOPED_TRACE(kerns);
+    EXPECT_NEAR(letter.pen_x + letter.space_before, 1.25 * kLetter, 1e-6);
+    EXPECT_NEAR(line.extent, 2.25 * kLetter, 1e-6);
+  }
+}
+
 TEST(LayoutCollapsedShaping, ARunOfSpacesKernsAsTheOneItLeaves) {
   // CSS Text 3, 4.1.1: white space is collapsed before the text is set, so four spaces are the one that stays.
   Font font = kerned_font(3, 2);   // the space before 'V'
