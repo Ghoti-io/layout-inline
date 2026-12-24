@@ -1211,7 +1211,7 @@ struct CombinePara {
   CombinePara(const Font & font, const std::string & text, std::vector<size_t> lengths, size_t at,
       GLAYINLINE_TextCombine how, unsigned digits = 0,
       GLAYINLINE_WritingMode mode = GLAYINLINE_WRITING_VERTICAL_RL, double letter_spacing = 0,
-      int also = -1) {
+      int also = -1, GLAYINLINE_WhiteSpaceCollapse collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE) {
     faces[0] = font.face;
     spans.resize(lengths.size());
     for (size_t i = 0; i < lengths.size(); ++i) {
@@ -1228,6 +1228,7 @@ struct CombinePara {
     }
     GLAYINLINE_ParagraphOptions o{};
     o.writing_mode = mode;
+    o.white_space_collapse = collapse;
     o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
     created = glayinlinetest::create_in_64ths(text.data(), text.size(), spans.data(), spans.size(), &o,
         nullptr, &p, nullptr);
@@ -1421,6 +1422,56 @@ TEST(LayoutCombine, APreservedLineFeedOrTabIsASpaceInAComposition) {
   ASSERT_EQ(digits.created, GLAYINLINE_OK);
   ASSERT_EQ(digits.lay(px(600)), GLAYINLINE_OK);
   EXPECT_EQ(digits.layout.line_count, 2u) << "`digits` composes digits and nothing else";
+}
+
+// "Any document white space included at the start/end of the combined text is processed as at the start/end of such an inline block"
+// (CSS Writing Modes 4, 9.1.2; web-platform-tests' tcy-white-space-processing-001 and -003).
+TEST(LayoutCombine, WhiteSpaceInACompositionCollapsesByItself) {
+  Font font;
+  const auto collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, breaks = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+  static const struct {
+    std::string before, inside, after;
+    GLAYINLINE_WhiteSpaceCollapse mode;
+    std::string same; // what is seen inside
+    double extent;    // of the line, in ems (a space of the font is half of one)
+  } rows[] = {{kJi, "  AB", kHon, collapse, "AB", 3}, {kJi, "AB  ", kHon, collapse, "AB", 3}, {kJi, "A   B", kHon, collapse, "A B", 3},
+      {kJi, " ", "", collapse, " ", 2}, {"", " ", kJi, collapse, " ", 2}, {kJi, "\nAB\n", kHon, breaks, "AB", 3},
+      {kJi, "A\nB", kHon, breaks, "A B", 3}, {kJi, "AB", kHon, collapse, "AB", 3}};
+  for (const auto & k : rows) {
+    SCOPED_TRACE(k.before + "[" + k.inside + "]" + k.after);
+    std::vector<size_t> lengths, plain;
+    if (!k.before.empty()) lengths.push_back(k.before.size());
+    const size_t at = lengths.size();
+    plain = lengths;
+    lengths.push_back(k.inside.size());
+    plain.push_back(k.same.size());
+    if (!k.after.empty()) {
+      lengths.push_back(k.after.size());
+      plain.push_back(k.after.size());
+    }
+    CombinePara para(font, k.before + k.inside + k.after, lengths, at, GLAYINLINE_TEXT_COMBINE_ALL, 0, GLAYINLINE_WRITING_VERTICAL_RL, 0, -1, k.mode);
+    CombinePara same(font, k.before + k.same + k.after, plain, at, GLAYINLINE_TEXT_COMBINE_ALL);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(same.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+    ASSERT_EQ(same.lay(px(600)), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    EXPECT_EQ(para.layout.lines[0].extent, px(100 * k.extent));
+    const GLAYINLINE_LineRun * run = composition(para.layout), * want = composition(same.layout);
+    ASSERT_NE(run, nullptr);
+    ASSERT_NE(want, nullptr);
+    EXPECT_FALSE(run->hanging);
+    EXPECT_EQ(run->combine_scale, want->combine_scale);
+    // The letters are where they are without the spaces that went.
+    const auto letters = [](const GLAYINLINE_LineRun * r, const std::string & text) {
+      std::vector<double> at;
+      for (size_t i = 0; i < r->glyph_count; i++) {
+        if (text[r->glyphs[i].cluster] == 'A' || text[r->glyphs[i].cluster] == 'B') at.push_back(r->glyphs[i].x);
+      }
+      return at;
+    };
+    EXPECT_EQ(letters(run, k.before + k.inside), letters(want, k.before + k.same));
+  }
 }
 
 TEST(LayoutCombine, NoLetterSpacingInOrAfterAComposition) {

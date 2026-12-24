@@ -1190,6 +1190,8 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     for (size_t c = u->cp_start; c < u->cp_end; c++) {
       all_space = all_space && (glayinline_lay_hangs(cps[c]) || cps[c] == 0x09);
     }
+    /* A composition of nothing but spaces is a square all the same: the spaces are inside it, as in an inline block. */
+    all_space = all_space && !u->combined;
     u->space = all_space;
     /* "As well as any trailing U+1680 OGHAM SPACE MARK" (css-text-3 4.1.2, phase II): where white space collapses it is removed at a
      * line's end as a space is; elsewhere it is a character like another. No gap opens at it, which has a visible stem. */
@@ -2166,12 +2168,13 @@ static void create_wrapping(CreateState * cs) {
   }
 }
 
-/** Whether the character at @p i is white space that collapses: not a segment break that its box keeps. */
+/** Whether the character at @p i is white space that collapses: not a segment break that its box keeps, but in a composition, where
+ * it breaks nothing (CSS Writing Modes 4, 9.1.2) and is a space like another. */
 static bool collapses_here(const CreateState * cs, size_t i) {
   const GLAYINLINE_WhiteSpaceCollapse mode = glayinline_lay_ws_collapse(cs->p->cp_ws[i]);
 
   return glayinline_lay_spaces_collapse(mode) && glayinline_lay_css_collapsible_space(cs->cps[i])
-      && !(mode == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS && glayinline_lay_css_segment_break(cs->cps[i]));
+      && !(mode == GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS && !(cs->comb && cs->comb[i]) && glayinline_lay_css_segment_break(cs->cps[i]));
 }
 
 /** Mark the whitespace that white-space collapsing removes. */
@@ -2206,6 +2209,22 @@ static bool collapses_across(const CreateState * cs, size_t i) {
   return o && o->break_transparent && !o->as_text;
 }
 
+/** Whether a composition of `text-combine-upright` begins or ends before the character at @p i, which is not the first. */
+static bool composition_edge(const CreateState * cs, size_t i) {
+  return cs->comb && (cs->comb[i] == 1 || (!cs->comb[i] && cs->comb[i - 1]));
+}
+
+/** The character at @p i as white space beside it takes it: what is in a composition is in it, which is one object (CSS Writing Modes 4,
+ *  9.1.2: "treated as a single glyph representing the Object Replacement Character"). */
+static uint32_t beside_space(const CreateState * cs, size_t i, bool inside) {
+  return cs->comb && cs->comb[i] && !inside ? 0xFFFC : cs->cps[i];
+}
+
+/**
+ * Collapse white space. "Any document white space included at the start/end of the combined text is processed as at the start/end of
+ * such an inline block" (CSS Writing Modes 4, 9.1.2): a composition's own collapses by itself, and is removed at its two ends; one
+ * that has nothing else keeps a space, and is as large as any.
+ */
 static GLAYINLINE_Result create_collapse(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   const LI_ParagraphOptions * options = cs->options;
@@ -2266,18 +2285,26 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
       continue;
     }
     /* A run of collapsible white space, across whatever boxes it is in. */
-    for (end = i; end < cs->n && collapses_here(cs, end); end++) {
+    const bool inside = cs->comb && cs->comb[i];
+    for (end = i; end < cs->n && collapses_here(cs, end) && (end == i || !composition_edge(cs, end)); end++) {
       if (glayinline_lay_ws_collapse(p->cp_ws[end]) == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) continue;
       has_segment_break = has_segment_break || glayinline_lay_css_segment_break(cs->cps[end]);
       if (kept == SIZE_MAX) kept = end;
     }
     /* Nothing collapsible starts a line: not the text's, and not one after a break that is kept, whatever kept it. */
     size_t before = i;
-    while (before > 0 && collapses_across(cs, before - 1)) before--;
-    discard = before == 0 || glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[before - 1]), cs->cps[before - 1])
-        || (before < i && collapses_here(cs, before - 1));
-    if (kept != SIZE_MAX && has_segment_break && i > 0 && end < cs->n
-        && glayinline_segment_break_removed(cs->cps[i - 1], cs->cps[end], break_language(cs, kept))) {
+    const bool begins = inside && cs->comb[i] == 1, ends = inside && (end == cs->n || composition_edge(cs, end));
+    if (inside) {
+      discard = begins != ends;
+    }
+    else {
+      while (before > 0 && collapses_across(cs, before - 1)) before--;
+      discard = before == 0 || (!(cs->comb && cs->comb[before - 1])
+          && (glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[before - 1]), cs->cps[before - 1])
+              || (before < i && collapses_here(cs, before - 1))));
+    }
+    if (kept != SIZE_MAX && has_segment_break && !begins && !ends && i > 0 && end < cs->n
+        && glayinline_segment_break_removed(beside_space(cs, i - 1, inside), beside_space(cs, end, inside), break_language(cs, kept))) {
       discard = true;
       const GLAYINLINE_TextRules * rules = boundary_rules(p, i);
       cs->removed_break[i - 1] = rules->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
@@ -2875,7 +2902,8 @@ static bool one_face_sets(const CreateState * cs, const LI_TextStyle * st, size_
  * run that goes on past the box's edge is not "part of an otherwise-combinable sequence that begins or ends
  * outside the box" (neither pinned browser applies `digits` at all). A composition is one face run, so one
  * face must have every character (one_face_sets()), and it holds no line or paragraph separator. The forced
- * breaks of a line feed are ignored in it (9.1.2): each is a space, as in both pinned browsers, and so is a preserved tab.
+ * breaks of a line feed are ignored in it (9.1.2): each is a space, as in both pinned browsers, and so is a preserved tab
+ * (compose_characters(), once white space has collapsed).
  */
 static GLAYINLINE_Result mark_combinations(CreateState * cs) {
   const LI_Paragraph * p = cs->p;
@@ -2895,7 +2923,6 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
     }
     for (size_t i = lo; i < hi;) {
       size_t a = i, b = hi;
-      bool set = false;
 
       if (st->text_combine_upright == GLAYINLINE_TEXT_COMBINE_DIGITS) {
         size_t run_lo, run_hi;
@@ -2919,19 +2946,13 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
         i = hi;
       }
       for (size_t c = a; c < b; c++) {
-        if (composed(cs->cps[c]) != cs->cps[c]) {
-          set = true;
-        }
-        else if (glayinline_lay_is_newline(cs->cps[c])) {
+        if (composed(cs->cps[c]) == cs->cps[c] && glayinline_lay_is_newline(cs->cps[c])) {
           b = a;
           break;
         }
       }
       if (b <= a || !one_face_sets(cs, st, a, b)) {
         continue;
-      }
-      for (size_t c = a; set && c < b; c++) {
-        cs->cps[c] = composed(cs->cps[c]);
       }
       if (!cs->comb) {
         cs->comb = cs->allocator->calloc_fn(cs->allocator->ctx, cs->n, 1);
@@ -2947,6 +2968,13 @@ static GLAYINLINE_Result mark_combinations(CreateState * cs) {
     }
   }
   return GLAYINLINE_OK;
+}
+
+/** Set the characters of the compositions as composed() has them. */
+static void compose_characters(CreateState * cs) {
+  for (size_t c = 0; cs->comb && c < cs->n; c++) {
+    if (cs->comb[c]) cs->cps[c] = composed(cs->cps[c]);
+  }
 }
 
 /**
@@ -3114,9 +3142,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         "no memory for the paragraph");
     return r;
   }
-  if ((r = mark_combinations(cs)) != GLAYINLINE_OK) {
-    return r;
-  }
+  compose_characters(cs);
   if (!cs->n) {
     /* No characters, so nothing but the direction given says which way the one line reads. */
     p->para_level = options->direction == GFNT_BIDI_RTL
@@ -4207,7 +4233,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       u->opportunity = !in_tail && cs->opp[u->cp_end];
       u->emergency = !in_tail && cs->emergency_opp && cs->emergency_opp[u->cp_end];
       if (cs->collapsed && u->cp_start < cs->n && cs->collapsed[u->cp_start]) {
-        bool all_collapsed = true;
+        bool all_collapsed = !u->combined;
 
         for (size_t c = u->cp_start; c < u->cp_end; c++) {
           all_collapsed = all_collapsed && cs->collapsed[c];
@@ -5319,6 +5345,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) goto done;
   r = create_trim(cs);
   if (r != GLAYINLINE_OK) goto done;
+  if ((r = mark_combinations(cs)) != GLAYINLINE_OK) goto done;
   r = create_collapse(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
