@@ -647,6 +647,10 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line
 
   if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
       || !cp || hang_facing_edge(p, last, true) != 0 || unit->line_trail != unit->line_pad) return 0;
+  /* So does that of a box which ends or begins past it in the white space that goes at the line's end. */
+  for (size_t k = last + 1; k < p->unit_count && p->units[k].space && !p->units[k].hard && glayinline_lay_spaces_hang(p, &p->units[k]); k++) {
+    if (p->units[k].edge_left != 0 || p->units[k].edge_right != 0) return 0;
+  }
   /* What is on the far side of the mark, the padding or border of a box that starts at it, stays in the line. */
   effective -= hang_facing_edge(p, last, false);
   if (effective <= 0) return 0;

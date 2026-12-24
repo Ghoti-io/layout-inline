@@ -16504,6 +16504,29 @@ TEST(LayoutHangingPunctuation, RoomBetweenTheGlyphAndTheEdgeKeepsItWhereItIs) {
   EXPECT_EQ(padded.layout.lines[0].extent, 4 * kLetter);
 }
 
+// So does room past the white space that goes at the line's end, where the mark's box ends after a space.
+TEST(LayoutHangingPunctuation, RoomPastTheSpacesAfterTheMarkKeepsItWhereItIs) {
+  Hang last(GLAYINLINE_HANGING_LAST);
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  const GFNT_Face * faces[1] = {last.font.face};
+  for (GLAYINLINE_TextSpan & s : spans) {
+    s.length = 2;
+    s.style.faces = faces;
+    s.style.face_count = 1;
+    s.style.size = kSize;
+  }
+  last.options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  for (const double edge : {0.0, kLetter}) {
+    GLAYINLINE_InlineBox box = box_of(spans[1], 0, 2, 4, 0);
+    box.edge_end = edge;
+    const std::vector<GLAYINLINE_InlineBox> boxes = {box};
+    Para para("ab) ", spans, boxed(boxes, last.options));
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].extent, edge > 0 ? 4 * kLetter : 2 * kLetter);
+  }
+}
+
 TEST(LayoutHangingPunctuation, BalanceScoresTheLinesWithTheirHangingGlyphsLeftOut) {
   Hang off(GLAYINLINE_HANGING_NONE), force(GLAYINLINE_HANGING_FORCE_END);
   auto starts = [&](Hang & h) {
