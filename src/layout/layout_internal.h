@@ -715,6 +715,12 @@ LI_Length glayinline_lay_letter_spacing_for(uint32_t cp, LI_Length spacing);
  * after the bidirectional reordering, and where the first is in a deeper embedding the second stands beside the other end of that text.
  */
 bool glayinline_lay_gap_is_of_next(const LI_Paragraph * p, size_t j);
+
+/** Whether unit @p u is formatting characters (Cf) with no width and nothing to see, which justification takes as not there. */
+bool glayinline_lay_passed_over(const LI_Paragraph * p, const Unit * u);
+
+/** The first unit after @p j and before @p end that glayinline_lay_passed_over() does not name; @p end with none. */
+size_t glayinline_lay_next_seen(const LI_Paragraph * p, size_t j, size_t end);
 /**
  * The letter-spacing after the characters [@p lo, @p hi), which are one: its first that is no formatting character (Cf) says it,
  * and there is none where all are, "as if those characters did not exist in the document" (CSS Text 3, 8.2).
@@ -1210,11 +1216,12 @@ void glayinline_lay_ruby_unit_space(const LI_Paragraph * p, const PAnnotation * 
     GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
 
 /**
- * Whether there is a justification opportunity between units @p j and @p j + 1 of @p p by text-justify @p mode, for
+ * Whether there is a justification opportunity between unit @p j of @p p and the next before @p hi that is not passed over
+ * (glayinline_lay_passed_over(); false for one that is, and with none after it) by text-justify @p mode, for
  * ruby-align (Han, Kana and Hangul inter-character under auto) and for ::GLAYINLINE_JUSTIFY_RUBY, which a ruby
  * annotation's own text has.
  */
-bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLINE_Justify mode);
+bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, size_t hi, GLAYINLINE_Justify mode);
 
 /** The ruby-align a base takes: its own where it was given one, else its annotation's. */
 GLAYINLINE_AnnotationAlign glayinline_lay_base_align(const PAnnotation * annotation);

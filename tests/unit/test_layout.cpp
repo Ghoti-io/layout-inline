@@ -19393,6 +19393,60 @@ TEST(LayoutJustify, TheRoomBetweenTwoCharactersIsTheirCommonAncestorsToGive) {
   EXPECT_EQ(pens(GLAYINLINE_JUSTIFY_NONE, GLAYINLINE_JUSTIFY_INTER_CHARACTER), (Pens{0, 1, 3, 4}));
 }
 
+// "Spacing must be added as if those characters did not exist in the document", CSS Text 3 says of letter-spacing and the invisible
+// formatting characters: a line justifies the same with them as without, by every value (both browsers, but for Firefox's U+200B).
+TEST(LayoutJustify, AnInvisibleFormattingCharacterIsPassedOver) {
+  Font font({0x4E00, 'A', 'B', ' ', 0x2066, 0x2069, 0x200E, 0x200B, 0x2060, 0xAD});
+  auto pens = [&](std::string text, GLAYINLINE_Justify justify, GLAYINLINE_Justify box, bool with) {
+    size_t lo = text.find('['), hi = text.find(']') - 1; // the box
+    text.erase(lo, 1);
+    text.erase(hi, 1);
+    std::string out;
+    size_t lo_at = 0, hi_at = 0;
+    for (size_t i = 0; i <= text.size(); i++) {
+      // The controls are outside the box where it begins and inside it where it ends.
+      if (with && i == lo) out += "\xE2\x81\xA6\xE2\x80\x8B";
+      if (with && i == hi) out += "\xE2\x81\xA0\xE2\x80\x8E";
+      if (i == lo) lo_at = out.size();
+      if (i == hi) hi_at = out.size();
+      if (i == text.size()) break;
+      out += text[i] == 'I' ? std::string("\xE4\xB8\x80") : std::string(1, text[i]);
+    }
+    std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, lo_at), plain_span(font, hi_at - lo_at), plain_span(font, out.size() - hi_at)};
+    std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[1], 0, lo_at, hi_at)};
+    GLAYINLINE_TextRules rules{};
+    rules.justify = box;
+    boxes[0].text_rules = &rules;
+    GLAYINLINE_ParagraphOptions o{};
+    o.align = GLAYINLINE_ALIGN_JUSTIFY;
+    o.align_last = GLAYINLINE_ALIGN_LAST_JUSTIFY;
+    o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+    o.justify = justify;
+    Para para(out.c_str(), spans, boxed(boxes, o));
+    EXPECT_EQ(para.lay(6 * kLetter), GLAYINLINE_OK);
+    std::vector<double> at;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) {
+        if (run.glyphs[g].advance - run.glyphs[g].space_before > kLetter / 2) at.push_back(run.glyphs[g].x + run.glyphs[g].space_before);
+      }
+    }
+    return at;
+  };
+  const GLAYINLINE_Justify values[] = {GLAYINLINE_JUSTIFY_AUTO, GLAYINLINE_JUSTIFY_INTER_WORD, GLAYINLINE_JUSTIFY_INTER_CHARACTER,
+      GLAYINLINE_JUSTIFY_RUBY, GLAYINLINE_JUSTIFY_NONE};
+  for (const char * text : {"I[I]I", "A[I]I", "I[B]I", "A[B]A", "I[II]A"}) {
+    for (GLAYINLINE_Justify justify : values) {
+      for (GLAYINLINE_Justify box : values) {
+        SCOPED_TRACE(std::string(text) + " " + std::to_string(justify) + " " + std::to_string(box));
+        const std::vector<double> bare = pens(text, justify, box, false);
+        EXPECT_EQ(bare.size(), std::string(text).size() - 2);
+        EXPECT_EQ(pens(text, justify, box, true), bare);
+      }
+    }
+  }
+}
+
 TEST(LayoutTextRules, ChineseAndJapaneseHaveBreaksOfTheirOwn) {
   Font font({0x4E00, 0x301C, 'A', ' '});
   using V = std::vector<size_t>;

@@ -923,7 +923,8 @@ every gap but one between two objects or between two letters of a cursive script
 is one opportunity, whatever stands beside it; the gap after an ideograph, kana, bopomofo, CJK
 symbol or punctuation, or full- or half-width form is one, and so is the gap before one that follows
 something other than a space; there is none after the last character of the line; the slack is shared
-equally. Hangul, the em dash and the ellipsis are not ideographs here (as in Chromium), and the
+equally. A formatting character (Cf) with no width is passed over under every value: the characters on its two sides
+are neighbors, with the one gap they have without it. Firefox 153.4 gives U+200B a gap of its own; Chromium does not. Hangul, the em dash and the ellipsis are not ideographs here (as in Chromium), and the
 katakana phonetic extensions and Yi are not either. The space a gap adds goes *before* the glyph
 of the character it is attributed to when that is the character after the gap, so the placed glyph
 and the character's rectangle both include it (`PlacedGlyph::advance` is then the gap, the advance

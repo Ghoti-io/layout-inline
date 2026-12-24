@@ -46,11 +46,24 @@ static bool joins(const LI_Paragraph * p, const Unit * u) {
   return !u->object && glayinline_lay_letter_spacing_for(p->cps[u->cp_start], (LI_Length){1, 0}).steps == 0;
 }
 
-/** Mark the opportunity between unit @p j, which has glyphs, and the next: on the glyph at the edge where it opens. */
-static void open_after(const LI_Paragraph * p, size_t j, uint8_t * gjf) {
-  const Unit * u = &p->units[j], * v = u + 1;
+/** The `text-justify` between units @p j and @p next: of the innermost box holding both, which are numbered from the outermost in. */
+static GLAYINLINE_Justify justify_between(const LI_Paragraph * p, size_t j, size_t next) {
+  uint32_t box = p->bound_rules[p->units[j].cp_end];
 
-  if (v->g_hi > v->g_lo && glayinline_lay_gap_is_of_next(p, j)) {
+  for (size_t k = j + 1; k < next; k++) {
+    if (p->bound_rules[p->units[k].cp_end] < box) box = p->bound_rules[p->units[k].cp_end];
+  }
+  return p->rules[box].justify;
+}
+
+/**
+ * Mark the opportunity between unit @p j, which has glyphs, and @p next, the next that is not passed over: on the glyph at the edge
+ * where it opens.
+ */
+static void open_after(const LI_Paragraph * p, size_t j, size_t next, uint8_t * gjf) {
+  const Unit * u = &p->units[j], * v = &p->units[next];
+
+  if (v->g_hi > v->g_lo && p->runs[v->run].level < p->runs[u->run].level) {
     const bool rtl = (p->runs[v->run].level & 1) != 0;
 
     gjf[rtl ? v->g_hi - 1 : v->g_lo] |= rtl ? 2 : 1;
@@ -65,7 +78,9 @@ static void open_after(const LI_Paragraph * p, size_t j, uint8_t * gjf) {
 /**
  * The justification opportunities of the units [ua, hang_from) of a line, as flags on the glyphs
  * that take the space (bit 0: before the glyph, bit 1: after it, in the order the glyphs are
- * placed). Returns how many there are. Only units with glyphs can hold one.
+ * placed). Returns how many there are. Only units with glyphs can hold one, and an invisible formatting character neither has one beside
+ * it nor hides the one between what is on its two sides (CSS Text 3 says it of `letter-spacing`: "Spacing must be added as if those
+ * characters did not exist in the document"; both pinned browsers justify so).
  */
 static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_from,
     uint8_t * gjf) {
@@ -75,28 +90,29 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
   if (mode == GLAYINLINE_JUSTIFY_RUBY) {
     for (size_t j = ua; j + 1 < hang_from; j++) {
       const Unit * u = &p->units[j];
-      if (u->g_hi <= u->g_lo || !glayinline_lay_ruby_opportunity(p, j, GLAYINLINE_JUSTIFY_RUBY)) continue;
-      open_after(p, j, gjf);
+      if (u->g_hi <= u->g_lo || !glayinline_lay_ruby_opportunity(p, j, hang_from, GLAYINLINE_JUSTIFY_RUBY)) continue;
+      open_after(p, j, glayinline_lay_next_seen(p, j, hang_from), gjf);
       n++;
     }
     return n;
   }
   for (size_t j = ua; j < hang_from; j++) {
     const Unit * u = &p->units[j];
-    const bool more = j + 1 < hang_from;
+    const size_t next = glayinline_lay_next_seen(p, j, hang_from);
+    const bool more = next < hang_from;
 
     /* The unit's own `text-justify`, which a box may give, says what the unit offers by itself, and that of the innermost box round it and
      * the next what the two offer between them. */
     const GLAYINLINE_Justify own = p->cp_rules ? glayinline_lay_cp_rules(p, u->cp_start)->justify : mode;
-    const GLAYINLINE_Justify between = more && p->bound_rules ? p->rules[p->bound_rules[u->cp_end]].justify : own;
+    const GLAYINLINE_Justify between = more && p->bound_rules ? justify_between(p, j, next) : own;
 
     /* White space that collapsing removed is not there to be widened: the space it left is. */
-    if (u->collapsed_away || u->g_hi <= u->g_lo || u->tab) {
+    if (u->collapsed_away || u->g_hi <= u->g_lo || u->tab || glayinline_lay_passed_over(p, u)) {
       continue;
     }
     if (own == GLAYINLINE_JUSTIFY_RUBY) {
-      if (more && glayinline_lay_ruby_opportunity(p, j, own)) {
-        open_after(p, j, gjf);
+      if (more && glayinline_lay_ruby_opportunity(p, j, hang_from, own)) {
+        open_after(p, j, next, gjf);
         n++;
       }
       continue;
@@ -104,9 +120,9 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     if (between == GLAYINLINE_JUSTIFY_INTER_CHARACTER) {
       // A run of atomic inlines is one typographic character unit, as for letter-spacing (CSS Text 4, `inter-character`).
       // Two letters that join are not spaced apart either ("Cursive Scripts" there), as they are not by letter-spacing.
-      if (more && !(u->object && p->units[j + 1].object) && !(joins(p, u) && joins(p, &p->units[j + 1]))) {
+      if (more && !(u->object && p->units[next].object) && !(joins(p, u) && joins(p, &p->units[next]))) {
         // After the unit in the text: its far edge as the glyphs are placed.
-        open_after(p, j, gjf);
+        open_after(p, j, next, gjf);
         n++;
       }
       continue;
@@ -121,11 +137,11 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
       continue;
     }
     if (between == GLAYINLINE_JUSTIFY_AUTO && more) {
-      const Unit * v = &p->units[j + 1];
+      const Unit * v = &p->units[next];
 
       if (u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start])) {
         // After an ideograph, whatever follows (a space included).
-        open_after(p, j, gjf);
+        open_after(p, j, next, gjf);
         n++;
       }
       else if (!u->object && !u->space && !v->space && !v->tab && v->g_hi > v->g_lo

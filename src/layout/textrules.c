@@ -334,6 +334,19 @@ bool glayinline_lay_gap_is_of_next(const LI_Paragraph * p, size_t j) {
   return p->runs[p->units[j + 1].run].level < p->runs[p->units[j].run].level;
 }
 
+bool glayinline_lay_passed_over(const LI_Paragraph * p, const Unit * u) {
+  if (u->object || u->combined || u->space || u->tab || u->base_width) return false;
+  for (size_t i = u->cp_start; i < u->cp_end; i++) {
+    if (guni_general_category(p->cps[i]) != GUNI_GC_CF) return false;
+  }
+  return u->cp_end > u->cp_start;
+}
+
+size_t glayinline_lay_next_seen(const LI_Paragraph * p, size_t j, size_t end) {
+  for (j++; j < end && glayinline_lay_passed_over(p, &p->units[j]);) j++;
+  return j;
+}
+
 /** Return the CSS 0.125ic advance at an ideograph/non-ideograph boundary. */
 GFNT_F26Dot6 glayinline_lay_autospace_boundary(const LI_Paragraph * p,
     const Unit * left, const Unit * right) {
