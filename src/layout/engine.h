@@ -704,6 +704,7 @@ typedef struct LI_BoxPiece {
   GFNT_F26Dot6 pos, size;
   LI_PieceEnd low, high;   ///< Its two ends in the direction the line is laid out in.
   bool start_edge, end_edge;
+  GFNT_F26Dot6 hung_low, hung_high;   ///< How much of it at either end is a mark that hangs.
   GFNT_F26Dot6 baseline;
   double raised_rest;      ///< As ::LI_LineRun::raised_rest.
   double ascent, descent;  ///< Its content area over and under its baseline, not rounded.

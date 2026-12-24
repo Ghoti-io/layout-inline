@@ -1341,7 +1341,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   state.natural += state.held;
   /* How wide the line is, held to its room: what hangs or is trimmed where it does not fit goes by this. */
   const int64_t over = glayinline_lay_room_over(p, start, state.hang_from, end, room.part);
-  if (start == 0 && glayinline_lay_hang_start(p, 0)) state.start_hang = 1;
+  if (start == 0 && glayinline_lay_hang_start(p, 0)) {
+    state.start_hang = 1;
+    state.start_hung = end > 0 ? spacing_trim[0] : 0;
+  }
   if (p->hang_mixed && state.hang_from > start) {
     /* The units at the line's visual edges, found from its visual order, hang. */
     size_t su, eu;
@@ -1353,12 +1356,14 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.natural -= (GFNT_F26Dot6)sa;
       spacing_trim[su] += (GFNT_F26Dot6)sa;
       state.start_hang = su + 1;
+      state.start_hung = (GFNT_F26Dot6)sa;
     }
     if (ea > 0) {
       ew[eu] -= (GFNT_F26Dot6)ea;
       state.natural -= (GFNT_F26Dot6)ea;
       spacing_trim[eu] += (GFNT_F26Dot6)ea;
       state.end_hang = eu + 1;
+      state.end_hung = (GFNT_F26Dot6)ea;
     }
   }
   else if (state.hang_from > start && !state.held) {   /* css-text-3 8.1: not before spaces some of which do not hang */
@@ -1372,6 +1377,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       state.natural -= (GFNT_F26Dot6)hung;
       spacing_trim[last] += (GFNT_F26Dot6)hung;
       state.end_hang = last + 1;
+      state.end_hung = (GFNT_F26Dot6)hung;
     }
   }
   if (state.hang_from > start && !state.end_hang && !state.held

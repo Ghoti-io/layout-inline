@@ -1412,6 +1412,8 @@ static void piece_out(Cursor * c, const LI_BoxPiece * in) {
   c->boxes->size = from26(in->size, c->scale);
   c->boxes->start_edge = in->start_edge;
   c->boxes->end_edge = in->end_edge;
+  c->boxes->hung_low = from26(in->hung_low, c->scale);
+  c->boxes->hung_high = from26(in->hung_high, c->scale);
   c->boxes->baseline = from26(in->baseline, c->scale);
   c->boxes->ascent = on_grain(in->ascent / c->scale, c->grain);
   c->boxes->descent = on_grain(in->descent / c->scale, c->grain);

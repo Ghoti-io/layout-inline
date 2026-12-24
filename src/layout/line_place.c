@@ -460,6 +460,9 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
 
       piece->pos = turned_along(bh, (int64_t)piece->pos + piece->size);
       piece->baseline = bw - piece->baseline;
+      const GFNT_F26Dot6 low = piece->hung_low;
+      piece->hung_low = piece->hung_high;
+      piece->hung_high = low;
     }
     for (size_t k = 0; k < line->run_count; k++) {
       LI_LineRun * run = (LI_LineRun *)&line->runs[k];

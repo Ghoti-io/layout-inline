@@ -845,6 +845,29 @@ static void add_overhangs(Pieces * out, const Slice * slice, size_t v, size_t in
   }
 }
 
+/**
+ * How far the piece of box @p inner, around @p slice, reaches past it over a mark of its own that hangs: such a glyph "is still
+ * enclosed inside its parent inline box", its advance "an additional negative margin on the affected edge" of that box alone
+ * (css-text-4 8.1), so the boxes around that one do not reach over it.
+ */
+static void add_hung(Pieces * out, const Slice * slice, size_t v, size_t inner, int64_t pos, int64_t size) {
+  const LineBuildState * state = out->line;
+  const LayoutLineState * line = state->measured;
+  const bool rtl = glayinline_lay_unit_rtl(state->paragraph, state->unit_start);
+
+  if (slice->u_lo == SIZE_MAX || slice->hang || out->failed) return;
+  for (int end = 0; end < 2; end++) {
+    const size_t unit = end ? line->end_hang : line->start_hang;
+    const GFNT_F26Dot6 hung = end ? line->end_hung : line->start_hung;
+    if (!unit || hung <= 0 || unit - 1 < slice->u_lo || unit - 1 > slice->u_hi) continue;
+    const size_t piece = state->boxes_on_line[inner - 1].piece - 1;
+    const bool low = (end != 0) == rtl;
+    const Extent reach = {pos - (low ? hung : 0), pos + size + (low ? 0 : hung), {v, false, 0}, {v, true, 0}};
+    take_extent(&out->extents[piece], &reach);
+    *(low ? &out->items[piece].hung_low : &out->items[piece].hung_high) = hung;
+  }
+}
+
 static bool box_inside(const LI_Paragraph * p, size_t index, size_t outer) {
   size_t b = p->boxes[index].parent;
 
@@ -1065,6 +1088,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     if (inner) {
       add_to_pieces(&out, inner, run->pos - pad_left, run->advance + pad_left + pad_right, (LI_PieceEnd){v, true, 0});
       add_overhangs(&out, slice, v, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
+      add_hung(&out, slice, v, inner, run->pos - pad_left, run->advance + pad_left + pad_right);
     }
     else close_pieces(&out);   // text of no box still comes between the pieces of one
     out.at = (LI_PieceEnd){v, true, 0};

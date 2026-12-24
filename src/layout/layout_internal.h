@@ -500,6 +500,7 @@ typedef struct {
   GFNT_F26Dot6 held;     /* the part of the spaces that hang which fits, and so counts in `natural` */
   size_t end_hang;   /* 1 + the unit whose glyph hangs off the end edge; 0 when none */
   size_t start_hang; /* 1 + the unit whose glyph hangs off the start edge; 0 when none */
+  GFNT_F26Dot6 start_hung, end_hung; /* how far each of them is past its edge */
   GFNT_F26Dot6 start_offset, available_width, top_y, thickness;
   GFNT_F26Dot6 natural, ascent, descent, gap;
   double over_growth, under_growth; /* upright vertical lines: what marks add on the right and the left */

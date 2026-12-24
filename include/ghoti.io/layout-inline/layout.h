@@ -2051,6 +2051,12 @@ typedef struct GLAYINLINE_BoxPiece {
   double baseline;  ///< The box's baseline, as ::GLAYINLINE_Line::baseline.
   double ascent;    ///< Its content area above that (its own dominant baseline), from its first face at its size; in a column, toward the line's ascent.
   double descent;   ///< Below it, positive; in a column, toward the line's descent.
+  /**
+   * How much of it, at `pos` and at its other end, is a punctuation mark of its own that hangs past the line's edge
+   * (::GLAYINLINE_ParagraphOptions::hanging_punctuation), and so counts nowhere else in the line: 0 where none does.
+   */
+  double hung_low;
+  double hung_high; ///< @copydoc hung_low
 } GLAYINLINE_BoxPiece;
 
 /**

@@ -16527,6 +16527,41 @@ TEST(LayoutHangingPunctuation, RoomPastTheSpacesAfterTheMarkKeepsItWhereItIs) {
   }
 }
 
+// A mark that hangs is still inside its own box, whose edge there has the mark's advance for a negative margin: the box's piece reaches
+// out over it, on the side the line's direction puts it, and that of the box around does not.
+TEST(LayoutHangingPunctuation, TheBoxOfTheMarkReachesOverItAndTheOneAroundDoesNot) {
+  for (const auto mode : {GLAYINLINE_WRITING_HORIZONTAL_TB, GLAYINLINE_WRITING_SIDEWAYS_LR}) {
+    for (const bool rtl : {false, true}) {
+      Hang both(GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST);
+      std::vector<GLAYINLINE_TextSpan> spans(2);
+      const GFNT_Face * faces[1] = {both.font.face};
+      for (GLAYINLINE_TextSpan & s : spans) {
+        s.length = &s == &spans[0] ? 1 : 3;
+        s.style.faces = faces;
+        s.style.face_count = 1;
+        s.style.size = kSize;
+      }
+      both.options.direction = rtl ? GFNT_BIDI_RTL : GFNT_BIDI_LTR;
+      both.options.writing_mode = mode;
+      const std::vector<GLAYINLINE_InlineBox> boxes = {box_of(spans[0], 0, 0, 4), box_of(spans[0], 1, 1, 4)};
+      Para para("(ab)", spans, boxed(boxes, both.options));
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      ASSERT_EQ(line.box_count, 2u);
+      const GLAYINLINE_BoxPiece & outer = line.boxes[line.boxes[0].box == 0 ? 0 : 1];
+      const GLAYINLINE_BoxPiece & inner = line.boxes[line.boxes[0].box == 0 ? 1 : 0];
+      EXPECT_EQ(line.extent, 2 * kLetter);
+      EXPECT_EQ(outer.size, 3 * kLetter) << "over the opening mark, which is its own";
+      EXPECT_EQ(inner.size, 3 * kLetter) << "over the closing one";
+      EXPECT_EQ(outer.hung_low + inner.hung_high + outer.hung_high + inner.hung_low, 2 * kLetter);
+      EXPECT_EQ(outer.pos + outer.hung_low, line.offset);
+      EXPECT_EQ(inner.pos + inner.hung_low, line.offset);
+      EXPECT_EQ(outer.hung_low, rtl != (mode == GLAYINLINE_WRITING_SIDEWAYS_LR) ? 0 : kLetter);
+    }
+  }
+}
+
 TEST(LayoutHangingPunctuation, BalanceScoresTheLinesWithTheirHangingGlyphsLeftOut) {
   Hang off(GLAYINLINE_HANGING_NONE), force(GLAYINLINE_HANGING_FORCE_END);
   auto starts = [&](Hang & h) {

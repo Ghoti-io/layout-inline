@@ -1363,7 +1363,9 @@ oracle matrix. `text-combine-upright` is held to both browsers by probe (below) 
 
 **Hanging punctuation.** `GLAYINLINE_ParagraphOptions.hanging_punctuation` is CSS Text 4's `hanging-punctuation`. A
 glyph that hangs has its advance taken as a negative margin: it takes no room in the fit, the line's extent,
-alignment or justification, and is drawn outside the edge (ink overflow). At the start it is a trim of the whole
+alignment or justification, and is drawn outside the edge (ink overflow). The piece of the inline box the mark is in
+reaches out over it, and those of the boxes around that one do not: the negative margin is that box's
+(`GLAYINLINE_BoxPiece::hung_low` and `hung_high` say how much of a piece it is). At the start it is a trim of the whole
 unit, so it rides on the text-spacing trim and is clamped like it; at the end it is taken off the last non-space unit
 of the line, ahead of any text-spacing end trim, which it replaces. `first` hangs an opening bracket or quote (Ps, Pf,
 Pi, the ASCII quotes) or U+3000 at the start of the first line; `last` hangs a closing one (Pe, Pf, Pi, the ASCII
