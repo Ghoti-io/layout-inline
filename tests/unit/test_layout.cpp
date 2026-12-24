@@ -26457,6 +26457,241 @@ TEST(LayoutCollapsedShaping, ARunOfSpacesKernsAsTheOneItLeaves) {
   EXPECT_NEAR(kept.extent, one.extent + kSpace, 1);
 }
 
+TEST(LayoutRemovedSpace, TakesItsKerningWithItAtTheEndOfTheTextAndBeforeAForcedBreak) {
+  // CSS Text 3, 4.1.2: a collapsible space at the end of a line is removed, so nothing is set by it.
+  Font font = kerned_font(1, 3);   // 'A' before the space
+  const double kern = kSize / 10;
+  const auto lay = [&](const std::string & text, double room, GLAYINLINE_ParagraphOptions o, const auto & look) {
+    SCOPED_TRACE(text);
+    Para para(text, {plain_span(font, text.size())}, o);
+    ASSERT_EQ(para.lay(room), GLAYINLINE_OK);
+    look(para);
+  };
+  const auto widths = [&](const std::string & text, GLAYINLINE_ParagraphOptions o, double most, double least) {
+    lay(text, GLAYINLINE_UNBOUNDED, o, [&](Para & para) {
+      double max = 0, min = 0;
+      ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+      EXPECT_NEAR(max, most, 1e-6);
+      EXPECT_NEAR(min, least, 1e-6);
+    });
+  };
+  const GLAYINLINE_ParagraphOptions o = collapsing(), lines = collapsing(GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS);
+  // The end of the text, and a forced break.
+  for (const char * text : {"VA ", "VA    ", " VA "}) {
+    widths(text, o, 2 * kLetter, 2 * kLetter);
+    lay(text, GLAYINLINE_UNBOUNDED, o, [&](Para & para) { EXPECT_NEAR(para.layout.lines[0].extent, 2 * kLetter, 1e-6); });
+  }
+  for (const char * text : {"VA \nV", "VA \xE2\x80\xA8V"}) {
+    widths(text, lines, 2 * kLetter, 2 * kLetter);
+    lay(text, GLAYINLINE_UNBOUNDED, lines, [&](Para & para) {
+      ASSERT_EQ(para.layout.line_count, 2u);
+      EXPECT_NEAR(para.layout.lines[0].extent, 2 * kLetter, 1e-6);
+      EXPECT_NEAR(para.layout.lines[0].runs[0].glyphs[1].advance, kLetter, 1e-6);
+    });
+  }
+  // The room is that of the letter alone, and the line stands by it.
+  for (GLAYINLINE_Align align : {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END}) {
+    GLAYINLINE_ParagraphOptions aligned = o;
+    aligned.align = align;
+    lay("V VA ", 3 * kLetter + kSpace - kern, aligned, [&](Para & para) {
+      ASSERT_EQ(para.layout.line_count, 2u) << "the second word would fit only by the kerning";
+      const GLAYINLINE_Line & line = para.layout.lines[1];
+      const double rest = kLetter + kSpace - kern;
+      EXPECT_NEAR(line.offset, align == GLAYINLINE_ALIGN_START ? 0 : align == GLAYINLINE_ALIGN_END ? rest : rest / 2, 1e-6);
+    });
+    lay("V VA ", 3 * kLetter + kSpace, aligned, [&](Para & para) { EXPECT_EQ(para.layout.line_count, 1u); });
+  }
+}
+
+TEST(LayoutRemovedSpace, KeepsItsKerningWhereALineWraps) {
+  // As both browsers have it in a line aligned to its start; the alignment does not change where a line breaks.
+  Font font = kerned_font(1, 3);
+  const double kern = kSize / 10, room = 3 * kLetter + kSpace - kern;
+  for (GLAYINLINE_Align align : {GLAYINLINE_ALIGN_START, GLAYINLINE_ALIGN_CENTER, GLAYINLINE_ALIGN_END, GLAYINLINE_ALIGN_JUSTIFY}) {
+    GLAYINLINE_ParagraphOptions o = collapsing();
+    o.align = align;
+    Para para("V VA VV", {plain_span(font, 7)}, o);
+    ASSERT_EQ(para.lay(room), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 2u);
+    EXPECT_EQ(para.layout.lines[0].end, 5u) << "the second word fits by the kerning";
+    EXPECT_NEAR(para.layout.lines[0].extent, room, 1e-6);
+    ASSERT_EQ(para.lay(room - 1), GLAYINLINE_OK);
+    EXPECT_EQ(para.layout.lines[0].end, 2u);
+  }
+  Para least("VA V", {plain_span(font, 4)}, collapsing());
+  ASSERT_EQ(least.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  double max = 0, min = 0;
+  ASSERT_EQ(glayinline_paragraph_max_content(least.p, &max), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_min_content(least.p, &min), GLAYINLINE_OK);
+  EXPECT_NEAR(max, 3 * kLetter + kSpace - kern, 1e-6);
+  EXPECT_NEAR(min, 2 * kLetter - kern, 1e-6);
+}
+
+TEST(LayoutRemovedSpace, KeepsItsKerningInAWordThatStartsALineToo) {
+  // 'A' is kerned with the space after it and the space with an 'A': a word is shaped again without the space before it where
+  // it starts a line, and keeps what the space after it takes unless that is removed at the end of the text.
+  const uint16_t words[] = {1, 26, 4, 0, 2, 14, 20,                   // pair adjustment format 1, two sets
+      1, 3, static_cast<uint16_t>(-100), 1, 1, static_cast<uint16_t>(-50),
+      1, 2, 1, 3};                                                   // the coverage: 'A' and the space
+  std::vector<uint8_t> subtable;
+  for (uint16_t w : words) {
+    subtable.push_back(static_cast<uint8_t>(w >> 8));
+    subtable.push_back(static_cast<uint8_t>(w));
+  }
+  Font font({'A', 'V', ' '}, false, 0, 0, {},
+      {{GFNT_TAG('G', 'P', 'O', 'S'), one_lookup(GFNT_TAG('k', 'e', 'r', 'n'), 2, subtable)}});
+  Para para("A A A ", {plain_span(font, 6)}, collapsing());
+  ASSERT_EQ(para.lay(kLetter + 1), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 3u);
+  const double kern = kSize / 10;
+  EXPECT_NEAR(para.layout.lines[0].extent, kLetter - kern, 1e-6);
+  EXPECT_NEAR(para.layout.lines[1].extent, kLetter - kern, 1e-6);
+  EXPECT_NEAR(para.layout.lines[2].extent, kLetter, 1e-6);
+  EXPECT_NEAR(para.layout.lines[2].runs[0].glyphs[0].advance, kLetter, 1e-6);
+}
+
+TEST(LayoutRemovedSpace, TakesItsKerningWhateverBoxItIsInAndHoweverTheLineIsFilled) {
+  Font font = kerned_font(1, 3);
+  for (double size : {double(kSize), 13.77}) {
+    const double em = size / kSize, own = kLetter + kSpace + 2 * kLetter * em;
+    // The letters and the space in spans of their own, and all but the first at a size that the grid was not made for.
+    std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 2), plain_span(font, 2), plain_span(font, 1)};
+    for (size_t i = 1; i < spans.size(); i++) spans[i].style.size = size;
+    for (GLAYINLINE_AlignLast last : {GLAYINLINE_ALIGN_LAST_START, GLAYINLINE_ALIGN_LAST_JUSTIFY}) {
+      SCOPED_TRACE(::testing::Message() << size << " last line " << last);
+      GLAYINLINE_ParagraphOptions o = collapsing();
+      o.align = GLAYINLINE_ALIGN_JUSTIFY;
+      o.align_last = last;
+      Para para("V VA ", spans, o);
+      ASSERT_EQ(para.lay(own + 2), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 1u);
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      EXPECT_NEAR(line.extent, last == GLAYINLINE_ALIGN_LAST_JUSTIFY ? own + 2 : own, 1e-5);
+      double sum = 0;
+      for (size_t r = 0; r < line.run_count; r++) sum += line.runs[r].hanging ? 0 : line.runs[r].advance;
+      EXPECT_NEAR(sum, line.extent, 1e-5);
+      double max = 0;
+      ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+      EXPECT_NEAR(max, own, 1e-5);
+    }
+  }
+}
+
+TEST(LayoutRemovedSpace, OneThatIsKeptKeepsItsKerning) {
+  Font font = kerned_font(1, 3);
+  const double kern = kSize / 10;
+  for (GLAYINLINE_WhiteSpaceCollapse how : {GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE, GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES}) {
+    Para para("VA ", {plain_span(font, 3)}, collapsing(how));
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    const GLAYINLINE_Line & line = para.layout.lines[0];
+    EXPECT_NEAR(line.runs[0].glyphs[1].advance, kLetter - kern, 1e-6) << how;
+    EXPECT_NEAR(line.extent, 2 * kLetter - kern + kSpace, 1e-6) << how;
+    double max = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+    EXPECT_NEAR(max, 2 * kLetter - kern + kSpace, 1e-6) << how;
+  }
+  // A collapsible space before one that is kept and hangs is not at the line's end, so it stays, and its kerning with it.
+  std::vector<GLAYINLINE_TextSpan> spans{plain_span(font, 3), plain_span(font, 1)};
+  GLAYINLINE_InlineBox box = box_of(spans[0], 0, 3, 4);
+  box.has_white_space = true;
+  box.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+  GLAYINLINE_ParagraphOptions o = collapsing();
+  o.boxes = &box;
+  o.box_count = 1;
+  Para mixed("VA  ", spans, o);
+  ASSERT_EQ(mixed.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_NEAR(mixed.layout.lines[0].runs[0].glyphs[1].advance, kLetter - kern, 1e-6);
+}
+
+TEST(LayoutRemovedSpace, KeepsItsKerningInABaseThatHasRoomForItsRuby) {
+  // The room was reckoned from the text as it was: the base and its ruby stay as long as each other, wherever the room went.
+  Font font = kerned_font(1, 3);
+  for (const std::string base : {"VA", "\u4E00VA"}) {   // with the ideograph, the letters are not spread and the last has no room
+    const GLAYINLINE_TextSpan span = plain_span(font, base.size() + 1);
+    const double own = base.size() == 2 ? 2 : 3;
+    for (GLAYINLINE_AnnotationAlign align : {GLAYINLINE_ANNOTATION_ALIGN_START, GLAYINLINE_ANNOTATION_ALIGN_CENTER,
+             GLAYINLINE_ANNOTATION_ALIGN_SPACE_BETWEEN, GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND}) {
+      SCOPED_TRACE(::testing::Message() << base << " " << (int)align);
+      for (const char * over : {"VVVVVV", "V"}) {
+        GLAYINLINE_Annotation ruby = ruby_over(span, 0, base.size(), over, align);
+        GLAYINLINE_ParagraphOptions o = collapsing();
+        o.annotations = &ruby;
+        o.annotation_count = 1;
+        o.text_autospace = GLAYINLINE_TEXT_AUTOSPACE_NONE;
+        Para para(base + " ", {span}, o);
+        ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+        EXPECT_NEAR(para.layout.lines[0].extent, (over[1] ? 6 : own) * kLetter, 1e-6);
+      }
+    }
+  }
+}
+
+TEST(LayoutRemovedSpace, TakesItsKerningInRightToLeftText) {
+  Font font = kerned_font(4, 3, GFNT_TAG('h', 'e', 'b', 'r'));   // alef before the space
+  GLAYINLINE_ParagraphOptions o = collapsing();
+  o.direction = GFNT_BIDI_RTL;
+  const std::string bet = "\xD7\x91", alef = "\xD7\x90";
+  Para one(bet + alef + " " + bet, {plain_span(font, 7)}, o);
+  ASSERT_EQ(one.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_LT(one.layout.lines[0].extent, 3 * kLetter + kSpace - 1) << "the pair is kerned";
+  Para last(bet + alef + " ", {plain_span(font, 5)}, o);
+  ASSERT_EQ(last.lay(2 * kLetter + 1), GLAYINLINE_OK);
+  EXPECT_NEAR(last.layout.lines[0].extent, 2 * kLetter, 1e-6);
+  EXPECT_NEAR(last.layout.lines[0].offset, 1, 1e-6);
+}
+
+TEST(LayoutRemovedSpace, TakesItsKerningFromTheGlyphThatHasIt) {
+  // A syllable of two letters is one unit of two glyphs, and the second is set by the space.
+  Font font({0x1100, 0x1161, ' '}, false, 0, 0, {}, {{GFNT_TAG('G', 'P', 'O', 'S'), one_kern(2, 3, -100, GFNT_TAG('D', 'F', 'L', 'T'))}});
+  const std::string syllable = "\xE1\x84\x80\xE1\x85\xA1";
+  Para inside(syllable + " " + syllable, {plain_span(font, 13)}, collapsing());
+  ASSERT_EQ(inside.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_GE(inside.layout.lines[0].runs[0].glyph_count, 2u);
+  EXPECT_NEAR(inside.layout.lines[0].runs[0].glyphs[1].advance, kLetter - kSize / 10, 1e-6);
+  Para last(syllable + " ", {plain_span(font, 7)}, collapsing());
+  ASSERT_EQ(last.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_NEAR(last.layout.lines[0].runs[0].glyphs[0].advance, kLetter, 1e-6);
+  EXPECT_NEAR(last.layout.lines[0].runs[0].glyphs[1].advance, kLetter, 1e-6);
+}
+
+TEST(LayoutRemovedSpace, TakesTheFormItGivesTheLetterBeforeItWithIt) {
+  // A reverse chaining substitution under `calt`: 'A' before the space is the glyph of alef, by coverage alone.
+  const uint16_t words[] = {1, 14, 0, 1, 20, 1, 4,                    // no backtrack, one lookahead, one substitute
+      1, 1, 1,                                                       // the coverage: 'A'
+      1, 1, 3};                                                      // the lookahead's: the space
+  std::vector<uint8_t> subtable;
+  for (uint16_t w : words) {
+    subtable.push_back(static_cast<uint8_t>(w >> 8));
+    subtable.push_back(static_cast<uint8_t>(w));
+  }
+  Font font({'A', 'V', ' ', 0x5D0}, false, 0, 0, {{0x5D0, 700}},
+      {{GFNT_TAG('G', 'S', 'U', 'B'), one_lookup(GFNT_TAG('c', 'a', 'l', 't'), 8, subtable)}});
+  const auto glyphs = [](const GLAYINLINE_Line & line) {
+    std::vector<uint32_t> ids;
+    for (size_t r = 0; r < line.run_count; r++) {
+      for (size_t g = 0; !line.runs[r].hanging && g < line.runs[r].glyph_count; g++) ids.push_back(line.runs[r].glyphs[g].glyph);
+    }
+    return ids;
+  };
+  Para inside("VA V", {plain_span(font, 4)}, collapsing());
+  ASSERT_EQ(inside.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(glyphs(inside.layout.lines[0]), (std::vector<uint32_t>{2, 4, 3, 2})) << "the font has a form before a space";
+  Para para("VA ", {plain_span(font, 3)}, collapsing());
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(glyphs(para.layout.lines[0]), (std::vector<uint32_t>{2, 1}));
+  EXPECT_NEAR(para.layout.lines[0].extent, 2 * kLetter, 1e-6);
+  // Letters that are spread apart are not shaped again, so the form stays there, and the line is as wide as its glyphs.
+  GLAYINLINE_ParagraphOptions o = collapsing();
+  o.align = GLAYINLINE_ALIGN_JUSTIFY;
+  o.justify = GLAYINLINE_JUSTIFY_INTER_CHARACTER;
+  Para spread("VA ", {plain_span(font, 3)}, o);
+  ASSERT_EQ(spread.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  EXPECT_EQ(glyphs(spread.layout.lines[0]), (std::vector<uint32_t>{2, 4}));
+  EXPECT_NEAR(spread.layout.lines[0].extent, spread.layout.lines[0].runs[0].advance, 1e-6);
+  EXPECT_NEAR(spread.layout.lines[0].extent, kLetter + 0.7 * kSize, 1e-6) << "the form is as wide as it is";
+}
+
 TEST(LayoutCollapsedShaping, RightToLeftTextKernsAcrossTheCollapsedRun) {
   Font font = kerned_font(3, 4, GFNT_TAG('h', 'e', 'b', 'r'));   // the space before alef
   GLAYINLINE_ParagraphOptions o = collapsing();

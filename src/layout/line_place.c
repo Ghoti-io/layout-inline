@@ -119,6 +119,16 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         double raised = 0;
         uint8_t marks = 0;
         int64_t part = pg->part, spacing_part = pg->spacing_part;
+        if (slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count) {
+          const Unit * unit = &p->units[pg->unit];
+
+          /* Its advance is not one beside a space, where that is removed. */
+          if (g == unit->g_lo + unit->space_kern_glyph && glayinline_lay_space_removed(unit, state->text_end)) {
+            advance += unit->space_kern.steps;
+            natural += unit->space_kern.steps;
+            part += unit->space_kern.part;
+          }
+        }
         if (p->objects && slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count) {
           const Unit * unit = &p->units[pg->unit];
 

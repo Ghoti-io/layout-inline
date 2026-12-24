@@ -1587,6 +1587,19 @@ A stretch can be more glyphs alone than it was in the paragraph, any number more
 beside another and in many alone), so the layout's block of glyphs, made for the paragraph's, grows where one is
 (`make_growth_room()`).
 
+A collapsible space at the end of a line is removed (CSS Text 3, 4.1.2), and what is not there sets nothing: a letter
+is not kerned with it, nor has it the form a font gives it before a space. That holds at the end of the text and before a forced
+break, where Chromium does so and Firefox keeps the kerning in the fonts it kerns with spaces. The text before such a space is
+shaped without it at creation (`glayinline_lay_measure_without_spaces()`), the stretch being the one above, and the letter's unit
+takes the difference (`Unit::space_kern`): the break search, the content sizes and the balancing add up units and need no rule of
+their own. Placement gives the letter its own length; where the glyphs are others without the space, the
+line's end is a stretch as above.
+
+Where a line wraps at the space, the letter keeps its kerning, and the line fits by it. Both browsers do so in a line aligned to
+its start, and both have it in the min-content width, wherever they kern with spaces at all. In a line aligned otherwise
+Chromium drops it with some fonts, so that such a line can break elsewhere; Firefox does not, and here `text-align` has no part in where
+a line breaks. A space that is kept (`pre-wrap`) keeps its kerning too, and text in upright vertical runs is not measured so.
+
 A stretch is left as the paragraph shaped it when it holds anything the line adds to a unit afterwards that the new
 glyphs would lose: a space (it hangs, collapses or takes justification), a tab, an inline object, a composition, ruby
 or `text-spacing-trim` room, a unit of an upright vertical run, text that was not shaped together

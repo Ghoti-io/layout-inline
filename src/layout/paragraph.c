@@ -5346,6 +5346,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) {
     goto done;
   }
+  r = glayinline_lay_measure_without_spaces(cs->p, error);
+  if (r != GLAYINLINE_OK) goto done;
   if (!glayinline_lay_index_objects(cs->p)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline objects");
     goto done;

@@ -1615,7 +1615,8 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     if (more && li + 1 == line_count) {
       any_truncated = true;
     }
-    r = glayinline_lay_reshape_line(p, ua, ub, state->spacing_trim, state->ruby_reclaim,
+    const size_t text_end = hang_from < ub ? hang_from : ub;
+    r = glayinline_lay_reshape_line(p, ua, ub, text_end, state->spacing_trim, state->ruby_reclaim,
         &reshape, error);
     if (r != GLAYINLINE_OK) {
       goto fail;
@@ -1688,6 +1689,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
     placement.spacing_trim = state->spacing_trim;
     placement.unit_start = ua;
     placement.unit_end = ub;
+    placement.text_end = text_end;
     placement.end_hang = line_state.end_hang;
     placement.start_hang = line_state.start_hang;
     placement.extra = extra;

@@ -142,6 +142,14 @@ typedef struct {
   bool combined;               // a text-combine-upright composition: one unit of several glyphs
   /** A line break just before it would change the shaping (the unit before it was shaped with it). */
   bool unsafe_before;
+  /**
+   * Of the last unit before a space that is removed at the end of the text or before a forced break: 1 + that space's unit, where
+   * the font sets the two by one another; else 0. Its width is what it is without the space, `space_kern` more than its glyphs have.
+   */
+  size_t goes_with;
+  LI_Length space_kern;
+  uint32_t space_kern_glyph;   // which of its glyphs, from g_lo, is longer without the space
+  bool space_forms;            // without the space the glyphs are others, and not only of another length
 } Unit;
 
 /** Whether a line ends after @p u: a forced break character, or a forced break at an edge after it. */
@@ -537,6 +545,7 @@ typedef struct {
   GFNT_F26Dot6 extra, extra_rem, cursor, lead;
   size_t unit_start, unit_end;
   size_t end_hang;   /* as in LayoutLineState */
+  size_t text_end;   /* where the line's text ends: the first unit that hangs or is removed there, or its end */
   size_t start_hang;
   size_t expanded;
   bool vertical, seen_text, ink_set;
@@ -1035,10 +1044,19 @@ GFNT_Result glayinline_lay_shape_collapsed(const GFNT_Face * const * faces, size
     uint32_t prefer, const GLAYINLINE_Allocator * allocator, GFNT_FaceRuns * out, GFNT_Error * error);
 
 /* reshape.c */
-GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub,
+/** Shape the edges of the line of units [ua, ub) again, whose text ends before unit @p text_end (PlacementState::text_end). */
+GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub, size_t text_end,
     const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim, LineReshape * out,
     GLAYINLINE_Error * error);
 void glayinline_lay_reshape_free(const LI_Paragraph * p, LineReshape * reshape);
+
+/** Measure the text before each space removed at the end of the text or before a forced break without it (Unit::goes_with). */
+GLAYINLINE_Result glayinline_lay_measure_without_spaces(LI_Paragraph * p, GLAYINLINE_Error * error);
+
+/** Whether a line whose text ends before unit @p text_end has removed the space that unit @p u is set by. */
+static inline bool glayinline_lay_space_removed(const Unit * u, size_t text_end) {
+  return u->goes_with && u->goes_with > text_end;
+}
 
 /** Change one feature of a list, or return false to leave it out. */
 typedef bool (*FeatureMap)(const void * ctx, GFNT_ShapeFeature * feature);

@@ -46,13 +46,14 @@
  * object, a composition, ruby or `text-spacing-trim` room, a justification opportunity; the spaces that hang at a
  * line's end are spaces, so excluded with the rest) would survive being
  * replaced by new glyphs. White space that collapsing removed is no part of the text, and stands in the window's way
- * no more than it did in the paragraph's.
+ * no more than it did in the paragraph's. With no @p spacing_trim and @p ruby_reclaim they are on no line yet, and only
+ * what holds on every line is asked: a space among them is shaped with them as it was.
  */
 static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
     const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim) {
   const PRun * pr = &p->runs[p->units[s].run];
-  const bool may_justify = p->options.align == GLAYINLINE_ALIGN_JUSTIFY
-      || p->options.align_last == GLAYINLINE_ALIGN_LAST_JUSTIFY;
+  const bool may_justify = spacing_trim && (p->options.align == GLAYINLINE_ALIGN_JUSTIFY
+      || p->options.align_last == GLAYINLINE_ALIGN_LAST_JUSTIFY);
 
   if (!pr->shape_id || pr->object || pr->combined || pr->orient == GLAYINLINE_ORIENT_RUN_UPRIGHT
       || !pr->script) {
@@ -75,13 +76,13 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
       continue;
     }
     any = true;
-    if (u->space || u->tab || u->object || u->hard || u->combined
-        || u->g_hi <= u->g_lo || u->autospace_after || u->ruby_added || spacing_trim[j]
+    if ((u->space && (spacing_trim || u->replaced)) || u->tab || u->object || u->hard || u->combined
+        || u->g_hi <= u->g_lo || u->autospace_after || u->ruby_added || (spacing_trim && spacing_trim[j])
         || (j > s && u->edge_before) || (j < e && u->edge_after)
         || (may_justify && glayinline_lay_is_ideographic(p->cps[u->cp_start]))) {
       return false;
     }
-    for (size_t g = u->g_lo; g < u->g_hi; g++) {
+    for (size_t g = u->g_lo; ruby_reclaim && g < u->g_hi; g++) {
       if (ruby_reclaim[g]) {
         return false;
       }
@@ -192,9 +193,21 @@ static GLAYINLINE_Result add_windows(const LI_Paragraph * p, size_t s, size_t e,
   return GLAYINLINE_OK;
 }
 
-/** Shape the units [s, e] as one string of their own and add their glyphs to @p out; @p width is their advance. */
-static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e, LineReshape * out,
-    GFNT_F26Dot6 * width, bool * ok, GLAYINLINE_Error * error) {
+/** Glyphs of a stretch of units, and the unit each is of. */
+typedef struct {
+  PGlyph * glyphs;   // NULL where the stretch could not be shaped as one run: its glyphs stand
+  size_t * of;
+  size_t count;
+} Stretch;
+
+static void stretch_free(const LI_Paragraph * p, Stretch * stretch) {
+  p->allocator->free_fn(p->allocator->ctx, stretch->of);
+  p->allocator->free_fn(p->allocator->ctx, stretch->glyphs);
+  memset(stretch, 0, sizeof *stretch);
+}
+
+/** Shape the units [s, e] as one string of their own. */
+static GLAYINLINE_Result shape_stretch(const LI_Paragraph * p, size_t s, size_t e, Stretch * out, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   const PRun * pr = &p->runs[p->units[s].run];
   const LI_TextStyle * style = &p->styles[pr->span];
@@ -212,11 +225,8 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   PGlyph * glyphs;
   size_t * of;
   size_t made;
-  int64_t sum = 0;
-  bool unchanged = false;
 
-  *ok = false;
-  *width = 0;
+  memset(out, 0, sizeof *out);
   if (cp_hi <= cp_lo || cp_hi - cp_lo > RESHAPE_MAX
       || gfnt_face_units_per_em(face, &upem, NULL) != GFNT_OK || !upem) {
     return GLAYINLINE_OK;
@@ -302,13 +312,29 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
       }
       g = h;
     }
-    if (r == GLAYINLINE_OK) unchanged = window_unchanged(p, s, e, glyphs, count);
-    glayinline_lay_spread_parts(glyphs, count);
-    for (size_t g = 0; g < count; g++) {
-      sum += glyphs[g].advance;
-    }
   }
   gfnt_face_runs_free(&fr);
+  *out = (Stretch){glyphs, of, made};
+  if (r != GLAYINLINE_OK) stretch_free(p, out);
+  return r;
+}
+
+/** Shape the units [s, e] as one string of their own and add their glyphs to @p out; @p width is their advance. */
+static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e, LineReshape * out,
+    GFNT_F26Dot6 * width, bool * ok, GLAYINLINE_Error * error) {
+  const bool rtl = (p->runs[p->units[s].run].level & 1) != 0;
+  int64_t sum = 0;
+  Stretch made;
+
+  *ok = false;
+  *width = 0;
+  GLAYINLINE_Result r = shape_stretch(p, s, e, &made, error);
+  if (r != GLAYINLINE_OK || !made.glyphs) return r;
+  const bool unchanged = window_unchanged(p, s, e, made.glyphs, made.count);
+  glayinline_lay_spread_parts(made.glyphs, made.count);
+  for (size_t g = 0; g < made.count; g++) {
+    sum += made.glyphs[g].advance;
+  }
   if (r == GLAYINLINE_OK && (sum < INT32_MIN || sum > INT32_MAX)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a reshaped stretch is longer than the layout can hold");
@@ -317,12 +343,11 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   if (r == GLAYINLINE_OK && !unchanged) {
     const size_t was = rtl ? p->units[s].g_hi - p->units[e].g_lo : p->units[e].g_hi - p->units[s].g_lo;
 
-    r = add_windows(p, s, e, glyphs, of, made, out, ok, error);
-    out->growth += *ok && made > was ? made - was : 0;
+    r = add_windows(p, s, e, made.glyphs, made.of, made.count, out, ok, error);
+    out->growth += *ok && made.count > was ? made.count - was : 0;
     *width = (GFNT_F26Dot6)sum;
   }
-  allocator->free_fn(allocator->ctx, of);
-  allocator->free_fn(allocator->ctx, glyphs);
+  stretch_free(p, &made);
   return r;
 }
 
@@ -334,7 +359,103 @@ void glayinline_lay_reshape_free(const LI_Paragraph * p, LineReshape * reshape) 
   memset(reshape, 0, sizeof *reshape);
 }
 
-GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub,
+/** The unit of a line's text before unit @p at, from @p from on, past white space that collapsing removed; or @p at. */
+static size_t text_before(const LI_Paragraph * p, size_t from, size_t at) {
+  size_t u = at;
+
+  while (u > from && p->units[u - 1].collapsed_away) u--;
+  return u > from ? u - 1 : at;
+}
+
+/** Whether the line that ends with the units [s, e] can take other glyphs for them: what window_ok() asks of a line and not before. */
+static bool line_can_reshape(const LI_Paragraph * p, size_t s, size_t e) {
+  const bool may_justify = p->options.align == GLAYINLINE_ALIGN_JUSTIFY
+      || p->options.align_last == GLAYINLINE_ALIGN_LAST_JUSTIFY;
+
+  if (may_justify && (p->kcount || (p->any_justify & (1u << GLAYINLINE_JUSTIFY_INTER_CHARACTER)))) return false;
+  for (size_t j = s; j <= e; j++) {
+    const Unit * u = &p->units[j];
+
+    if (!u->collapsed_away && (u->space || (may_justify && glayinline_lay_is_ideographic(p->cps[u->cp_start])))) return false;
+  }
+  return true;
+}
+
+/** How the glyphs of the units [s, e] differ from @p now, what they are without the space that is after them: onto unit @p e. */
+static void set_space_kern(LI_Paragraph * p, size_t s, size_t e, size_t space, const Stretch * now) {
+  const bool rtl = (p->runs[p->units[s].run].level & 1) != 0;
+  Unit * u = &p->units[e];
+  const size_t lo = rtl ? u->g_lo : p->units[s].g_lo, hi = rtl ? p->units[s].g_hi : u->g_hi;
+  int64_t steps = 0, part = 0;
+  size_t at = rtl ? u->g_lo : u->g_hi - 1;
+  bool forms = hi - lo != now->count;
+
+  for (size_t g = 0; g < now->count; g++) {
+    steps += now->glyphs[g].advance;
+    part += now->glyphs[g].part;
+  }
+  for (size_t g = lo; g < hi; g++) {
+    steps -= p->glyphs[g].advance;
+    part -= p->glyphs[g].part;
+  }
+  for (size_t g = lo, longer = 0; !forms && g < hi; g++) {
+    const PGlyph * a = &p->glyphs[g], * b = &now->glyphs[g - lo];
+    const bool own = same_length(a->advance, a->part, b->advance, b->part);
+
+    if (!own) at = g;
+    forms = a->glyph != b->glyph || a->cluster != b->cluster || a->dx != b->dx || a->dy != b->dy
+        || (!own && (longer++ || g < u->g_lo || g >= u->g_hi));
+  }
+  const int64_t whole = glayinline_lay_part_steps(part);
+  steps += whole;
+  part -= whole * LI_PART_ONE;
+  if (forms ? !line_can_reshape(p, s, e) : !steps && !part) return;
+  const int64_t text = u->width + steps, base = u->base_width + steps;
+  if (text != (GFNT_F26Dot6)text || base != (GFNT_F26Dot6)base) return;   /* past what a line can hold */
+  u->width = (GFNT_F26Dot6)text;
+  u->base_width = (GFNT_F26Dot6)base;
+  u->part = (LI_Part)((int64_t)u->part + part);
+  u->goes_with = space + 1;
+  u->space_kern = (LI_Length){(GFNT_F26Dot6)steps, (LI_Part)part};
+  u->space_kern_glyph = (uint32_t)(at - u->g_lo);
+  u->space_forms = forms;
+}
+
+/** Whether unit @p j is in a base that was given room for its ruby, reckoned from the lengths its text had then. */
+static bool in_spread_base(const LI_Paragraph * p, size_t j) {
+  for (size_t k = 0, i = 0; (k = glayinline_lay_next_annotation(p, k, j, j, &i)) != 0;) {
+    const PAnnotation * a = &p->annotations[i];
+
+    if (a->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY && a->unit_start <= j && j < a->unit_end
+        && glayinline_lay_ruby_head(p, a)->break_extra) return true;
+  }
+  return false;
+}
+
+GLAYINLINE_Result glayinline_lay_measure_without_spaces(LI_Paragraph * p, GLAYINLINE_Error * error) {
+  for (size_t j = 1; j < p->unit_count; j++) {
+    const Unit * space = &p->units[j];
+    size_t s, next = j + 1;
+
+    if (!glayinline_lay_space_goes(p, space) || space->collapsed_away || space->replaced || space->tab || space->object
+        || space->ruby_added) continue;
+    const size_t e = text_before(p, 0, j);
+    if (e == j || p->units[e].space || !(space->unsafe_before || p->units[e + 1].unsafe_before)) continue;
+    /* Only where a line is sure to end there: where one wraps at the space, the letter keeps its kerning (design.md 2.9). */
+    while (next < p->unit_count && p->units[next].collapsed_away) next++;
+    if (next < p->unit_count && !glayinline_lay_unit_of_break(p, &p->units[next])) continue;
+    for (s = e; s > 0 && p->units[s].unsafe_before; s--) {}
+    if (!window_ok(p, s, e, NULL, NULL) || in_spread_base(p, e)) continue;
+    Stretch now;
+    const GLAYINLINE_Result r = shape_stretch(p, s, e, &now, error);
+    if (r != GLAYINLINE_OK) return r;
+    if (now.glyphs) set_space_kern(p, s, e, j, &now);
+    stretch_free(p, &now);
+  }
+  return GLAYINLINE_OK;
+}
+
+GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua, size_t ub, size_t text_end,
     const GFNT_F26Dot6 * spacing_trim, const GFNT_F26Dot6 * ruby_reclaim, LineReshape * out,
     GLAYINLINE_Error * error) {
   size_t first[2], last[2];
@@ -342,34 +463,39 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
   GLAYINLINE_Result r = GLAYINLINE_OK;
 
   memset(out, 0, sizeof *out);
-  if (ub <= ua) {
+  if (ub <= ua || text_end <= ua) {
     return GLAYINLINE_OK;
   }
+  // Where the space after the text is removed at the end of the text or before a forced break, the line ends before it here.
+  const size_t before = text_before(p, ua, text_end);
+  const bool removed = before < text_end && glayinline_lay_space_removed(&p->units[before], text_end);
+  const size_t stop = removed ? text_end : ub;
   // Where the line's first unit is cut from the one before it: the chain of units that follow it and were
   // shaped with it, up to a cut that is safe or the line's end.
   if (ua > 0 && p->units[ua].unsafe_before) {
     size_t e = ua;
 
-    while (e + 1 < ub && p->units[e + 1].unsafe_before) {
+    while (e + 1 < stop && p->units[e + 1].unsafe_before) {
       e++;
     }
     first[n] = ua;
     last[n++] = e;
   }
   // And its last, from the first unit of the next line (or the text a truncation dropped): the chain before it,
-  // back to a safe cut or the line's start.
-  if (ub < p->unit_count && p->units[ub].unsafe_before) {
-    size_t s = ub - 1;
+  // back to a safe cut or the line's start. Before a removed space, only where the glyphs are others without it: where one is
+  // only longer they stand, and placement has the length (Unit::space_kern).
+  if (removed ? p->units[before].space_forms : ub < p->unit_count && p->units[ub].unsafe_before) {
+    size_t s = stop - 1;
 
     while (s > ua && p->units[s].unsafe_before) {
       s--;
     }
     if (n && s <= last[0] + 1) {
-      last[0] = ub - 1;      // the two meet: one stretch
+      last[0] = stop - 1;      // the two meet: one stretch
     }
     else {
       first[n] = s;
-      last[n++] = ub - 1;
+      last[n++] = stop - 1;
     }
   }
   for (size_t i = 0; i < n && r == GLAYINLINE_OK; i++) {
