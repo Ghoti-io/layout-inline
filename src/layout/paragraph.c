@@ -4353,10 +4353,10 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       }
     }
     for (size_t i = 1; i < p->unit_count; i++) {
-      Unit * left = &p->units[i - 1];
-      GFNT_F26Dot6 gap = glayinline_lay_autospace_boundary(p, left, &p->units[i]);
+      /* White space that was collapsed away is not between the two: it has the gap, which a line has that has both. */
+      const size_t before = p->units[i].collapsed_away ? SIZE_MAX : glayinline_lay_adjoins(p, i);
 
-      left->autospace_after = gap;
+      p->units[i - 1].autospace_after = before == SIZE_MAX ? 0 : glayinline_lay_autospace_boundary(p, &p->units[before], &p->units[i]);
     }
     // text-autospace: replace. The space is the gap, so its advance is the gap and nothing else (not the
     // space's own advance or word spacing: it is not there).

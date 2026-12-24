@@ -184,10 +184,11 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     if (trim_previous) {
       total -= trim_previous;
       fit -= trim_previous;
+      const size_t before = glayinline_lay_adjoins(p, j);
       for (size_t k = cands; k > 0; k--) {
-        if (cand_at[k - 1] == j - 1) cand_fit[k - 1] -= trim_previous;
+        if (cand_at[k - 1] >= before) cand_fit[k - 1] -= trim_previous;
       }
-      if (have_emergency && emergency_at == j - 1) emergency_fit -= trim_previous;
+      if (have_emergency && emergency_at >= before) emergency_fit -= trim_previous;
     }
     int64_t unit_width = glayinline_lay_eff_width_at(p, start, j, total, tab_origin);
     /* At most what the unit occupies: nothing from one negative spacing has given a negative width. */
@@ -496,7 +497,8 @@ static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_
     }
     glayinline_lay_text_spacing_trims(p, i, i == start, i > start, &trim_here, &trim_before);
     if (trim_before) {
-      if (trim_before > p->units[i - 1].width) trim_before = p->units[i - 1].width;
+      const size_t before = glayinline_lay_adjoins(p, i);
+      if (trim_before > p->units[before].width) trim_before = p->units[before].width;
       width -= trim_before;
       pos -= trim_before;
     }

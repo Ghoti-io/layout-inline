@@ -472,8 +472,8 @@ breaks at the space after the box. Annotation text takes the paragraph options' 
 
 **Collapsed white space and shaping.** White space is collapsed before the text is shaped, as CSS Text 3 section 4.1.1
 orders it: the font is given the text without the removed characters, so the space that stays of several kerns with the
-letter after them, two ideographs that a removed segment break stood between are neighbours, and a ligature forms across
-discarded white space. Offsets stay the source text's. Each removed character is a cluster of its own, with the space
+letter after them, two ideographs that a removed segment break stood between are neighbours, for `text-autospace` and `text-spacing-trim`
+as well, and a ligature forms across discarded white space. Offsets stay the source text's. Each removed character is a cluster of its own, with the space
 glyph of the run around it and no advance, so it can be named by an offset, selected and hit as before; one inside a
 ligature is part of it and takes no share of its width. Where a line ends at a removed character, the edge of the line is
 shaped again as it is between the two characters it stood between. A removed character does not end a run of upright or

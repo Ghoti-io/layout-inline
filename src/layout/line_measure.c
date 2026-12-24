@@ -1152,11 +1152,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     glayinline_lay_text_spacing_trims(p, j, j == start, j > start, &trim_current, &trim_previous);
     /* A trim takes at most what the unit occupies; a unit that negative spacing has given a negative
      * width has nothing to give, and keeps its width. */
-    if (j > start && trim_previous > ew[j - 1]) trim_previous = ew[j - 1] > 0 ? ew[j - 1] : 0;
+    const size_t before = trim_previous ? glayinline_lay_adjoins(p, j) : j;
+    if (before < start) trim_previous = 0; /* (what this line does not hold) */
+    if (trim_previous && trim_previous > ew[before]) trim_previous = ew[before] > 0 ? ew[before] : 0;
     if (trim_previous) {
-      ew[j - 1] -= (GFNT_F26Dot6)trim_previous;
+      ew[before] -= (GFNT_F26Dot6)trim_previous;
       pos -= trim_previous;
-      spacing_trim[j - 1] += (GFNT_F26Dot6)trim_previous;
+      spacing_trim[before] += (GFNT_F26Dot6)trim_previous;
     }
     /* A line that starts inside a cloned element repeats that element's start edge before its first unit. */
     ew[j] = glayinline_lay_eff_width_at(p, start, j, pos + (j == start ? unit->line_lead : 0), tab_origin);

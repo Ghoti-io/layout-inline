@@ -721,6 +721,9 @@ bool glayinline_lay_passed_over(const LI_Paragraph * p, const Unit * u);
 
 /** The first unit after @p j and before @p end that glayinline_lay_passed_over() does not name; @p end with none. */
 size_t glayinline_lay_next_seen(const LI_Paragraph * p, size_t j, size_t end);
+
+/** The unit that unit @p j directly adjoins, the last before it that white-space collapsing left there; SIZE_MAX for none. */
+size_t glayinline_lay_adjoins(const LI_Paragraph * p, size_t j);
 /**
  * The letter-spacing after the characters [@p lo, @p hi), which are one: its first that is no formatting character (Cf) says it,
  * and there is none where all are, "as if those characters did not exist in the document" (CSS Text 3, 8.2).

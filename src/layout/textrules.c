@@ -292,7 +292,7 @@ static GFNT_F26Dot6 autospace_gap(const LI_Paragraph * p, const Unit * left, con
 
   if (spacing->autospace == GLAYINLINE_TEXT_AUTOSPACE_NONE || left->hard || right->hard
       || left->object || right->object || left->space || right->space
-      || (!through_space && left->cp_end != right->cp_start)) {
+      || (!through_space && glayinline_lay_adjoins(p, (size_t)(right - p->units)) != (size_t)(left - p->units))) {
     return 0;
   }
   if (!through_space && p->runs[left->run].level != p->runs[right->run].level) {
@@ -345,6 +345,11 @@ bool glayinline_lay_passed_over(const LI_Paragraph * p, const Unit * u) {
 size_t glayinline_lay_next_seen(const LI_Paragraph * p, size_t j, size_t end) {
   for (j++; j < end && glayinline_lay_passed_over(p, &p->units[j]);) j++;
   return j;
+}
+
+size_t glayinline_lay_adjoins(const LI_Paragraph * p, size_t j) {
+  while (j > 0 && p->units[j - 1].collapsed_away) j--;
+  return j ? j - 1 : SIZE_MAX;
 }
 
 /** Return the CSS 0.125ic advance at an ideograph/non-ideograph boundary. */
@@ -514,7 +519,7 @@ bool glayinline_lay_text_spacing_end_always_trim(const LI_Paragraph * p, size_t 
 }
 
 /**
- * What unit @p j gives up (@p current) and what the unit before it does (@p previous), at the boundary
+ * What unit @p j gives up (@p current) and what the unit it adjoins does (@p previous, of glayinline_lay_adjoins()), at the boundary
  * between them. @p line_start says unit @p j begins a line, @p pair_allowed that it has a neighbour the
  * adjacent-pair rules look at. `trim-all` ignores both: every opening, closing and middle-dot mark gives up
  * half an ic, wherever it is and whatever is beside it.
@@ -534,11 +539,13 @@ void glayinline_lay_text_spacing_trims(const LI_Paragraph * p, size_t j, bool li
     *current = glayinline_lay_text_spacing_half_ic(p, j);
   }
   else if (pair_allowed && j > 0) {
-    if (glayinline_lay_text_spacing_trim_open_pair(p, j - 1, j)) {
+    const size_t before = p->units[j].collapsed_away ? SIZE_MAX : glayinline_lay_adjoins(p, j);
+
+    if (before != SIZE_MAX && glayinline_lay_text_spacing_trim_open_pair(p, before, j)) {
       *current = glayinline_lay_text_spacing_half_ic(p, j);
     }
-    if (glayinline_lay_text_spacing_trim_close_pair(p, j - 1, j)) {
-      *previous = glayinline_lay_text_spacing_half_ic(p, j - 1);
+    if (before != SIZE_MAX && glayinline_lay_text_spacing_trim_close_pair(p, before, j)) {
+      *previous = glayinline_lay_text_spacing_half_ic(p, before);
     }
   }
 }

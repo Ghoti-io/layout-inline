@@ -8071,6 +8071,38 @@ TEST(LayoutSpacing, TextAutospaceIsAddedOnlyWhenThePairStaysOnTheLine) {
   EXPECT_EQ(disabled.layout.lines[0].extent, 2 * kLetter);
 }
 
+// A segment break that is removed is not between the two characters it stood between (CSS Text 4, 4.3.1: white space is processed before
+// anything is set): the gap of text-autospace is there, and the trim of an adjacent pair of marks.
+TEST(LayoutSpacing, ARemovedSegmentBreakIsNotBetweenTheTwoItStoodBetween) {
+  const struct {
+    std::vector<uint32_t> characters;
+    const char * joined, * apart;
+    double extent;
+  } cases[] = {
+      {{0x6C34, 0xFF84, ' ', '\n'}, "\uFF84\u6C34", "\uFF84\n\u6C34", 2.125},
+      {{0x6C34, 0xFF84, ' ', '\n'}, "\u6C34\uFF84", "\u6C34\n \uFF84", 2.125},
+      {{0x6C34, 0x300C, 0x300D, ' ', '\n'}, "\u300D\u300C", "\u300D\n\u300C", 1.5},
+      {{0x6C34, 0x300C, 0x300D, ' ', '\n'}, "\u300D\u300D", "\u300D\n\u300D", 1.5},
+  };
+  for (const auto & c : cases) {
+    Font font = half_font(c.characters);
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    for (const char * text : {c.joined, c.apart}) {
+      SCOPED_TRACE(text);
+      Para para(text, {font.face}, o);
+      double maximum = 0;
+      ASSERT_EQ(glayinline_paragraph_max_content(para.p, &maximum), GLAYINLINE_OK);
+      EXPECT_NEAR(maximum, c.extent * kLetter, 1);
+      ASSERT_EQ(para.lay(c.extent * kLetter + 1), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 1u);
+      EXPECT_NEAR(para.layout.lines[0].extent, maximum, 1e-6);
+      ASSERT_EQ(para.lay(1.01 * kLetter), GLAYINLINE_OK);
+      EXPECT_NEAR(para.layout.lines[0].extent, c.extent < 2 && !strcmp(text, c.joined) ? para.layout.lines[0].extent : kLetter, 1e-6);
+    }
+  }
+}
+
 // The gap is the character's, however many glyphs it has, and stands after it in the text: at its left in right-to-left text.
 TEST(LayoutSpacing, TextAutospaceIsAddedOnceToACharacterOfTwoGlyphs) {
   Font font({0x6C34, 0x65E5, 'A', 0x301, 0x202E}, false, 0, 0, {{0x301, 0}, {0x202E, 0}});
