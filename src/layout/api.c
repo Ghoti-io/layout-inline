@@ -2924,7 +2924,9 @@ typedef struct {
   const GLAYINLINE_Paragraph * paragraph;
   const GLAYINLINE_TextOverflowOptions * o;
   bool low_over, high_over;
-  size_t first_byte;           /* the line's first character, which is clipped rather than hidden */
+  size_t first_byte;           /* the character at the line's start edge, which is clipped rather than hidden */
+  bool start_high;             /* the start edge is the high one */
+  double first_lo, first_hi;   /* that character's extent as it is laid out */
   double low_keep, high_keep;  /* the extent of what stays visible */
   double low_hidden, high_hidden;
   GLAYINLINE_HiddenCluster * out;
@@ -2952,7 +2954,13 @@ static bool overflow_measure(void * ctx, const OverflowCluster * cluster) {
   if (glayinline_paragraph_space_removed(s->paragraph, cluster->start)) return true;
   s->low_over = s->low_over || c->lo < s->o->low;
   s->high_over = s->high_over || c->hi > s->o->high;
-  if (c->start < s->first_byte) s->first_byte = c->start;
+  /* (Of two at the edge the wider: the other is a control with no width.) */
+  const double nearer = s->start_high ? cluster->hi - s->first_hi : s->first_lo - cluster->lo;
+  if (s->first_byte == SIZE_MAX || nearer > 0 || (nearer == 0 && cluster->hi - cluster->lo > s->first_hi - s->first_lo)) {
+    s->first_byte = cluster->start;
+    s->first_lo = cluster->lo;
+    s->first_hi = cluster->hi;
+  }
   return true;
 }
 
@@ -3019,6 +3027,7 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
   s.o = options;
   s.paragraph = paragraph;
   s.first_byte = SIZE_MAX;
+  s.start_high = l->rtl != (layout->writing_mode == GLAYINLINE_WRITING_SIDEWAYS_LR);
   s.low_keep = s.high_hidden = INFINITY;
   s.high_keep = s.low_hidden = -INFINITY;
   s.out = hidden;

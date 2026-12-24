@@ -3467,7 +3467,9 @@ typedef struct GLAYINLINE_HiddenCluster {
  *
  * At an edge with a mark, content that overflows it hides whole clusters, from the edge inward, until what is left fits
  * with the mark: every cluster any part of which lies within the mark's length of the edge, on its inside, or beyond.
- * An inline object is one cluster. The line's first character or object is clipped rather than hidden. Clusters
+ * An inline object is one cluster. The line's first character or object, which is the one at its start edge whatever the order of
+ * the text (the specification's example hides the first letter of a Hebrew word that begins a left-to-right line), is clipped
+ * rather than hidden. Clusters
  * are the shaper's, which never divide a grapheme cluster and may join a ligature's. The clusters are taken in visual
  * order, so with bidi the text hidden at an edge may be several byte ranges, one entry per cluster. An annotation
  * track or decoration over hidden text is the caller's to leave out, by its byte range.

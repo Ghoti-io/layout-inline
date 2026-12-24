@@ -21455,6 +21455,54 @@ TEST(LayoutTextOverflow, InRightToLeftTextTheEndEdgeIsLowAndBytesFollowTheText) 
   EXPECT_EQ(r.low.mark_pos, 2 * kLetter - 300);
 }
 
+// The specification's bidi example hides the first letter of the text, which is at the end of its line; the character that is
+// only clipped is the one at the line's start edge (both browsers).
+TEST(LayoutTextOverflow, TheFirstCharacterIsTheOneAtTheLinesStartEdge) {
+  Font font({0x05D0, 0x05D1, 'A'}, true);
+  const std::string hebrew = "\xD7\x90\xD7\x91\xD7\x90\xD7\x91", latin = "AAAA";
+  static const struct {
+    const std::string & text;
+    GFNT_BidiDirection direction;
+    GLAYINLINE_WritingMode mode;
+    bool end_high; // the end edge, which has the mark
+    size_t kept;
+  } rows[] = {{hebrew, GFNT_BIDI_LTR, GLAYINLINE_WRITING_HORIZONTAL_TB, true, 6}, {hebrew, GFNT_BIDI_RTL, GLAYINLINE_WRITING_HORIZONTAL_TB, false, 0},
+      {latin, GFNT_BIDI_LTR, GLAYINLINE_WRITING_HORIZONTAL_TB, true, 0}, {latin, GFNT_BIDI_RTL, GLAYINLINE_WRITING_HORIZONTAL_TB, false, 3},
+      {latin, GFNT_BIDI_LTR, GLAYINLINE_WRITING_SIDEWAYS_LR, false, 0},
+      {hebrew, GFNT_BIDI_LTR, GLAYINLINE_WRITING_SIDEWAYS_LR, false, 6}, {latin, GFNT_BIDI_RTL, GLAYINLINE_WRITING_SIDEWAYS_LR, true, 3}};
+  for (const auto & k : rows) {
+    SCOPED_TRACE(&k - rows);
+    GLAYINLINE_ParagraphOptions po{};
+    po.direction = k.direction;
+    po.writing_mode = k.mode;
+    Para para(k.text, {font.face}, po);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    double lo = INFINITY, hi = -INFINITY;
+    std::vector<size_t> starts;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) {
+        const bool up = k.mode == GLAYINLINE_WRITING_SIDEWAYS_LR;
+        const double pen = up ? run.glyphs[g].pen_y : run.glyphs[g].pen_x, far = pen + (up ? -1 : 1) * run.glyphs[g].advance;
+        lo = std::min({lo, pen, far});
+        hi = std::max({hi, pen, far});
+        starts.push_back(run.glyphs[g].cluster);
+      }
+    }
+    // Room for half a letter, and a mark longer than it.
+    GLAYINLINE_TextOverflowOptions o{};
+    o.low = k.end_high ? lo : hi - kLetter / 2;
+    o.high = k.end_high ? lo + kLetter / 2 : hi;
+    (k.end_high ? o.high_mark : o.low_mark) = true;
+    (k.end_high ? o.high_advance : o.low_advance) = kLetter;
+    const Overflow r = text_overflow(para, 0, o);
+    ASSERT_EQ(r.result, GLAYINLINE_OK);
+    for (const GLAYINLINE_HiddenCluster & h : r.hidden) starts.erase(std::remove(starts.begin(), starts.end(), h.start), starts.end());
+    EXPECT_EQ(starts, std::vector<size_t>{k.kept});
+  }
+}
+
 TEST(LayoutBalanceClamp, TheLinesAClampKeepsAreBrokenStablyThenBalanced) {
   // css-overflow-4: balance under a line clamp lays out as stable, cuts, and balances what is kept. Seven words of two
   // letters (a space is half a letter) in a measure of eight letters: stable lines hold three words each, so two kept
