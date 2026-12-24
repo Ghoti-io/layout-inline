@@ -65,6 +65,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
     LI_LineRun * run = &state->runs[(*state->run_used)++];
     const size_t run_first = *state->glyph_used;
 
+    memset(run, 0, sizeof *run);
     run->face = pr->face;
     run->span = pr->span;
     run->face_index = pr->face_index;
@@ -110,6 +111,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
       for (size_t q = 0; q < glyph_count; q++) {
         const PGlyph * pg = &glyphs[q];
         LI_PlacedGlyph * placed = &state->placed[(*state->glyph_used)++];
+        *placed = (LI_PlacedGlyph){0};
         GFNT_F26Dot6 advance = (pg->tab || pg->leader) && slice->src == p->glyphs
             ? state->tabadv[g] : pg->advance;
         /* The glyph's own advance, before what the layout adds around it (a tab's is its stop). */

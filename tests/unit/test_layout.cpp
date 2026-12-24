@@ -5785,6 +5785,77 @@ TEST(LayoutMemory, NothingReadsBeforeTheStartOfAnArrayTheLayoutMade) {
 }
 #endif
 
+namespace {
+/** Memory that holds a byte of the test's choice when it is handed out, as reused memory holds what was there. */
+void * filled(void * ctx, size_t size) {
+  void * block = malloc(size ? size : 1);
+  if (block) memset(block, *static_cast<const int *>(ctx), size);
+  return block;
+}
+
+/** Everything the layout says of its runs and their glyphs. */
+std::vector<double> all_of(const GLAYINLINE_Layout & l) {
+  std::vector<double> all;
+  for (size_t i = 0; i < l.line_count; ++i) {
+    for (size_t j = 0; j < l.lines[i].run_count; ++j) {
+      const GLAYINLINE_LineRun & r = l.lines[i].runs[j];
+      for (double v : {double(r.span), double(r.face_index), double(r.fallback), double(r.ellipsis), double(r.hyphen), double(r.hanging),
+               double(r.level), double(r.orientation), double(r.start), double(r.end), double(r.glyph_count), r.pos, r.advance,
+               r.edge_before, r.edge_after, double(r.object != nullptr), double(r.variation != nullptr), r.small_caps_scale,
+               r.position_scale, r.size, r.ascent, r.descent, double(r.combined), r.combine_scale, double(r.leader_count), r.leader_pos}) {
+        all.push_back(v);
+      }
+      for (size_t k = 0; k < r.glyph_count; ++k) {
+        const GLAYINLINE_PlacedGlyph & g = r.glyphs[k];
+        for (double v : {double(g.glyph), double(g.cluster), g.pen_x, g.pen_y, g.x, g.y, g.advance, double(g.synthetic),
+                 g.natural_advance, g.space_before, g.space_after}) {
+          all.push_back(v);
+        }
+      }
+    }
+  }
+  return all;
+}
+}  // namespace
+
+TEST(LayoutMemory, ALayoutDoesNotDependOnWhatItsMemoryHeld) {
+  // The room for runs and glyphs is that of the worst case and is not cleared, only what a line takes of it.
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text = "ABC \xEF\xBF\xBC DEF ABC DEF";
+  GLAYINLINE_InlineObject object{};
+  GLAYINLINE_TextSpan spans[3]{};
+  GLAYINLINE_ParagraphOptions options{};
+
+  object.advance = object.ascent = 320;
+  for (GLAYINLINE_TextSpan & span : spans) {
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+  }
+  spans[0].length = 4;
+  spans[1].length = 3;
+  spans[1].style.inline_object = &object;
+  spans[2].length = text.size() - 7;
+  options.align = GLAYINLINE_ALIGN_JUSTIFY;
+  std::vector<double> seen[2];
+  int fills[2] = {0, 0xA5};
+  for (int i = 0; i < 2; ++i) {
+    GLAYINLINE_Allocator a{&fills[i], filled, [](void *, size_t n, size_t size) { return calloc(n, size); },
+        [](void *, void * ptr, size_t size) { return realloc(ptr, size); }, [](void *, void * ptr) { free(ptr); }};
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), spans, 3, &options, &a, &p, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(p, 1700, &l, nullptr), GLAYINLINE_OK);
+    EXPECT_GT(l.line_count, 2u);
+    seen[i] = all_of(l);
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+  }
+  EXPECT_EQ(seen[0], seen[1]);
+}
+
 // A finite width beyond the range of the paragraph's grid, at least the paragraph's max-content, is laid out as the
 // range's end is and each line moved by what the real width adds to its alignment.
 TEST(LayoutRange, AFiniteWidthBeyondTheRangeAlignsFromTheRealWidth) {

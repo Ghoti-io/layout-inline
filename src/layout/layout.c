@@ -287,7 +287,9 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
           + (p->options.overflow_ellipsis ? state->line_count : 1) * ELL_GLYPHS + 1
           + state->stroke_room) * sizeof *state->placed;
   state->lines = allocator->calloc_fn(allocator->ctx, state->line_count ? state->line_count : 1, sizeof *state->lines);
-  state->storage = allocator->calloc_fn(allocator->ctx, state->total_bytes, 1);
+  /* A run for every unit is the most there can be, and a line has a few: the block is not cleared here, but each run and glyph where
+   * it is taken (glayinline_lay_place_line()), so that the rest of it is never touched. */
+  state->storage = allocator->malloc_fn(allocator->ctx, state->total_bytes);
   if (!state->lines || !state->storage) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the layout");
@@ -302,7 +304,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
  * glyphs than it was (a font may write a letter in one glyph beside another and in many alone). What the first @p lines_done
  * lines placed moves with the storage.
  */
-static GLAYINLINE_Result make_growth_room(LayoutState * state, size_t lines_done, size_t run_used, size_t growth,
+static GLAYINLINE_Result make_growth_room(LayoutState * state, size_t lines_done, size_t run_used, size_t glyph_used, size_t growth,
     GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = state->allocator;
 
@@ -314,12 +316,13 @@ static GLAYINLINE_Result make_growth_room(LayoutState * state, size_t lines_done
     if (growth <= (SIZE_MAX - state->total_bytes) / sizeof *state->placed - held / 2) {
       const size_t more = growth + held / 2, bytes = state->total_bytes + more * sizeof *state->placed;
 
-      storage = allocator->calloc_fn(allocator->ctx, bytes, 1);
+      storage = allocator->malloc_fn(allocator->ctx, bytes);
       if (storage) {
         LI_LineRun * runs = (LI_LineRun *)storage;
         LI_PlacedGlyph * placed = (LI_PlacedGlyph *)(storage + state->runs_bytes);
 
-        memcpy(storage, state->storage, state->total_bytes);
+        memcpy(runs, state->runs, run_used * sizeof *runs);
+        memcpy(placed, state->placed, glyph_used * sizeof *placed);
         for (size_t k = 0; k < run_used; k++) {
           runs[k].glyphs = placed + (runs[k].glyphs - state->placed);
         }
@@ -1622,7 +1625,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
       goto fail;
     }
     if (reshape.growth) {
-      r = make_growth_room(state, li, run_used, reshape.growth, error);
+      r = make_growth_room(state, li, run_used, glyph_used, reshape.growth, error);
       if (r != GLAYINLINE_OK) {
         glayinline_lay_reshape_free(p, &reshape);
         goto fail;
