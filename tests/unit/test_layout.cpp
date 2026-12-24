@@ -1672,6 +1672,41 @@ TEST(LayoutAnnotation, RubyEmLeadingSetsAnEmphasisMarkByTheEmBoxToo) {
   EXPECT_NEAR(line.baseline - (box.y + box.height), 0.75 * kSize, 1);
 }
 
+// The marks of a text stand in one row whatever face each character falls to: as far from the baseline as the style's first face
+// has the text reach.
+TEST(LayoutAnnotation, EmphasisMarksStandByTheFirstFaceOfTheirText) {
+  Font first({'A', 'M'}, false, 0, 0, {}, {}, {}, 800, -200), tall({'B'}, false, 0, 0, {}, {}, {}, 1100, -500);
+  const GFNT_Face * faces[] = {first.face};
+  for (const bool under : {false, true}) {
+    for (const std::string text : {"AB", "BB"}) {
+      GLAYINLINE_Annotation mark{};
+      mark.base_start = 0;
+      mark.base_end = 2;
+      mark.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+      mark.position = under ? GLAYINLINE_ANNOTATION_UNDER : GLAYINLINE_ANNOTATION_OVER;
+      mark.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+      mark.style.faces = faces;
+      mark.style.face_count = 1;
+      mark.style.size = kSize;
+      mark.text = "M";
+      mark.text_length = 1;
+      GLAYINLINE_ParagraphOptions options{};
+      options.annotations = &mark;
+      options.annotation_count = 1;
+      Para para(text, std::vector<const GFNT_Face *>{first.face, tall.face}, options);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      ASSERT_EQ(line.annotation_count, 2u);
+      for (size_t i = 0; i < 2; i++) {
+        const GLAYINLINE_Rect box = line.annotations[i].box;
+        if (under) EXPECT_NEAR(box.y - line.baseline, 0.2 * kSize, 1) << text << i;
+        else EXPECT_NEAR(line.baseline - (box.y + box.height), 0.8 * kSize, 1) << text << i;
+      }
+    }
+  }
+}
+
 // An annotation whose text is in a box of its own (an `rt` given as one) sets that box by the em box too: the box's strut
 // would otherwise hold the annotation's line at the content area.
 TEST(LayoutAnnotation, RubyEmLeadingReachesTheBoxesOfTheAnnotation) {

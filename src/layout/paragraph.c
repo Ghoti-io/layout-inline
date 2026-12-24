@@ -973,6 +973,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->group_empties);
   allocator->free_fn(allocator->ctx, p->group_children);
   allocator->free_fn(allocator->ctx, p->span_box);
+  allocator->free_fn(allocator->ctx, p->mark_metrics);
   allocator->free_fn(allocator->ctx, p->empties);
   allocator->free_fn(allocator->ctx, p->going);
   allocator->free_fn(allocator->ctx, p);
@@ -5173,6 +5174,41 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
   return edges;
 }
 
+/** The first face's metrics of each span with emphasis marks whose text falls to another face (glayinline_lay_base_edge()). */
+static GLAYINLINE_Result create_mark_metrics(CreateState * cs) {
+  LI_Paragraph * p = cs->p;
+
+  for (size_t i = 0; i < p->annotation_count; i++) {
+    const PAnnotation * a = &p->annotations[i];
+    if (a->descriptor.kind != GLAYINLINE_ANNOTATION_EMPHASIS) continue;
+    for (size_t j = a->unit_start; j < a->unit_end; j++) {
+      const PRun * run = &p->runs[p->units[j].run];
+      const LI_TextStyle * style = &p->styles[run->span];
+      GLAYINLINE_Result r;
+      if (run->object || !run->face) continue;
+      const size_t first = glayinline_lay_first_face(style);
+      if (run->face_index == first || (p->mark_metrics && p->mark_metrics[run->span].face)) continue;
+      if (!p->mark_metrics
+          && !(p->mark_metrics = cs->allocator->calloc_fn(cs->allocator->ctx, cs->span_count, sizeof *p->mark_metrics))) {
+        return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the emphasis marks");
+      }
+      PRun * m = &p->mark_metrics[run->span];
+      m->face_index = (uint32_t)first;
+      if ((r = glayinline_lay_face_size(p, style, first, style->faces[first], 0, &m->size, cs->error)) != GLAYINLINE_OK
+          || (r = glayinline_lay_scale_metrics(cs->allocator, style->faces[first], style, m, NULL, 0, cs->error))
+              != GLAYINLINE_OK) {
+        return r;
+      }
+      if (!glayinline_lay_set_inline_metrics(p, m, style)) {
+        return glayinline_error_set(cs->error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
+            "a span has an invalid line-height or vertical alignment");
+      }
+      m->face = style->faces[first];
+    }
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Release what the stages made and the paragraph did not take. */
 static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->source_span_cp);
@@ -5283,6 +5319,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) goto done;
   r = create_finish(cs);
   if (r == GLAYINLINE_OK) r = create_boxes(cs);
+  if (r == GLAYINLINE_OK) r = create_mark_metrics(cs);
   if (r != GLAYINLINE_OK) {
     goto done;
   }
