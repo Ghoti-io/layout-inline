@@ -547,6 +547,8 @@ top-level track maps to an edge of its base range; range rectangles cover select
 base text and exclude annotation text, matching DOM Range selection geometry.
 Emphasis marks stand by the first face of their text's style, whatever face a character falls to, so that the marks of one text are in
 one row (`LayoutAnnotation`); no text says it, and both browsers do so. Ruby stands by the faces its base is in, there too.
+A mark is centered on its character without the letter spacing after it, as in both browsers; the room that justification adds between
+characters counts (Chromium has the mark over half of it, Firefox over none).
 Preset emphasis marks
 are emitted per eligible cluster, with defaults selected from each cluster's
 script and writing mode. A cluster is eligible as CSS Text Decoration 4's

@@ -1046,6 +1046,15 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
       if (unit->inter_after && unit->cp_start >= base_cp_start) hi -= unit->inter_after;
     }
   }
+  if (source->descriptor.kind == GLAYINLINE_ANNOTATION_EMPHASIS) {
+    /* A mark is centered on its character, not on that and the letter spacing after it. */
+    size_t u, end;
+    glayinline_lay_units_of(p, p->cp_byte[base_cp_start], p->cp_byte[base_cp_end], &u, &end);
+    if (u < end && !p->units[end - 1].combined && !p->units[end - 1].object) {
+      const Unit * last = &p->units[end - 1];
+      hi -= glayinline_lay_unit_spacing(p->cps, last->cp_start, last->cp_end, p->styles[p->runs[last->run].span].letter_spacing);
+    }
+  }
   target = hi - lo;
   if (placement->shaped->options.ruby_spread && target > source_line->extent) {
     /* Spread over its base: laid out as wide, justified at its own opportunities (css-ruby-1 ruby-align). */

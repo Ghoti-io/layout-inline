@@ -1672,6 +1672,54 @@ TEST(LayoutAnnotation, RubyEmLeadingSetsAnEmphasisMarkByTheEmBoxToo) {
   EXPECT_NEAR(line.baseline - (box.y + box.height), 0.75 * kSize, 1);
 }
 
+// A mark is over the middle of its character whatever `letter-spacing` puts after it, in either direction.
+TEST(LayoutAnnotation, EmphasisMarksLeaveOutTheLetterSpacing) {
+  Font font({'A', 'M'});
+  const GFNT_Face * faces[] = {font.face};
+  for (const double spacing : {0.0, 15.0, -9.0}) {
+    for (const GFNT_BidiDirection direction : {GFNT_BIDI_LTR, GFNT_BIDI_RTL}) {
+      GLAYINLINE_Annotation mark{};
+      mark.base_start = 0;
+      mark.base_end = 2;
+      mark.kind = GLAYINLINE_ANNOTATION_EMPHASIS;
+      mark.mark_kind = GLAYINLINE_EMPHASIS_MARK_STRING;
+      mark.style.faces = faces;
+      mark.style.face_count = 1;
+      mark.style.size = kSize;
+      mark.text = "M";
+      mark.text_length = 1;
+      mark.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+      GLAYINLINE_ParagraphOptions options{};
+      options.annotations = &mark;
+      options.annotation_count = 1;
+      options.direction = direction;
+      GLAYINLINE_TextSpan span{};
+      span.length = 2;
+      span.style.faces = faces;
+      span.style.face_count = 1;
+      span.style.size = kSize;
+      span.style.letter_spacing = spacing;
+      span.style.unicode_bidi = GLAYINLINE_UNICODE_BIDI_OVERRIDE;
+      span.style.direction = direction == GFNT_BIDI_RTL ? GLAYINLINE_SPAN_DIRECTION_RTL : GLAYINLINE_SPAN_DIRECTION_LTR;
+      Para para("AA", std::vector<GLAYINLINE_TextSpan>{span}, options);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      ASSERT_EQ(line.annotation_count, 2u);
+      std::vector<double> glyphs, marks;
+      for (size_t r = 0; r < line.run_count; r++) {
+        for (size_t g = 0; g < line.runs[r].glyph_count; g++) glyphs.push_back(line.runs[r].glyphs[g].x);
+      }
+      for (size_t i = 0; i < 2; i++) marks.push_back(line.annotations[i].box.x);
+      std::sort(glyphs.begin(), glyphs.end());
+      std::sort(marks.begin(), marks.end());
+      ASSERT_EQ(glyphs.size(), 2u);
+      EXPECT_NEAR(marks[0], glyphs[0], 0.02) << spacing << direction;
+      EXPECT_NEAR(marks[1], glyphs[1], 0.02) << spacing << direction;
+    }
+  }
+}
+
 // The marks of a text stand in one row whatever face each character falls to: as far from the baseline as the style's first face
 // has the text reach.
 TEST(LayoutAnnotation, EmphasisMarksStandByTheFirstFaceOfTheirText) {
