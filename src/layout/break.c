@@ -172,6 +172,13 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   bool bounded = width != LI_LAYOUT_UNBOUNDED;
   LI_RubyReach reach = {0};
   GFNT_F26Dot6 content_trail = 0;   /* the room the last unit that does not hang takes where a line ends after it */
+  /* A line that ends inside a ruby base is as wide as its piece of it, but the base may fit whole, which is known where it
+   * ends: until then a piece that does not fit ends nothing. */
+  GFNT_F26Dot6 kept = 0;            /* fit, with the bases on the line whole */
+  size_t first_over = SIZE_MAX;     /* the first unit in a base that a line could end after, though it does not fit */
+  int64_t begun = 0;                /* what the last piece of the base the line starts in has added */
+  int64_t rooms = 0;                /* what the units of the base at hand have for its ruby */
+  const size_t goes_on = p->ruby_divisible ? glayinline_lay_ruby_goes_on(p, start) : 0;
 
   for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
@@ -179,6 +186,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     const bool ok = !allowed || allowed[j + 1];
     int64_t trim_current = 0, trim_previous = 0;
 
+    fit = kept;
     if (j > start) total += p->units[j - 1].autospace_after;
     glayinline_lay_text_spacing_trims(p, j, j == start, j > start, &trim_current, &trim_previous);
     if (trim_previous) {
@@ -197,8 +205,13 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     if (p->annotation_count) {
       LI_RubyGive ruby;
       glayinline_lay_ruby_reach(p, start, j, &reach);
-      while (glayinline_lay_ruby_giveback(p, start, j, &reach, &ruby)) total -= ruby.amount;
+      while (glayinline_lay_ruby_giveback(p, start, j, &reach, &ruby)) {
+        total -= ruby.amount;
+        glayinline_lay_ruby_note_give(p, &reach, &ruby);
+      }
       glayinline_lay_ruby_past(p, j, unit_width, &reach);
+      /* The base the line starts in ends: this is its last piece. */
+      if (j + 1 == goes_on) total += begun = glayinline_lay_ruby_pieces(p, start, goes_on, NULL, NULL);
     }
     if (!u->space || !glayinline_lay_spaces_hang(p, u)) {
       fit = total + glayinline_lay_over(p, start, j + 1, room.part);
@@ -222,6 +235,24 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     if (u->hard) {
       result.end = j + 1;
       break;
+    }
+    kept = fit;
+    const size_t inside = p->ruby_divisible && bounded ? glayinline_lay_ruby_inside(p, j) : 0;
+    rooms = inside ? rooms + u->ruby_added : 0;
+    if (inside && !must_end) {
+      /* (The spaces after a unit go with it: the opportunity is after them.) */
+      const bool before_space = p->units[j + 1].space && glayinline_lay_spaces_hang(p, &p->units[j + 1]);
+      const bool may_end = ok && j + 1 < limit
+          && ((u->emergency && !before_space) || (u->opportunity && (hyphenate || !u->hyphen)));
+      const bool over = kept - rooms > width;   /* the base alone does not fit */
+      if (may_end) {
+        const int64_t here = kept - begun + glayinline_lay_ruby_pieces(p, start, j + 1, NULL, NULL)
+            + glayinline_lay_ruby_hung(&reach, j + 1);
+        fit = here > INT32_MAX ? INT32_MAX : (GFNT_F26Dot6)here;
+        if (fit > width && first_over == SIZE_MAX) first_over = j;
+      }
+      if (over && fit <= width) fit = width + 1;
+      if (!over && (!may_end || fit > width)) continue;
     }
     if (ok && bounded && u->emergency && j + 1 < limit
         && (fit <= width || (glayinline_lay_going(p, j + 1) && (int64_t)fit + u->line_trail <= width))) {
@@ -297,6 +328,12 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     }
     if (bounded && fit > width && !cands && have_emergency && emergency_at < j) {
       result.end = emergency_at + 1;
+      break;
+    }
+    if (bounded && fit > width && !cands && first_over != SIZE_MAX) {
+      /* Not one piece fits: the shortest goes on a line of its own. */
+      result.end = first_over + 1;
+      result.hyphen = p->units[first_over].opportunity && p->units[first_over].hyphen;
       break;
     }
     if (ok && bounded && fit > width && !cands && u->emergency && j + 1 < limit
@@ -478,11 +515,12 @@ static size_t count_group_lines(const LI_Paragraph * p, size_t start, size_t end
 }
 
 /** The width of the units [start, content_end) set from a line's start: its cloned lead edge, autospace, the
- *  text-spacing trims, and what ruby gives back to its neighbors; nothing is taken off the end. */
-static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_end, int64_t tab_origin) {
+ *  text-spacing trims, and what ruby gives back to its neighbors; nothing is taken off the end. The line ends before unit
+ *  @p end, which is what a base it divides goes by. */
+static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_end, size_t end, int64_t tab_origin) {
   int64_t width = 0;
   int64_t pos = 0;
-  LI_RubyReach reach = {0};
+  LI_RubyReach reach = {.line_end = end};
 
   if (content_end > start) {
     /* The cloned edges that a line repeats where it starts and where it ends inside an element. */
@@ -525,7 +563,7 @@ static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_
       pos -= taken;
     }
   }
-  return width;
+  return width + glayinline_lay_ruby_pieces(p, start, end, NULL, NULL);
 }
 
 /** Width of a candidate line, to hold to the room @p available less @p part, excluding collapsed hanging spaces and
@@ -541,7 +579,7 @@ static int64_t balanced_line_width_with(const LI_Paragraph * p, size_t start, si
   if (hyphenate && content_end > start && p->units[content_end - 1].hyphen) {
     hyphen = glayinline_lay_hyphen_room(p, &p->units[content_end - 1], &hyphen_part);
   }
-  width = units_width(p, start, content_end, tab_origin) + hyphen
+  width = units_width(p, start, content_end, end, tab_origin) + hyphen
       + glayinline_lay_over_with(p, start, content_end, part, with + hyphen_part);
   if (content_end > start) width += p->units[content_end - 1].line_trail;
   if (!hyphenate) {
@@ -1014,7 +1052,7 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     /* A forced break is an opportunity too: the line's content ends before it, and the mark can follow that. */
     if (!u->hard && !u->opportunity && x < p->unit_count) continue;
     const size_t content_end = without_ellipsis_spaces(p, start, x);
-    if (units_width(p, start, content_end, tab_origin)
+    if (units_width(p, start, content_end, x, tab_origin)
         + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps
         <= room.width) {
       best = content_end;
@@ -1031,7 +1069,7 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     /* (A cluster of the font's may be part of a grapheme cluster, as a number sign is of the one it begins.) */
     if (x < p->unit_count && !guni_break_at_codepoints(&graphemes, p->cps, p->length, p->units[x].cp_start)) continue;
     const size_t content_end = without_ellipsis_spaces(p, start, x);
-    if (units_width(p, start, content_end, tab_origin)
+    if (units_width(p, start, content_end, x, tab_origin)
         + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps
         <= room.width) return content_end;
   }

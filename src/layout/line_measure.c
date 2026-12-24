@@ -1096,7 +1096,7 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
 
   /* After the glyphs' rows, how far each base's ruby hangs over what is before it and after it. */
   GFNT_F26Dot6 * const ruby_over = ruby_reclaim + 2 * (p->glyph_count + 1);
-  LI_RubyReach reach = {0};
+  LI_RubyReach reach = {.line_end = end};
   for (size_t k = 0, i = 0; p->ruby_over_spaces && (k = glayinline_lay_next_annotation(p, k, start, end, &i)) != 0;) {
     if (p->annotations[i].unit_start >= start && p->annotations[i].unit_start < end) ruby_over[2 * i] = 0;
     if (p->annotations[i].unit_end > start && p->annotations[i].unit_end <= end) ruby_over[2 * i + 1] = 0;
@@ -1105,17 +1105,22 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   state.unit_end = end;
   state.available_width = width;
   state.top_y = top_y;
-  for (size_t j = start; j < end; j++) spacing_trim[j] = 0;
   for (size_t j = start; j < end; j++) {
     const Unit * unit = &p->units[j];
-    const PRun * run = &p->runs[unit->run];
-    int64_t trim_current = 0, trim_previous = 0;
-    GFNT_F26Dot6 refund_here = 0;
-
+    spacing_trim[j] = 0;
+    ew[j] = 0;   /* until it is measured, what it gives back of the ruby base that the line divides */
     if (unit->g_hi > unit->g_lo) {
       ruby_reclaim[unit->g_lo] = ruby_reclaim[unit->g_hi - 1] = 0;
       ruby_reclaim[p->glyph_count + 1 + unit->g_lo] = 0;
     }
+  }
+  glayinline_lay_ruby_pieces(p, start, end, ew, ruby_reclaim);
+  for (size_t j = start; j < end; j++) {
+    const Unit * unit = &p->units[j];
+    const PRun * run = &p->runs[unit->run];
+    int64_t trim_current = 0, trim_previous = 0;
+    GFNT_F26Dot6 refund_here = ew[j];
+
     /* Ruby that hangs over a neighbor gives back that much of its base's room: over this unit, the one after a base,
      * or over the one before, now that its base begins here. */
     LI_RubyGive ruby;

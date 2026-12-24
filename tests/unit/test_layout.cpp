@@ -24641,7 +24641,7 @@ TEST(LayoutBlockEllipsis, AMarkInsideADividedRubyBaseCutsTheAnnotationToTheKeptP
   for (const Case & c : {Case{"aa bb\ncc dd ee", 9, "r s", 0.5}, Case{"aa bb\ncc dd ee", 9, "r s t u", 0.5},
            Case{"aa bb\ncc dd ee", 9, "rrr s", 0.5}, Case{"aa bb\ncc dd ee", 9, "rrr s", 1},
            Case{"aa bb\ncc dd ee", 9, "rrrr s", 1}, Case{"aa bb cc dd ee", 6.5, "r s", 0.5},
-           Case{"aa bb cc dd ee", 6.5, "r s t u", 0.5}, Case{"aa bb cc dd ee", 7.5, "rrrr s", 1}}) {
+           Case{"aa bb cc dd ee", 6.5, "r s t u", 0.5}, Case{"aa bb cc dd ee", 9, "rrrr sss", 1}}) {
     const std::string text = c.text;
     const char * annotation = c.annotation;
     GLAYINLINE_TextSpan plain = plain_span(font, text.size());
@@ -24682,9 +24682,8 @@ TEST(LayoutBlockEllipsis, AMarkInsideADividedRubyBaseCutsTheAnnotationToTheKeptP
     const GLAYINLINE_Line & line = para.layout.lines[0];
     EXPECT_EQ(line.end, 8u) << annotation << ": the forced break or hanging space ends the mark's line";
     EXPECT_EQ(para.layout.lines[1].start, 8u) << annotation;
-    // The space after "bb" is removed with the mark in, so a piece that widens the base stands over that much less, half of it before "bb".
-    const bool wider = c.width == 7.5;
-    EXPECT_EQ(mark_pos(line, cut), first.layout.lines[0].extent + (wider ? kSpace / 2 : 0)) << annotation << " " << c.size;
+    // The space after "bb" is in its piece neither way: it hangs, or is removed with the mark in.
+    EXPECT_EQ(mark_pos(line, cut), first.layout.lines[0].extent) << annotation << " " << c.size;
     ASSERT_EQ(line.annotation_count, 1u) << annotation;
     const GLAYINLINE_LineAnnotation & a = line.annotations[0];
     EXPECT_EQ(annotation_glyphs(a), kept) << annotation << " " << c.size << ": divided as without the mark";
@@ -24702,7 +24701,6 @@ TEST(LayoutBlockEllipsis, AMarkInsideADividedRubyBaseCutsTheAnnotationToTheKeptP
       EXPECT_EQ(a.box.x, kept_box.x) << c.text << " " << annotation << " " << c.size;
     }
     else {
-      // Without the mark it would be centered over "bb " and the space that hangs; with it, over "bb" alone.
       EXPECT_NEAR(a.box.x + a.box.width / 2, (bb_lo + bb_hi) / 2, 1) << c.text << " " << annotation << " " << c.size
           << ": centered over bb";
     }

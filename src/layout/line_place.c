@@ -189,7 +189,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         }
         /* Ruby's room around a base is not the glyph's own: what is left of its first glyph is before the glyph. */
         if (slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count
-            && p->units[pg->unit].ruby_added) {
+            && (p->units[pg->unit].ruby_added || state->ruby_reclaim[p->glyph_count + 1 + g] || state->ruby_reclaim[g])) {
           const Unit * unit = &p->units[pg->unit];
           const bool rtl = (p->runs[unit->run].level & 1) != 0;
           const GFNT_F26Dot6 left = rtl ? unit->ruby_added - unit->ruby_lead : unit->ruby_lead;

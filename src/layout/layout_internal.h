@@ -182,6 +182,16 @@ typedef struct {
   size_t box_first, box_count;   // its boxes among the merged annotation's
 } PMergePart;
 
+/**
+ * What the units of a divisible base before one of them hold: their widths without the room of its annotations and of those
+ * further out, that room, and the edges of the boxes in the base that begin or end before it. And, of the unit itself, the
+ * part of that room that is before it.
+ */
+typedef struct {
+  int64_t width, part, room, edges;
+  GFNT_F26Dot6 lead;
+} LI_BaseSum;
+
 /** One base of a spanning or merged annotation: where it ends, and how it is spread. */
 typedef struct {
   size_t cp_end;
@@ -213,6 +223,10 @@ typedef struct {
   GFNT_F26Dot6 alternate_advance;
   double alternate_ascent, alternate_descent;
   GFNT_F26Dot6 base_edges; ///< The inline-axis edges inside its bases, on the first of the annotations over one base.
+  LI_BaseSum * base_sums;  // on that one, where a soft wrap may divide the base: an entry a unit, and one past them
+  LI_Length * text_sums;   // over such a base: the advance of its text before each of its units, and of all
+  size_t * text_cuts;      // and where that text may be divided, in order: code points of it
+  size_t text_cut_count;
 } PAnnotation;
 
 /** Where a word can be stretched: the units it is shaped as, and what a tatweel there measures. */
@@ -396,6 +410,7 @@ struct LI_Paragraph {
   size_t * annotation_order, * annotation_ends;
   size_t annotation_leaves;
   bool ruby_over_spaces;   // some ruby wider than its base is `ruby-overhang: spaces`
+  bool ruby_divisible;     // a soft wrap may divide some ruby base: it has PAnnotation::base_sums
   size_t * hidden_ruby; ///< The indices of the rubies that are not shown.
   size_t hidden_ruby_count;
   LI_Part * hyphen_part;       // per span: what the grid leaves out of hyphen_width
@@ -1217,6 +1232,28 @@ GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char
 size_t glayinline_lay_annotation_split(const PAnnotation * a, size_t base_cp);
 void glayinline_lay_ruby_unit_space(const LI_Paragraph * p, const PAnnotation * annotation, size_t unit,
     GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
+/** The same of the piece [@p lo, @p hi) of the base, by itself. */
+void glayinline_lay_ruby_unit_space_in(const LI_Paragraph * p, const PAnnotation * annotation, size_t lo, size_t hi,
+    size_t unit, GFNT_F26Dot6 extra, GFNT_F26Dot6 * lead, GFNT_F26Dot6 * trail);
+
+/** Note where the text of @p a, over a base that a soft wrap may divide, is divided itself, and its advance up to each unit. */
+GLAYINLINE_Result glayinline_lay_ruby_note_text(const GLAYINLINE_Allocator * allocator, PAnnotation * a);
+/** Whether the line of units [@p start, @p end) holds a piece of the base of @p head that a soft wrap made. */
+bool glayinline_lay_ruby_divided(const LI_Paragraph * p, const PAnnotation * head, size_t start, size_t end);
+/** Of such a line, the unit its piece of the base ends before where that ends the line: past it are spaces that hang. Else SIZE_MAX. */
+size_t glayinline_lay_ruby_piece_end(const LI_Paragraph * p, const PAnnotation * head, size_t start, size_t end);
+/**
+ * By how much the line of units [@p start, @p end) is wider than its units add up to, for the bases it divides: each piece
+ * is as wide as the wider of itself and its piece of the annotations, not as its share of the whole base. With
+ * @p narrower and @p reclaim, what each unit gives back for that is added to them, less than nothing where it takes more:
+ * by unit, and by glyph as glayinline_lay_measure_line() has it.
+ */
+int64_t glayinline_lay_ruby_pieces(const LI_Paragraph * p, size_t start, size_t end, GFNT_F26Dot6 * narrower,
+    GFNT_F26Dot6 * reclaim);
+/** Where the outermost divisible base that goes on after unit @p unit ends, or 0 where none does. */
+size_t glayinline_lay_ruby_inside(const LI_Paragraph * p, size_t unit);
+/** Where the outermost base ends that a soft wrap before unit @p start divides, or 0 where it divides none. */
+size_t glayinline_lay_ruby_goes_on(const LI_Paragraph * p, size_t start);
 
 /**
  * Whether there is a justification opportunity between unit @p j of @p p and the next before @p hi that is not passed over
@@ -1253,6 +1290,13 @@ typedef struct {
   int64_t given;        // how much of it the base before it hangs over
   size_t ends;          // @c after, for the gives at this unit
   int64_t given_now, before, sum;
+  size_t line_start;
+  size_t line_end;      // the unit the line ends before, where that is known, or 0: a base it divides hangs over nothing
+  /* What the divisible bases begun on the line hang over what is before them, which a line that ends inside one takes back. */
+  struct {
+    size_t unit_end;
+    GFNT_F26Dot6 amount;
+  } hung[4];
 } LI_RubyReach;
 /** Room a base gives back: unit @c base is @c amount narrower, on its logical end where @c at_end. */
 typedef struct {
@@ -1260,6 +1304,10 @@ typedef struct {
   GFNT_F26Dot6 amount;
   bool at_end;
 } LI_RubyGive;
+/** Note a give of the line, for glayinline_lay_ruby_hung(). */
+void glayinline_lay_ruby_note_give(const LI_Paragraph * p, LI_RubyReach * at, const LI_RubyGive * give);
+/** What bases that go on after a line that ends before unit @p end were let hang over, which such a line takes back. */
+int64_t glayinline_lay_ruby_hung(const LI_RubyReach * at, size_t end);
 /** Go to unit @p unit of a line from @p line_start: before its gives, and before glayinline_lay_ruby_past() of it. */
 void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t unit, LI_RubyReach * at);
 /** Go past unit @p unit, which takes @p advance on the line. */

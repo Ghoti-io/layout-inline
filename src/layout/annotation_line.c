@@ -1029,10 +1029,14 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     goto done;
   }
   GFNT_F26Dot6 before = 0, after = 0;
+  size_t column_end = base_end;
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_RUBY) {
-    glayinline_lay_ruby_overhang(p, glayinline_lay_ruby_head(p, source), line_lo, line_hi, reclaim, &before, &after);
+    const PAnnotation * head = glayinline_lay_ruby_head(p, source);
+    const size_t unit_end = glayinline_lay_ruby_piece_end(p, head, line_lo, line_hi);
+    glayinline_lay_ruby_overhang(p, head, line_lo, line_hi, reclaim, &before, &after);
+    if (unit_end > head->unit_start && unit_end < line_hi) column_end = p->cp_byte[p->units[unit_end - 1].cp_end];
   }
-  if (!line_base_extent(p, bases, base_start, base_end, source->descriptor.base_box, rtl ? after : before, rtl ? before : after,
+  if (!line_base_extent(p, bases, base_start, column_end > base_start ? column_end : base_end, source->descriptor.base_box, rtl ? after : before, rtl ? before : after,
           &lo, &hi)) {
     lo = base_line->offset - (rtl ? after : before);
     hi = base_line->offset + (rtl ? before : after);

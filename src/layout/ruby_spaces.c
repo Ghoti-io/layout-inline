@@ -32,6 +32,8 @@
 
 #include <ghoti.io/unicode/char.h>
 
+#include <string.h>
+
 /** Whether unit @p j is spaces and nothing else: white space that was kept, U+00A0, or another space separator. */
 static bool is_space(const LI_Paragraph * p, size_t j) {
   const Unit * u = &p->units[j];
@@ -106,19 +108,20 @@ static int64_t wanted(const LI_Paragraph * p, const PAnnotation * head, bool end
   return most;
 }
 
-/** The next head over spaces that ends (@p end) or begins at boundary @p at, as glayinline_lay_next_annotation(). */
-static size_t next_head(const LI_Paragraph * p, size_t k, size_t at, bool end, size_t * index) {
+/** The next head over spaces, not divided by the line, that ends (@p end) or begins at boundary @p at, as glayinline_lay_next_annotation(). */
+static size_t next_head(const LI_Paragraph * p, const LI_RubyReach * line, size_t k, size_t at, bool end, size_t * index) {
   while ((k = glayinline_lay_next_annotation(p, k, at, at, index)) != 0) {
     const PAnnotation * a = &p->annotations[*index];
     if ((end ? a->unit_end : a->unit_start) == at && a->unit_end > a->unit_start
-        && glayinline_lay_ruby_head(p, a) == a && glayinline_lay_ruby_over_spaces(p, a)) return k;
+        && glayinline_lay_ruby_head(p, a) == a && glayinline_lay_ruby_over_spaces(p, a)
+        && !glayinline_lay_ruby_divided(p, a, line->line_start, line->line_end)) return k;
   }
   return 0;
 }
 
-static int64_t wanted_at(const LI_Paragraph * p, size_t at, bool end) {
+static int64_t wanted_at(const LI_Paragraph * p, const LI_RubyReach * line, size_t at, bool end) {
   int64_t all = 0;
-  for (size_t k = 0, i = 0; (k = next_head(p, k, at, end, &i)) != 0;) all += wanted(p, &p->annotations[i], end);
+  for (size_t k = 0, i = 0; (k = next_head(p, line, k, at, end, &i)) != 0;) all += wanted(p, &p->annotations[i], end);
   return all;
 }
 
@@ -138,6 +141,8 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
   at->phase = 0;
   at->before = at->given_now = 0;
   at->ends = 0;
+  at->line_start = line_start;
+  if (p->ruby_divisible && unit <= line_start) memset(at->hung, 0, sizeof at->hung);
   if (!p->ruby_over_spaces) return;
   if (unit <= line_start) {
     at->blank = at->blank_part = at->given = 0;
@@ -149,7 +154,7 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
   const bool space = !base && is_space(p, unit);
   const bool apart = parted(p, unit);
   int64_t part = !base && !space && !apart && !annotated(p, unit, true) ? blank_of_mark(p, unit, false) : 0;
-  const int64_t wants = base && !apart ? wanted_at(p, unit, false) : 0;
+  const int64_t wants = base && !apart ? wanted_at(p, at, unit, false) : 0;
 
   /* A closing mark is trimmed by what comes after it. */
   if (glayinline_lay_text_spacing_half_ic(p, unit - 1) > 0
@@ -173,7 +178,7 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
       }
       if (wants) {
         /* Another ruby wants the same spaces: each takes what the other leaves, and half where both want more. */
-        const int64_t mine = wanted_at(p, at->after, true);
+        const int64_t mine = wanted_at(p, at, at->after, true);
         if (mine + wants > room) {
           room = room - wants > room / 2 ? room - wants : mine < room / 2 ? mine : room / 2;
         }
@@ -184,7 +189,7 @@ void glayinline_lay_ruby_reach(const LI_Paragraph * p, size_t line_start, size_t
     if (!on) at->after = 0;
   }
   if (wants) {
-    int64_t taken = at->ends ? wanted_at(p, at->ends, true) : 0;
+    int64_t taken = at->ends ? wanted_at(p, at, at->ends, true) : 0;
     if (taken > at->given_now) taken = at->given_now;
     at->before = at->blank - taken;
   }
@@ -195,7 +200,7 @@ bool glayinline_lay_ruby_give_spaces(const LI_Paragraph * p, size_t unit, LI_Rub
 
   while (at->phase == 1) {
     /* The bases that end where the spaces begin share them, each what those before it leave. */
-    if (!at->ends || !(at->cursor = next_head(p, at->cursor, at->ends, true, &i))) {
+    if (!at->ends || !(at->cursor = next_head(p, at, at->cursor, at->ends, true, &i))) {
       if (at->ends) at->given = at->given_now;
       at->phase = 2;
       at->cursor = 0;
@@ -210,7 +215,7 @@ bool glayinline_lay_ruby_give_spaces(const LI_Paragraph * p, size_t unit, LI_Rub
     *give = (LI_RubyGive){i, at->ends - 1, (GFNT_F26Dot6)(has - had), true};
     return true;
   }
-  while (at->before > at->sum && (at->cursor = next_head(p, at->cursor, unit, false, &i)) != 0) {
+  while (at->before > at->sum && (at->cursor = next_head(p, at, at->cursor, unit, false, &i)) != 0) {
     int64_t want = wanted(p, &p->annotations[i], false);
     if (want > at->before - at->sum) want = at->before - at->sum;
     at->sum += want;
@@ -228,7 +233,7 @@ void glayinline_lay_ruby_past(const LI_Paragraph * p, size_t unit, int64_t advan
   if (annotated(p, unit, false)) {
     size_t i;
     at->blank = at->blank_part = at->given = 0;
-    at->after = next_head(p, 0, unit + 1, true, &i) ? unit + 1 : 0;
+    at->after = next_head(p, at, 0, unit + 1, true, &i) ? unit + 1 : 0;
     return;
   }
   if (is_space(p, unit)) {

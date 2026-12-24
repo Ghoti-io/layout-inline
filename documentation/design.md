@@ -539,9 +539,17 @@ text as the base's code points before the break, the later of two as near: the p
 specification recommends, and annotation text with no opportunity stays whole, on the first piece. An annotation
 may have its own `white-space-collapse` and `text-wrap-mode` (`has_white_space`, its `rt`'s): its text is collapsed as
 its own says, and one that does not wrap has no soft wrap opportunity, so it is never divided. Each piece of a base
-that a forced break divides is on a line of its own, so it is widened to its widest piece of the annotations, by their
-`ruby-align` over that piece, as a whole base is to its widest annotation; nothing of it hangs before the line's start
-(layout's case: `<rb>XX<br>YY</rb><rt>pppppppp</rt>`). A fragment assigned no annotation text has no ruby track. Nested
+is on a line of its own, a ruby by itself (`ruby_pieces.c`, `RubyPieces`): it is widened to its widest piece of the
+annotations, by their `ruby-align` over that piece, as a whole base is to its widest annotation; it hangs over nothing
+beside it, though a whole base may (layout's case: `<rb>XX<br>YY</rb><rt>pppppppp</rt>`). The spaces that
+hang at the line's end are in neither the piece of the base nor the pieces of the annotations; an annotation is over the
+rest. The room of a whole base is in its units'
+widths from the start, and the room of a piece is known only with both ends of its line, so where a line is broken or
+measured the units' own rooms are taken off and the piece's put on; min-content is that of the pieces, as it is of words.
+The breaker cannot stop at the first place in a base that does not fit, since the base may fit whole where a piece of it
+with a long word over it does not: it takes the last place that fits, until the base alone is too wide. In a base an
+overflow-wrap break is never before a space, whose share of the annotation would go to the next line. The repeated edges
+of a box with cloned decorations that a line divides are not counted in the width of the piece they are in. A fragment assigned no annotation text has no ruby track. Nested
 ranges are clipped to the fragment and a nested ruby whose reading text maps to
 no codepoints on that fragment is also omitted. A point hit on a
 top-level track maps to an edge of its base range; range rectangles cover selected

@@ -64,6 +64,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
   int64_t end_part = 0;   /* what end_extra leaves out */
   size_t hang_from = 0;   /* past the last unit of the stretch that does not hang */
   LI_RubyReach reach = {0};
+  size_t goes_on = 0;   /* where the ruby base ends that the stretch starts in */
+  int64_t begun = 0;    /* and what its last piece has added */
 
   if (!p || !out) {
     return GLAYINLINE_ERR_INVALID;
@@ -72,11 +74,13 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     const Unit * u = &p->units[j];
     int64_t trim_current = 0, trim_previous = 0;
     int64_t shown;
-    /* Whether a stretch ends at this unit: the room a cloned end edge takes counts where one does. */
+    const bool inside = p->ruby_divisible && j + 1 < p->unit_count && glayinline_lay_ruby_inside(p, j);
+    /* Whether a stretch ends at this unit: the room a cloned end edge takes counts where one does. (In a ruby base, whose
+     * spaces are part of its share, they stay with what is before them, as where a line is broken.) */
     const bool ends = u->hard || u->opportunity
         || ((glayinline_lay_unit_rules(p, u)->overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
              || glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
-            && u->emergency);
+            && u->emergency && !(inside && p->units[j + 1].space && glayinline_lay_spaces_hang(p, &p->units[j + 1])));
 
     if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */
 
@@ -95,8 +99,12 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     if (p->annotation_count) {
       LI_RubyGive ruby;
       glayinline_lay_ruby_reach(p, seg, j, &reach);
-      while (glayinline_lay_ruby_giveback(p, seg, j, &reach, &ruby)) total -= ruby.amount;
+      while (glayinline_lay_ruby_giveback(p, seg, j, &reach, &ruby)) {
+        total -= ruby.amount;
+        glayinline_lay_ruby_note_give(p, &reach, &ruby);
+      }
       glayinline_lay_ruby_past(p, j, unit_width, &reach);
+      if (j + 1 == goes_on) total += begun = glayinline_lay_ruby_pieces(p, seg, goes_on, NULL, NULL);
     }
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       hang_from = j + 1;
@@ -127,16 +135,21 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
       if (trim_end && shown >= trim_end) shown -= trim_end;
     }
+    /* A stretch that ends in a ruby base is as wide as its piece of it; one that has not ended there yet says nothing. */
+    if (inside && ends) {
+      shown += glayinline_lay_ruby_pieces(p, seg, j + 1, NULL, NULL) - begun + glayinline_lay_ruby_hung(&reach, j + 1);
+    }
     if (shown > INT32_MAX || shown < INT32_MIN) return GLAYINLINE_ERR_INVALID;
     const int64_t ended = fit_part + hung_part + hyphen_part + (ends ? end_part : 0);
-    if (whole_width(shown, ended) > widest) {
+    if ((!inside || ends) && whole_width(shown, ended) > widest) {
       widest = whole_width(shown, ended);
     }
     if (ends) {
-      total = fit = fit_part = end_extra = end_part = 0;
+      total = fit = fit_part = end_extra = end_part = begun = 0;
       hang_from = j + 1;
       line_start = true;
       seg = j + 1;
+      goes_on = p->ruby_divisible ? glayinline_lay_ruby_goes_on(p, seg) : 0;
     }
     else line_start = false;
   }
