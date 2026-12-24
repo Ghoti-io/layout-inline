@@ -2065,6 +2065,14 @@ typedef struct GLAYINLINE_LineAnnotation {
    */
   const struct GLAYINLINE_BoxPiece * boxes;
   size_t box_count;
+  /**
+   * Under `ruby-align: space-around`, the room its column has along the line before the text and after it, toward the
+   * smaller coordinate and the greater: the half share of the text's own spread at each end (CSS Ruby 1, 4.3), outside `box`
+   * and the runs. A decoration of the text covers it. Both 0 under any other alignment, where what is left of the column is no part of
+   * the text, and where the text fills it.
+   */
+  double room_before;
+  double room_after; ///< See @p room_before.
 } GLAYINLINE_LineAnnotation;
 
 /**

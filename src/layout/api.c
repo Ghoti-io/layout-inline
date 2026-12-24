@@ -1437,6 +1437,8 @@ static const GLAYINLINE_LineAnnotation * annotations_out(Cursor * c, const LI_Li
     a->position = in[i].position;
     a->annotation_index = in[i].annotation_index;
     a->vertical = in[i].vertical;
+    a->room_before = from26(in[i].lead, c->scale);
+    a->room_after = from26(in[i].trail, c->scale);
     a->child_count = in[i].child_count;
     a->part_count = in[i].part_count;
     if (in[i].part_count) {

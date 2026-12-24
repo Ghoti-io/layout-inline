@@ -20463,6 +20463,10 @@ TEST(LayoutRubyAlign, AnAnnotationNarrowerThanItsBaseIsSpreadBetweenItsCJKCharac
     ASSERT_EQ(a.runs[0].glyph_count, 2u);
     EXPECT_EQ(a.runs[0].glyphs[0].x, (GFNT_F26Dot6)(c.x0 * kLetter)) << c.text << " " << c.align;
     EXPECT_EQ(a.runs[0].glyphs[1].x, (GFNT_F26Dot6)(c.x1 * kLetter)) << c.text << " " << c.align;
+    // What space-around leaves at the ends is the text's; what the other alignments leave there is not.
+    const bool around = c.align == GLAYINLINE_ANNOTATION_ALIGN_SPACE_AROUND;
+    EXPECT_EQ(a.room_before, around ? a.box.x : 0) << c.text << " " << c.align;
+    EXPECT_EQ(a.room_after, around ? 4 * kLetter - a.box.x - a.box.width : 0) << c.text << " " << c.align;
   }
 }
 
