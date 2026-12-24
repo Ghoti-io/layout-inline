@@ -781,6 +781,8 @@ int64_t glayinline_lay_part_steps(int64_t part);
 int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
 /** glayinline_lay_over() and glayinline_lay_room_over() for a paragraph with objects, edges or a tolerance. */
 int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
+/** glayinline_lay_room_over() for what a line fills of its room, and not for whether it fits: the tolerance is no part of it. */
+int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part);
 /**
  * What the width of the units [start, end) with the cloned end edge after them, summed on the grid, is short of when it is held to a
  * room that leaves @p width_part out: the least number of steps with which one is no wider than the other exactly when their

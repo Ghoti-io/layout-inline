@@ -1311,8 +1311,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
   }
   state.solid_end = state.hang_from;
   /* Before a forced break, or at the text's end, preserved spaces hang only as far as they do not fit (css-text-3 4.1.2 and
-   * 8.1); U+3000 of other white space before them hangs only if all of them do. (An annotation's text is measured apart
-   * from the rest of it, and its end is no such break.) */
+   * 8.1); white space of another kind before them, which hangs whether it fits or not, does so only if all of them do. (An
+   * annotation's text is measured apart from the rest of it, and its end is no such break.) */
   if (!p->options.annotation_text && state.hang_from < end
       && (end == p->unit_count || glayinline_lay_ends_line(&p->units[end - 1]))) {
     size_t stop = end;
@@ -1321,12 +1321,23 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     const int64_t edges = glayinline_lay_hung_edges(p, start, state.hang_from, end, &edges_part);
 
     if (stop > start && stop > state.hang_from && glayinline_lay_space_may_fit(p, &p->units[stop - 1])) {
+      size_t may_from = stop;   // where those that may fit begin: what is before them has its room first
+      while (may_from > state.hang_from && glayinline_lay_space_may_fit(p, &p->units[may_from - 1])) may_from--;
       if (state.hang_from > start) solid = p->units[state.hang_from - 1].line_trail;
       for (size_t j = start; j < state.hang_from; j++) solid += ew[j];
-      for (size_t j = state.hang_from; j < stop; j++) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
-      const int64_t room_left = width - (solid + edges + glayinline_lay_room_over(p, start, state.hang_from, end, room.part));
-      if (blank > 0 && blank <= room_left) state.hang_from = stop;
-      else if (blank > 0 && room_left > 0) state.held = (GFNT_F26Dot6)room_left;
+      for (size_t j = state.hang_from; j < may_from; j++) solid += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
+      for (size_t j = may_from; j < stop; j++) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
+      const int64_t filled = solid + edges;
+      const int64_t over = glayinline_lay_room_over(p, start, state.hang_from, end, room.part);
+      if (blank > 0 && filled + blank + over <= width) state.hang_from = stop;
+      else if (blank > 0) {
+        /* Room no longer than what a line may be too long by is none: a room that was rounded has it. */
+        const int64_t left = width - (filled + glayinline_lay_filled_over(p, start, state.hang_from, end, room.part));
+        if (left > p->options.fit_tolerance / LI_PART_ONE) state.held = (GFNT_F26Dot6)left;
+        for (size_t j = state.hang_from; state.held && j < may_from; j++) {
+          state.held += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
+        }
+      }
     }
   }
   /* ... and a cloned end edge after the last unit that does not hang, where the line ends inside its element. */

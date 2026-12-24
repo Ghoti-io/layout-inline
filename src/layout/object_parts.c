@@ -127,15 +127,23 @@ int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j
       - glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j));
 }
 
-int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part) {
+/** glayinline_lay_objects_over() for a line that may be too long by @p tolerance. */
+static int64_t over_by(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part, int64_t tolerance) {
   if (end <= start) return 0;
   const int64_t rest = glayinline_lay_whole_rest(p, start, hang_from, end);
-  const int64_t tolerance = p->options.fit_tolerance;
   if (!rest && !tolerance && p->objects[end].objects == p->objects[start].objects) return 0;
   /* What is too long by the whole tolerance does not fit, and what is off by a slip is not too long. */
   const int64_t past = rest - width_part - (tolerance > PART_SLIP ? tolerance - PART_SLIP : PART_SLIP);
 
   return past > 0 ? (past + LI_PART_ONE - 1) / LI_PART_ONE : -(-past / LI_PART_ONE);
+}
+
+int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part) {
+  return over_by(p, start, hang_from, end, width_part, p->options.fit_tolerance);
+}
+
+int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part) {
+  return p->objects ? over_by(p, start, hang_from, end, width_part, 0) : 0;
 }
 
 /* --------------------------------------------------------------------------------- the layout given to the caller */

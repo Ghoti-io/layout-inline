@@ -19947,6 +19947,36 @@ TEST(LayoutBoxWhiteSpace, SpacesAreCollapsedAsTheirBoxSaysAndAcrossBoxes) {
 }
 
 /* As in Chromium 159 and Firefox 162: a space that collapsed after one that may not wrap still lets the line end. */
+TEST(LayoutHang, WhiteSpaceThatAlwaysHangsStaysWhereOneAfterItDoesNot) {
+  // CSS Text 4, 4.3.2: U+3000 that collapses hangs unconditionally, and preserved spaces before a forced break only as far as they
+  // do not fit. What hangs is at the end, so the U+3000 has its room until none of the spaces after it does
+  // (web-platform-tests, hanging-whitespace-003, and Chromium; Firefox takes the U+3000 for one of the spaces that may fit).
+  Font font({'A', ' ', 0x3000});
+  const struct {
+    int letters;
+    double extent;   // on a line of eight spaces' room; a letter and a U+3000 are two each
+  } cases[] = {{4, 8}, {3, 6}, {2, 4}, {1, 8}, {0, 6}};
+  for (const auto & k : cases) for (double tolerance : {0.0, 1.0 / 64, 3.0 / 64}) {   // the tolerance is no room that is left
+    SCOPED_TRACE(k.letters + tolerance);
+    const std::string text = std::string(static_cast<size_t>(k.letters), 'A') + "\u3000\u3000" + "  ";
+    const size_t at = text.size() - 2;
+    const std::vector<GLAYINLINE_TextSpan> spans = {plain_span(font, at), plain_span(font, 2)};
+    GLAYINLINE_InlineBox box = box_of(spans[0], 0, at, text.size());
+    box.has_white_space = true;
+    box.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    GLAYINLINE_ParagraphOptions options{};
+    options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+    options.boxes = &box;
+    options.box_count = 1;
+    options.fit_tolerance = tolerance;
+    Para para(text, spans, options);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(8 * kSpace), GLAYINLINE_OK);
+    ASSERT_EQ(para.layout.line_count, 1u);
+    EXPECT_EQ(para.layout.lines[0].extent, k.extent * kSpace);
+  }
+}
+
 TEST(LayoutBoxWhiteSpace, ASpaceThatCollapsedAfterOneThatMayNotWrapLetsTheLineEnd) {
   Font font({'a', 'b', ' '});
   const struct {
