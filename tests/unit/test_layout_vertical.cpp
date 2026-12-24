@@ -202,6 +202,21 @@ TEST(LayoutVertical, UprightOrientationSetsLatinOnItsVerticalAdvance) {
   EXPECT_EQ(line.runs[1].glyphs[1].advance, px(90)) << "B down";
 }
 
+/* "Typographic character units from vertical scripts are typeset with their intrinsic orientation" under `upright` (CSS Writing Modes 4, 5.1):
+   Mongolian and Phags-pa, whose horizontal form is a quarter turn from it, are turned as in mixed text, with Mongolian's marks. */
+TEST(LayoutVertical, UprightOrientationTurnsAScriptThatIsWrittenDown) {
+  Font font;
+  for (const char * text : {"\u182E\u1823", "\u182E \u1823", "\u1802", "\uA840\uA841"}) {
+    for (GLAYINLINE_TextOrientation orientation : {GLAYINLINE_ORIENT_UPRIGHT, GLAYINLINE_ORIENT_MIXED}) {
+      Para para(font, text, GLAYINLINE_WRITING_VERTICAL_LR, orientation);
+      ASSERT_EQ(para.lay(px(600)), GLAYINLINE_OK);
+      const GLAYINLINE_Line & line = para.layout.lines[0];
+      ASSERT_EQ(line.run_count, 1u);
+      EXPECT_EQ(line.runs[0].orientation, GLAYINLINE_ORIENT_RUN_CW) << text;
+    }
+  }
+}
+
 TEST(LayoutVertical, SidewaysOrientationTurnsEverything) {
   Font font;
   const std::string text = std::string(kJi) + "AB";

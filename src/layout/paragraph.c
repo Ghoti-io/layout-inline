@@ -3238,6 +3238,10 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           /* (A character that collapsing removed does not come between the two beside it.) */
           cs->ori[i] = cs->ori[i - 1];
         }
+        else if (i > 0 && cs->cps[i] == 0x20 && cs->ori[i - 1] == ORI_SIDEWAYS && glayinline_lay_turned_script(cs->cps[i - 1])
+            && glayinline_lay_orientation_of(p, &spans[sp].style) == GLAYINLINE_ORIENT_UPRIGHT) {
+          cs->ori[i] = ORI_SIDEWAYS; /* a space is of the script of the word it follows, which lies on its side in upright text too */
+        }
         else if (glayinline_lay_orientation_of(p, &spans[sp].style) == GLAYINLINE_ORIENT_MIXED_PANGO
             && (cs->cps[i] == 0x261D || (cs->cps[i] >= 0x2795 && cs->cps[i] <= 0x2797) || cs->cps[i] == 0x27B0
                 || cs->cps[i] == 0x27BF)) {

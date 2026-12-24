@@ -89,6 +89,13 @@ bool glayinline_lay_inherits_orientation(uint32_t cp) {
   return (guni_general_category_mask(cp) & GUNI_GC_MASK_M) != 0;
 }
 
+bool glayinline_lay_turned_script(uint32_t cp) {
+  const GUNI_Script script = guni_script(cp);
+
+  /* (The marks the two share are of the script Common, and in Mongolian's block.) */
+  return script == GUNI_SCRIPT_MONGOLIAN || script == GUNI_SCRIPT_PHAGS_PA || (cp >= 0x1800 && cp <= 0x180F);
+}
+
 /** How a character sits in vertical text, by the paragraph's orientation option and UAX #50. */
 static uint8_t char_orientation_of_class(const LI_Paragraph * p, const LI_TextStyle * style, uint32_t cp);
 
@@ -134,7 +141,7 @@ static uint8_t char_orientation_of_class(const LI_Paragraph * p, const LI_TextSt
     return ORI_SIDEWAYS;
   }
   if (orientation == GLAYINLINE_ORIENT_UPRIGHT) {
-    return ORI_UPRIGHT;
+    return glayinline_lay_turned_script(cp) ? ORI_SIDEWAYS : ORI_UPRIGHT;
   }
   if (orientation == GLAYINLINE_ORIENT_MIXED_PANGO) {
     // Pango's natural gravity: UAX #50 with every transformed-rotated character turned whether

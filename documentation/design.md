@@ -800,7 +800,7 @@ half of (ascent - descent) before the axis so the em box is centred on it. `MIXE
 character by UAX #50 (`Tr` upright only when the face has a vertical form for it; `MIXED_PANGO` instead
 turns every `Tr` character and the few others Pango sets differently, 0 disagreements with Pango 1.56 over the
 54,174 non-mark BMP characters alone and between ideographs, `make check-oracle-orientation`) and lets marks,
-joiners and variation selectors follow their base; a run is a stretch of one script, one bidi level
+joiners and variation selectors follow their base; `UPRIGHT` turns Mongolian and Phags-pa all the same, whose intrinsic orientation that is (Writing Modes 4, 5.1); a run is a stretch of one script, one bidi level
 and one orientation. A span can set its own (`GLAYINLINE_TextStyle::text_orientation`, zero for the
 paragraph's; SVG's `glyph-orientation-vertical` maps onto it): an upright span's characters count as
 strong left to right in the bidirectional algorithm, as CSS Writing Modes 4 5.1 says of upright text,

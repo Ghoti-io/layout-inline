@@ -1296,6 +1296,13 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
 
 /* orientation.c */
 bool glayinline_lay_inherits_orientation(uint32_t cp);
+
+/**
+ * Whether @p cp is of a vertical script whose horizontal form is turned a quarter: `text-orientation: upright` sets one "with their intrinsic
+ * orientation" (CSS Writing Modes 4, 5.1), which is that of a line of it turned clockwise. The two are of the table in Appendix A of that text;
+ * the others there stand upright, or go up the line, which nothing sets.
+ */
+bool glayinline_lay_turned_script(uint32_t cp);
 /*
  * How @p cp sits in vertical text (ORI_UPRIGHT or ORI_SIDEWAYS), in @p out. A transformed-rotated character
  * is shaped both ways to see whether the face has a vertical form; a failure of that shaping (OOM
