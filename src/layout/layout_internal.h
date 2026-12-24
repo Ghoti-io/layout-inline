@@ -294,17 +294,19 @@ typedef struct {
   int64_t empty_before, empty_after; // of Unit.empty_before and Unit.empty_after
 } EdgeParts;
 
-/** What the units before a boundary hold of what the grid leaves out of them and of boxes' edges. */
+/** What the units before a boundary hold besides their own parts (LI_Paragraph.part_sums): objects, tabs and boxes' edges. */
 typedef struct {
-  int64_t parts;     // the units' Unit.part, summed
-  int64_t edges;     // the edges', summed
+  int64_t edges;     // what the grid leaves out of the edges, summed
   int64_t tab_edges; // `edges` where the last tab begins, after its own edge before it
   size_t objects;    // how many objects there are, and units with an edge
   size_t tab;        // one past the last tab, which ends at a stop: what was left out before it is in its width
 } ObjectSum;
 
 struct LI_Paragraph {
-  ObjectSum * objects;   // per unit boundary, unit_count + 1; NULL where the grid holds all of the text, with no object and no edge
+  /* The units' Unit.part, summed, per unit boundary, unit_count + 1 of them; NULL where the grid holds all of the text, with no
+   * object and no edge. Every scan of a line reads two for each unit, so what few texts have is apart. */
+  int64_t * part_sums;
+  ObjectSum * objects;   // per unit boundary too; NULL where part_sums is, or no unit is an object or a tab, or has an edge
   EdgeParts * edge_parts; // per unit; NULL where no edge leaves anything out
   int64_t trail_empty_part; // of trail_empty_width
   PBox * boxes;
@@ -792,7 +794,29 @@ static inline int64_t glayinline_lay_glyphs_part(const PGlyph * glyphs, size_t c
   return part;
 }
 /** What the units [start, end) of a line that starts at @p start leave out after the last tab among them. */
-int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end);
+static inline int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end) {
+  if (!p->part_sums || end <= start) return 0;
+  const size_t from = p->objects && p->objects[end].tab > start ? p->objects[end].tab : start;
+  return p->part_sums[end] - p->part_sums[from];
+}
+/** The whole steps in @p part, rounded down on both sides of 0. */
+static inline int64_t glayinline_lay_part_floor(int64_t part) {
+  /* From the least int64_t up, so that the division is a shift, without a branch. */
+  const uint64_t low = (uint64_t)1 << 63;
+  return (int64_t)(((uint64_t)part + low) / (uint64_t)LI_PART_ONE) - (int64_t)(low / (uint64_t)LI_PART_ONE);
+}
+/** The whole steps nearest to @p part, halves up. */
+static inline int64_t glayinline_lay_part_steps(int64_t part) {
+  return glayinline_lay_part_floor(part + LI_PART_ONE / 2);
+}
+/** What an exact length may be off by, the caller's having come through a product of doubles. */
+#define LI_PART_SLIP (LI_PART_ONE / 1024)
+/** The least number of steps that a line which leaves @p rest out is too long by in a room that leaves @p width_part out, both on the grid. */
+static inline int64_t glayinline_lay_past_steps(int64_t rest, LI_Part width_part, int64_t tolerance) {
+  /* What is too long by the whole tolerance does not fit, and what is off by a slip is not too long. */
+  const int64_t past = rest - width_part - (tolerance > LI_PART_SLIP ? tolerance - LI_PART_SLIP : LI_PART_SLIP);
+  return glayinline_lay_part_floor(past + LI_PART_ONE - 1);
+}
 /**
  * What the grid's width of the units [start, end) of a line that starts at @p start is short of their exact one, in LI_PART_ONE to
  * the step: more than a step either way where edges add up, each being its own nearest step. A cloned end edge is not in it.
@@ -802,10 +826,15 @@ int64_t glayinline_lay_line_rest(const LI_Paragraph * p, size_t start, size_t en
 int64_t glayinline_lay_whole_rest(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end);
 /** That of what is before the tab @p j's own glyph. */
 int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j);
-/** The whole steps nearest to @p part. */
-int64_t glayinline_lay_part_steps(int64_t part);
-/** The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. */
-int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j);
+/**
+ * The steps unit @p j takes beyond its width on a line that starts at @p start, where the parts add up to them. Every scan of
+ * a line's units asks it of each.
+ */
+static inline int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j) {
+  if (!p->part_sums) return 0;
+  return glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j + 1))
+      - glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j));
+}
 /**
  * glayinline_lay_over() and glayinline_lay_room_over() where the grid leaves something out or there is a tolerance: @p with is what it
  * leaves out of what stands on the line besides, a hyphen or a mark.
@@ -821,17 +850,23 @@ int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t 
  * be too long (::GLAYINLINE_ParagraphOptions::fit_tolerance).
  */
 static inline int64_t glayinline_lay_over(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part) {
-  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part, 0) : 0;
+  if (p->part_sums && !p->objects && end > start) {
+    /* Text alone, which the breaker asks of after each unit: the same as below without the edges. */
+    const int64_t part = glayinline_lay_line_part(p, start, end);
+    const int64_t rest = part - glayinline_lay_part_steps(part) * LI_PART_ONE;
+    return rest || p->options.fit_tolerance ? glayinline_lay_past_steps(rest, width_part, p->options.fit_tolerance) : 0;
+  }
+  return p->part_sums || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part, 0) : 0;
 }
 /** The same with something on the line besides, of which the grid leaves @p with out. */
 static inline int64_t glayinline_lay_over_with(const LI_Paragraph * p, size_t start, size_t end, LI_Part width_part,
     int64_t with) {
-  return p->objects || with || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part, with) : 0;
+  return p->part_sums || with || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, end, end, width_part, with) : 0;
 }
 /** The same of a whole line, of which what is from @p hang_from on hangs, but for its edges. */
 static inline int64_t glayinline_lay_room_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end,
     LI_Part width_part) {
-  return p->objects || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, hang_from, end, width_part, 0) : 0;
+  return p->part_sums || p->options.fit_tolerance ? glayinline_lay_objects_over(p, start, hang_from, end, width_part, 0) : 0;
 }
 /** Past the white space at @p at that a block ellipsis put before it takes away (css-overflow-4). */
 size_t glayinline_lay_past_ellipsis_spaces(const LI_Paragraph * p, size_t at);
@@ -845,17 +880,14 @@ void glayinline_lay_along_exact(const LI_Paragraph * p, const LI_Layout * engine
 /* break.c */
 /** The width of the tab @p j, @p pos from @p origin. */
 int64_t glayinline_lay_tab_width_at(const LI_Paragraph * p, size_t j, int64_t pos, int64_t origin);
+/** glayinline_lay_eff_width_at() of a tab. */
+int64_t glayinline_lay_tab_eff_width(const LI_Paragraph * p, size_t start, size_t j, int64_t pos, int64_t origin);
 /** The width of unit @p j on a line that starts at unit @p start, @p pos from @p origin: a tab goes to the next stop. */
 static inline int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, size_t start, size_t j, int64_t pos,
     int64_t origin) {
   const Unit * u = &p->units[j];
-  if (u->tab) {
-    /* It goes to its stop from where what is before it ends, to the nearest step. */
-    if (glayinline_lay_tab_stop(p, u) <= 0) return glayinline_lay_tab_width_at(p, j, pos, origin) + glayinline_lay_unit_steps(p, start, j);
-    const int64_t by = p->objects ? glayinline_lay_part_steps(glayinline_lay_tab_rest(p, start, j)) : 0;
-    return glayinline_lay_tab_width_at(p, j, pos + by, origin) - by;
-  }
-  return (int64_t)u->width + u->edge_before + u->edge_after + (p->objects ? glayinline_lay_unit_steps(p, start, j) : 0);
+  if (u->tab) return glayinline_lay_tab_eff_width(p, start, j, pos, origin);
+  return (int64_t)u->width + u->edge_before + u->edge_after + (p->part_sums ? glayinline_lay_unit_steps(p, start, j) : 0);
 }
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
 /** Whether a line after @p run successive lines ended at hyphenation points may end at one (hyphenate-limit-lines). */

@@ -922,6 +922,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   }
   const GLAYINLINE_Allocator * allocator = p->allocator;
 
+  allocator->free_fn(allocator->ctx, p->part_sums);
   allocator->free_fn(allocator->ctx, p->objects);
   allocator->free_fn(allocator->ctx, p->edge_parts);
   for (size_t i = 0; i < p->annotation_count; i++) {

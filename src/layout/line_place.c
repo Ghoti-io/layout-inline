@@ -129,7 +129,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
             part += unit->space_kern.part;
           }
         }
-        if (p->objects && slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count) {
+        if (p->part_sums && slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count) {
           const Unit * unit = &p->units[pg->unit];
 
           if (glayinline_lay_tab_stop(p, unit) > 0) {
@@ -149,7 +149,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
             }
           }
         }
-        else if (p->objects && slice->src == p->glyphs && glyphs != &slice->src[g] && q == 0) {
+        else if (p->part_sums && slice->src == p->glyphs && glyphs != &slice->src[g] && q == 0) {
           /* The first glyph of a stroke has the steps of the units it stands for: the line is measured with them. */
           const KPoint * point = &p->kpoints[state->gk[g] - 1];
           const int64_t steps = glayinline_lay_part_steps(glayinline_lay_line_part(p, state->unit_start, point->hi + 1))

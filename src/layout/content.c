@@ -101,7 +101,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       hang_from = j + 1;
       fit = total;
-      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
+      if (p->part_sums) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       if (!u->hard && !u->space && !glayinline_lay_preformatted(p, u)
@@ -195,7 +195,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (!u->hard && (!u->space || !glayinline_lay_spaces_hang(p, u))) {
       hang_from = j + 1;
       fit = total;
-      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
+      if (p->part_sums) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
       end_extra = u->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;
@@ -216,7 +216,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     if (spaced > fit && line_ends) {
       hang_from = spaced_to;
       fit = spaced;
-      if (p->objects) fit_part = glayinline_lay_line_rest(p, seg, spaced_to);
+      if (p->part_sums) fit_part = glayinline_lay_line_rest(p, seg, spaced_to);
       end_extra = u->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;

@@ -701,7 +701,7 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
               + glayinline_lay_line_indent(p, state->line_count + resumed, unit);
 
           need.width = whole > INT32_MAX ? INT32_MAX : whole > 0 ? (GFNT_F26Dot6)whole : 0;
-          if (p->objects) {
+          if (p->part_sums) {
             // As exact as the room is held to it: a place for less would be refused again.
             const int64_t part = glayinline_lay_whole_rest(p, lines[0].measured.unit_start, lines[0].measured.hang_from,
                 lines[0].measured.unit_end), steps = glayinline_lay_part_steps(part);

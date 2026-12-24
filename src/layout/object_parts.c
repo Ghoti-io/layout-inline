@@ -47,17 +47,23 @@
  * a stop, which is on it too, and goes there from the exact place of what is before it.
  */
 
-/** What an exact length may be off by, the caller's having come through a product of doubles. */
-#define PART_SLIP (LI_PART_ONE / 1024)
-
 bool glayinline_lay_index_objects(LI_Paragraph * p) {
-  bool any = false;
+  bool any = p->edge_parts != NULL, besides = any;   /* any: something is left out; besides: more than units' parts tell */
 
-  for (size_t j = 0; !any && j < p->unit_count; j++) {
+  for (size_t j = 0; j < p->unit_count; j++) {
     const Unit * u = &p->units[j];
-    any = u->object || u->part || u->edge_before || u->edge_after || u->line_lead != u->line_pad || u->line_trail != u->line_pad;
+    const bool here = u->object || u->edge_before || u->edge_after || u->line_lead != u->line_pad || u->line_trail != u->line_pad;
+    any = any || here || u->part;
+    besides = besides || here || glayinline_lay_tab_stop(p, u) > 0;
   }
-  if (!any && !p->edge_parts) return true;
+  if (!any) return true;
+  p->part_sums = p->allocator->calloc_fn(p->allocator->ctx, p->unit_count + 1, sizeof *p->part_sums);
+  if (!p->part_sums) return false;
+  for (size_t j = 0; j < p->unit_count; j++) {
+    const Unit * u = &p->units[j];
+    p->part_sums[j + 1] = p->part_sums[j] + (besides && glayinline_lay_tab_stop(p, u) > 0 ? 0 : u->part);
+  }
+  if (!besides) return true;
   p->objects = p->allocator->calloc_fn(p->allocator->ctx, p->unit_count + 1, sizeof *p->objects);
   if (!p->objects) return false;
   for (size_t j = 0; j < p->unit_count; j++) {
@@ -72,26 +78,19 @@ bool glayinline_lay_index_objects(LI_Paragraph * p) {
       sum.tab = j + 1;
       sum.tab_edges = sum.edges;
     }
-    else sum.parts += u->part;
     sum.edges += edges.after;
     p->objects[j + 1] = sum;
   }
   return true;
 }
 
-int64_t glayinline_lay_line_part(const LI_Paragraph * p, size_t start, size_t end) {
-  if (!p->objects || end <= start) return 0;
-  const size_t from = p->objects[end].tab > start ? p->objects[end].tab : start;
-  return p->objects[end].parts - p->objects[from].parts;
-}
-
 int64_t glayinline_lay_line_rest(const LI_Paragraph * p, size_t start, size_t end) {
-  if (!p->objects || end <= start) return 0;
-  const ObjectSum * sum = &p->objects[end];
+  if (!p->part_sums || end <= start) return 0;
   const int64_t part = glayinline_lay_line_part(p, start, end);
   const int64_t rest = part - glayinline_lay_part_steps(part) * LI_PART_ONE;
 
   if (!p->edge_parts) return rest;
+  const ObjectSum * sum = &p->objects[end];
   if (sum->tab > start) return rest + sum->edges - sum->tab_edges;
   return rest + sum->edges - p->objects[start].edges + p->edge_parts[start].lead;
 }
@@ -114,10 +113,13 @@ int64_t glayinline_lay_tab_rest(const LI_Paragraph * p, size_t start, size_t j) 
   return rest;
 }
 
-int64_t glayinline_lay_part_steps(int64_t part) {
-  const int64_t up = part + LI_PART_ONE / 2;
-
-  return up >= 0 ? up / LI_PART_ONE : -((LI_PART_ONE - 1 - up) / LI_PART_ONE);
+int64_t glayinline_lay_tab_eff_width(const LI_Paragraph * p, size_t start, size_t j, int64_t pos, int64_t origin) {
+  /* It goes to its stop from where what is before it ends, to the nearest step. */
+  if (glayinline_lay_tab_stop(p, &p->units[j]) <= 0) {
+    return glayinline_lay_tab_width_at(p, j, pos, origin) + glayinline_lay_unit_steps(p, start, j);
+  }
+  const int64_t by = p->part_sums ? glayinline_lay_part_steps(glayinline_lay_tab_rest(p, start, j)) : 0;
+  return glayinline_lay_tab_width_at(p, j, pos + by, origin) - by;
 }
 
 LI_Part glayinline_lay_spread_parts(PGlyph * glyphs, size_t count) {
@@ -133,22 +135,13 @@ LI_Part glayinline_lay_spread_parts(PGlyph * glyphs, size_t count) {
   return (LI_Part)(part - taken * LI_PART_ONE);
 }
 
-int64_t glayinline_lay_unit_steps(const LI_Paragraph * p, size_t start, size_t j) {
-  if (!p->objects) return 0;
-  return glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j + 1))
-      - glayinline_lay_part_steps(glayinline_lay_line_part(p, start, j));
-}
-
 /** glayinline_lay_objects_over() for a line that may be too long by @p tolerance. */
 static int64_t over_by(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part, int64_t with,
     int64_t tolerance) {
   if (end <= start && !with) return 0;
   const int64_t rest = (end > start ? glayinline_lay_whole_rest(p, start, hang_from, end) : 0) + with;
   if (!rest && !tolerance && (!p->objects || p->objects[end].objects == p->objects[start].objects)) return 0;
-  /* What is too long by the whole tolerance does not fit, and what is off by a slip is not too long. */
-  const int64_t past = rest - width_part - (tolerance > PART_SLIP ? tolerance - PART_SLIP : PART_SLIP);
-
-  return past > 0 ? (past + LI_PART_ONE - 1) / LI_PART_ONE : -(-past / LI_PART_ONE);
+  return glayinline_lay_past_steps(rest, width_part, tolerance);
 }
 
 int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part,
@@ -157,7 +150,7 @@ int64_t glayinline_lay_objects_over(const LI_Paragraph * p, size_t start, size_t
 }
 
 int64_t glayinline_lay_filled_over(const LI_Paragraph * p, size_t start, size_t hang_from, size_t end, LI_Part width_part) {
-  return p->objects ? over_by(p, start, hang_from, end, width_part, 0, 0) : 0;
+  return p->part_sums ? over_by(p, start, hang_from, end, width_part, 0, 0) : 0;
 }
 
 /* --------------------------------------------------------------------------------- the layout given to the caller */
@@ -327,7 +320,9 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
       if (run->leader_width > 0 && !run->hanging) after += fill;
       d += before + own + after;
       const double pen_by = ((turned ? ends - pen : pen) + column) / scale;
-      const double by = ((turned ? ends - pen - before : pen + before) + column) / scale;
+      /* (Most glyphs have nothing added beside them: what would be 0, or the quotient at hand again, is not divided out.) */
+      const double by = before == 0 ? pen_by : ((turned ? ends - pen - before : pen + before) + column) / scale;
+      const double wider = (before + own + after) / scale;
       if (vertical) {
         glyph->pen_y += pen_by;
         glyph->y += by;
@@ -336,10 +331,13 @@ static void line_exact(const LI_Paragraph * p, const LI_Line * s, GLAYINLINE_Lin
         glyph->pen_x += pen_by;
         glyph->x += by;
       }
-      glyph->advance += (before + own + after) / scale;
-      glyph->natural_advance += (own - spacing) / scale;
-      glyph->space_before += before / scale;
-      glyph->space_after += (after + spacing) / scale;
+      glyph->advance += wider;
+      if (before == 0 && after == 0 && spacing == 0) glyph->natural_advance += wider;
+      else {
+        glyph->natural_advance += (own - spacing) / scale;
+        glyph->space_before += before / scale;
+        glyph->space_after += (after + spacing) / scale;
+      }
     }
     r->pos += ((turned ? ends - d : at) + column) / scale;
     r->advance += (d - at) / scale;
@@ -429,7 +427,7 @@ void glayinline_lay_along_exact(const LI_Paragraph * p, const LI_Layout * engine
   const bool vertical = engine->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
   const bool unbounded = engine->line_count && engine->lines[0].unbounded;
   double room = steps_of(engine->width_part);
-  bool ink = false, any = p->objects != NULL;
+  bool ink = false, any = p->part_sums != NULL;
 
   for (size_t i = 0; !any && i < engine->line_count; i++) any = spread_unevenly(&engine->lines[i]) || parted(&engine->lines[i]);
   if (!any) return;   /* text alone, on the grid already */

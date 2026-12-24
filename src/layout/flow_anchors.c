@@ -292,7 +292,7 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
       const bool goes = glayinline_lay_space_goes(p, u);
 
       /* What the grid leaves out of the space goes with it. */
-      const int64_t part = !p->objects ? 0
+      const int64_t part = !p->part_sums ? 0
           : glayinline_lay_tab_stop(p, u) > 0 ? -glayinline_lay_tab_rest(p, sum->from, sum->at)
           : u->part - glayinline_lay_unit_steps(p, sum->from, sum->at) * LI_PART_ONE;
 
