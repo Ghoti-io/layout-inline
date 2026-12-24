@@ -920,13 +920,16 @@ check-layout-l3b-mutations: $(APP_DIR)/testLayout$(EXE_EXTENSION)
 check-layout-l3b: check-layout-unit-snapshot check-layout-l3b-mutations check-oracle-layout-l3b $(APP_DIR)/testLayout$(EXE_EXTENSION)
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(APP_DIR)/testLayout$(EXE_EXTENSION) --gtest_filter='LayoutColumns.*' --gtest_brief=1
 
+check-first-letter-mutations: $(APP_DIR)/testFirst_letter$(EXE_EXTENSION)
+	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/first_letter_mutation_check.py
+
 check-layout-l4-mutations: $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION) $(APP_DIR)/testLayout$(EXE_EXTENSION)
 	@PREFIX="$(PREFIX)" BUILD="$(BUILD)" python3 $(ORACLE)/layout_l4_mutation_check.py
 
 check-layout-l4: check-layout-unit-snapshot check-layout-l4-mutations check-oracle-layout-l4 $(APP_DIR)/testLayout_vertical$(EXE_EXTENSION)
 
 check-layout: ## Every layout feature gate: unit snapshot, mutation checks and the browser and Pango comparisons
-check-layout: check-layout-l1 check-layout-l2 check-layout-l3 check-layout-l3b check-layout-l4
+check-layout: check-layout-l1 check-layout-l2 check-layout-l3 check-layout-l3b check-layout-l4 check-first-letter-mutations
 
 # Not in check-oracle: its oracle is a set of screenshots of an unmerged Chromium patch, fetched
 # over the network by `tools/oracle/kashida_compare.py --fetch` (pinned by the hash of the font

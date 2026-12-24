@@ -1096,6 +1096,37 @@ GLAYINLINE_API bool glayinline_segment_break_removed(uint32_t before, uint32_t a
  */
 GLAYINLINE_API bool glayinline_space_discarding(uint32_t cp);
 
+/** @brief What a text begins with, for a CSS `::first-letter` that waits for its text (glayinline_first_letter()). */
+typedef enum GLAYINLINE_FirstLetter {
+  GLAYINLINE_FIRST_LETTER_BLANK = 0,    ///< White space alone, or nothing: the letter may be in the text after it.
+  GLAYINLINE_FIRST_LETTER_PUNCTUATION,  ///< Punctuation to its end: a letter in the text after it may follow.
+  GLAYINLINE_FIRST_LETTER_TEXT,         ///< The first-letter text.
+  GLAYINLINE_FIRST_LETTER_NONE          ///< Something else, or the end of the line: there is no first-letter text.
+} GLAYINLINE_FirstLetter;
+
+/**
+ * @brief Find the first-letter text at the start of @p text (css-pseudo-4, "Finding the First Letter").
+ *
+ * It is the first letter, number or symbol, a typographic character unit, with the punctuation before it and the
+ * spaces among that, and with the punctuation after it, but for opening punctuation and dashes, and the spaces among
+ * that, but for word separators (U+0020, U+00A0). U+3000 is no space of either. Two things go beyond the text:
+ * spaces before any punctuation are taken in where they do not collapse away, as Chromium and Firefox do
+ * (csswg-drafts issue 9413), and a preserved tab among those spaces.
+ *
+ * White space is as @p white_space leaves it: what collapses is a space, a preserved segment break before the letter
+ * ends the first line without one, and where spaces alone are preserved a tab or a segment break is a space. A
+ * carriage return is a space (css-text-4, 3).
+ *
+ * @param text One text node's text, or the part of it that is left, in UTF-8. NULL only with a zero @p length.
+ * @param after_punctuation Whether ::GLAYINLINE_FIRST_LETTER_PUNCTUATION was found just before @p text and waits.
+ * @param dutch Whether the content language is Dutch, whose "ij" is one letter, with an acute accent too.
+ * @param start Receives the first byte of the text found, or of the punctuation; what is before it is passed over.
+ * @param end Receives one past its last byte. Both are 0 for the other two results.
+ * @return What was found. Ill-formed UTF-8 before the letter is ::GLAYINLINE_FIRST_LETTER_NONE.
+ */
+GLAYINLINE_API GLAYINLINE_FirstLetter glayinline_first_letter(const char * text, size_t length,
+    GLAYINLINE_WhiteSpaceCollapse white_space, bool after_punctuation, bool dutch, size_t * start, size_t * end);
+
 /** One base that a spanning ruby annotation is over (::GLAYINLINE_Annotation::columns). */
 typedef struct GLAYINLINE_RubyColumn {
   size_t length;                     ///< Its base text in bytes, more than 0.

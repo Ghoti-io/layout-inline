@@ -1760,7 +1760,8 @@ case of it. The full contract is in the header; what is decided here:
     implementation caps at ten, as Firefox does.
 - **An initial letter** (CSS `initial-letter`, `::first-letter`) is built the same way, as ordinary paragraphs the caller
   puts together; the library answers the questions that need a face and the Unicode data.
-  Which text is the letter is the caller's to say (CSS `::first-letter` is a selector over its boxes).
+  Which text is the letter is the caller's to say (CSS `::first-letter` is a selector over its boxes);
+  `glayinline_first_letter()` finds it in one text node's text, by the pattern of css-pseudo-4.
   `glayinline_initial_letter_box()` gives the size to set the letter at, so its cap height spans `lines`
   lines, where its baseline sits and how far down the text beside it is kept clear (alphabetic alignment; the cap heights
   are OS/2's at each face's location, the ascent for a face without one). The caller makes the letter paragraph at that
