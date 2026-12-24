@@ -235,7 +235,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           origin -= (GFNT_F26Dot6)((int64_t)unit->half_shift * (state->spacing_trim[pg->unit] < unit->half_trim
               ? state->spacing_trim[pg->unit] : unit->half_trim) / unit->half_trim);
         }
-        placed->glyph = pg->glyph;
+        /* What a line's end removed draws nothing: an Ogham space mark has a stem, and a face that rules its lines a space with ink. */
+        const bool inked = pg->has_ink && !(slice->gone && pg->unit < p->unit_count && glayinline_lay_space_goes(p, &p->units[pg->unit]));
+        placed->glyph = pg->has_ink && !inked ? GFNT_GLYPH_NONE : pg->glyph;
         placed->cluster = pg->cluster;
         placed->synthetic = pg->synthetic;
         placed->marks = marks;
@@ -268,7 +270,7 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           r = placed->x + pg->iy1; b = placed->y + pg->ix1;
         }
         state->cursor += before + advance + after;
-        if (pg->has_ink) {
+        if (inked) {
           if (!state->ink_set) {
             state->ink_l = l; state->ink_t = t; state->ink_r = r; state->ink_b = b;
             state->ink_set = true;

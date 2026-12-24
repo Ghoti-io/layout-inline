@@ -1535,6 +1535,11 @@ static inline bool glayinline_lay_space_goes(const LI_Paragraph * p, const Unit 
       && p->cps[u->cp_start] != 0x3000;
 }
 
+/** Whether a unit is white space that justification widens: not an Ogham space mark, a space only in that a line's end removes it. */
+static inline bool glayinline_lay_space_widens(const LI_Paragraph * p, const Unit * u) {
+  return u->space && p->cps[u->cp_start] != 0x1680;
+}
+
 /** Whether a unit is the CR of a CR LF that breaks the line, or any other kept segment break: no text, and takes no room. */
 static inline bool glayinline_lay_unit_of_break(const LI_Paragraph * p, const Unit * u) {
   return u->hard || (u->space && u < p->units + p->unit_count - 1 && u[1].hard && p->cps[u->cp_end - 1] == 0x0D

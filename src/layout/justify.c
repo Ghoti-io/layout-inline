@@ -114,7 +114,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     if (u->replaced) {
       continue;   // the autospace gap, not a space to widen
     }
-    if (own != GLAYINLINE_JUSTIFY_NONE && own != GLAYINLINE_JUSTIFY_INTER_CHARACTER && (u->space || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start])))) {
+    if (own != GLAYINLINE_JUSTIFY_NONE && own != GLAYINLINE_JUSTIFY_INTER_CHARACTER && (glayinline_lay_space_widens(p, u) || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start])))) {
       // A space, or another word separator such as the no-break space (both browsers widen it, as CSS Text 3 says).
       gjf[u->g_hi - 1] |= 2;
       n++;

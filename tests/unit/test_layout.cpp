@@ -9088,20 +9088,47 @@ TEST(LayoutTabs, ATabAndAForcedBreakDrawNothingWhereTheFacesSpaceIsDrawn) {
     for (size_t g = 0; g < run.glyph_count; g++) spaces += run.glyphs[g].glyph == 2;
   }
   EXPECT_EQ(spaces, 1u) << "the one that is kept";
+  // Nor is one drawn that a line's end removed, or an Ogham space mark, which has a stem in any face.
+  Font ogham({'A', ' ', 0x1680}, true, 0, 0, {}, {}, {}, 800, -200, true);
+  for (const std::string text : {"A A", "A\u1680" "A"}) {
+    SCOPED_TRACE(text);
+    Para ended(text, {ogham.face}, options);
+    ASSERT_EQ(ended.created, GLAYINLINE_OK);
+    ASSERT_EQ(ended.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    ASSERT_EQ(ended.layout.line_count, 1u);
+    for (const bool broken : {false, true}) {
+      if (broken) {
+        ASSERT_EQ(ended.lay(kLetter), GLAYINLINE_OK);
+        ASSERT_EQ(ended.layout.line_count, 2u);
+      }
+      size_t drawn = 0;
+      for (size_t k = 0; k < ended.layout.lines[0].run_count; k++) {
+        const GLAYINLINE_LineRun & run = ended.layout.lines[0].runs[k];
+        for (size_t g = 0; g < run.glyph_count; g++) {
+          drawn += run.glyphs[g].cluster == 1 && run.glyphs[g].glyph != GFNT_GLYPH_NONE;
+        }
+      }
+      EXPECT_EQ(drawn, broken ? 0u : 1u);
+    }
+  }
 }
 
 TEST(LayoutTabs, OtherControlCharactersThatBreakTheLineAreSeen) {
   // CSS Text 4.1 has every control character but the tab, the line feed and the carriage return visible.
-  Font font({'A', ' '}, true);
+  Font lacks({'A', ' '}, true), has({'A', ' ', 0x0B, 0x0C, 0x85}, true);
+  uint32_t own = 3;
   for (const std::string text : {"A\x0B" "A", "A\x0C" "A", "A\xC2\x85" "A"}) {
     SCOPED_TRACE(text);
-    Para para(text, {font.face});
-    ASSERT_EQ(para.created, GLAYINLINE_OK);
-    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
-    ASSERT_EQ(para.layout.line_count, 2u);
-    const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[para.layout.lines[0].run_count - 1];
-    EXPECT_EQ(run.glyphs[run.glyph_count - 1].cluster, 1u);
-    EXPECT_EQ(run.glyphs[run.glyph_count - 1].glyph, 0u) << "the glyph for a character the face lacks";
+    for (const bool drawn : {false, true}) {
+      Para para(text, {drawn ? has.face : lacks.face});
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+      ASSERT_EQ(para.layout.line_count, 2u);
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[para.layout.lines[0].run_count - 1];
+      EXPECT_EQ(run.glyphs[run.glyph_count - 1].cluster, 1u);
+      EXPECT_EQ(run.glyphs[run.glyph_count - 1].glyph, drawn ? own : 0u) << "the glyph for a character the face lacks, or its own";
+    }
+    own++;
   }
 }
 
@@ -9726,6 +9753,35 @@ TEST(LayoutHang, OnlyTheSpaceAndTheIdeographicSpaceHangAtTheEndOfALine) {
         << std::hex << static_cast<unsigned>(static_cast<uint8_t>(space[0]));
     if (hangs) {
       EXPECT_EQ(line.extent, 3 * kLetter) << "a hanging space is not in the extent";
+    }
+  }
+}
+
+TEST(LayoutHang, AnOghamSpaceMarkThatEndsALineIsRemovedWhereSpacesCollapse) {
+  // CSS Text 3, 4.1.2: "as well as any trailing U+1680 OGHAM SPACE MARK" whose white space collapses. Within a line it stays.
+  Font font(latin());
+  const std::string mark = "\u1680";
+  for (const auto collapse : {GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE, GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS,
+           GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE}) {
+    const bool goes = collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE;
+    for (const std::string & text : {"AAA" + mark + "AAA", "AAA" + mark + mark + "AAA", "AAA" + mark + " AAA", "AAA" + mark}) {
+      SCOPED_TRACE(text + " " + std::to_string(collapse));
+      GLAYINLINE_ParagraphOptions options{};
+      options.white_space_collapse = collapse;
+      Para para(text, {font.face}, options);
+      ASSERT_EQ(para.created, GLAYINLINE_OK);
+      double min = 0, max = 0;
+      ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+      ASSERT_EQ(glayinline_paragraph_max_content(para.p, &max), GLAYINLINE_OK);
+      EXPECT_EQ(min == 3 * kLetter, goes) << min;
+      if (text.size() > 6) {
+        EXPECT_GT(max, 6 * kLetter);
+      }
+      else {
+        EXPECT_EQ(max == 3 * kLetter, goes) << max;
+      }
+      ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+      EXPECT_EQ(para.layout.lines[0].extent == 3 * kLetter, goes) << para.layout.lines[0].extent;
     }
   }
 }

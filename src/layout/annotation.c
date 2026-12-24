@@ -1401,7 +1401,7 @@ bool glayinline_lay_ruby_opportunity(const LI_Paragraph * p, size_t j, GLAYINLIN
   const Unit * u = &p->units[j], * v = &p->units[j + 1];
   const bool u_cjk = u->combined || glayinline_lay_is_ideographic(p->cps[u->cp_start]);
   const bool v_cjk = v->combined || glayinline_lay_is_ideographic(p->cps[v->cp_start]);
-  const bool separator = u->space
+  const bool separator = glayinline_lay_space_widens(p, u)
       || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start]));
   if (u->collapsed_away) return false;   /* white space that collapsing removed is not there */
   switch (mode) {

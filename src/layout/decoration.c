@@ -215,7 +215,9 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
         else {
           range_match = placed->cluster >= start && placed->cluster < end;
         }
-        if (!unit || !unit->space) {
+        /* (an Ogham space mark is one only where the line's end removed it) */
+        const bool space = unit && (run->hanging ? unit->space : glayinline_lay_space_widens(p, unit));
+        if (!space) {
           int64_t glyph_start = pen < after ? pen : after;
           int64_t glyph_end = pen > after ? pen : after;
           if (glyph_start < line_first) line_first = glyph_start;
@@ -226,8 +228,8 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
         *item = (DecorationGlyph){0};
         item->start = pen < after ? pen : after;
         item->end = pen > after ? pen : after;
-        item->whitespace = unit && unit->space;
-        if (!source || !source->has_ink) continue;
+        item->whitespace = space;
+        if (!source || !source->has_ink || placed->glyph == GFNT_GLYPH_NONE) continue;
 
         if (!vertical) {
           item->ink_start = (int64_t)placed->x + source->ix0;

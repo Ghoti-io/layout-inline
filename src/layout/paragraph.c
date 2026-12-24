@@ -1176,6 +1176,12 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
       all_space = all_space && (glayinline_lay_hangs(cps[c]) || cps[c] == 0x09);
     }
     u->space = all_space;
+    /* "As well as any trailing U+1680 OGHAM SPACE MARK" (css-text-3 4.1.2, phase II): where white space collapses it is removed at a
+     * line's end as a space is; elsewhere it is a character like another. No gap opens at it, which has a visible stem. */
+    if (u->cp_end == u->cp_start + 1 && cps[u->cp_start] == 0x1680
+        && glayinline_lay_spaces_collapse(glayinline_lay_unit_collapse(p, u))) {
+      u->space = true;
+    }
     if (all_space && u->g_hi > u->g_lo) {
       p->glyphs[u->g_lo].expand = true;
     }
