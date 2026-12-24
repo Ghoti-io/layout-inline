@@ -2202,8 +2202,28 @@ static bool forced_break_in_annotation(const LI_Paragraph * p, const CreateState
       || !glayinline_lay_spaces_collapse(glayinline_lay_ws_collapse(p->cp_ws[i])));
 }
 
-/** Whether the character at @p i is an object that white space collapses across as if it were not there: an empty inline box. */
+/** Whether @p cp has the Bidi_Control property (UAX #9): white space is processed "ignoring bidi formatting characters [...] as if they
+ *  were not there" (CSS Text 4, 4.3.1). */
+static bool bidi_control(uint32_t cp) {
+  return cp == 0x061C || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
+}
+
+/** The first character at or after @p i that is no bidi formatting character, or the end of the text. */
+static size_t past_controls(const CreateState * cs, size_t i) {
+  while (i < cs->n && bidi_control(cs->cps[i])) i++;
+  return i;
+}
+
+/** The end of the text before @p i without the bidi formatting characters it ends in. */
+static size_t before_controls(const CreateState * cs, size_t i) {
+  while (i > 0 && bidi_control(cs->cps[i - 1])) i--;
+  return i;
+}
+
+/** Whether the character at @p i is one that white space collapses across as if it were not there: a bidi formatting character, or the
+ *  object of an empty inline box. */
 static bool collapses_across(const CreateState * cs, size_t i) {
+  if (bidi_control(cs->cps[i])) return true;
   const LI_InlineObject * o = cs->cps[i] == 0xFFFC ? cs->spans[span_of(cs, 0, i)].style.inline_object : NULL;
 
   return o && o->break_transparent && !o->as_text;
@@ -2286,7 +2306,15 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     }
     /* A run of collapsible white space, across whatever boxes it is in. */
     const bool inside = cs->comb && cs->comb[i];
-    for (end = i; end < cs->n && collapses_here(cs, end) && (end == i || !composition_edge(cs, end)); end++) {
+    for (end = i; end < cs->n && (end == i || !composition_edge(cs, end)); end++) {
+      if (!collapses_here(cs, end)) {
+        const size_t next = past_controls(cs, end);
+        if (next == end || next == cs->n || !collapses_here(cs, next)) break;
+        size_t c = end + 1;
+        while (c <= next && !composition_edge(cs, c)) c++;
+        if (c <= next) break;
+        end = next;
+      }
       if (glayinline_lay_ws_collapse(p->cp_ws[end]) == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) continue;
       has_segment_break = has_segment_break || glayinline_lay_css_segment_break(cs->cps[end]);
       if (kept == SIZE_MAX) kept = end;
@@ -2303,17 +2331,19 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
           && (glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[before - 1]), cs->cps[before - 1])
               || (before < i && collapses_here(cs, before - 1))));
     }
-    if (kept != SIZE_MAX && has_segment_break && !begins && !ends && i > 0 && end < cs->n
-        && glayinline_segment_break_removed(beside_space(cs, i - 1, inside), beside_space(cs, end, inside), break_language(cs, kept))) {
+    const size_t left = before_controls(cs, i), right = past_controls(cs, end);
+    if (kept != SIZE_MAX && has_segment_break && !begins && !ends && left > 0 && right < cs->n
+        && glayinline_segment_break_removed(beside_space(cs, left - 1, inside), beside_space(cs, right, inside), break_language(cs, kept))) {
       discard = true;
       const GLAYINLINE_TextRules * rules = boundary_rules(p, i);
       cs->removed_break[i - 1] = rules->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
           || rules->word_break != GLAYINLINE_WORD_BREAK_KEEP_ALL
-          || !glayinline_lay_keep_all_pair(cs->cps[i - 1], cs->cps[end],
+          || !glayinline_lay_keep_all_pair(cs->cps[left - 1], cs->cps[right],
               rules->line_break == GLAYINLINE_LINE_BREAK_STRICT
                   ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL);
     }
     for (size_t c = i; c < end; c++) {
+      if (bidi_control(cs->cps[c])) continue;
       cs->cps[c] = 0x20;
       cs->collapsed[c] = discard || c != kept;
     }

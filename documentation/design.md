@@ -1181,7 +1181,9 @@ No browser implements the property, so unit cases hold it.
 `white-space: pre` prohibits soft wraps while preserving explicit breaks and spaces.
 The added `break-spaces` value preserves each space, includes line-end spaces in line and intrinsic
 widths, and allows a break after each preserved space; Chromium compares line geometry and
-min-content width for both. `normal` and `nowrap` collapse whitespace sequences and segment breaks;
+min-content width for both. `normal` and `nowrap` collapse whitespace sequences and segment breaks,
+across the bidi formatting characters among them (`Bidi_Control`), which the text has ignored "as if they were not there": Firefox does so,
+and Chromium keeps a space on each side of one;
 A collapsible segment break is removed, not made a space, by one rule, `glayinline_segment_break_removed()`, in
 every paragraph and every annotation: the pinned css-text-4 leaves it to the user agent, and the library takes the
 rule its editors proposed (kept in the draft's source and cut from the published text): either side U+200B; both sides

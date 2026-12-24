@@ -6448,6 +6448,27 @@ TEST(LayoutContent, WhiteSpaceNormalCollapsesAndWrapsWhitespace) {
   EXPECT_EQ(para.layout.lines[0].extent, 2 * kLetter + kSpace);
 }
 
+/* "ignoring bidi formatting characters [...] as if they were not there" (CSS Text 4, 4.3.1): the spaces on both sides of one are one run,
+   and one that the text or a line begins with does not keep the space after it. A zero width space is no such character. */
+TEST(LayoutContent, WhiteSpaceCollapsesAcrossBidiFormattingCharacters) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  const struct {
+    const char * text;
+    double spaces;
+  } cases[] = {
+      {"A \u200E B", 1}, {"A \u202A B\u202C", 1}, {"A \u2066\u200F B\u2069", 1}, {"A \u061C  \u200E B", 1}, {"\u200E AB", 0},
+      {"A\u200E \u200EB", 1}, {"A \u200B B", 2},
+  };
+  for (const auto & c : cases) {
+    Para para(c.text, {font.face}, options);
+    double maximum = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(para.p, &maximum), GLAYINLINE_OK);
+    EXPECT_EQ(maximum, 2 * kLetter + c.spaces * kSpace) << c.text;
+  }
+}
+
 TEST(LayoutContent, WhiteSpaceNowrapCollapsesAndKeepsOneLine) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
