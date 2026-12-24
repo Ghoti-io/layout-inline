@@ -393,6 +393,66 @@ static void layout_state_free(LayoutState * state) {
   allocator->free_fn(allocator->ctx, state->storage);
 }
 
+/**
+ * Give back what the lines did not take of the storage: there is room for a run for every unit, a line has a few, and the result is
+ * held as long as the caller holds the layout. What the lines point at moves with it.
+ */
+static GLAYINLINE_Result layout_state_trim(LayoutState * state, size_t line_count, GLAYINLINE_Error * error) {
+  const GLAYINLINE_Allocator * allocator = state->allocator;
+  size_t run_used = 0, glyph_used = 0, runs_bytes, bytes;
+  uint8_t * storage;
+
+  for (size_t li = 0; li < line_count; li++) {
+    const LI_Line * line = &state->lines[li];
+
+    for (size_t k = 0; line->runs && k < line->run_count; k++) {
+      const size_t run = (size_t)(line->runs - state->runs) + k;
+      const size_t end = line->runs[k].glyphs ? (size_t)(line->runs[k].glyphs - state->placed) + line->runs[k].glyph_count : 0;
+
+      run_used = run + 1 > run_used ? run + 1 : run_used;
+      glyph_used = end > glyph_used ? end : glyph_used;
+    }
+  }
+  runs_bytes = run_used * sizeof *state->runs;
+  bytes = runs_bytes + glyph_used * sizeof *state->placed;
+  if (bytes >= state->total_bytes) {
+    return GLAYINLINE_OK;
+  }
+  storage = allocator->malloc_fn(allocator->ctx, bytes ? bytes : 1);
+  if (!storage) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
+  }
+  {
+    LI_LineRun * runs = (LI_LineRun *)storage;
+    LI_PlacedGlyph * placed = (LI_PlacedGlyph *)(storage + runs_bytes);
+
+    memcpy(runs, state->runs, run_used * sizeof *runs);
+    memcpy(placed, state->placed, glyph_used * sizeof *placed);
+    for (size_t li = 0; li < line_count; li++) {
+      LI_Line * line = &state->lines[li];
+
+      if (!line->runs) {
+        continue;
+      }
+      line->runs = runs + (line->runs - state->runs);
+      for (size_t k = 0; k < line->run_count; k++) {
+        LI_LineRun * run = (LI_LineRun *)&line->runs[k];
+
+        if (run->glyphs) {
+          run->glyphs = placed + (run->glyphs - state->placed);
+        }
+      }
+    }
+    allocator->free_fn(allocator->ctx, state->storage);
+    state->storage = storage;
+    state->runs = runs;
+    state->placed = placed;
+    state->runs_bytes = runs_bytes;
+    state->total_bytes = bytes;
+  }
+  return GLAYINLINE_OK;
+}
+
 /** Transfer the completed buffers to the public result, then release scratch storage. */
 static void layout_state_finish(LayoutState * state, LI_Layout * out,
     const LI_Paragraph * p, GFNT_F26Dot6 width, bool vertical, GFNT_F26Dot6 y,
@@ -1857,6 +1917,8 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Ro
       }
     }
   }
+  r = layout_state_trim(&state, state.line_count, error);
+  if (r != GLAYINLINE_OK) goto done;
   layout_state_finish(&state, out, p, width, vertical, state.y, state.widest,
       state.line_count, state.any_truncated, state.ink);
   out->width_part = room.part;

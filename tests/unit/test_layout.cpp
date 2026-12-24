@@ -15339,6 +15339,72 @@ TEST(LayoutEdges, ALineThatBreaksAtAHyphenPutsTheEndEdgeAfterIt) {
 }
 
 
+namespace {
+
+/** Counts what is held, by the size each block was asked for. */
+struct Held {
+  size_t bytes = 0;
+  std::map<void *, size_t> blocks;
+  GLAYINLINE_Allocator a{this, &take, &zeroed, &again, &give};
+  void * keep(void * p, size_t n) {
+    if (p) {
+      blocks[p] = n;
+      bytes += n;
+    }
+    return p;
+  }
+  void drop(void * p) {
+    if (p) {
+      bytes -= blocks[p];
+      blocks.erase(p);
+    }
+  }
+  static void * take(void * c, size_t n) { return static_cast<Held *>(c)->keep(std::malloc(n ? n : 1), n); }
+  static void * zeroed(void * c, size_t n, size_t each) { return static_cast<Held *>(c)->keep(std::calloc(n ? n : 1, each ? each : 1), n * each); }
+  static void * again(void * c, void * p, size_t n) {
+    Held * h = static_cast<Held *>(c);
+    h->drop(p);
+    return h->keep(std::realloc(p, n ? n : 1), n);
+  }
+  static void give(void * c, void * p) {
+    static_cast<Held *>(c)->drop(p);
+    std::free(p);
+  }
+};
+
+} // namespace
+
+TEST(Layout, WhatIsHeldAfterALayoutGrowsByTheGlyphsUsedAndNotByTheRoomReserved) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  std::string text;
+  for (int i = 0; i < 100; i++) {
+    text += "A ";
+  }
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  Held held;
+  GLAYINLINE_Paragraph * paragraph = nullptr;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, &held.a, &paragraph, nullptr), GLAYINLINE_OK);
+  const size_t shaped = held.bytes;
+  ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+  const size_t laid = held.bytes - shaped;
+  RecordProperty("shaped", static_cast<int>(shaped / text.size()));
+  RecordProperty("laid", static_cast<int>(laid / text.size()));
+  printf("held a character: shaped %zu, laid %zu\n", shaped / text.size(), laid / text.size());
+  // A unit, a glyph and what says where the character came from: no run for each character.
+  EXPECT_LT(shaped, text.size() * 350);
+  // The glyph in the engine's lines and in the caller's: no room for a run a character.
+  EXPECT_LT(laid, text.size() * 200);
+  glayinline_layout_free(&layout);
+  glayinline_paragraph_free(paragraph);
+  EXPECT_EQ(held.bytes, 0u);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

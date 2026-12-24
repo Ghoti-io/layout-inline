@@ -4145,6 +4145,22 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
       start = end;
     }
   }
+  /* The runs were given room for one a code point and the glyphs grew by doubling; the paragraph is held, so give back the rest. */
+  if (r == GLAYINLINE_OK && cs->n) {
+    PRun * runs = allocator->realloc_fn(allocator->ctx, p->runs, (p->run_count ? p->run_count : 1) * sizeof *runs);
+    PGlyph * glyphs = NULL;
+
+    if (runs) {
+      p->runs = runs;
+      glyphs = p->glyph_count ? allocator->realloc_fn(allocator->ctx, p->glyphs, p->glyph_count * sizeof *glyphs) : p->glyphs;
+    }
+    if (glyphs) {
+      p->glyphs = glyphs;
+    }
+    if (!runs || (p->glyph_count && !glyphs)) {
+      r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+    }
+  }
   return r;
 }
 
