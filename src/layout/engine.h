@@ -642,8 +642,8 @@ typedef struct LI_PlacedGlyph {
   GFNT_F26Dot6 natural_advance; ///< The shaper's advance (a tab's distance to its stop), before any spacing.
   GFNT_F26Dot6 space_before;    ///< Room justification put before it; advance = before + natural + after.
   GFNT_F26Dot6 space_after;     ///< Everything else spacing, trimming and justification added after it.
+  LI_Part spacing_part;         ///< How much of @p part is letter and word spacing's, which @p space_after has and not @p natural_advance.
   int64_t part;                 ///< What the grid leaves out of @p advance, in LI_PART_ONE to the step.
-  int64_t spacing_part;         ///< How much of that is letter and word spacing's, which @p space_after has and not @p natural_advance.
 } LI_PlacedGlyph;
 
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */

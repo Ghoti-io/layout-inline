@@ -923,6 +923,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
 
   allocator->free_fn(allocator->ctx, p->part_sums);
+  allocator->free_fn(allocator->ctx, p->space_kerns);
   allocator->free_fn(allocator->ctx, p->objects);
   allocator->free_fn(allocator->ctx, p->edge_parts);
   for (size_t i = 0; i < p->annotation_count; i++) {
@@ -4258,6 +4259,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last)
           && !(last == 0x0D && u->cp_end < cs->n && glayinline_lay_css_segment_break(cs->cps[u->cp_end]));
       if (u->hard) {
+        p->any_hard = true;
         /* A kept segment break ends the line and is nothing else: no advance, whatever the font has for it. */
         u->width = u->base_width = 0;
         u->part = 0;

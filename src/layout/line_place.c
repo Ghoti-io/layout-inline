@@ -123,10 +123,11 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
           const Unit * unit = &p->units[pg->unit];
 
           /* Its advance is not one beside a space, where that is removed. */
-          if (g == unit->g_lo + unit->space_kern_glyph && glayinline_lay_space_removed(unit, state->text_end)) {
-            advance += unit->space_kern.steps;
-            natural += unit->space_kern.steps;
-            part += unit->space_kern.part;
+          const SpaceKern * kern = unit->space_kerned ? glayinline_lay_space_kern(p, pg->unit, state->text_end) : NULL;
+          if (kern && g == unit->g_lo + kern->glyph) {
+            advance += kern->length.steps;
+            natural += kern->length.steps;
+            part += kern->length.part;
           }
         }
         if (p->part_sums && slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count) {

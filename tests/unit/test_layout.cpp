@@ -26504,6 +26504,23 @@ TEST(LayoutRemovedSpace, TakesItsKerningWithItAtTheEndOfTheTextAndBeforeAForcedB
   }
 }
 
+TEST(LayoutRemovedSpace, TakesItsKerningWithItBeforeEachOfManyForcedBreaks) {
+  Font font = kerned_font(1, 3);   // 'A' before the space
+  std::string text = "V \n";       // a line whose space has nothing set by it
+  for (int i = 0; i < 9; i++) text += i % 3 ? "VA \n" : "VVA \n";
+  Para para(text, {plain_span(font, text.size())}, collapsing(GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS));
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_GE(para.layout.line_count, 10u);
+  for (size_t i = 0; i < 9; i++) {
+    SCOPED_TRACE(i);
+    const size_t letters = i % 3 ? 2 : 3;
+    const GLAYINLINE_Line & line = para.layout.lines[i + 1];
+    EXPECT_NEAR(line.extent, letters * kLetter, 1e-6);
+    ASSERT_GE(line.runs[0].glyph_count, letters);
+    EXPECT_NEAR(line.runs[0].glyphs[letters - 1].advance, kLetter, 1e-6);
+  }
+}
+
 TEST(LayoutRemovedSpace, KeepsItsKerningWhereALineWraps) {
   // As both browsers have it in a line aligned to its start; the alignment does not change where a line breaks.
   Font font = kerned_font(1, 3);

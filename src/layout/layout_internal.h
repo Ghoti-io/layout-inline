@@ -55,7 +55,7 @@ GLAYINLINE_INTERNAL_API GLAYINLINE_Result glayinline_lay_error_nested(GLAYINLINE
 typedef struct {
   uint32_t glyph;
   uint32_t cluster;   // byte offset
-  size_t unit;        // owning paragraph unit, or unused for synthetic glyphs
+  uint32_t unit;      // owning paragraph unit, or unused for synthetic glyphs
   GFNT_F26Dot6 advance, dx, dy;
   bool expand;        // a justification opportunity: the space this stands for
   bool tab;           // a tab: its advance is the distance to the next stop
@@ -124,6 +124,9 @@ typedef struct {
   GFNT_F26Dot6 empty_before, empty_after;  // the part of edge_before and edge_after that is empty boxes'
   size_t empty_lo;                         // the first of the empties beside this unit or a later one
   size_t going;                            // 1 + the BoxGoing of a line that starts at it, or 0
+  uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
+  GFNT_F26Dot6 tab_least;      // of a tab: a stop nearer than this is passed for the next one
+  uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool space;                  // hangs at the end of a line
   bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
   bool opportunity;            // a line may break after it
@@ -133,24 +136,24 @@ typedef struct {
   bool collapsed_away;         // white space that collapsing removed: it is on no line, whatever line has it
   bool box_edge;               // an inline box with a start edge begins at it, or one with an end edge ends
   bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
-  uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
   bool tab;                    // one tab character
-  GFNT_F26Dot6 tab_least;      // of a tab: a stop nearer than this is passed for the next one
   bool leader;                 // a leader: see GLAYINLINE_InlineObject::leader
-  uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
   bool object;                 // one synthetic glyph stands for a caller-owned object
   bool combined;               // a text-combine-upright composition: one unit of several glyphs
   /** A line break just before it would change the shaping (the unit before it was shaped with it). */
   bool unsafe_before;
-  /**
-   * Of the last unit before a space that is removed at the end of the text or before a forced break: 1 + that space's unit, where
-   * the font sets the two by one another; else 0. Its width is what it is without the space, `space_kern` more than its glyphs have.
-   */
-  size_t goes_with;
-  LI_Length space_kern;
-  uint32_t space_kern_glyph;   // which of its glyphs, from g_lo, is longer without the space
-  bool space_forms;            // without the space the glyphs are others, and not only of another length
+  /** Of the last unit before a space that is removed at the end of the text or before a forced break: the font sets the two by one
+   * another, and LI_Paragraph.space_kerns has how. Its width is what it is without the space. */
+  bool space_kerned;
 } Unit;
+
+/** How the last unit before a removed space differs without the space (Unit.space_kerned). Few units have one, so it is apart. */
+typedef struct {
+  size_t unit, space;
+  LI_Length length;            // what its width has more than its glyphs
+  uint32_t glyph;              // which of its glyphs, from g_lo, is longer without the space
+  bool forms;                  // without the space the glyphs are others, and not only of another length
+} SpaceKern;
 
 /** Whether a line ends after @p u: a forced break character, or a forced break at an edge after it. */
 static inline bool glayinline_lay_ends_line(const Unit * u) {
@@ -306,6 +309,9 @@ struct LI_Paragraph {
   /* The units' Unit.part, summed, per unit boundary, unit_count + 1 of them; NULL where the grid holds all of the text, with no
    * object and no edge. Every scan of a line reads two for each unit, so what few texts have is apart. */
   int64_t * part_sums;
+  SpaceKern * space_kerns;   // in the order of their units
+  size_t space_kern_count;
+  bool any_hard;         // whether a unit is a forced break character (Unit.hard)
   ObjectSum * objects;   // per unit boundary too; NULL where part_sums is, or no unit is an object or a tab, or has an edge
   EdgeParts * edge_parts; // per unit; NULL where no edge leaves anything out
   int64_t trail_empty_part; // of trail_empty_width
@@ -1082,13 +1088,11 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
     GLAYINLINE_Error * error);
 void glayinline_lay_reshape_free(const LI_Paragraph * p, LineReshape * reshape);
 
-/** Measure the text before each space removed at the end of the text or before a forced break without it (Unit::goes_with). */
+/** Measure the text before each space removed at the end of the text or before a forced break without it (LI_Paragraph.space_kerns). */
 GLAYINLINE_Result glayinline_lay_measure_without_spaces(LI_Paragraph * p, GLAYINLINE_Error * error);
 
-/** Whether a line whose text ends before unit @p text_end has removed the space that unit @p u is set by. */
-static inline bool glayinline_lay_space_removed(const Unit * u, size_t text_end) {
-  return u->goes_with && u->goes_with > text_end;
-}
+/** What the space after unit @p j had done to it, where a line whose text ends before unit @p text_end has removed that space; else NULL. */
+const SpaceKern * glayinline_lay_space_kern(const LI_Paragraph * p, size_t j, size_t text_end);
 
 /** Change one feature of a list, or return false to leave it out. */
 typedef bool (*FeatureMap)(const void * ctx, GFNT_ShapeFeature * feature);

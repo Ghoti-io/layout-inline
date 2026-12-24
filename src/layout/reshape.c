@@ -381,8 +381,9 @@ static bool line_can_reshape(const LI_Paragraph * p, size_t s, size_t e) {
   return true;
 }
 
-/** How the glyphs of the units [s, e] differ from @p now, what they are without the space that is after them: onto unit @p e. */
-static void set_space_kern(LI_Paragraph * p, size_t s, size_t e, size_t space, const Stretch * now) {
+/** How the glyphs of the units [s, e] differ from @p now, what they are without the space that is after them: onto unit @p e.
+ * False where there is no memory for it. */
+static bool set_space_kern(LI_Paragraph * p, size_t s, size_t e, size_t space, const Stretch * now) {
   const bool rtl = (p->runs[p->units[s].run].level & 1) != 0;
   Unit * u = &p->units[e];
   const size_t lo = rtl ? u->g_lo : p->units[s].g_lo, hi = rtl ? p->units[s].g_hi : u->g_hi;
@@ -409,16 +410,33 @@ static void set_space_kern(LI_Paragraph * p, size_t s, size_t e, size_t space, c
   const int64_t whole = glayinline_lay_part_steps(part);
   steps += whole;
   part -= whole * LI_PART_ONE;
-  if (forms ? !line_can_reshape(p, s, e) : !steps && !part) return;
+  if (forms ? !line_can_reshape(p, s, e) : !steps && !part) return true;
   const int64_t text = u->width + steps, base = u->base_width + steps;
-  if (text != (GFNT_F26Dot6)text || base != (GFNT_F26Dot6)base) return;   /* past what a line can hold */
+  if (text != (GFNT_F26Dot6)text || base != (GFNT_F26Dot6)base) return true;   /* past what a line can hold */
+  if (!(p->space_kern_count & (p->space_kern_count + 1))) {   /* full: one less than a power of two holds */
+    const size_t room = 2 * (p->space_kern_count + 1) - 1;
+    SpaceKern * more = p->allocator->realloc_fn(p->allocator->ctx, p->space_kerns, room * sizeof *more);
+    if (!more) return false;
+    p->space_kerns = more;
+  }
+  p->space_kerns[p->space_kern_count++] = (SpaceKern){.unit = e, .space = space, .length = {(GFNT_F26Dot6)steps, (LI_Part)part},
+      .glyph = (uint32_t)(at - u->g_lo), .forms = forms};
+  u->space_kerned = true;
   u->width = (GFNT_F26Dot6)text;
   u->base_width = (GFNT_F26Dot6)base;
   u->part = (LI_Part)((int64_t)u->part + part);
-  u->goes_with = space + 1;
-  u->space_kern = (LI_Length){(GFNT_F26Dot6)steps, (LI_Part)part};
-  u->space_kern_glyph = (uint32_t)(at - u->g_lo);
-  u->space_forms = forms;
+  return true;
+}
+
+const SpaceKern * glayinline_lay_space_kern(const LI_Paragraph * p, size_t j, size_t text_end) {
+  if (!p->units[j].space_kerned) return NULL;
+  size_t lo = 0;
+  for (size_t hi = p->space_kern_count; lo < hi;) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (p->space_kerns[mid].unit < j) lo = mid + 1;
+    else hi = mid;
+  }
+  return p->space_kerns[lo].space >= text_end ? &p->space_kerns[lo] : NULL;
 }
 
 /** Whether unit @p j is in a base that was given room for its ruby, reckoned from the lengths its text had then. */
@@ -433,7 +451,14 @@ static bool in_spread_base(const LI_Paragraph * p, size_t j) {
 }
 
 GLAYINLINE_Result glayinline_lay_measure_without_spaces(LI_Paragraph * p, GLAYINLINE_Error * error) {
-  for (size_t j = 1; j < p->unit_count; j++) {
+  size_t first = 1;
+
+  /* Without a forced break only the space at the text's end is removed: the units before it are not read for it. */
+  if (!p->any_hard) {
+    for (first = p->unit_count; first > 1 && p->units[first - 1].collapsed_away; first--) {}
+    if (first > 1) first--;
+  }
+  for (size_t j = first; j < p->unit_count; j++) {
     const Unit * space = &p->units[j];
     size_t s, next = j + 1;
 
@@ -449,8 +474,9 @@ GLAYINLINE_Result glayinline_lay_measure_without_spaces(LI_Paragraph * p, GLAYIN
     Stretch now;
     const GLAYINLINE_Result r = shape_stretch(p, s, e, &now, error);
     if (r != GLAYINLINE_OK) return r;
-    if (now.glyphs) set_space_kern(p, s, e, j, &now);
+    const bool held = !now.glyphs || set_space_kern(p, s, e, j, &now);
     stretch_free(p, &now);
+    if (!held) return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for a length before a space");
   }
   return GLAYINLINE_OK;
 }
@@ -468,8 +494,8 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
   }
   // Where the space after the text is removed at the end of the text or before a forced break, the line ends before it here.
   const size_t before = text_before(p, ua, text_end);
-  const bool removed = before < text_end && glayinline_lay_space_removed(&p->units[before], text_end);
-  const size_t stop = removed ? text_end : ub;
+  const SpaceKern * kern = before < text_end ? glayinline_lay_space_kern(p, before, text_end) : NULL;
+  const size_t stop = kern ? text_end : ub;
   // Where the line's first unit is cut from the one before it: the chain of units that follow it and were
   // shaped with it, up to a cut that is safe or the line's end.
   if (ua > 0 && p->units[ua].unsafe_before) {
@@ -483,8 +509,8 @@ GLAYINLINE_Result glayinline_lay_reshape_line(const LI_Paragraph * p, size_t ua,
   }
   // And its last, from the first unit of the next line (or the text a truncation dropped): the chain before it,
   // back to a safe cut or the line's start. Before a removed space, only where the glyphs are others without it: where one is
-  // only longer they stand, and placement has the length (Unit::space_kern).
-  if (removed ? p->units[before].space_forms : ub < p->unit_count && p->units[ub].unsafe_before) {
+  // only longer they stand, and placement has the length (SpaceKern).
+  if (kern ? kern->forms : ub < p->unit_count && p->units[ub].unsafe_before) {
     size_t s = stop - 1;
 
     while (s > ua && p->units[s].unsafe_before) {
