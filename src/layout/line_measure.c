@@ -375,21 +375,31 @@ static bool removable_space(const LI_Paragraph * p, size_t j) {
 typedef struct {
   size_t lead_end, trail_lo, trail_hi;
   size_t still_break; ///< The forced break that does not count; SIZE_MAX for none.
+  bool displaced;     ///< The block ellipsis displaced all the line held: it has the root's strut alone.
 } HeightSpan;
 
 /** Whether unit @p j counts toward its line's height, and makes its boxes' struts count. */
 static bool has_height(const LI_Paragraph * p, const HeightSpan * s, size_t j) {
   const PRun * run = &p->runs[p->units[j].run];
 
-  if (j < s->lead_end || (j >= s->trail_lo && j < s->trail_hi) || j == s->still_break) return false;
+  /* A line whose content the block ellipsis displaced all of has the root inline box's strut alone. */
+  if (s->displaced || j < s->lead_end || (j >= s->trail_lo && j < s->trail_hi) || j == s->still_break) return false;
   /* White space that collapsing removed, wherever it is on the line: the quirk counts only what stays. */
   if (p->options.removed_space_no_height && p->units[j].collapsed_away) return false;
   return !(run->object && run->object->no_line_height);
 }
 
 static HeightSpan height_span(const LI_Paragraph * p, size_t lo, size_t hi) {
-  HeightSpan s = {lo, hi, hi, SIZE_MAX};
+  HeightSpan s = {lo, hi, hi, SIZE_MAX, false};
   const bool hard = hi > lo && p->units[hi - 1].hard;
+
+  /* The block ellipsis's line with nothing kept before the mark (css-overflow-4: "If this results in the entire contents of
+   * the line box being displaced, the line box is considered to contain a strut styled according to the root inline box"). */
+  if (p->ell_box_hi && lo <= p->ell_box_lo && p->ell_box_lo < hi) {
+    size_t k = lo;
+    while (k < p->ell_box_lo && p->units[k].collapsed_away) k++;
+    s.displaced = k == p->ell_box_lo;
+  }
 
   if (p->options.removed_space_no_height) {
     while (s.lead_end < hi && removable_space(p, s.lead_end)) s.lead_end++;
@@ -626,6 +636,7 @@ static void add_box_struts(const LI_Paragraph * p, size_t lo, size_t hi, bool an
   const HeightSpan span = height_span(p, lo, hi);
   AnchorExtent kept = {0, 0, 0};
 
+  if (span.displaced) return;   /* no strut of a box open on the line */
   for (size_t j = lo; j < hi; j++) {
     const size_t innermost = p->runs[p->units[j].run].box;
     if (innermost == last || !has_height(p, &span, j)) continue;
@@ -1213,7 +1224,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     }
   }
   add_box_struts(p, start, end, false, 0, &state, &inline_has_box);
-  if (inline_mode && p->options.strut) {
+  /* (The strut of a line wholly displaced is the root's whatever the line-height quirk says.) */
+  if (inline_mode && (p->options.strut || span.displaced)) {
     const PRun * root = &p->fallback_metrics;
     double a, d;
     take_extents(p, root->inline_ascent + root->shift, root->inline_descent - root->shift, &a, &d);

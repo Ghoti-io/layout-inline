@@ -2794,11 +2794,15 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
     allocator->free_fn(allocator->ctx, ruby_box);
     return GUNI_ERR_OOM;
   }
+  /* The block ellipsis "inherits 'direction' from the bidi paragraph", whatever the styles of its box and text say. */
+  const LI_InlineBox * const ellipsis = options->block_ellipsis_box ? &options->boxes[options->block_ellipsis_box - 1] : NULL;
   for (size_t sp = 0; sp < cs->span_count; sp++) {
     const LI_TextStyle * st = &spans[sp].style;
     uint32_t open[2], close[2];
+    const GLAYINLINE_SpanDirection direction = ellipsis && cs->span_byte[sp] >= ellipsis->start && cs->span_byte[sp] < ellipsis->end
+        ? GLAYINLINE_SPAN_DIRECTION_PARAGRAPH : st->direction;
     const size_t n = cs->span_cp[sp + 1] > cs->span_cp[sp]
-        ? bidi_wrap_codes(st->unicode_bidi, st->direction, para_rtl, open, close) : 0;
+        ? bidi_wrap_codes(st->unicode_bidi, direction, para_rtl, open, close) : 0;
     for (size_t k = 0; k < n; k++) {
       wraps[count++] = (BidiWrap){cs->span_cp[sp], 3, 0, k, open[k]};
       wraps[count++] = (BidiWrap){cs->span_cp[sp + 1], 0, 0, k, close[k]};
@@ -2810,7 +2814,10 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
       const LI_InlineBox * box = &options->boxes[b];
       uint32_t open[2], close[2];
       const GLAYINLINE_UnicodeBidi ub = ruby_box[b] ? ruby_isolated(box->style.unicode_bidi) : box->style.unicode_bidi;
-      const size_t n = box->end > box->start ? bidi_wrap_codes(ub, box->style.direction, para_rtl, open, close) : 0;
+      /* The block ellipsis's box "inherits 'direction' from the bidi paragraph", whatever its style says. */
+      const GLAYINLINE_SpanDirection direction = b + 1 == options->block_ellipsis_box ? GLAYINLINE_SPAN_DIRECTION_PARAGRAPH
+          : box->style.direction;
+      const size_t n = box->end > box->start ? bidi_wrap_codes(ub, direction, para_rtl, open, close) : 0;
       if (!n) continue;
       const size_t lo = first_at(cs->span_byte, cs->span_count, box->start);
       const size_t hi = first_at(cs->span_byte, cs->span_count, box->end);
@@ -2878,6 +2885,28 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
   if (r == GUNI_OK) {
     r = paragraph_levels(allocator, wrapped, wrapper, total, dir, plaintext, wlevels, &p->para_level, part_level,
         part_strong);
+  }
+  if (r == GUNI_OK && plaintext && ellipsis) {
+    /* Under `plaintext` the mark's bidi paragraph has a direction of its own, known only now: where it is not the one the
+     * mark was isolated in, resolve again with that. (The mark's isolate takes no part in finding it.) */
+    const size_t lo = bidi_byte_cp(p, cs->n, ellipsis->start);
+    size_t part = 0;
+    for (size_t i = 0; i < lo; i++) part += guni_bidi_class(text[i]) == GUNI_BIDI_PARAGRAPH_SEPARATOR;
+    const uint32_t wanted = (part_level[part] & 1) != 0 ? 0x2067 : 0x2066;
+    bool changed = false;
+    for (size_t w = 0; w < count; w++) {
+      /* The initiators of the mark's box and of its span, which are the first of theirs there. */
+      const bool mine = wraps[w].rank == 3
+          || (wraps[w].rank == 2 && wraps[w].key && (wraps[w].key - 1) / 2 == options->block_ellipsis_box - 1);
+      if (!mine || wraps[w].cp != lo || (wraps[w].code != 0x2066 && wraps[w].code != 0x2067) || wraps[w].code == wanted) continue;
+      wraps[w].code = wanted;
+      wrapped[wrap_at[w]] = wanted;
+      changed = true;
+    }
+    if (changed) {
+      r = paragraph_levels(allocator, wrapped, wrapper, total, dir, plaintext, wlevels, &p->para_level, part_level,
+          part_strong);
+    }
   }
   if (r == GUNI_OK) {
     for (size_t i = 0; i < cs->n; i++) cs->levels[i] = wlevels[home[i]];

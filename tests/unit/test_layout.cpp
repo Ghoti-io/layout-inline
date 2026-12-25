@@ -30,6 +30,7 @@
 #include <set>
 #include <sstream>
 #include <tuple>
+#include <utility>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22412,6 +22413,29 @@ TEST(LayoutBlockEllipsis, EveryCharacterDisplacedLeavesTheMarkAloneWithTheStrut)
   EXPECT_EQ(l.lines[1].end, 7u);
   EXPECT_EQ(l.lines[2].end, 9u);
   EXPECT_EQ(l.lines[1].box.y, l.lines[0].box.y + l.lines[0].box.height);
+}
+
+TEST(LayoutBlockEllipsis, ALineCutAtASoftHyphenShowsItsHyphenBeforeTheMark) {
+  // A letter 320, the two-letter mark 640. "XX", a soft hyphen, "XX": cut at the hyphen, byte 4, the line is "XX-" and
+  // the mark, 1600. In a unit less the hyphen does not fit, and the cut, parting the word anywhere, shows none.
+  Font font({'X', 'M', ' ', '-', 0x2010});
+  // The furthest of what starts where the mark does: the hyphen stands for the same byte.
+  const auto mark_at = [](const GLAYINLINE_Line & line, size_t at) {
+    double pos = -1;
+    bool hyphen = false;
+    for (size_t r = 0; r < line.run_count; r++) {
+      if (line.runs[r].glyph_count && line.runs[r].start == at) pos = std::max(pos, (double)line.runs[r].pos);
+      hyphen = hyphen || line.runs[r].hyphen;
+    }
+    return std::make_pair(pos, hyphen);
+  };
+  std::unique_ptr<Para> para;
+  size_t cut = clamp_with_mark(font, "XX\xC2\xADXX", kSize, kSize, 1600, 0, {}, para);
+  EXPECT_EQ(cut, 4u);
+  EXPECT_EQ(mark_at(para->layout.lines[0], cut), std::make_pair(960.0, true));
+  cut = clamp_with_mark(font, "XX\xC2\xADXX", kSize, kSize, 1599, 0, {}, para);
+  EXPECT_EQ(cut, 4u);
+  EXPECT_EQ(mark_at(para->layout.lines[0], cut), std::make_pair(640.0, false));
 }
 
 TEST(LayoutBlockEllipsis, TheLineEndsAfterTheMarkAtTheWidthTheCutMeasured) {

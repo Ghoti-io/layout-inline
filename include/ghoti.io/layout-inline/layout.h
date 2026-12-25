@@ -1668,7 +1668,7 @@ typedef struct GLAYINLINE_ParagraphOptions {
    * CSS Overflow 4's block overflow ellipsis as content: 1 + the index in @p boxes of the box that holds the mark's
    * text, or 0 for none. The caller lays the paragraph out without the mark (as `text-wrap-style: stable`), finds
    * where the mark goes on the line it clamps at with ::glayinline_layout_block_ellipsis_cut(), inserts the mark's text
-   * there as this box (isolated for bidi, in the root's style, its line height 0), and lays out again. Then the lines
+   * there as this box (isolated for bidi, in the direction of the bidi paragraph whatever the box's style says, in the root's style, its line height 0), and lays out again. Then the lines
    * before end where they did, the line that starts at @p block_ellipsis_line_start ends after the box and the spaces
    * after it that hang (those the cut put after the mark, which hanging removes) (a break that is not a forced one: the line is still justified, and is not the last for `text-align-last`), and
    * the text after the box (what the mark displaced, then the rest) is wrapped on the lines after it and reported, as

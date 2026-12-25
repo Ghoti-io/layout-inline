@@ -10,8 +10,8 @@ MUTANTS = (
     ("placed->y = line->baseline - shift - pg->dy;",
      "placed->y = line->baseline - pg->dy;",
      "testLayout", "LayoutLineBox.BaselineShiftMovesGlyphsAcrossTheLineAxisInEveryWritingMode"),
-    ("if (inline_mode && p->options.strut) {",
-     "if (false && inline_mode && p->options.strut) {",
+    ("if (inline_mode && (p->options.strut || span.displaced)) {",
+     "if (inline_mode && (false || span.displaced)) {",
      "testLayout", "LayoutLineBox.StrutContributesToSmallAndEmptyLines"),
 )
 

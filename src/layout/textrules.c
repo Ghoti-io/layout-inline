@@ -685,6 +685,8 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line
     return 0;
   }
   if ((mode & GLAYINLINE_HANGING_LAST) && hang_closing(cp)) {
+    /* The block ellipsis's line is the last one shown, and the mark is subject to this (css-overflow-4). */
+    if (p->ell_box_hi && last >= p->ell_box_lo && last < p->ell_box_hi) return effective;
     for (size_t k = line_end; k < p->unit_count; k++) {
       if (!p->units[k].space) final_line = false;   /* a forced break is a space unit too */
     }

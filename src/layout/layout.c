@@ -1313,7 +1313,10 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     if (unit->g_hi > slice->g_hi) slice->g_hi = unit->g_hi;
   }
   if (state->hyphenated) {
-    const size_t at = p->cp_byte[p->units[ub - 1].cp_end];
+    /* The last unit of the line, or the last before a block ellipsis the line is cut for at a hyphenation point. */
+    size_t after = ub;
+    if (p->ell_box_hi && ua < p->ell_box_lo && p->ell_box_lo < ub) after = p->ell_box_lo;
+    const size_t at = p->cp_byte[p->units[after - 1].cp_end];
     Slice * slice = &state->slices[ns++];
 
     for (size_t g = 0; g < state->hyphen_count; g++) {
@@ -1332,6 +1335,14 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     slice->advance = 0;
     slice->edge_left = slice->edge_right = 0;
       slice->left_part = slice->right_part = 0;
+    if (after < ub) {
+      /* It stands before the mark, in logical order. */
+      const Slice hyphen = *slice;
+      size_t k = ns - 1;
+      while (k > 0 && state->slices[k - 1].u_lo >= after) k--;
+      memmove(&state->slices[k + 1], &state->slices[k], (ns - 1 - k) * sizeof state->slices[0]);
+      state->slices[k] = hyphen;
+    }
   }
   if (state->truncated) {
     size_t at = ub > ua ? p->cp_byte[p->units[ub - 1].cp_end]
@@ -1608,9 +1619,14 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
 
     hang_from = line_state.hang_from;
     natural = line_state.natural;
-    if (hyphened[li] && ub > ua) {
+    /* The unit the hyphen follows: the line's last, or the last before a block ellipsis cut at a hyphenation point. */
+    size_t hy_after = ub;
+    bool at_mark = p->ell_box_hi && ua < p->ell_box_lo && p->ell_box_lo < ub && p->units[p->ell_box_lo - 1].hyphen
+        && p->units[p->ell_box_lo - 1].opportunity;
+    if (at_mark) hy_after = p->ell_box_lo;
+    if ((hyphened[li] || at_mark) && hy_after > ua) {
       // The line ends inside a word: a hyphen follows its last letter, and takes room.
-      const PRun * last = &p->runs[p->units[ub - 1].run];
+      const PRun * last = &p->runs[p->units[hy_after - 1].run];
 
       size_t hy_length;
       const uint32_t * hy_text = glayinline_lay_hyphen_text(p, last->span, &hy_length);
@@ -1620,7 +1636,7 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         goto fail;
       }
       hy_run.level = last->level;
-      const LI_Length apart = glayinline_lay_hyphen_spacing(p, &p->units[ub - 1]);
+      const LI_Length apart = glayinline_lay_hyphen_spacing(p, &p->units[hy_after - 1]);
       if (hy_n && (apart.steps || apart.part)) {
         const GFNT_F26Dot6 own = hy_g[hy_n - 1].advance;
         const bool spaced = glayinline_lay_space_glyph(&hy_g[hy_n - 1], apart);
@@ -1637,8 +1653,16 @@ static GLAYINLINE_Result layout_process_lines(const LI_Paragraph * p, GFNT_F26Do
         }
         hy_w = (GFNT_F26Dot6)width;
       }
-      hy_line = true;
-      natural += hy_w;
+      /* A cut that parted a word anywhere, for want of room at an opportunity, inserts no hyphen: one that does not fit. */
+      if (at_mark && natural + hy_w > line_width) {
+        at_mark = false;
+        hy_n = 0;
+        hy_w = 0;
+      }
+      else {
+        hy_line = true;
+        natural += hy_w;
+      }
     }
     const int64_t hy_part = hy_line ? glayinline_lay_glyphs_part(hy_g, hy_n) : 0;
     const bool too_long = bounded

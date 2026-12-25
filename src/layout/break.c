@@ -1081,6 +1081,15 @@ static size_t without_ellipsis_spaces(const LI_Paragraph * p, size_t start, size
   return x;
 }
 
+/** The room the units [start, content_end) take with the mark after them, a cloned element's end edge repeated where the
+ *  line ends inside it. */
+static int64_t ellipsis_need(const LI_Paragraph * p, size_t start, size_t content_end, size_t x, int64_t tab_origin,
+    LI_Room room, LI_Length reserve) {
+  return (int64_t)units_width(p, start, content_end, x, tab_origin)
+      + (content_end > start ? p->units[content_end - 1].line_trail : 0)
+      + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps;
+}
+
 /**
  * The block ellipsis cut on the line [start, end): at the last soft wrap opportunity (not an overflow-wrap one, not a
  * hyphenation point), or before the forced break that ends the line, at which the units from @p start and @p reserve
@@ -1101,13 +1110,14 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     /* A forced break is an opportunity too: the line's content ends before it, and the mark can follow that. */
     if (!u->hard && !u->opportunity && x < p->unit_count) continue;
     const size_t content_end = without_ellipsis_spaces(p, start, x);
-    if (units_width(p, start, content_end, x, tab_origin)
-        + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps
-        <= room.width) {
+    const int64_t need = ellipsis_need(p, start, content_end, x, tab_origin, room, reserve);
+    /* A line that ends at a hyphenation point shows its hyphen before the mark. */
+    const bool hyphen = !u->hard && u->hyphen && content_end == x && x < p->unit_count;
+    if (need + (hyphen ? glayinline_lay_hyphen_over(p, start, x, x, u, room.part) : 0) <= room.width) {
       best = content_end;
       found = true;
     }
-    else {
+    else if (!hyphen || need > room.width) {
       last = x;
       break;
     }
@@ -1118,9 +1128,7 @@ size_t glayinline_lay_ellipsis_cut(const LI_Paragraph * p, size_t start, size_t 
     /* (A cluster of the font's may be part of a grapheme cluster, as a number sign is of the one it begins.) */
     if (x < p->unit_count && !guni_break_at_codepoints(&graphemes, p->cps, p->length, p->units[x].cp_start)) continue;
     const size_t content_end = without_ellipsis_spaces(p, start, x);
-    if (units_width(p, start, content_end, x, tab_origin)
-        + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps
-        <= room.width) return content_end;
+    if (ellipsis_need(p, start, content_end, x, tab_origin, room, reserve) <= room.width) return content_end;
   }
   return start;
 }
