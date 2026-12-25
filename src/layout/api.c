@@ -673,6 +673,12 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
   }
   o->position = s->position;
   o->forbid_synthesis = s->forbid_synthesis;
+  if (not_finite(s->requested_weight) || not_finite(s->requested_width) || not_finite(s->requested_slant)) {
+    return GLAYINLINE_ERR_INVALID;
+  }
+  o->requested_weight = s->requested_weight;
+  o->requested_width = s->requested_width;
+  o->requested_slant = s->requested_slant;
   if (not_finite(s->size) || !(s->size >= 0) || not_finite(s->metrics_step) || !(s->metrics_step >= 0)) {
     return GLAYINLINE_ERR_INVALID;
   }

@@ -891,6 +891,8 @@ static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b)
       || a->language != b->language || a->caps != b->caps || a->position != b->position
       || a->font_variant_emoji != b->font_variant_emoji
       || a->forbid_synthesis != b->forbid_synthesis || a->text_orientation != b->text_orientation
+      || a->requested_weight != b->requested_weight || a->requested_width != b->requested_width
+      || a->requested_slant != b->requested_slant
       || a->size_adjust.metric != b->size_adjust.metric || a->size_adjust.value != b->size_adjust.value
       || a->size_adjust.from_font != b->size_adjust.from_font
       || !baseline_equal(a, b)

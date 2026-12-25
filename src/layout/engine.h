@@ -223,6 +223,7 @@ typedef struct LI_TextStyle {
   unsigned word_space_transform; ///< CSS `word-space-transform`, GLAYINLINE_WordSpaceTransform bits.
   GFNT_F26Dot6 line_padding;     ///< As ::GLAYINLINE_TextStyle::line_padding, in 26.6.
   unsigned forbid_synthesis;   ///< GFNT_SYNTHESIS_NO_SMALL_CAPS and GFNT_SYNTHESIS_NO_POSITION, or 0.
+  double requested_weight, requested_width, requested_slant;   ///< GLAYINLINE_TextStyle's: only told apart.
   LI_SizeAdjust size_adjust;   ///< CSS `font-size-adjust`; zero is `none`.
   GLAYINLINE_SpanOrientation text_orientation; ///< The span's own; zero is the paragraph's.
   GLAYINLINE_UnicodeBidi unicode_bidi;          ///< Zero is `normal`.

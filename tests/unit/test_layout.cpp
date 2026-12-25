@@ -10094,6 +10094,10 @@ TEST(LayoutSpanShaping, SpansThatDifferInAShapingInputAreShapedApart) {
       {"size", [](GLAYINLINE_TextStyle & s) { s.size = kSize + 64; }},
       {"language", [](GLAYINLINE_TextStyle & s) { s.language = GFNT_TAG('T', 'R', 'K', ' '); }},
       {"caps", [](GLAYINLINE_TextStyle & s) { s.caps = GFNT_CAPS_SMALL; }},
+      /* one face that the two spans ask different things of: made bold, made oblique, or standing for both */
+      {"requested_weight", [](GLAYINLINE_TextStyle & s) { s.requested_weight = 700; }},
+      {"requested_width", [](GLAYINLINE_TextStyle & s) { s.requested_width = 75; }},
+      {"requested_slant", [](GLAYINLINE_TextStyle & s) { s.requested_slant = 14; }},
   };
 
   for (const auto & [name, edit] : edits) {

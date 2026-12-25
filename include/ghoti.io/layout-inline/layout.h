@@ -803,6 +803,14 @@ typedef struct GLAYINLINE_TextStyle {
    * again at its factor scales it with the size. False for a length, `em` among them.
    */
   bool letter_spacing_scales, word_spacing_scales;
+  /**
+   * The CSS `font-weight`, `font-width` and `font-style` angle asked for, where the faces of two spans do not tell them
+   * apart: a face made bold or oblique, or one face that stands for several weights. The layout reads nothing from them
+   * but whether two spans have the same ones: text is not shaped across an edge where one of them changes, as it is not
+   * across a change of face (CSS Text 3, 7.3 asks for shaping across such an edge only "if it is reasonable"; both
+   * browsers break it). 0 for a caller that asks for none. Finite.
+   */
+  double requested_weight, requested_width, requested_slant;
 } GLAYINLINE_TextStyle;
 
 

@@ -170,6 +170,7 @@ division when it does not.
 into items at script edges (`guni_script_items`), level changes and the edges of spans
 that differ in an input of the shaper (the face list and its locations, the size,
 `font-size-adjust`, language, capitals, position, features that cover a span only in part,
+the weight, width and slant asked of them (`requested_weight` and its two fellows: a face made bold or oblique, or one face for several weights, is shaped apart as two faces are, as both browsers do),
 and an inline object) or in `vertical-align`, and at the inline box edges CSS Text 3 names
 (#boundary-shaping: one with a margin, border or padding that is not zero, and both of a box whose
 `vertical-align` is not the initial value); each item is shaped with its span's face list by

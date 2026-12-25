@@ -64,6 +64,8 @@ static bool annotation_style_equal(const LI_TextStyle * a, const LI_TextStyle * 
       && a->case_tailoring == b->case_tailoring
       && a->caps == b->caps && a->position == b->position
       && a->forbid_synthesis == b->forbid_synthesis
+      && a->requested_weight == b->requested_weight && a->requested_width == b->requested_width
+      && a->requested_slant == b->requested_slant
       && a->size_adjust.metric == b->size_adjust.metric && a->size_adjust.value == b->size_adjust.value
       && a->size_adjust.from_font == b->size_adjust.from_font
       && a->text_orientation == b->text_orientation;
