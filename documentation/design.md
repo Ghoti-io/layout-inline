@@ -1181,8 +1181,10 @@ Japanese text that has no word separator, other space separator or U+200B beside
 punctuation that holds on to the word there (closing punctuation and nonstarters before it, opening before it). The
 boundaries are those of the `word-break: auto-phrase` model, read from the
 paragraph's start. At a boundary between spans the value is that of the outermost
-element there: the nearest box that holds both spans, or the block's. The inserted
-separator takes the following span's style. No browser implements the property, so
+element there: the nearest box that holds both spans, or the block's, and the
+separator is in that element, with its style, not in either span. Separately, a box
+whose start is removed white space and that holds a positioned box begins before the break that space
+leaves (css-text-4 4.3.1), though Chromium begins it after the break unless the positioned box comes first. No browser implements the property, so
 unit cases hold it, the auto-phrase case on the spec's own wakachigaki sentence.
 `white-space-trim` (CSS Text 4 4.3) is a bit set on an inline box
 (`GLAYINLINE_InlineBox.white_space_trim`) and on the block
