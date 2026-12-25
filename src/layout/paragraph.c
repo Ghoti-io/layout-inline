@@ -4726,6 +4726,7 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     *side = saturate26((int64_t)*side + width);
     *edge = saturate26((int64_t)*edge + width);
     *seen = saturate26((int64_t)*seen + width);
+    p->negative_edges = p->negative_edges || *edge < 0;
   }
   p->trail_empty_width = saturate26(trail);
   set_going(p);
@@ -5015,6 +5016,7 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
     const UnitEdges * u = &at[k];
     p->units[k].edge_before = saturate26(u->before);
     p->units[k].edge_after = saturate26(u->after);
+    p->negative_edges = p->negative_edges || u->before < 0 || u->after < 0;
     /* line-padding: inside the innermost box, between its content edge and the content a line starts or ends with. */
     const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
     p->units[k].line_pad = pad;

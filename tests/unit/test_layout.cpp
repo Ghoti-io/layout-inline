@@ -28582,3 +28582,35 @@ TEST(LayoutSnap, WhatTheCallerAnswersIsHeldToItsBudget) {
   o.snap = [](void *, double, double, double, double * next_top) { *next_top = std::nan(""); return GLAYINLINE_OK; };
   EXPECT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &l, nullptr), GLAYINLINE_ERR_INVALID);
 }
+
+TEST(LayoutBoxEdges, ANegativeEndMarginIsPartOfTheLineThatHoldsTheBoxsEnd) {
+  // The line is wider than the room up to the last words, and fits once the box's negative margins are counted (CSS 2,
+  // 9.4.2: margins are respected between boxes on a line), so it is not broken. Without the end margin's room it is.
+  Font font(latin());
+  for (double size : {13.0, 16.0}) {
+    SCOPED_TRACE(size);
+    const std::string text = "aaaa aaaa aaaa";
+    GLAYINLINE_InlineBox box{};
+    box.end = text.size();
+    GLAYINLINE_ParagraphOptions options{};
+    options.boxes = &box;
+    options.box_count = 1;
+    Para plain(text, {font.face}, {}, size);
+    double all = 0;
+    ASSERT_EQ(glayinline_paragraph_max_content(plain.p, &all), GLAYINLINE_OK);
+    const double edge = -2 * size;
+    const GFNT_Face * faces[] = {font.face};
+    box.style.faces = faces;
+    box.style.face_count = 1;
+    box.style.size = size;
+    box.edge_start = edge;
+    box.edge_end = edge;
+    Para row(text, {font.face}, options, size);
+    ASSERT_EQ(row.created, GLAYINLINE_OK);
+    ASSERT_EQ(row.lay(all + 2 * edge), GLAYINLINE_OK);
+    EXPECT_EQ(row.layout.line_count, 1u);
+    // A pixel less and it does not fit.
+    ASSERT_EQ(row.lay(all + 2 * edge - 1), GLAYINLINE_OK);
+    EXPECT_EQ(row.layout.line_count, 2u);
+  }
+}

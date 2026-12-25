@@ -118,6 +118,22 @@ static bool phrase_judged(const LI_Paragraph * p, size_t boundary) {
       && p->styles[p->runs[p->units[boundary].run].span].content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
 }
 
+/** Whether a line that has overflowed at unit @p j, @p total wide there, fits again where its unbreakable piece ends: a box's
+ * negative margin takes room back, and the margin is part of the line that holds the box's edge (CSS Text 3, 5.1; CSS 2 9.4.2).
+ * @p end is where the piece ends. */
+static bool comes_back(const LI_Paragraph * p, size_t start, size_t j, size_t limit, const bool * allowed, int64_t total,
+    GFNT_F26Dot6 tab_origin, GFNT_F26Dot6 part, GFNT_F26Dot6 width, size_t * end) {
+  size_t k = j;
+  while (k + 1 < limit && !p->units[k].hard
+      && !((!allowed || allowed[k + 1]) && (p->units[k].opportunity || p->units[k + 1].space))) {
+    k++;
+    total += p->units[k - 1].autospace_after;
+    total += glayinline_lay_eff_width_at(p, start, k, total, tab_origin);
+  }
+  *end = k;
+  return total + glayinline_lay_over(p, start, k + 1, part) + p->units[k].line_trail <= width;
+}
+
 /** Whether @p cp is written Japanese: kana, a Han character, or wide punctuation. */
 static bool japanese_character(uint32_t cp) {
   return (cp >= 0x3000 && cp < 0xA000) || (cp >= 0xFF00 && cp < 0xFFF0) || (cp >= 0x20000 && cp < 0x40000);
@@ -200,6 +216,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   int64_t begun = 0;                /* what the last piece of the base the line starts in has added */
   int64_t rooms = 0;                /* what the units of the base at hand have for its ruby */
   const size_t goes_on = p->ruby_divisible ? glayinline_lay_ruby_goes_on(p, start) : 0;
+  size_t over_until = 0;            /* units before this one may overflow: the piece they are in fits */
 
   for (size_t j = i; j < limit; j++) {
     const Unit * u = &p->units[j];
@@ -295,6 +312,14 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       /* It fits without the edges that go on to the next line. */
       result.end = j + 1;
       break;
+    }
+    if (p->negative_edges && bounded && fit > width) {
+      size_t end = 0;
+      if (j < over_until) continue;
+      if (comes_back(p, start, j, limit, allowed, total, tab_origin, room.part, width, &end) && end > j) {
+        over_until = end;
+        continue;
+      }
     }
     if (bounded && fit > width && cands) {
       size_t k = cands;

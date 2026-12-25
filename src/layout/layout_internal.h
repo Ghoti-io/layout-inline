@@ -361,6 +361,7 @@ struct LI_Paragraph {
   GLAYINLINE_TextRules * rules;
   uint32_t * cp_rules, * bound_rules;
   bool any_phrase; ///< Whether any of the rules is `word-break: auto-phrase`.
+  bool negative_edges; ///< Whether an inline box's edge takes room back, so that a line may fit again after it overflowed.
   unsigned any_hanging;    ///< Every `hanging-punctuation` value of any of the rules, ORed.
   unsigned any_justify;    ///< Bit (1 << mode) for each GLAYINLINE_Justify of any of the rules.              // the code points
   LI_TextStyle * styles;     // one per span, copied
