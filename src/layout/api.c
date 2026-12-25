@@ -2936,6 +2936,7 @@ typedef struct {
   const GLAYINLINE_Paragraph * paragraph;
   const GLAYINLINE_TextOverflowOptions * o;
   bool low_over, high_over;
+  double slack;                /* what the grid leaves out of the line box's width, which its content may fill */
   size_t first_byte;           /* the character at the line's start edge, which is clipped rather than hidden */
   bool start_high;             /* the start edge is the high one */
   double first_lo, first_hi;   /* that character's extent as it is laid out */
@@ -2964,8 +2965,8 @@ static bool overflow_measure(void * ctx, const OverflowCluster * cluster) {
   const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
 
   if (glayinline_paragraph_space_removed(s->paragraph, cluster->start)) return true;
-  s->low_over = s->low_over || c->lo < s->o->low;
-  s->high_over = s->high_over || c->hi > s->o->high;
+  s->low_over = s->low_over || c->lo < s->o->low - s->slack;
+  s->high_over = s->high_over || c->hi > s->o->high + s->slack;
   /* (Of two at the edge the wider: the other is a control with no width.) */
   const double nearer = s->start_high ? cluster->hi - s->first_hi : s->first_lo - cluster->lo;
   if (s->first_byte == SIZE_MAX || nearer > 0 || (nearer == 0 && cluster->hi - cluster->lo > s->first_hi - s->first_lo)) {
@@ -2979,8 +2980,8 @@ static bool overflow_measure(void * ctx, const OverflowCluster * cluster) {
 static bool overflow_hide(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
   const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
-  const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
-  const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
+  const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance - s->slack;
+  const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance + s->slack;
 
   if (glayinline_paragraph_space_removed(s->paragraph, cluster->start)) return true;
   if ((by_low || by_high) && c->start != s->first_byte) {
@@ -3006,8 +3007,8 @@ static bool overflow_hide(void * ctx, const OverflowCluster * cluster) {
 static bool overflow_place(void * ctx, const OverflowCluster * cluster) {
   OverflowScan * s = ctx;
   const OverflowCluster seen = overflow_seen(s, cluster), * c = &seen;
-  const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance;
-  const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance;
+  const bool by_low = s->low_over && s->o->low_mark && c->lo < s->o->low + s->o->low_advance - s->slack;
+  const bool by_high = s->high_over && s->o->high_mark && c->hi > s->o->high - s->o->high_advance + s->slack;
 
   if (glayinline_paragraph_space_removed(s->paragraph, cluster->start)) return true;
   if ((by_low || by_high) && c->start != s->first_byte) return true;
@@ -3044,6 +3045,15 @@ GLAYINLINE_Result glayinline_layout_text_overflow(const GLAYINLINE_Paragraph * p
   s.high_keep = s.low_hidden = -INFINITY;
   s.out = hidden;
   s.capacity = capacity;
+  {
+    /* The lines were broken against their room's exact width, which may be a fraction of a grid step over the box's: what
+     * fitted there does not overflow here. */
+    const LI_Line * e = &engine_layout(paragraph, layout)->lines[line];
+    const int64_t tolerance = paragraph->engine->options.fit_tolerance;
+    const double part = (glayinline_lay_f64(e->width_part)
+        + glayinline_lay_f64(tolerance > LI_PART_SLIP ? tolerance : LI_PART_SLIP)) / glayinline_lay_f64(LI_PART_ONE);
+    if (part > 0) s.slack = part / paragraph->scale;
+  }
   each_cluster(l, layout->writing_mode, overflow_measure, &s);
   each_cluster(l, layout->writing_mode, overflow_hide, &s);
   each_cluster(l, layout->writing_mode, overflow_place, &s);
