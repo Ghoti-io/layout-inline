@@ -410,8 +410,10 @@ line holds what the cut measured (`LayoutBlockEllipsis`). Lines under a block el
 `balance`, the kept lines through the one that holds the mark are then rebalanced, as css-overflow-4 says, each
 forced-break group on its own (at most ten lines, as balance is), the mark measured as content of the last; the line
 that holds the mark ends where it did, and a balance that would move the mark's line start past the mark is not
-taken. The number of lines does not change, so the clamp point is not reevaluated (the specification asks for that
-only when rebalancing makes the content taller; lines of mixed sizes could, which is not handled). A clamp with no mark
+taken. The number of lines does not change. Lines of mixed sizes can make a line box taller than it was;
+such a balance is taken only in a flow of boxes with `balance_heights` and nothing anchored in its text, which is laid
+a second time with the balanced line ends, so that what follows is placed from the new heights and the caller's search
+for the clamp point sees them, as the specification asks where rebalancing makes the content taller. A clamp with no mark
 (`block-ellipsis: no-ellipsis`) is `clamp_end`, the byte it cuts at: the lines are broken as `stable` and end by it,
 one at it, and with `balance` the lines kept are rebalanced the same way, the text after wrapping on the lines after
 (`LayoutClamp`).
