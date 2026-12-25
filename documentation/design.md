@@ -1872,7 +1872,8 @@ case of it. The full contract is in the header; what is decided here:
   asks the band at each line's own height. In a flow of boxes it searches the same candidates but keeps every line in the
   segment, and every box at the block position and the height, the greedy layout gave it, so the boxes are never asked
   again: a candidate is taken only when each line fits its segment (a hyphen and a tab stop counted where the segment
-  lies) and each box comes to the height it had. A call resumed at a unit balances the rest of that group of lines, a
+  lies) and each box comes to the height it had. With `FlowOptions::balance_heights`, a flow under `balance` whose lines may differ
+  in height is instead laid a number of times, its boxes asked again, as one with a snap or an anchor after text is. A call resumed at a unit balances the rest of that group of lines, a
   group of more than ten lines or one the flow stopped inside keeps its greedy lines, and equal scores keep the greedy
   lines. A paragraph whose first line is in another style is not covered, as above.
 - **`initial-letter-align`** (`ideographic`, `hanging`, `leading`) is `glayinline_initial_letter_box_aligned()`: the letter's over

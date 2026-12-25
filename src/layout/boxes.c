@@ -999,6 +999,15 @@ static uint64_t group_spread(const FlowGroup * g) {
   return g->lines * g->squares - (uint64_t)(g->left * g->left);
 }
 
+/** Whether two lines of the paragraph may differ in height: its text is not all of one height, or it holds objects. */
+static bool heights_differ(const LI_Paragraph * p) {
+  for (size_t i = 0; i < p->run_count; i++) {
+    const PRun * run = &p->runs[i];
+    if (run->object || run->inline_ascent != p->runs[0].inline_ascent || run->inline_descent != p->runs[0].inline_descent) return true;
+  }
+  return false;
+}
+
 /** Whether the lines of a flow are to be balanced as they are laid: glayinline_lay_boxes_wrap_optimize() cannot move them. */
 static bool balances_laid(const LI_Paragraph * p, const LI_FlowSpec * spec, const LayoutState * state) {
   return state->keep_lines && !state->allowed && !spec->line_end_count && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE
@@ -1084,7 +1093,10 @@ GLAYINLINE_Result glayinline_lay_flow_boxes(const LI_Paragraph * p, const LI_Flo
 
   if (r != GLAYINLINE_OK) return r;
   state->line_base = spec->line_base;
-  state->keep_lines = spec->snap || !glayinline_lay_flow_anchors_lead(&anchors);
+  state->keep_lines = spec->snap || !glayinline_lay_flow_anchors_lead(&anchors)
+      /* Lines of differing heights: balancing may give a box another height, which only laying the flow again can do. */
+      || (spec->balance_heights && p->options.text_wrap_style == GLAYINLINE_TEXT_WRAP_BALANCE && !p->options.max_lines
+          && !p->clamp_unit && !p->ell_box_hi && heights_differ(p));
   if (balances_laid(p, spec, state)) r = groups_init(p, spec, state, error);
   if (r == GLAYINLINE_OK) r = flow_boxes(p, spec, &anchors, state, error);
   if (r == GLAYINLINE_OK && state->groups && !state->stopped_by_budget && state->next_unit >= spec->end_unit) {

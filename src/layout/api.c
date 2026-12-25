@@ -2561,6 +2561,7 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   spec.event = options->on_event ? bridge_event : NULL;
   spec.line_ends = options->line_ends;
   spec.line_end_count = options->line_end_count;
+  spec.balance_heights = options->balance_heights;
   spec.block_limit = INT32_MAX;
   r = exact_in(held_place(options->top, b.scale, &b.clamped), b.scale, true, &spec.top);
   if (r == GLAYINLINE_OK && options->search_step > 0) {

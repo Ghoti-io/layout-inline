@@ -2730,6 +2730,12 @@ typedef struct GLAYINLINE_FlowOptions {
    * line are counted from its own start. Finite, not negative.
    */
   double container_width;
+  /**
+   * With `text-wrap: balance`, also where the paragraph's lines may differ in height (text of more than one height, or an
+   * object): the flow is laid a number of times, asking @p boxes again, so that a taller piece may move to another line.
+   * Without it a flow keeps every box the height its greedy lines gave it, and asks for no box again.
+   */
+  bool balance_heights;
 } GLAYINLINE_FlowOptions;
 
 /**

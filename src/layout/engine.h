@@ -582,6 +582,7 @@ typedef struct LI_FlowSpec {
   LI_FlowEventFn event;           ///< Or NULL; its context is `ctx`.
   const size_t * line_ends;       ///< Or NULL: ::GLAYINLINE_FlowOptions::line_ends.
   size_t line_end_count;
+  bool balance_heights;
   GFNT_F26Dot6 container;         ///< ::GLAYINLINE_FlowOptions::container_width; 0 for not given.
 } LI_FlowSpec;
 

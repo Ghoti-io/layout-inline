@@ -15774,6 +15774,35 @@ TEST(LayoutBoxesWrap, ABoxKeepsItsHeightSoNoBoxIsAskedForAgain) {
   glayinline_layout_free(&layout);
 }
 
+TEST(LayoutBoxesWrap, WithBalanceHeightsATallerWordMovesToAnotherLine) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  std::vector<GLAYINLINE_TextSpan> spans(2);
+  const size_t lengths[2] = {6, 5};   // "AB AB " then the tall "AB AB"
+  for (size_t i = 0; i < 2; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize, 0};
+  Para para("AB AB AB AB", spans, options);
+  Room room;
+  room.answer = [&](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, 6 * kLetter + 2 * kSpace}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  o.balance_heights = true;
+  GLAYINLINE_Layout layout{};
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(layout.line_count, 2u);
+  EXPECT_EQ(layout.lines[0].end, 6u) << "AB AB then AB AB, as balanced as lines of one height";
+  glayinline_layout_free(&layout);
+}
+
 TEST(LayoutBoxesWrap, AResumedFlowBalancesTheRestOfTheGroup) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};
