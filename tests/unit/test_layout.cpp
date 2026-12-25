@@ -26319,6 +26319,10 @@ TEST(LayoutAnchor, AnEmptyBoxThatHoldsAPositionedOneIsWithTheTextAfterIt) {
       {"on one line", "aaaa bbbb", {{5, 5, 0}}, 5, 1, 1, 20, 0, 6, {0}},
       {"on one line, after a space that went", "aa  bb", {{3, 3, 0}}, 3, 1, 1, 20, 0, 4, {0}},
       {"after one that holds one and a space that went", "aaaa  bbbb", {{5, 5, 0}}, 6, 0, 1, 5, 1, 2, {0}},
+      // One with content that begins with a collapsed space: the space keeps its break opportunity, so the box begins
+      // before the break (Firefox; Chromium begins it on the next). With a segment break both begin it there.
+      {"in a box that begins with a space that went", "aaaa  bbbb", {{5, 10, 0}}, 5, 1, 1, 5, 0, 4, {0}},
+      {"in a box that begins with white space removed at a segment break", "aaaa\n  \n bbbb", {{7, 13, 0}}, 7, 1, 1, 5, 0, 4, {0}},
       // The box around it, which ends there, goes on with it.
       {"in a box that ends there", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 2, 2, 9, 1, 1, {1}},
       {"in that box, after it", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 1, 2, 9, 1, 2, {1}},

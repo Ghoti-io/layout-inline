@@ -1843,6 +1843,21 @@ static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
   return GLAYINLINE_OK;
 }
 
+/** Whether a box with content that holds a positioned one begins at @p byte: boxes are in the order of where they begin. */
+static bool positioned_holder_at(const LI_ParagraphOptions * options, size_t byte) {
+  size_t lo = 0, hi = options->box_count;
+
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (options->boxes[mid].start < byte) lo = mid + 1;
+    else hi = mid;
+  }
+  for (; lo < options->box_count && options->boxes[lo].start == byte; lo++) {
+    if (options->boxes[lo].holds_positioned && options->boxes[lo].end > byte) return true;
+  }
+  return false;
+}
+
 /** The first of the @p n spans that begins at or after byte @p byte, or @p n. */
 static size_t first_at(const size_t * span_byte, size_t n, size_t byte) {
   size_t lo = 0, hi = n;
@@ -4435,6 +4450,7 @@ static bool holds_atomic_before(const CreateState * cs, size_t i) {
 static GLAYINLINE_Result create_units(CreateState * cs) {
   LI_Paragraph * p = cs->p;
   BlankGlyph blank = {0};
+  size_t kept = SIZE_MAX;   // the last unit so far that did not collapse away
   GLAYINLINE_Result r = measure_ic(p, cs->error);
 
   if (r == GLAYINLINE_OK) r = measure_halves(p, cs->error);
@@ -4480,7 +4496,12 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
         }
         if (all_collapsed) {
           take_away(p, u);
-          u->opportunity = false;
+          /* White space that collapses into what is before it "retains its soft wrap opportunity" (CSS Text 4, 4.3.1),
+           * and a box that begins with it begins before the break. Only a box that holds a positioned one is seen to,
+           * and both browsers begin such a box on that line where white space of it was removed at a segment break;
+           * elsewhere the space is left to the next line. */
+          u->opportunity = kept != SIZE_MAX && p->units[kept].space && p->units[kept].opportunity
+              && positioned_holder_at(cs->options, p->cp_byte[u->cp_start]);
           u->emergency = false;
         }
       }
@@ -4562,6 +4583,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
               && !(object->break_keeps_glue && holds_atomic_before(cs, u->cp_start)));
         }
       }
+      if (!u->collapsed_away) kept = i;
     }
     /* A line does not end between an object and white space that it may end after, as between text and
        such a space (UAX 14, LB7): it hangs on the object's line, and would be a line of its own that shows nothing. */
