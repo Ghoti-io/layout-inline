@@ -88,6 +88,33 @@ typedef struct {
   size_t side_edge_count, found_count;
 } LineBuildState;
 
+/**
+ * css-overflow-4 rebalances what a clamp keeps, though a line of it then grows, and nothing but laying the flow again
+ * moves what comes after such a line: the flow is laid again, its lines up to the clamp ending where the balanced ones
+ * do. Only where @p spec lets the boxes be asked for again and nothing is anchored in the text.
+ */
+static GLAYINLINE_Result clamp_rebalance(const LI_Paragraph * p, const LI_FlowSpec * spec, LayoutState * state,
+    GLAYINLINE_Error * error) {
+  if (!p->ell_balance || !spec->balance_heights || spec->anchor_count || spec->line_end_count || !state->line_count
+      || state->allowed || state->keep_lines || state->stopped_by_budget) {
+    return GLAYINLINE_OK;
+  }
+  size_t * ends = p->allocator->calloc_fn(p->allocator->ctx, state->line_count, sizeof *ends);
+  if (!ends) return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the layout");
+  GLAYINLINE_Result r = GLAYINLINE_OK;
+  state->starts[state->line_count] = state->next_unit;
+  const size_t listed = glayinline_lay_boxes_wrap_optimize(p, state, ends);
+  if (listed) {
+    LI_FlowSpec again = *spec;
+
+    again.line_ends = ends;
+    again.line_end_count = listed;
+    r = glayinline_lay_flow_boxes(p, &again, state, error);
+  }
+  p->allocator->free_fn(p->allocator->ctx, ends);
+  return r;
+}
+
 /** Reserve every paragraph and output buffer before placement begins. */
 static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Paragraph * p,
     LI_Room room, const LI_FlowSpec * spec, GLAYINLINE_Error * error) {
@@ -257,6 +284,7 @@ static GLAYINLINE_Result layout_state_allocate(LayoutState * state, const LI_Par
   else {
     GLAYINLINE_Result r = glayinline_lay_flow_boxes(p, spec, state, error);
 
+    if (r == GLAYINLINE_OK) r = clamp_rebalance(p, spec, state, error);
     if (r != GLAYINLINE_OK) return r;
     if (!state->line_count && !spec->stop && !spec->start_unit) state->line_count = 1;
   }
@@ -1904,7 +1932,7 @@ static GLAYINLINE_Result paragraph_layout_internal(const LI_Paragraph * p, LI_Ro
     glayinline_lay_flow_avoid_short_last_line(p, constraint, &state);
   }
   else if (spec && !state.allowed && !state.keep_lines && !spec->line_end_count && !state.more && !state.stopped_by_budget) {
-    glayinline_lay_boxes_wrap_optimize(p, &state);
+    glayinline_lay_boxes_wrap_optimize(p, &state, NULL);
   }
   if (!flow) {
     state.next_unit = p->unit_count;

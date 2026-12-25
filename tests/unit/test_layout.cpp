@@ -15817,6 +15817,42 @@ TEST(LayoutBoxesWrap, AResumedFlowBalancesTheRestOfTheGroup) {
   glayinline_layout_free(&layout);
 }
 
+// What a clamp keeps is rebalanced though that changes the lines' heights, the lines after laid from where they then
+// are: greedy, "AB AB AB AB" and the tall "AB" and the ellipsis; balanced, the tall word brings its height to both.
+TEST(LayoutBoxesWrap, WhatAClampKeepsIsBalancedAcrossDifferingHeights) {
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.text_wrap_style = GLAYINLINE_TEXT_WRAP_BALANCE;
+  options.clamp_end = 17;   // six words kept, the seventh after the clamp
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  std::vector<GLAYINLINE_TextSpan> spans(3);
+  const size_t lengths[3] = {6, 6, 8};   // "AB AB ", the tall "AB AB ", "AB AB AB"
+  for (size_t i = 0; i < 3; ++i) {
+    spans[i].length = lengths[i];
+    spans[i].style.faces = faces;
+    spans[i].style.face_count = 1;
+    spans[i].style.size = kSize;
+  }
+  spans[1].style.line_height = {GLAYINLINE_LINE_HEIGHT_LENGTH, 4 * kSize, 0};
+  Para para("AB AB AB AB AB AB AB", spans, options);
+  Room room;
+  room.answer = [&](double, double, double *) {
+    return std::vector<GLAYINLINE_Segment>{{0, 8 * kLetter + 3 * kSpace}};
+  };
+  for (const bool again : {false, true}) {
+    GLAYINLINE_FlowOptions o = flow_of(room);
+    o.balance_heights = again;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_GE(layout.line_count, 2u);
+    EXPECT_EQ(layout.lines[0].end, again ? 9u : 12u) << again;
+    EXPECT_EQ(layout.lines[1].start, layout.lines[0].end) << again;
+    EXPECT_GE(layout.lines[1].box.y, layout.lines[0].box.y + layout.lines[0].box.height) << again;
+    glayinline_layout_free(&layout);
+  }
+}
+
 TEST(LayoutBoxesWrap, ABoxThatCouldShrinkKeepsItsHeight) {
   Font font(latin());
   GLAYINLINE_ParagraphOptions options{};

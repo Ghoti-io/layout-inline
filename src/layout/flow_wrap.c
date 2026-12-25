@@ -996,8 +996,14 @@ static bool boxes_heights_kept(const FlowWrapSearch * search, const size_t * sta
   return true;
 }
 
-/** Balance and pretty-wrap the lines of a flow of boxes, each line staying in the segment it was laid in. */
-void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state) {
+/**
+ * Balance and pretty-wrap the lines of a flow of boxes, each line staying in the segment it was laid in.
+ *
+ * With @p ends (room for one per line) the state is not changed. It asks whether balancing what a clamp keeps would
+ * change a line box's height, which needs the flow laid again: if so, @p ends is given the byte each line up to the
+ * clamp is to end at, and their number is returned. Otherwise 0.
+ */
+size_t glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * state, size_t * ends) {
   const size_t count = state->line_count;
   size_t first_line = 0, group_start = 0;
   /* css-overflow-4: under a block ellipsis, what is kept (through the line that holds it) is rebalanced after the
@@ -1006,7 +1012,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
   const size_t mark_line = wrap_mark_line(p, state->starts, count, &mark_end);
   const bool balance = wrap_balance(p);
 
-  if ((!balance && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY) || count < 2) return;
+  if ((!balance && p->options.text_wrap_style != GLAYINLINE_TEXT_WRAP_PRETTY) || count < 2) return 0;
   size_t stable_starts[FLOW_WRAP_LINES_MAX + 1];
   bool stable_hyphened[FLOW_WRAP_LINES_MAX + 1];
   if (mark_line != SIZE_MAX && mark_line <= FLOW_WRAP_LINES_MAX) {
@@ -1028,7 +1034,7 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
     group_lines = after_group - first_line;
     /* A group too long to search keeps its greedy lines; one the flow stopped inside is not covered by any other. */
     if (!group_lines || group_lines > FLOW_WRAP_LINES_MAX) {
-      if (marked) return;
+      if (marked) return 0;
       group_start = group_end;
       first_line = after_group;
       continue;
@@ -1078,11 +1084,22 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
       memcpy(hyphens, state->hyphened + first_line, group_lines * sizeof hyphens[0]);
       for (size_t i = 0; i < group_lines; i++) if (slots.width[i] > place.widest) place.widest = slots.width[i];
       const bool resumed = state->starts[first_line] > group_start;
-      if ((resumed ? boxes_narrowest_measure(&search, state->starts[first_line], bounds, hyphens)
-                   : glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines,
-                         search.run_before, search.ends_paragraph, boxes_line_fits, &place, bounds, hyphens))
-          && boxes_heights_kept(&search, bounds, hyphens)
-          && wrap_limits_hold(p, state, bounds, hyphens, first_line, group_lines, group_end, marked)) {
+      const bool found = (resumed ? boxes_narrowest_measure(&search, state->starts[first_line], bounds, hyphens)
+              : glayinline_lay_balance_optimum(p, state->starts[first_line], group_end, group_lines,
+                    search.run_before, search.ends_paragraph, boxes_line_fits, &place, bounds, hyphens))
+          && wrap_limits_hold(p, state, bounds, hyphens, first_line, group_lines, group_end, marked);
+      const bool kept = found && boxes_heights_kept(&search, bounds, hyphens);
+      /* css-overflow-4 rebalances what a clamp keeps, though a line then grows: the flow is to be laid again with these
+       * lines, as nothing but that moves what is after them. */
+      if (found && !kept && marked && ends && memcmp(bounds, state->starts + first_line, group_lines * sizeof bounds[0])) {
+        for (size_t i = 0; i < first_line + group_lines; i++) {
+          const size_t u = i < first_line ? state->starts[i + 1]
+              : i + 1 < first_line + group_lines ? bounds[i + 1 - first_line] : group_end;
+          ends[i] = p->cp_byte[u < p->unit_count ? p->units[u].cp_start : p->length];
+        }
+        return first_line + group_lines;
+      }
+      if (kept && !ends) {   // asked for ends, the state is only read
         for (size_t i = 0; i < group_lines; i++) {
           state->starts[first_line + i] = bounds[i];
           state->hyphened[first_line + i] = hyphens[i];
@@ -1110,9 +1127,10 @@ void glayinline_lay_boxes_wrap_optimize(const LI_Paragraph * p, LayoutState * st
         memcpy(state->starts, stable_starts, (mark_line + 1) * sizeof *stable_starts);
         memcpy(state->hyphened, stable_hyphened, (mark_line + 1) * sizeof *stable_hyphened);
       }
-      return;   // what follows the mark is not kept
+      return 0;   // what follows the mark is not kept
     }
     group_start = group_end;
     first_line = after_group;
   }
+  return 0;
 }
