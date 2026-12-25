@@ -1360,6 +1360,7 @@ typedef struct {
   GLAYINLINE_AnnotationPart * parts;
   double scale;
   double grain;   ///< block_grain() of it.
+  const size_t * span_origin;   ///< The paragraph's, or NULL: the caller's span for each of its own.
 } Cursor;
 
 static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, size_t n) {
@@ -1370,7 +1371,7 @@ static const GLAYINLINE_LineRun * runs_out(Cursor * c, const LI_LineRun * in, si
     GLAYINLINE_PlacedGlyph * g = c->glyphs;
 
     r->face = in[i].face;
-    r->span = in[i].span;
+    r->span = c->span_origin ? c->span_origin[in[i].span] : in[i].span;
     r->face_index = in[i].face_index;
     r->fallback = in[i].fallback;
     r->ellipsis = in[i].ellipsis;
@@ -1610,6 +1611,7 @@ static GLAYINLINE_Result layout_out(const GLAYINLINE_Paragraph * p, LI_Layout * 
   c.glyphs = (GLAYINLINE_PlacedGlyph *)((char *)c.parts + k.parts * sizeof(GLAYINLINE_AnnotationPart));
   c.scale = p->scale;
   c.grain = block_grain(p->scale);
+  c.span_origin = p->engine->span_origin;
   for (size_t i = 0; i < engine->line_count; i++) {
     const LI_Line * s = &engine->lines[i];
     GLAYINLINE_Line * l = &out->lines[i];

@@ -372,8 +372,9 @@ typedef enum GLAYINLINE_WordSpaceTransform {
    * separator, other space separator or U+200B beside it, a virtual expandable separator, transformed as the others
    * are. The boundaries are the `word-break: auto-phrase` model's, read from the paragraph's start. At a boundary
    * between spans the value is that of the nearest box that holds both (the outermost element at the boundary), or
-   * the paragraph's (::GLAYINLINE_ParagraphOptions::word_space_transform); the separator takes the following span's
-   * style.
+   * the paragraph's (::GLAYINLINE_ParagraphOptions::word_space_transform); the separator is in that box, outside
+   * the boxes that begin or end at the boundary inside it, and takes its style (or, outside every box, the strut's,
+   * else the following span's). Its run reports the following span.
    */
   GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE = 4
 } GLAYINLINE_WordSpaceTransform;

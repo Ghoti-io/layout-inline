@@ -338,6 +338,7 @@ struct LI_Paragraph {
   size_t * group_units, * group_empties, * group_children; // the units, and the empty boxes, that move with each top- or
                                          // bottom-aligned box, by box
   size_t * span_box; // per span: 1 + its innermost box, or 0
+  size_t * span_origin; // per span, where virtual separators have spans of their own: the caller's; else NULL
   PEmpty * empties;  // by unit, and in document order within one
   size_t empty_count;
   bool any_goes_on;                // whether a box has PBox.goes_on
@@ -1378,6 +1379,7 @@ bool glayinline_lay_word_space_transform_valid(unsigned value);
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
     const size_t * source_span_cp, const uint8_t * span_ws, const unsigned * edge_word_space,
+    const size_t * separator_box,
     const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout);

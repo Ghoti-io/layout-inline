@@ -989,6 +989,7 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->group_empties);
   allocator->free_fn(allocator->ctx, p->group_children);
   allocator->free_fn(allocator->ctx, p->span_box);
+  allocator->free_fn(allocator->ctx, p->span_origin);
   allocator->free_fn(allocator->ctx, p->mark_metrics);
   allocator->free_fn(allocator->ctx, p->empties);
   allocator->free_fn(allocator->ctx, p->going);
@@ -1249,6 +1250,8 @@ typedef struct {
   size_t total_runs;
   uint8_t * span_ws;   ///< Each span's white-space pair: its innermost box's.
   size_t * span_byte;  ///< The byte each span begins at in the text as given, and where the last ends.
+  LI_TextSpan * own_spans;  ///< The caller's spans with those of virtual separators among them, or NULL.
+  size_t * separator_box;   ///< Per span of those: 0 for the caller's, else 1 + (1 + the box, or 0) its separator is in.
 } CreateState;
 
 /** Refuse a style the paragraph cannot be made from. */
@@ -1318,16 +1321,17 @@ static bool span_boundary(const size_t * bounds, size_t span_count, size_t at) {
 
 /**
  * For each span, 1 + the innermost box that holds it, or 0: for one no box holds, and for an empty one. The boxes are
- * a valid tree, in document order.
+ * a valid tree, in document order. A span made for a virtual separator (@p separator_box, or NULL) is in the box it
+ * was made for, though it holds no text of the caller's.
  */
 static void innermost_boxes(const LI_TextSpan * spans, size_t span_count, const LI_ParagraphOptions * options,
-    size_t * out) {
+    const size_t * separator_box, size_t * out) {
   const LI_InlineBox * boxes = options->boxes;
 
   for (size_t s = 0, at = 0, next = 0, open = 0; s < span_count; at += spans[s].length, s++) {
     while (next < options->box_count && boxes[next].start <= at) open = ++next;
     while (open && boxes[open - 1].end <= at) open = boxes[open - 1].parent;
-    out[s] = spans[s].length ? open : 0;
+    out[s] = separator_box && separator_box[s] ? separator_box[s] - 1 : spans[s].length ? open : 0;
   }
 }
 
@@ -1494,6 +1498,65 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
   return valid;
 }
 
+/** The nearest box that holds both, each 1 + its index or 0 for none: a parent is earlier in the array than its children. */
+static size_t common_box(const LI_ParagraphOptions * options, size_t a, size_t b) {
+  while (a != b) {
+    if (a > b) a = options->boxes[a - 1].parent;
+    else b = options->boxes[b - 1].parent;
+  }
+  return a;
+}
+
+/**
+ * css-text-4 4.4: a virtual word separator at a boundary of boxes is in the outermost element of that boundary. Where
+ * the text after the boundary is deeper than that, an empty span of the box's style is put before it, which the
+ * transform gives the separator if it makes one there; it is otherwise nothing.
+ */
+static GLAYINLINE_Result create_separator_spans(CreateState * cs) {
+  const LI_ParagraphOptions * options = cs->options;
+  const GLAYINLINE_Allocator * allocator = cs->allocator;
+  bool any = (options->word_space_transform & GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE) != 0;
+  const size_t count = cs->span_count;
+
+  for (size_t b = 0; b < options->box_count && !any; b++) {
+    any = (options->boxes[b].style.word_space_transform & GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE) != 0;
+  }
+  if (!any || !options->box_count || count < 2 || count > SIZE_MAX / 2 / sizeof *cs->own_spans) return GLAYINLINE_OK;
+  size_t * innermost = allocator->calloc_fn(allocator->ctx, count, sizeof *innermost);
+  cs->own_spans = allocator->calloc_fn(allocator->ctx, 2 * count, sizeof *cs->own_spans);
+  cs->separator_box = allocator->calloc_fn(allocator->ctx, 2 * count, sizeof *cs->separator_box);
+  if (!innermost || !cs->own_spans || !cs->separator_box) {
+    allocator->free_fn(allocator->ctx, innermost);
+    return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+  }
+  innermost_boxes(cs->spans, count, options, NULL, innermost);
+  size_t n = 0;
+  for (size_t s = 0, previous = SIZE_MAX; s < count; s++) {
+    if (cs->spans[s].length) {
+      if (previous != SIZE_MAX) {
+        const size_t common = common_box(options, innermost[previous], innermost[s]);
+        const unsigned value = common ? options->boxes[common - 1].style.word_space_transform : options->word_space_transform;
+
+        if (common != innermost[s] && (value & GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE)) {
+          LI_TextSpan * own = &cs->own_spans[n];
+
+          /* The paragraph's own text is styled by its strut, or else as the text after the boundary. */
+          own->style = common ? options->boxes[common - 1].style
+              : options->strut_style ? *options->strut_style : cs->spans[s].style;
+          own->style.inline_object = NULL;
+          cs->separator_box[n++] = common + 1;
+        }
+      }
+      previous = s;
+    }
+    cs->own_spans[n++] = cs->spans[s];
+  }
+  allocator->free_fn(allocator->ctx, innermost);
+  cs->spans = cs->own_spans;
+  cs->span_count = n;
+  return GLAYINLINE_OK;
+}
+
 /** Allocate the paragraph and its per-code-point and per-span arrays. */
 static GLAYINLINE_Result create_allocate(CreateState * cs) {
   cs->span_byte = cs->allocator->calloc_fn(cs->allocator->ctx, cs->span_count + 1, sizeof *cs->span_byte);
@@ -1651,7 +1714,7 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
         allocator->free_fn(allocator->ctx, edge_word_space);
         return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
       }
-      innermost_boxes(spans, span_count, options, innermost);
+      innermost_boxes(spans, span_count, options, cs->separator_box, innermost);
       for (size_t s = 0; s <= span_count; s++) {
         size_t common = 0;
 
@@ -1671,7 +1734,7 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
     if (needs_transform && cs->n) {
       size_t transformed_length = 0;
       r = glayinline_lay_transform_case(cs->cps, cs->n, p->cp_byte, spans, span_count, cs->span_cp, cs->span_ws,
-          edge_word_space, allocator, &cs->transformed_cps, &cs->transformed_bytes, &transformed_length,
+          edge_word_space, cs->separator_box, allocator, &cs->transformed_cps, &cs->transformed_bytes, &transformed_length,
           &cs->transformed_spans, &cs->source_to_layout);
       allocator->free_fn(allocator->ctx, edge_word_space);
       if (r != GLAYINLINE_OK) {
@@ -1713,6 +1776,17 @@ static GLAYINLINE_Result create_transform(CreateState * cs) {
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
   }
   memcpy(p->span_cp, cs->span_cp, (span_count + 1) * sizeof *p->span_cp);
+  if (cs->own_spans) {
+    /* What a line's run says is one of the caller's spans: a separator's is the one whose text it stands before. */
+    p->span_origin = ALLOC(p->span_origin, span_count);
+    if (!p->span_origin) {
+      return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+    }
+    for (size_t s = 0, given = 0; s < span_count; s++) {
+      p->span_origin[s] = given;
+      if (!cs->separator_box[s]) given++;
+    }
+  }
   for (size_t s = 0; s < span_count; s++) {
     if (spans[s].style.inline_object) {
       if (spans[s].length != 3 || cs->span_cp[s + 1] != cs->span_cp[s] + 1
@@ -1748,7 +1822,7 @@ static GLAYINLINE_Result create_span_white_space(CreateState * cs) {
     return glayinline_error_set(cs->error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
   }
   box_white_space(options, ws);
-  innermost_boxes(cs->spans, cs->span_count, options, innermost);
+  innermost_boxes(cs->spans, cs->span_count, options, cs->separator_box, innermost);
   for (size_t s = 0; s < cs->span_count; s++) cs->span_ws[s] = ws[innermost[s]];
   cs->allocator->free_fn(cs->allocator->ctx, innermost);
   cs->allocator->free_fn(cs->allocator->ctx, ws);
@@ -1783,6 +1857,7 @@ static size_t first_at(const size_t * span_byte, size_t n, size_t byte) {
 static bool collapses_here(const CreateState * cs, size_t i);
 static GLAYINLINE_ContentLanguage break_language(const CreateState * cs, size_t cp);
 static size_t cp_at_span_edge(const CreateState * cs, size_t byte);
+static size_t cp_at_box_start(const CreateState * cs, size_t byte);
 
 /** The first place from @p i on that @p next has not passed over. */
 static size_t unfilled(size_t * next, size_t i) {
@@ -1840,7 +1915,7 @@ static GLAYINLINE_Result create_text_rules(CreateState * cs) {
   size_t * next_boundary = next + cs->n + 2;
   for (size_t i = 0; i < cs->n + 2; i++) next[i] = next_boundary[i] = i;
   for (size_t b = options->box_count; b--;) {
-    const size_t start = cp_at_span_edge(cs, options->boxes[b].start), end = cp_at_span_edge(cs, options->boxes[b].end);
+    const size_t start = cp_at_box_start(cs, options->boxes[b].start), end = cp_at_span_edge(cs, options->boxes[b].end);
     for (size_t i = unfilled(next, start); i < end; i = unfilled(next, i + 1)) {
       p->cp_rules[i] = (uint32_t)(b + 1);
       next[i] = i + 1;
@@ -1928,7 +2003,7 @@ static GLAYINLINE_Result create_wrap_controls(CreateState * cs) {
   }
   for (size_t b = 0; b < options->box_count; b++) {
     const LI_InlineBox * box = &options->boxes[b];
-    const size_t start = cp_at_span_edge(cs, box->start), end = cp_at_span_edge(cs, box->end);
+    const size_t start = cp_at_box_start(cs, box->start), end = cp_at_span_edge(cs, box->end);
 
     mark_wrap_edge(edge, start, box->wrap_before);
     mark_wrap_edge(edge, end, box->wrap_after);
@@ -1980,6 +2055,14 @@ static size_t cp_at_span_edge(const CreateState * cs, size_t byte) {
   return s < cs->span_count && cs->span_byte[s] == byte ? cs->span_cp[s] : cs->n;
 }
 
+/** As cp_at_span_edge() for a box's start, which is after the virtual separator of an outer box at the same byte. */
+static size_t cp_at_box_start(const CreateState * cs, size_t byte) {
+  size_t s = first_at(cs->span_byte, cs->span_count, byte);
+
+  while (cs->separator_box && s < cs->span_count && cs->separator_box[s]) s++;
+  return s < cs->span_count && cs->span_byte[s] == byte ? cs->span_cp[s] : cs->n;
+}
+
 /**
  * `white-space-trim`: the white space each box's and the block's trim takes is made `discard`, which the collapse
  * that follows removes. What counts as collapsible is read before any of it is changed.
@@ -1998,7 +2081,7 @@ static GLAYINLINE_Result create_trim(CreateState * cs) {
   }
   for (size_t b = 0; b < options->box_count; b++) {
     const unsigned trim = options->boxes[b].white_space_trim;
-    const size_t start = cp_at_span_edge(cs, options->boxes[b].start);
+    const size_t start = cp_at_box_start(cs, options->boxes[b].start);
     const size_t end = cp_at_span_edge(cs, options->boxes[b].end);
 
     if (trim & GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_BEFORE) {
@@ -2819,7 +2902,8 @@ static GUNI_Result bidi_levels_wrapped(CreateState * cs, const uint32_t * text, 
           : box->style.direction;
       const size_t n = box->end > box->start ? bidi_wrap_codes(ub, direction, para_rtl, open, close) : 0;
       if (!n) continue;
-      const size_t lo = first_at(cs->span_byte, cs->span_count, box->start);
+      size_t lo = first_at(cs->span_byte, cs->span_count, box->start);
+      while (cs->separator_box && lo < cs->span_count && cs->separator_box[lo]) lo++;
       const size_t hi = first_at(cs->span_byte, cs->span_count, box->end);
       const size_t extent = cs->span_cp[hi] - cs->span_cp[lo];
       for (size_t k = 0; k < n; k++) {
@@ -3067,7 +3151,7 @@ static GUNI_Result composition_levels(const CreateState * cs, size_t sp, size_t 
 
   for (size_t b = options->box_count; style->unicode_bidi == GLAYINLINE_UNICODE_BIDI_NORMAL && b-- > 0;) {
     const LI_InlineBox * box = &options->boxes[b];   // a box comes after the one that holds it
-    if (cp_at_span_edge(cs, box->start) > lo || cp_at_span_edge(cs, box->end) < hi) continue;
+    if (cp_at_box_start(cs, box->start) > lo || cp_at_span_edge(cs, box->end) < hi) continue;
     if (!found) own = box->direction;
     found = true;
     if (box->style.unicode_bidi != GLAYINLINE_UNICODE_BIDI_NORMAL) style = &box->style;
@@ -3330,7 +3414,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       const LI_InlineBox * box = &options->boxes[b];
       const bool moved = box->style.alignment != GLAYINLINE_ALIGNMENT_BASELINE
           || box->style.baseline_shift != GLAYINLINE_BASELINE_SHIFT_NONE;
-      const size_t at[2] = {cp_at_span_edge(cs, box->start), cp_at_span_edge(cs, box->end)};
+      const size_t at[2] = {cp_at_box_start(cs, box->start), cp_at_span_edge(cs, box->end)};
       const bool broken[2] = {moved || box->edge_start || box->start_part || box->edge_start_cancels,
           moved || box->edge_end || box->end_part || box->edge_end_cancels};
       for (int side = 0; side < 2; side++) {
@@ -5376,7 +5460,7 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     }
   }
   /* Box boundaries are span boundaries of the text as given. */
-  innermost_boxes(cs->spans, cs->span_count, options, p->span_box);
+  innermost_boxes(cs->spans, cs->span_count, options, cs->separator_box, p->span_box);
   for (size_t i = 0; i < p->run_count; i++) {
     p->runs[i].box = p->span_box[p->runs[i].span];
   }
@@ -5444,6 +5528,8 @@ static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->ori);
   cs->allocator->free_fn(cs->allocator->ctx, cs->span_ws);
   cs->allocator->free_fn(cs->allocator->ctx, cs->span_byte);
+  cs->allocator->free_fn(cs->allocator->ctx, cs->own_spans);
+  cs->allocator->free_fn(cs->allocator->ctx, cs->separator_box);
   cs->allocator->free_fn(cs->allocator->ctx, cs->removed_break);
   cs->allocator->free_fn(cs->allocator->ctx, cs->span_cp);
   cs->allocator->free_fn(cs->allocator->ctx, cs->edge);
@@ -5497,6 +5583,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
             && options->boxes[b].text_rules.word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL);
     state.emergency_breaks = state.emergency_breaks
         || (options->boxes[b].has_text_rules && glayinline_lay_rules_emergency(&options->boxes[b].text_rules));
+  }
+  r = create_separator_spans(cs);
+  if (r != GLAYINLINE_OK) {
+    goto done;
   }
   r = create_allocate(cs);
   if (r != GLAYINLINE_OK) {

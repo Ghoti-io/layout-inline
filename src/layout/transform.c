@@ -279,6 +279,7 @@ static bool greek_upper(const uint32_t * source, size_t length, size_t i, uint32
 GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t source_length,
     const size_t * source_bytes, const LI_TextSpan * spans, size_t span_count,
     const size_t * source_span_cp, const uint8_t * span_ws, const unsigned * edge_word_space,
+    const size_t * separator_box,
     const GLAYINLINE_Allocator * allocator,
     uint32_t ** result_cps, size_t ** result_bytes, size_t * result_length,
     size_t ** result_span_cp, size_t ** result_source_to_layout) {
@@ -340,6 +341,8 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
           && glayinline_phrase_japanese_boundary_score(source, source_length, 0, i) > 0) {
         mapped[out] = separator_for(value);
         mapped_bytes[out++] = source_bytes[i];
+        /* The empty span before this one, made for it, takes it: this one begins after. */
+        if (at_edge && separator_box && span && separator_box[span - 1]) mapped_spans[span] = out;
       }
     }
     piece[0] = source[i];

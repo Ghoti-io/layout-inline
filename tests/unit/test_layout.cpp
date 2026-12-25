@@ -19323,6 +19323,58 @@ TEST(LayoutWordSpaceTransform, AZeroWidthSpaceBecomesTheSpaceTheValueNames) {
   }
 }
 
+/* css-text-4 4.4: at a boundary of boxes the separator is in the outermost element there, so in neither of the boxes
+ * that end and begin at it, and in that element's style. */
+TEST(LayoutWordSpaceTransform, ASeparatorAtABoxBoundaryIsInTheOutermostElement) {
+  const std::string first = "\xE6\x9D\xB1\xE4\xBA\xAC\xE3\x81\xB8", second = "\xE8\xA1\x8C\xE3\x81\x8D\xE3\x81\xBE\xE3\x81\x97\xE3\x82\x87";
+  std::vector<uint32_t> chars = code_points(first + second);
+  std::sort(chars.begin(), chars.end());
+  chars.erase(std::unique(chars.begin(), chars.end()), chars.end());
+  chars.push_back(0x3000);
+  Font font(chars);
+  const uint32_t ideographic_glyph = static_cast<uint32_t>(chars.size());
+  static const GFNT_Face * faces[1];
+  faces[0] = font.face;
+  auto span_of = [&](size_t length) {
+    GLAYINLINE_TextSpan span{};
+    span.length = length;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.content_language = GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+    span.style.word_space_transform =
+        GLAYINLINE_WORD_SPACE_TRANSFORM_IDEOGRAPHIC_SPACE | GLAYINLINE_WORD_SPACE_TRANSFORM_AUTO_PHRASE;
+    return span;
+  };
+  const std::string text = first + second;
+  const std::vector<GLAYINLINE_TextSpan> two = {span_of(first.size()), span_of(second.size())};
+  std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two[0], 0, 0, text.size()), box_of(two[0], 1, 0, first.size()),
+      box_of(two[0], 1, first.size(), text.size())};
+  boxes[0].style.size = 2 * kSize;  // the outer element's, so its separator is twice as wide as a letter of the inner text
+  Para para(text, two, boxed(boxes));
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  double separator = 0;
+  for (size_t r = 0; r < line.run_count; r++) {
+    for (size_t g = 0; g < line.runs[r].glyph_count; g++) {
+      if (line.runs[r].glyphs[g].glyph == ideographic_glyph) {
+        separator += line.runs[r].glyphs[g].advance;
+        EXPECT_EQ(line.runs[r].span, 1u) << "its run reports a span of the caller's";
+      }
+      EXPECT_LT(line.runs[r].span, two.size());
+    }
+  }
+  EXPECT_EQ(separator, 2 * kLetter);
+  double before_end = -1, after_start = -1;
+  for (size_t b = 0; b < line.box_count; b++) {
+    if (line.boxes[b].box == 1) before_end = line.boxes[b].pos + line.boxes[b].size;
+    if (line.boxes[b].box == 2) after_start = line.boxes[b].pos;
+  }
+  EXPECT_EQ(after_start - before_end, separator) << "neither inner box holds it";
+}
+
 TEST(LayoutWordSpaceTransform, AutoPhrasePutsASeparatorAtEachJapanesePhraseBoundary) {
   // CSS Text 4's wakachigaki example, without its <wbr>s.
   const std::string text = "\xE3\x82\x80\xE3\x81\x8B\xE3\x81\x97\xE3\x82\x80\xE3\x81\x8B\xE3\x81\x97\xE3\x80\x81"
