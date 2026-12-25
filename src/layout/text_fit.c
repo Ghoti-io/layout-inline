@@ -28,8 +28,20 @@
 #include <math.h>
 #include "layout_internal.h"
 
+static bool word_separator_at(const LI_Paragraph * p, size_t byte) {
+  size_t lo = 0, hi = p->length;
+
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+
+    if (p->cp_byte[mid] < byte) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < p->length && glayinline_lay_is_word_separator(p->cps[lo]);
+}
+
 /** The total inline size of a line's scalable parts: its text (a hanging space and an inline object are not) and the
- *  spacing that is proportional to the font size (`text-autospace`; letter- and word-spacing are lengths). */
+ *  spacing that is proportional to the font size (`text-autospace`, and the letter- and word-spacing a span says is). */
 static int64_t scalable_size(const LI_Paragraph * p, const LI_Line * line) {
   int64_t total = 0;
   size_t lo = 0, hi = p->unit_count;
@@ -38,7 +50,21 @@ static int64_t scalable_size(const LI_Paragraph * p, const LI_Line * line) {
     const LI_LineRun * run = &line->runs[r];
 
     if (run->hanging || run->object) continue;
-    for (size_t g = 0; g < run->glyph_count; g++) total += run->glyphs[g].natural_advance;
+    const LI_TextStyle * style = &p->styles[run->span];
+    const bool spaced = !run->hyphen && !run->ellipsis && (style->letter_spacing_scales || style->word_spacing_scales);
+
+    for (size_t g = 0; g < run->glyph_count; g++) {
+      const LI_PlacedGlyph * glyph = &run->glyphs[g];
+
+      total += glyph->natural_advance;
+      /* What spacing added after the glyph, less what of it is a length. */
+      int64_t added = (int64_t)glyph->advance - glyph->natural_advance - glyph->space_before;
+
+      if (!spaced || !added) continue;
+      if (!style->letter_spacing_scales) added -= style->letter_spacing.steps;
+      if (!style->word_spacing_scales && word_separator_at(p, glyph->cluster)) added -= style->word_spacing.steps;
+      if (style->letter_spacing_scales || word_separator_at(p, glyph->cluster)) total += added;
+    }
   }
   /* The first unit at or after the line's first byte. */
   while (lo < hi) {

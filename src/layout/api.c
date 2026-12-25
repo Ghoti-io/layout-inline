@@ -504,6 +504,7 @@ static GLAYINLINE_Result object_in(Convert * c, const GLAYINLINE_InlineObject * 
   n->baseline_shift = o->baseline_shift;
   n->break_transparent = o->break_transparent;
   n->break_glue = o->break_glue;
+  n->break_keeps_glue = o->break_keeps_glue;
   n->leader = o->leader;
   n->as_text = o->as_text;
   n->no_line_height = o->no_line_height;
@@ -676,6 +677,8 @@ static GLAYINLINE_Result style_in(Convert * c, const GLAYINLINE_TextStyle * s, L
     return GLAYINLINE_ERR_INVALID;
   }
   o->metrics_step = s->metrics_step * c->scale;
+  o->letter_spacing_scales = s->letter_spacing_scales;
+  o->word_spacing_scales = s->word_spacing_scales;
   if ((r = to26(s->size, c->scale, false, &o->size)) != GLAYINLINE_OK
       || (r = exact_in(s->size, c->scale, false, &o->exact_size)) != GLAYINLINE_OK
       || (r = along_in(letter_spacing, c->scale, true, &o->letter_spacing.steps, &o->letter_spacing.part)) != GLAYINLINE_OK

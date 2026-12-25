@@ -1236,6 +1236,9 @@ typedef struct {
   bool * collapsed;            // the paragraph's, which frees it
   bool * removed_break;
   bool emergency_breaks;
+  /* Where a line may end with every letter and numeral an ideograph, for the text that is under break-all. */
+  bool break_all;
+  bool * all_opp;
   size_t * breaks;
   GUNI_ScriptItem * scripts;
   GFNT_Tag * script_of;        // per code point: the OpenType script it is shaped as, or 0
@@ -1272,7 +1275,7 @@ static GLAYINLINE_Result validate_style(const LI_TextStyle * s, GLAYINLINE_Error
       || ((unsigned)s->text_transform & ~0x1fu) != 0
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
           && (unsigned)s->text_transform != GLAYINLINE_TEXT_TRANSFORM_MATH_AUTO)
-      || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN
+      || (unsigned)s->case_tailoring > GLAYINLINE_CASE_TAILORING_GREEK
       || !glayinline_lay_word_space_transform_valid(s->word_space_transform)
       || (((unsigned)s->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK) == GLAYINLINE_TEXT_TRANSFORM_NONE
           && s->case_tailoring != GLAYINLINE_CASE_TAILORING_NONE)) {
@@ -2243,6 +2246,15 @@ static uint32_t beside_space(const CreateState * cs, size_t i, bool inside) {
   return cs->comb && cs->comb[i] && !inside ? 0xFFFC : cs->cps[i];
 }
 
+/** The character a segment break transformation looks at, from the one at @p i on: a default ignorable one (a variation selector, a soft hyphen,
+ *  a direction mark) is passed over, going back where @p step is -1 and on where it is 1. U+200B is one that the rule itself asks about. */
+static uint32_t beside_break(const CreateState * cs, size_t i, int step, bool inside) {
+  while (cs->cps[i] != 0x200B && guni_has_property(cs->cps[i], GUNI_PROP_DEFAULT_IGNORABLE_CODE_POINT) && (step < 0 ? i > 0 : i + 1 < cs->n)) {
+    i += (size_t)(ptrdiff_t)step;
+  }
+  return beside_space(cs, i, inside);
+}
+
 /**
  * Collapse white space. "Any document white space included at the start/end of the combined text is processed as at the start/end of
  * such an inline block" (CSS Writing Modes 4, 9.1.2): a composition's own collapses by itself, and is removed at its two ends; one
@@ -2336,7 +2348,7 @@ static GLAYINLINE_Result create_collapse(CreateState * cs) {
     }
     const size_t left = before_controls(cs, i), right = past_controls(cs, end);
     if (kept != SIZE_MAX && has_segment_break && !begins && !ends && left > 0 && right < cs->n
-        && glayinline_segment_break_removed(beside_space(cs, left - 1, inside), beside_space(cs, right, inside), break_language(cs, kept))) {
+        && glayinline_segment_break_removed(beside_break(cs, left - 1, -1, inside), beside_break(cs, right, 1, inside), break_language(cs, kept))) {
       discard = true;
       const GLAYINLINE_TextRules * rules = boundary_rules(p, i);
       cs->removed_break[i - 1] = rules->line_break == GLAYINLINE_LINE_BREAK_ANYWHERE
@@ -3169,8 +3181,12 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
   if (cs->emergency_breaks) {
     cs->emergency_opp = ALLOC(cs->emergency_opp, cs->n + 1);
   }
+  if (cs->break_all) {
+    cs->all_opp = ALLOC(cs->all_opp, cs->n + 1);
+  }
   if (!cs->levels || !cs->ori || !cs->edge || !cs->opp
-      || (cs->emergency_breaks && !cs->emergency_opp)) {
+      || (cs->emergency_breaks && !cs->emergency_opp)
+      || (cs->break_all && !cs->all_opp)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for the paragraph");
     return r;
@@ -3403,6 +3419,24 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       }
       allocator->free_fn(allocator->ctx, skip);
     }
+    /* break-all has the letters, numerals and dictionary-broken characters as ideographs (CSS Text 3, 5.2); the
+     * stand-in is a mahjong tile, an ideograph that is not East Asian wide, so no rule for wide text joins in. */
+    uint32_t * ideographs = NULL;
+    if (cs->all_opp && bn) {
+      ideographs = ALLOC(ideographs, bn);
+      if (!ideographs) {
+        allocator->free_fn(allocator->ctx, reduced);
+        allocator->free_fn(allocator->ctx, to_full);
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+      }
+      for (size_t i = 0; i < bn; i++) {
+        const GUNI_LineBreak c = guni_line_break_resolve(guni_line_break(bcps[i]), guni_general_category(bcps[i]),
+            GUNI_LINE_BREAK_NORMAL);
+
+        ideographs[i] = c == GUNI_LB_ALPHABETIC || c == GUNI_LB_NUMERIC || c == GUNI_LB_COMPLEX_CONTEXT
+            ? 0x1F000u : bcps[i];
+      }
+    }
     /* One pass for each way of breaking the boundaries are under. */
     bool used[BREAK_WAYS] = {false};
     for (size_t at = 0; at <= cs->n; at++) used[break_way(cs, at)] = true;
@@ -3417,6 +3451,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
       cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
       cs->breaks = ALLOC(cs->breaks, break_count);
       if (!cs->breaks) {
+        allocator->free_fn(allocator->ctx, ideographs);
         allocator->free_fn(allocator->ctx, reduced);
         allocator->free_fn(allocator->ctx, to_full);
         r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
@@ -3432,7 +3467,28 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
           if (break_way(cs, at) == way) cs->opp[at] = true;
         }
       }
+      if (ideographs) {
+        size_t count = 0;
+
+        (void)guni_break_all_codepoints(&bo, ideographs, bn, NULL, 0, &count);
+        size_t * all = count ? ALLOC(all, count) : NULL;
+        if (count && !all) {
+          allocator->free_fn(allocator->ctx, ideographs);
+          allocator->free_fn(allocator->ctx, reduced);
+          allocator->free_fn(allocator->ctx, to_full);
+          return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+        }
+        if (count && guni_break_all_codepoints(&bo, ideographs, bn, all, count, &count) == GUNI_OK) {
+          for (size_t i = 0; i < count; i++) {
+            const size_t at = to_full && all[i] <= bn ? to_full[all[i]] : all[i];
+
+            if (at <= cs->n && break_way(cs, at) == way) cs->all_opp[at] = true;
+          }
+        }
+        allocator->free_fn(allocator->ctx, all);
+      }
     }
+    allocator->free_fn(allocator->ctx, ideographs);
     allocator->free_fn(allocator->ctx, reduced);
     allocator->free_fn(allocator->ctx, to_full);
     /* A join control after a space is in the space's grapheme cluster and shapes only what is beside it: a line still ends after the
@@ -4248,6 +4304,18 @@ static GLAYINLINE_Result measure_halves(LI_Paragraph * p, GLAYINLINE_Error * err
   return GLAYINLINE_OK;
 }
 
+/** Whether @p cp is a character an atomic inline is not parted from (InlineObject::break_keeps_glue). */
+static bool holds_atomic(uint32_t cp) {
+  const GUNI_LineBreak c = guni_line_break(cp);
+  return c == GUNI_LB_WORD_JOINER || c == GUNI_LB_ZWJ || (c == GUNI_LB_GLUE && cp != 0x00A0);
+}
+
+/** Whether the text before @p i ends in such a character, past the combining marks it has (UAX #14, LB9). */
+static bool holds_atomic_before(const CreateState * cs, size_t i) {
+  while (i > 0 && guni_line_break(cs->cps[i - 1]) == GUNI_LB_COMBINING_MARK) i--;
+  return i > 0 && holds_atomic(cs->cps[i - 1]);
+}
+
 /** Put the break opportunities, collapsed spaces and hard breaks onto the units. */
 static GLAYINLINE_Result create_units(CreateState * cs) {
   LI_Paragraph * p = cs->p;
@@ -4280,7 +4348,11 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
         && glayinline_lay_ws_collapse(p->cp_ws[kept_end - 1]) == GLAYINLINE_WHITE_SPACE_COLLAPSE_DISCARD) kept_end--;
     for (size_t i = 0; i < p->unit_count; i++) {
       Unit * u = &p->units[i];
-      uint32_t last = cs->cps[u->cp_end - 1];
+      /* A joiner or another default ignorable shapes into the cluster before it, a forced break's too; the break is what
+       * that cluster ends in. */
+      size_t end = u->cp_end;
+      while (end - 1 > u->cp_start && guni_has_property(cs->cps[end - 1], GUNI_PROP_DEFAULT_IGNORABLE_CODE_POINT)) end--;
+      uint32_t last = cs->cps[end - 1];
       const bool in_tail = kept_end < cs->n && u->cp_end >= kept_end && u->cp_end < cs->n;
 
       u->opportunity = !in_tail && cs->opp[u->cp_end];
@@ -4311,12 +4383,20 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       const GUNI_LineBreakTailoring letters = rules->line_break == GLAYINLINE_LINE_BREAK_STRICT
           ? GUNI_LINE_BREAK_STRICT : GUNI_LINE_BREAK_NORMAL;
 
-      u->emergency = u->emergency && glayinline_lay_rules_emergency(rules);
-      if (rules->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
+      const GLAYINLINE_TextRules * cut = glayinline_lay_cut_rules(p, u);
+
+      u->emergency = u->emergency && glayinline_lay_rules_emergency(cut);
+      if (cut->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL && u->emergency
           && u->cp_end < cs->n
-          && glayinline_lay_word_break_letter(cs->cps[u->cp_start], letters) // the cluster's base, not a mark after it
-          && glayinline_lay_word_break_letter(cs->cps[u->cp_end], letters)) {
+          && ((glayinline_lay_word_break_letter(cs->cps[u->cp_start], letters) // the cluster's base, not a mark after it
+                  && glayinline_lay_word_break_letter(cs->cps[u->cp_end], letters))
+              || (cs->all_opp && cs->all_opp[u->cp_end]))) {
         u->opportunity = true;
+      }
+      /* break-all has its opportunities now: it breaks nowhere else to stop an overflow, which only `overflow-wrap`
+       * (and `word-break: break-word`) may (CSS Text 3, 5.2 and 5.5). */
+      if (cut->overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_NORMAL && cut->word_break != GLAYINLINE_WORD_BREAK_BREAK_WORD) {
+        u->emergency = false;
       }
       if (rules->word_break == GLAYINLINE_WORD_BREAK_KEEP_ALL
           && rules->line_break != GLAYINLINE_LINE_BREAK_ANYWHERE && u->cp_end < cs->n
@@ -4335,7 +4415,7 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
         }
         if (next && next->leader && !(p->cp_ws[u->cp_end] & GLAYINLINE_WS_NO_WRAP)) u->opportunity = true;
       }
-      u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last)
+      u->hard = glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[end - 1]), last)
           && !(last == 0x0D && u->cp_end < cs->n && glayinline_lay_css_segment_break(cs->cps[u->cp_end]));
       if (u->hard) {
         p->any_hard = true;
@@ -4348,21 +4428,23 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
       /* A vertical tab, a form feed and a next line break the line too and keep their glyph: of the control characters,
          CSS Text 4.1 has only the tab, the line feed, the carriage return and what forms a segment break invisible. */
       if (u->tab || (u->hard && last != 0x0B && last != 0x0C && last != 0x85) || u->collapsed_away
-          || (last == 0x0D && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[u->cp_end - 1]), last))) {
+          || (last == 0x0D && glayinline_lay_hard_break(glayinline_lay_ws_collapse(p->cp_ws[end - 1]), last))) {
         if ((r = blank_unit(p, u, &blank)) != GLAYINLINE_OK) {
           return glayinline_error_set(cs->error, r, 0, GFNT_GLYPH_NONE, "no memory for the space's outline");
         }
       }
       if (u->object) {
         const LI_InlineObject * object = p->runs[u->run].object;
-        u->opportunity = u->opportunity || object->break_after;
+        u->opportunity = u->opportunity || (object->break_after
+            && !(object->break_keeps_glue && u->cp_end < cs->n && holds_atomic(cs->cps[u->cp_end])));
         if (object->break_glue) {
           u->emergency = false;
           if (i > 0) p->units[i - 1].emergency = false;
         }
         if (u->cp_start && i > 0) {
           const LI_InlineObject * before = p->units[i - 1].object ? p->runs[p->units[i - 1].run].object : NULL;
-          p->units[i - 1].opportunity = p->units[i - 1].opportunity || (object->break_before && !(before && before->break_glue));
+          p->units[i - 1].opportunity = p->units[i - 1].opportunity || (object->break_before && !(before && before->break_glue)
+              && !(object->break_keeps_glue && holds_atomic_before(cs, u->cp_start)));
         }
       }
     }
@@ -5334,6 +5416,7 @@ static void create_state_free(CreateState * cs) {
   cs->allocator->free_fn(cs->allocator->ctx, cs->edge);
   cs->allocator->free_fn(cs->allocator->ctx, cs->opp);
   cs->allocator->free_fn(cs->allocator->ctx, cs->emergency_opp);
+  cs->allocator->free_fn(cs->allocator->ctx, cs->all_opp);
   cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
   cs->allocator->free_fn(cs->allocator->ctx, cs->scripts);
   cs->allocator->free_fn(cs->allocator->ctx, cs->script_of);
@@ -5374,7 +5457,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   state.emergency_breaks = options->overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
       || options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL
       || options->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD;
+  state.break_all = options->word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL;
   for (size_t b = 0; b < options->box_count; b++) {
+    state.break_all = state.break_all
+        || (options->boxes[b].has_text_rules
+            && options->boxes[b].text_rules.word_break == GLAYINLINE_WORD_BREAK_BREAK_ALL);
     state.emergency_breaks = state.emergency_breaks
         || (options->boxes[b].has_text_rules && glayinline_lay_rules_emergency(&options->boxes[b].text_rules));
   }

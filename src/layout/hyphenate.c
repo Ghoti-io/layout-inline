@@ -81,6 +81,11 @@ int64_t glayinline_lay_hyphen_over(const LI_Paragraph * p, size_t start, size_t 
       - glayinline_lay_room_over(p, start, hang_from, end, width_part);
 }
 
+/** What span @p s names its patterns to the hyphenator by. */
+static GFNT_Tag hyphenation_tag(const LI_Paragraph * p, size_t s) {
+  return p->styles[s].hyphenation_key ? p->styles[s].hyphenation_key : p->styles[s].language;
+}
+
 /**
  * Mark the places a line may break with a hyphen added: after a soft hyphen (unless hyphens are
  * off, when a soft hyphen is no place at all), and where the hyphenator says inside a word.
@@ -154,7 +159,14 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
       while (sp + 1 < p->span_count && span_cp[sp + 1] <= first) {
         sp++;
       }
-      limit = sp + 1 < p->span_count ? span_cp[sp + 1] : p->length;
+      /* A word goes on across the edges of inline boxes, as far as the text is in the one language. */
+      limit = p->length;
+      for (size_t s = sp + 1; s < p->span_count; s++) {
+        if (hyphenation_tag(p, s) != hyphenation_tag(p, sp)) {
+          limit = span_cp[s];
+          break;
+        }
+      }
       while (c < limit && (is_word_cp(p->cps[c]) || p->cps[c] == 0x00AD)) {
         soft = soft || p->cps[c] == 0x00AD;
         c++;
@@ -189,7 +201,7 @@ GLAYINLINE_Result glayinline_lay_mark_hyphens(LI_Paragraph * p, const char * tex
         memset(allowed, 0, bytes + 1);
       }
       r = hy->points(hy->ctx, text + p->cp_byte[first], bytes,
-          p->styles[sp].hyphenation_key ? p->styles[sp].hyphenation_key : p->styles[sp].language, allowed);
+          hyphenation_tag(p, sp), allowed);
       if (r != GLAYINLINE_OK) {
         break;
       }

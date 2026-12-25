@@ -467,6 +467,9 @@ others inherit, from the paragraph options at the root. Each character is collap
 box says. A run of collapsible white space crosses box boundaries and leaves one space, the first (CSS Text 3 section
 4.1.1); none is left after a break that any box kept. Where lines may break follows section 5.1: after a space, the box
 that holds the space decides whether to wrap; between two other characters, their nearest common ancestor does.
+Whether a word may be cut, by `word-break: break-all` or to stop an overflow, is asked of the box holding the
+character before the cut (CSS Text leaves it undefined at a box's edge; as Chromium). `break-all` alone adds no
+break where no two letters meet, even to stop an overflow.
 A segment break that is kept ends its line and has no advance, in the glyph, the run and any box piece. Firefox 153 does as the section says. Chromium 154 differs where a `nowrap` paragraph holds a box that wraps: it also
 breaks at the space after the box. Annotation text takes the paragraph options' pair, not its base's.
 
@@ -752,8 +755,8 @@ bitmap strike) has none.
 **Hyphenation.** `GLAYINLINE_ParagraphOptions::hyphens` is CSS's `hyphens`: by default (`MANUAL`) a soft
 hyphen (U+00AD) is a place a line may break and a line that does break there ends in a hyphen; `NONE`
 makes it no place at all; `AUTO` adds the points a caller's `GLAYINLINE_Hyphenator` names in each word of
-two or more letters (a stretch of letters and marks inside one span, with that span's language),
-asked once when the paragraph is made. The hyphen is U+2010 from the first face of the span's list that maps it, else
+two or more letters (a stretch of letters and marks in one language, across the edges of spans, so of inline
+boxes), asked once when the paragraph is made. The hyphen is U+2010 from the first face of the span's list that maps it, else
 U+002D (2.10), or the span's own `hyphenate-character` string (`GLAYINLINE_TextStyle::hyphenate_character`, up to 8
 characters, from the first face that maps all of them; an empty string shows nothing and still breaks), set in that
 face and level; it is a run of its own (`GLAYINLINE_LineRun::hyphen`) that
@@ -1119,6 +1122,10 @@ the library's character range reports 30px, so comparing inline geometry would
 conflate line breaking with the separate range-advance discrepancy.
 Other languages do not yet have phrase rules and
 therefore use normal line breaking; the pinned Firefox rejects `auto-phrase`.
+The min-content width does not break inside a Japanese phrase. In any language
+`auto-phrase` suppresses hyphenation, soft hyphens included: a line ends with a
+hyphen only where it could not end otherwise, which css-text-4 allows to stop an
+overflow, and the min-content width has no hyphenation break.
 White space is two choices, as in CSS Text 4: `white_space_collapse`
 (`preserve`, the zero value, `collapse`, `discard`, `preserve-breaks`,
 `preserve-spaces`, `break-spaces`) and `no_wrap` (`text-wrap-mode: nowrap`).
@@ -1166,8 +1173,9 @@ one in an inner box, as 5.7 asks. The flex values do nothing in a line.
 style and the block. It runs in the text-transform pass, so it changes what is laid
 out, never the text, and clusters still point at the source. Each U+200B becomes
 U+0020 or U+3000 (a `<wbr>` is given as U+200B), except one beside a forced line
-break. `auto-phrase` inserts a virtual separator at each phrase boundary of Japanese
-text that has no word separator, other space separator or U+200B beside it. The
+break or at the start or end of the paragraph. `auto-phrase` inserts a virtual separator at each phrase boundary of
+Japanese text that has no word separator, other space separator or U+200B beside it, no WJ, ZWJ or GL character, and no
+punctuation that holds on to the word there (closing punctuation and nonstarters before it, opening before it). The
 boundaries are those of the `word-break: auto-phrase` model, read from the
 paragraph's start. At a boundary between spans the value is that of the outermost
 element there: the nearest box that holds both spans, or the block's. The inserted
@@ -1208,7 +1216,13 @@ forced-break `pre` line is unit-tested, because Chromium 154 leaves those
 preserved-space lines start-aligned instead of justifying them. `pre-wrap`
 remains the default. Source-preserving `text-transform` implements
 `capitalize`, `uppercase`, and `lowercase` with full Unicode mappings and an
-explicit case-tailoring option. The browser differential covers those three
+explicit case-tailoring option. Two tailorings are not in `SpecialCasing.txt`
+and both pinned browsers have them: Dutch `capitalize` titlecases both letters
+of a word's first `ij`, and Greek `uppercase` leaves out accents and breathing
+marks, keeps a dialytika, puts one on an iota or upsilon after an accented
+vowel, and keeps the accent of the eta that is a word of its own. An atomic
+inline with `break_keeps_glue` has no break opportunity beside a WJ, ZWJ or GL
+character other than U+00A0 (CSS Text 3, 5.1). The browser differential covers those three
 values; expansion and contextual mappings are covered by unit cases because
 the oracle font lacks the required glyphs. `full-width` and `full-size-kana`
 now use Unicode compatibility mappings and the CSS Text full-size Kana mapping
@@ -1643,7 +1657,8 @@ before it was written down; where they differ the specification, or one browser'
   (both browsers). Without those properties the word overflows whole. `word-break: break-all` and
   `line-break: anywhere` already broke between every pair they allow.
 - **`word-break: break-all` judges a cluster by its base character**, so a letter with a combining mark after it
-  still breaks from the next letter; **`keep-all`** keeps letters, numerals, ideographs and Hangul syllables and
+  still breaks from the next letter. It also has every letter, numeral and dictionary-broken character as an ideograph
+  (CSS Text 3, 5.2), so a line ends before the backslash of "X\" and after the closing bracket of ")X"; **`keep-all`** keeps letters, numerals, ideographs and Hangul syllables and
   jamo together, so Hangul next to Latin is not broken. Held to the 36 texts of `repro/layout-trailing/g22.json`
   on which the two browsers agree (the ones where they differ, such as break-all between punctuation, are left out
   of the test). Thai under `keep-all` is not: the browsers break between its words, and the layout has a dictionary only when
@@ -1904,7 +1919,8 @@ case of it. The full contract is in the header; what is decided here:
   box are not changed, as the text says. No pinned browser ships `stretch`, so the cases are written from the text.
 - **`text-fit`** (css-text-5) is a measurement on a finished layout: `glayinline_layout_text_fit()` gives each line's
   scaling factor, (A + B) / A, where A is the inline size of the scalable parts (the text, but not a hanging space or an
-  inline object, and the `text-autospace` gaps) and B the room left in the line box with the hanging spaces counted as room.
+  inline object, the `text-autospace` gaps, and the `letter-spacing` and `word-spacing` a span says are proportional to
+  the font size, as percentages are) and B the room left in the line box with the hanging spaces counted as room.
   `consistent` takes the smallest factor of every line (a line with nothing to scale is 1, so it holds the rest down:
   the text says the smallest and gives such a line 1; what follows a last forced break has no text and is no line box, so
   it holds nothing down); `per-line` leaves out the last line and any that ends at a forced
@@ -1915,8 +1931,7 @@ case of it. The full contract is in the header; what is decided here:
   one-line flow from its start byte to its end byte, with justification of that line after. Where the room depends on the
   block position (a float, an initial letter) scaling is off, which only the caller knows. Linear scaling is what the
   measurement assumes: the layout has no optical sizing, so a face's advances are proportional to its size, and the
-  note's other case (a face that varies with `font-optical-sizing`) arrives with it. No pinned browser ships `text-fit`,
-  so the cases are written from the text.
+  note's other case (a face that varies with `font-optical-sizing`) arrives with it. The cases are written from the text.
 - **`line-clamp`'s block-level form** (clamping by a count of lines across several paragraphs) is the caller's: it passes
   each paragraph its share as `max_lines`. `text-overflow: ellipsis` on every line is built (`overflow_ellipsis`,
   above); `text-overflow` with a custom string is the same option with that string as `ellipsis`. The rendering-only form that keeps the

@@ -285,6 +285,11 @@ typedef struct GLAYINLINE_InlineObject {
    */
   bool break_glue;
   /**
+   * The opportunities `break_before` and `break_after` add are not added beside a character of UAX #14 class WJ, ZWJ or
+   * GL, U+00A0 excepted: CSS Text 3, 5.1, on atomic inlines. False (the default): they are added whatever the neighbor.
+   */
+  bool break_keeps_glue;
+  /**
    * The object takes no part in the height of the line box it is on: its own extent is not counted, and it does not
    * make the struts of the boxes it is in count on that line (another character of theirs still does). It is still
    * placed by its alignment, so it may stand outside the line box. For an empty inline box that the Quirks Mode
@@ -428,7 +433,14 @@ typedef enum GLAYINLINE_TextTransform {
 typedef enum GLAYINLINE_CaseTailoring {
   GLAYINLINE_CASE_TAILORING_NONE = 0,
   GLAYINLINE_CASE_TAILORING_TURKIC,
-  GLAYINLINE_CASE_TAILORING_LITHUANIAN
+  GLAYINLINE_CASE_TAILORING_LITHUANIAN,
+  /** Dutch: `capitalize` titlecases both letters of a word's first `ij`. */
+  GLAYINLINE_CASE_TAILORING_DUTCH,
+  /**
+   * Modern Greek: uppercase has no accents or breathing marks. A dialytika stays, and an accented vowel before an iota or
+   * an upsilon puts one on that letter; the accented eta that is a word of its own ("or") keeps its accent.
+   */
+  GLAYINLINE_CASE_TAILORING_GREEK
 } GLAYINLINE_CaseTailoring;
 
 /** @brief Content language used by language-sensitive CSS text behavior. */
@@ -785,6 +797,12 @@ typedef struct GLAYINLINE_TextStyle {
    * or more than 8 characters is refused.
    */
   const char * hyphenate_character;
+  /**
+   * Whether `letter_spacing`, and `word_spacing`, are proportional to the font size, as a percentage is: `text-fit`
+   * then counts that spacing with the parts it scales (glayinline_layout_text_fit()), and the caller that lays a line
+   * again at its factor scales it with the size. False for a length, `em` among them.
+   */
+  bool letter_spacing_scales, word_spacing_scales;
 } GLAYINLINE_TextStyle;
 
 
@@ -1084,7 +1102,8 @@ GLAYINLINE_API bool glayinline_emphasis_marks_unit_skipping(const uint32_t * cod
  * Asian Width of Fullwidth, Wide or Halfwidth and neither is Hangul; and, for Chinese or Japanese content, when one
  * side is punctuation or a symbol (P*, S*) of Ambiguous width and the other is Fullwidth, Wide or Halfwidth and not
  * Hangul. An emoji of Wide or Neutral width counts as Ambiguous. Otherwise the break becomes a space. @p before and
- * @p after are the characters on either side once the white space around the break is collapsed away; @p language
+ * @p after are the characters on either side once the white space around the break is collapsed away (a paragraph
+ * passes over default ignorable characters other than U+200B to find them); @p language
  * is the content language of the text the break is in.
  */
 GLAYINLINE_API bool glayinline_segment_break_removed(uint32_t before, uint32_t after, GLAYINLINE_ContentLanguage language);
@@ -3381,8 +3400,9 @@ typedef enum GLAYINLINE_TextFitScope {
  *
  * A line's factor is the ratio that makes its scalable parts exactly fill its line box's inline size: (A + B) / A, where A
  * is the inline size of the scalable parts (the text, but not a space that hangs at the line's end and not an inline
- * object, and the `text-autospace` gaps, which are proportional to the font size; `letter-spacing`, `word-spacing`,
- * `text-indent`, and an inline box's padding, border and margin are lengths, and are not) and B the room left in the line,
+ * object, the `text-autospace` gaps, which are proportional to the font size, and the `letter-spacing` and
+ * `word-spacing` a span says are (GLAYINLINE_TextStyle::letter_spacing_scales); other spacing, `text-indent`, and an
+ * inline box's padding, border and margin are lengths, and are not) and B the room left in the line,
  * the hanging spaces counted as room, negative where the text overflows. A line with nothing to scale has 1; a line whose
  * fixed parts overflow by more than the scalable ones is scaled to 0. With `consistent` every line has the smallest of those
  * (a blank line or one of only objects is 1, so it keeps the others from growing; the line with no text after a last forced

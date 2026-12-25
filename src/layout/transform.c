@@ -140,10 +140,23 @@ static bool forced_break_at(const uint32_t * source, size_t source_length, const
       && glayinline_lay_hard_break(glayinline_lay_ws_collapse(span_ws[span_of(source_span_cp, span_count, i)]), source[i]);
 }
 
-/** Whether a forced line break is just before code point @p before or at @p after: no separator is transformed there. */
+/** Whether a virtual separator may stand between @p left and @p right: none beside a WJ, ZWJ or GL character (CSS Text 4,
+ *  "Expanding Word Boundaries"), nor where punctuation holds on to the word before or after it. */
+static bool separable(uint32_t left, uint32_t right) {
+  const GUNI_LineBreak l = guni_line_break(left), r = guni_line_break(right);
+  if (l == GUNI_LB_GLUE || l == GUNI_LB_WORD_JOINER || l == GUNI_LB_ZWJ || r == GUNI_LB_GLUE || r == GUNI_LB_WORD_JOINER
+      || r == GUNI_LB_ZWJ || l == GUNI_LB_OPEN_PUNCTUATION) {
+    return false;
+  }
+  return r != GUNI_LB_CLOSE_PUNCTUATION && r != GUNI_LB_CLOSE_PARENTHESIS && r != GUNI_LB_EXCLAMATION
+      && r != GUNI_LB_INFIX_NUMERIC && r != GUNI_LB_BREAK_SYMBOLS && r != GUNI_LB_NONSTARTER;
+}
+
+/** Whether a forced line break is just before code point @p before or at @p after, or the text begins or ends there: no
+ *  separator is transformed there. */
 static bool beside_forced_break(const uint32_t * source, size_t source_length, const size_t * source_span_cp,
     size_t span_count, const uint8_t * span_ws, size_t before, size_t after) {
-  return (before > 0 && forced_break_at(source, source_length, source_span_cp, span_count, span_ws, before - 1))
+  return before == 0 || after >= source_length || (before > 0 && forced_break_at(source, source_length, source_span_cp, span_count, span_ws, before - 1))
       || forced_break_at(source, source_length, source_span_cp, span_count, span_ws, after);
 }
 
@@ -155,6 +168,111 @@ static uint32_t separator_for(unsigned value) {
 /** A word separator, an other space separator or U+200B: a phrase boundary beside one needs no virtual separator. */
 static bool separates_already(uint32_t cp) {
   return cp == 0x200B || glayinline_lay_is_word_separator(cp) || guni_general_category(cp) == GUNI_GC_ZS;
+}
+
+/** Whether the character at @p i is the `j` of an `ij` that begins a word. */
+static bool ij_begins_word(const uint32_t * source, size_t i) {
+  if (source[i] != 'j') return false;
+  size_t b = i - 1;
+  if (b > 0 && source[b] == 0x0301) b--;
+  const uint32_t first = source[b];
+  if (first != 'i' && first != 'I' && first != 0x00ED && first != 0x00CD) return false;
+  return b == 0 || !(GUNI_GC_MASK(guni_general_category(source[b - 1])) & (GUNI_GC_MASK_L | GUNI_GC_MASK_N | GUNI_GC_MASK_M));
+}
+
+/* ---- Greek uppercase ---- */
+
+/** Whether @p cp is a mark Greek uppercase leaves out: tonos, oxia, varia, perispomeni, psili, dasia, koronis. */
+static bool greek_accent(uint32_t cp) {
+  return (cp >= 0x0300 && cp <= 0x0301) || cp == 0x0304 || cp == 0x0306 || (cp >= 0x0313 && cp <= 0x0314) || cp == 0x0342
+      || cp == 0x0343 || cp == 0x0340 || cp == 0x0341;
+}
+
+/** The base letter and marks of @p cp, fully decomposed. False where it is no Greek letter. */
+static bool greek_letter(uint32_t cp, uint32_t parts[GUNI_NORM_MAX_EXPANSION_NFKD], size_t * count) {
+  if (guni_script(cp) != GUNI_SCRIPT_GREEK || !(GUNI_GC_MASK(guni_general_category(cp)) & GUNI_GC_MASK_L)) return false;
+  return guni_decompose(cp, false, parts, GUNI_NORM_MAX_EXPANSION_NFKD, count) == GUNI_OK && *count > 0;
+}
+
+static bool greek_vowel(uint32_t upper) {
+  return upper == 0x0391 || upper == 0x0395 || upper == 0x0397 || upper == 0x0399 || upper == 0x039F || upper == 0x03A5
+      || upper == 0x03A9;
+}
+
+/** Whether the letter at @p i has an accent, in itself or in the marks after it. */
+static bool greek_accented(const uint32_t * source, size_t length, size_t i) {
+  uint32_t parts[GUNI_NORM_MAX_EXPANSION_NFKD];
+  size_t count = 0;
+  if (!greek_letter(source[i], parts, &count)) return false;
+  for (size_t k = 1; k < count; k++) {
+    if (greek_accent(parts[k])) return true;
+  }
+  for (size_t j = i + 1; j < length && guni_general_category(source[j]) == GUNI_GC_MN; j++) {
+    if (greek_accent(source[j])) return true;
+  }
+  return false;
+}
+
+/** Whether the letter or mark before @p i, past combining marks, is a letter. */
+static bool letter_before(const uint32_t * source, size_t i) {
+  while (i > 0 && guni_general_category(source[i - 1]) == GUNI_GC_MN) i--;
+  return i > 0 && (GUNI_GC_MASK(guni_general_category(source[i - 1])) & GUNI_GC_MASK_L) != 0;
+}
+
+static bool letter_after(const uint32_t * source, size_t length, size_t i) {
+  size_t j = i + 1;
+  while (j < length && guni_general_category(source[j]) == GUNI_GC_MN) j++;
+  return j < length && (GUNI_GC_MASK(guni_general_category(source[j])) & GUNI_GC_MASK_L) != 0;
+}
+
+/**
+ * The Greek uppercase of the character at @p i, into @p out: as `el` sets capitals (CLDR's `el-Upper`). False where the
+ * character is left to the default mapping.
+ */
+static bool greek_upper(const uint32_t * source, size_t length, size_t i, uint32_t * out, size_t * out_length) {
+  uint32_t parts[GUNI_NORM_MAX_EXPANSION_NFKD];
+  size_t count = 0, n = 0;
+  if (greek_accent(source[i])) {
+    size_t b = i;
+    while (b > 0 && guni_general_category(source[b - 1]) == GUNI_GC_MN) b--;
+    if (b == 0 || guni_script(source[b - 1]) != GUNI_SCRIPT_GREEK) return false;
+    *out_length = 0;
+    return true;
+  }
+  if (!greek_letter(source[i], parts, &count)) return false;
+  const uint32_t upper = guni_to_upper_simple(parts[0]);
+  bool dialytika = false, ypogegrammi = false, accented = false;
+  for (size_t k = 1; k < count; k++) {
+    if (parts[k] == 0x0308 || parts[k] == 0x0344) dialytika = true;
+    else if (parts[k] == 0x0345) ypogegrammi = true;
+    if (greek_accent(parts[k]) || parts[k] == 0x0344) accented = true;
+  }
+  /* The disjunctive eta, a word of its own, keeps its tonos: it is told from the article by it. */
+  if (upper == 0x0397 && !ypogegrammi && greek_accented(source, length, i) && !letter_before(source, i)
+      && !letter_after(source, length, i)) {
+    out[0] = 0x0389;
+    *out_length = 1;
+    return true;
+  }
+  /* An iota or upsilon after an accented vowel is read apart from it, which the capitals say with a dialytika. */
+  if ((upper == 0x0399 || upper == 0x03A5) && !accented && i > 0) {
+    size_t b = i - 1;
+    while (b > 0 && guni_general_category(source[b]) == GUNI_GC_MN) b--;
+    uint32_t before[GUNI_NORM_MAX_EXPANSION_NFKD];
+    size_t before_count = 0;
+    if (greek_letter(source[b], before, &before_count) && greek_vowel(guni_to_upper_simple(before[0]))
+        && greek_accented(source, length, b)) {
+      dialytika = true;
+    }
+  }
+  if (dialytika && (upper == 0x0399 || upper == 0x03A5)) out[n++] = upper == 0x0399 ? 0x03AA : 0x03AB;
+  else {
+    out[n++] = upper;
+    if (dialytika) out[n++] = 0x0308;
+  }
+  if (ypogegrammi) out[n++] = 0x0399;
+  *out_length = n;
+  return true;
 }
 
 /** Apply CSS text transforms while retaining a monotone map to source UTF-8 bytes. */
@@ -205,7 +323,8 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
     while (break_index < break_count && breaks[break_index] < i) break_index++;
     if (break_index < break_count && breaks[break_index] == i) word_has_letter = false;
     style = &spans[span].style;
-    tailoring = (GUNI_CaseTailoring)style->case_tailoring;
+    tailoring = style->case_tailoring > GLAYINLINE_CASE_TAILORING_LITHUANIAN ? GUNI_LANG_NONE
+        : (GUNI_CaseTailoring)style->case_tailoring;
     {
       /* auto-phrase: a virtual expandable separator before this character, at a phrase boundary that has none. */
       const bool at_edge = source_span_cp[span] == i;
@@ -216,6 +335,7 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
           && left->content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
           && style->content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
           && !separates_already(source[i - 1]) && !separates_already(source[i])
+          && separable(source[i - 1], source[i])
           && !beside_forced_break(source, source_length, source_span_cp, span_count, span_ws, i, i)
           && glayinline_phrase_japanese_boundary_score(source, source_length, 0, i) > 0) {
         mapped[out] = separator_for(value);
@@ -233,7 +353,10 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
       if (source_span_cp[span] == i && span_end == i + 1) piece[0] = math_italic_scalar(source[i]);
     }
     const unsigned case_mode = (unsigned)style->text_transform & GLAYINLINE_TEXT_TRANSFORM_CASE_MASK;
-    if (case_mode == GLAYINLINE_TEXT_TRANSFORM_UPPERCASE) {
+    if (case_mode == GLAYINLINE_TEXT_TRANSFORM_UPPERCASE && style->case_tailoring == GLAYINLINE_CASE_TAILORING_GREEK
+        && greek_upper(source, source_length, i, piece, &piece_length)) {
+    }
+    else if (case_mode == GLAYINLINE_TEXT_TRANSFORM_UPPERCASE) {
       if (guni_to_upper_at(source, source_length, i, tailoring, piece,
               GUNI_CASE_MAX_EXPANSION, &piece_length) != GUNI_OK) goto invalid;
     }
@@ -250,6 +373,12 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
       if (lowered_length == 1 && lowered[0] == source[i]
           && guni_to_title_at(source, source_length, i, tailoring, piece,
               GUNI_CASE_MAX_EXPANSION, &piece_length) != GUNI_OK) goto invalid;
+    }
+    /* Dutch: the digraph that begins a word takes its capitals together. */
+    if (case_mode == GLAYINLINE_TEXT_TRANSFORM_CAPITALIZE && style->case_tailoring == GLAYINLINE_CASE_TAILORING_DUTCH
+        && word_has_letter && i > 0 && ij_begins_word(source, i)) {
+      piece[0] = source[i] == 'j' ? 'J' : source[i];
+      piece_length = 1;
     }
     if (GUNI_GC_MASK(category) & letter_unit) word_has_letter = true;
     for (size_t j = 0; j < piece_length; j++) {

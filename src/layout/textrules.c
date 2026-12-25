@@ -82,12 +82,15 @@ bool glayinline_lay_word_break_letter(uint32_t cp, GUNI_LineBreakTailoring tailo
       || lb == GUNI_LB_COMPLEX_CONTEXT;
 }
 
-/** The classes `word-break: keep-all` keeps together: letters, numerals, ideographs and Hangul syllables and jamo. */
+/** What `word-break: keep-all` keeps together: letters, numerals, ideographs and Hangul syllables and jamo. A letter
+ * that may not start a line (a small kana, U+3005) is still a letter, so a line does not end after it either. */
 static bool keep_all_class(uint32_t cp, GUNI_LineBreakTailoring tailoring) {
   const GUNI_LineBreak lb = word_break_class(cp, tailoring);
 
   return lb == GUNI_LB_ALPHABETIC || lb == GUNI_LB_IDEOGRAPHIC || lb == GUNI_LB_NUMERIC || lb == GUNI_LB_H2
-      || lb == GUNI_LB_H3 || lb == GUNI_LB_JL || lb == GUNI_LB_JV || lb == GUNI_LB_JT;
+      || lb == GUNI_LB_H3 || lb == GUNI_LB_JL || lb == GUNI_LB_JV || lb == GUNI_LB_JT
+      || ((lb == GUNI_LB_NS || lb == GUNI_LB_CJ)
+          && (GUNI_GC_MASK(guni_general_category(cp)) & (GUNI_GC_MASK_L | GUNI_GC_MASK_N)));
 }
 
 bool glayinline_lay_keep_all_pair(uint32_t left, uint32_t right, GUNI_LineBreakTailoring tailoring) {

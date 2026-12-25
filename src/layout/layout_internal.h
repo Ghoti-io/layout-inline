@@ -920,6 +920,8 @@ static inline int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, size_t
   return (int64_t)u->width + u->edge_before + u->edge_after + (p->part_sums ? glayinline_lay_unit_steps(p, start, j) : 0);
 }
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
+/** Whether a line that began at unit @p line_start would end inside a phrase at the opportunity before unit @p boundary, under `auto-phrase`. */
+bool glayinline_lay_within_phrase(const LI_Paragraph * p, size_t line_start, size_t boundary);
 /** Whether a line after @p run successive lines ended at hyphenation points may end at one (hyphenate-limit-lines). */
 bool glayinline_lay_hyphenate_ok(const LI_Paragraph * p, size_t run);
 /** Break one line; with @p hyphenate clear, no hyphenation point ends it (hyphenate-limit-lines and -last). */
@@ -1642,6 +1644,16 @@ static inline const GLAYINLINE_TextRules * glayinline_lay_cp_rules(const LI_Para
 static inline const GLAYINLINE_TextRules * glayinline_lay_unit_rules(const LI_Paragraph * p, const Unit * u) {
   if (!p->cp_rules) return &p->rules[0];
   return u->space ? &p->rules[p->cp_rules[u->cp_start]] : &p->rules[p->bound_rules[u->cp_end]];
+}
+
+/**
+ * The rules that say whether a word may be cut at the end of @p u, by `word-break: break-all` or to stop an overflow:
+ * those of the box holding the character before the cut. CSS Text 3, 5.1 leaves it undefined which box says so at a
+ * box's edge; Chromium asks the character before, so a box's break-all reaches past its last character and not before
+ * its first.
+ */
+static inline const GLAYINLINE_TextRules * glayinline_lay_cut_rules(const LI_Paragraph * p, const Unit * u) {
+  return !p->cp_rules ? &p->rules[0] : &p->rules[p->cp_rules[u->space ? u->cp_start : u->cp_end - 1]];
 }
 
 /** Whether the rules allow a break at a cluster boundary that nothing else gives. */

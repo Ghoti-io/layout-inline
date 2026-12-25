@@ -77,9 +77,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
     const bool inside = p->ruby_divisible && j + 1 < p->unit_count && glayinline_lay_ruby_inside(p, j);
     /* Whether a stretch ends at this unit: the room a cloned end edge takes counts where one does. (In a ruby base, whose
      * spaces are part of its share, they stay with what is before them, as where a line is broken.) */
-    const bool ends = u->hard || u->opportunity
-        || ((glayinline_lay_unit_rules(p, u)->overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
-             || glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
+    /* Under `auto-phrase` a phrase is not broken to make the block narrower. */
+    const bool ends = u->hard || (u->opportunity && !glayinline_lay_within_phrase(p, seg, j + 1)
+            && !(u->hyphen && glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE))
+        || ((glayinline_lay_cut_rules(p, u)->overflow_wrap == GLAYINLINE_OVERFLOW_WRAP_ANYWHERE
+             || glayinline_lay_cut_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
             && u->emergency && !(inside && p->units[j + 1].space && glayinline_lay_spaces_hang(p, &p->units[j + 1])));
 
     if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */

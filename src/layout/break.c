@@ -110,6 +110,26 @@ static LI_Room band_room(const LI_Band * band) {
   return (LI_Room){band->width, band->width_part};
 }
 
+/** Whether the opportunity before unit @p boundary is one `auto-phrase` looks at: in Japanese text, under it. */
+static bool phrase_judged(const LI_Paragraph * p, size_t boundary) {
+  if (!boundary || boundary >= p->unit_count
+      || glayinline_lay_unit_rules(p, &p->units[boundary - 1])->word_break != GLAYINLINE_WORD_BREAK_AUTO_PHRASE) return false;
+  return p->styles[p->runs[p->units[boundary - 1].run].span].content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE
+      && p->styles[p->runs[p->units[boundary].run].span].content_language == GLAYINLINE_CONTENT_LANGUAGE_JAPANESE;
+}
+
+/** Whether @p cp is written Japanese: kana, a Han character, or wide punctuation. */
+static bool japanese_character(uint32_t cp) {
+  return (cp >= 0x3000 && cp < 0xA000) || (cp >= 0xFF00 && cp < 0xFFF0) || (cp >= 0x20000 && cp < 0x40000);
+}
+
+bool glayinline_lay_within_phrase(const LI_Paragraph * p, size_t line_start, size_t boundary) {
+  /* The model knows Japanese: a break in other text of a Japanese element is left as it is. */
+  return phrase_judged(p, boundary) && japanese_character(p->cps[p->units[boundary - 1].cp_end - 1])
+      && japanese_character(p->cps[p->units[boundary].cp_start])
+      && glayinline_lay_phrase_score_at(p, line_start, boundary) <= 0;
+}
+
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary) {
   const Unit * first, * left;
   const LI_TextStyle * line_style, * left_style, * right_style;
@@ -168,6 +188,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
   size_t emergency_at = 0;
   GFNT_F26Dot6 emergency_fit = 0;
   size_t cands = 0;
+  bool unhyphened = false;          /* one of them ends the line without a hyphen */
   bool have_emergency = false;
   bool bounded = width != LI_LAYOUT_UNBOUNDED;
   LI_RubyReach reach = {0};
@@ -337,8 +358,8 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       break;
     }
     if (ok && bounded && fit > width && !cands && u->emergency && j + 1 < limit
-        && (glayinline_lay_unit_rules(p, u)->overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
-            || glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
+        && (glayinline_lay_cut_rules(p, u)->overflow_wrap != GLAYINLINE_OVERFLOW_WRAP_NORMAL
+            || glayinline_lay_cut_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)) {
       // Not even one cluster fits: it goes on a line of its own, as `overflow-wrap: anywhere` and `break-word`
       // break "at least by a cluster" (Chromium 154 and Firefox 153.4 agree, `repro/layout-trailing`).
       result.end = j + 1;
@@ -350,7 +371,9 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       }
       break;
     }
-    if (ok && u->opportunity && j + 1 < limit && (hyphenate || !u->hyphen)) {
+    /* `auto-phrase` suppresses hyphenation unless that alone keeps a word from overflowing its line. */
+    if (ok && u->opportunity && j + 1 < limit && (hyphenate || !u->hyphen)
+        && !(u->hyphen && unhyphened && glayinline_lay_unit_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_AUTO_PHRASE)) {
       if (bounded && fit > width) {
         result.end = j + 1;
         result.hyphen = u->hyphen;
@@ -358,6 +381,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       }
       cand_at[cands] = j;
       cand_fit[cands++] = fit + (must_end ? 0 : u->line_trail);
+      unhyphened = unhyphened || !u->hyphen;
     }
     if (u->forced && j + 1 < limit) {
       /* wrap-before/-after: line, which fit or had nowhere earlier to break. */

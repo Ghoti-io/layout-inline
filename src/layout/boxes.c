@@ -191,9 +191,14 @@ static LI_Segment band_segment(const LI_Band * band) {
   return (LI_Segment){band->start, band->width, band->start_part, band->width_part};
 }
 
-/** Whether a measured line is no wider than @p band. */
+/** Whether a measured line is no wider than @p band, with the hyphen it ends in. */
 static bool line_fits(const LI_Paragraph * p, const LayoutLineState * line, const LI_Band * band) {
-  return line->natural + glayinline_lay_room_over(p, line->unit_start, line->hang_from, line->unit_end, band->width_part) <= band->width;
+  int64_t hyphen_part = 0;
+  const int64_t hyphen = line->unit_end > line->unit_start && line->unit_end < p->unit_count && p->units[line->unit_end - 1].hyphen
+      ? glayinline_lay_hyphen_room(p, &p->units[line->unit_end - 1], &hyphen_part) : 0;
+
+  return line->natural + hyphen + glayinline_lay_room_over(p, line->unit_start, line->hang_from, line->unit_end, band->width_part)
+      <= band->width;
 }
 
 /** How far from a line box's block-start edge its LI_Line::baseline is, exactly. */

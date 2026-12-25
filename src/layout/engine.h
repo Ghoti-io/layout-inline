@@ -126,6 +126,7 @@ typedef struct LI_InlineObject {
   double baseline_shift_exact; ///< @p baseline_shift_value before it was rounded: a length in 26.6 pixels, or a fraction.
   bool break_transparent; ///< The opportunities are those of the text without the object.
   bool break_glue;        ///< The opportunities are those of the text with a no-break space for the object.
+  bool break_keeps_glue;  ///< break_before and break_after add none beside a WJ, ZWJ or GL character but U+00A0.
   bool no_line_height;    ///< As ::GLAYINLINE_InlineObject::no_line_height.
   bool leader;            ///< As ::GLAYINLINE_InlineObject::leader.
   bool as_text;           ///< As ::GLAYINLINE_InlineObject::as_text.
@@ -211,6 +212,7 @@ typedef struct LI_TextStyle {
   const LI_InlineObject * inline_object;
   /** Extra space after U+0020 word separators, in 26.6 pixels (negative tightens it). */
   LI_Length word_spacing;
+  bool letter_spacing_scales, word_spacing_scales; ///< As ::GLAYINLINE_TextStyle's.
   /** CSS `text-transform`; zero preserves source text. */
   GLAYINLINE_TextTransform text_transform;
   /** Language-specific casing for text_transform; zero uses default Unicode rules. */

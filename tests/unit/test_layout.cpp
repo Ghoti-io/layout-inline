@@ -6025,6 +6025,13 @@ TEST(LayoutContent, AutoPhraseWithoutLanguageUsesNormalBreaking) {
     EXPECT_EQ(normal.layout.lines[i].end, phrase_without_language.layout.lines[i].end);
   }
   EXPECT_NE(normal.layout.line_count, phrase_with_language.layout.line_count);
+  // A phrase is not broken to make the block narrower, so the least width holds the longest.
+  double narrow = 0, phrases = 0, none = 0;
+  ASSERT_EQ(glayinline_paragraph_min_content(normal.p, &narrow), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_min_content(phrase_with_language.p, &phrases), GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_min_content(phrase_without_language.p, &none), GLAYINLINE_OK);
+  EXPECT_GT(phrases, narrow);
+  EXPECT_EQ(none, narrow);
 }
 
 TEST(LayoutContent, AutoPhraseEndsJapaneseLinesWhereChromiumDoes) {
@@ -7835,6 +7842,48 @@ TEST(LayoutTransform, CapitalizeChangesAWordsFirstLetterOrNumberOnly) {
       for (size_t g = 0; g < run.glyph_count; g++) got.push_back(chars[run.glyphs[g].glyph - 1]);
     }
     EXPECT_EQ(got, want);
+  }
+}
+
+// Dutch `ij` takes its capitals together, and Greek capitals have no accents (both pinned browsers, by the content
+// language). The Greek words are css-text's tailoring-003 and the disjunctive eta.
+TEST(LayoutTransform, DutchAndGreekCapitals) {
+  struct Case {
+    GLAYINLINE_TextTransform transform;
+    GLAYINLINE_CaseTailoring tailoring;
+    std::string text;
+    std::vector<uint32_t> want;
+  };
+  const Case cases[] = {
+      {GLAYINLINE_TEXT_TRANSFORM_CAPITALIZE, GLAYINLINE_CASE_TAILORING_DUTCH, "ijs bij", {'I', 'J', 's', ' ', 'B', 'i', 'j'}},
+      {GLAYINLINE_TEXT_TRANSFORM_CAPITALIZE, GLAYINLINE_CASE_TAILORING_NONE, "ijs", {'I', 'j', 's'}},
+      // ευφυΐα, then νεράιδα, whose accented alpha puts a dialytika on the iota.
+      {GLAYINLINE_TEXT_TRANSFORM_UPPERCASE, GLAYINLINE_CASE_TAILORING_GREEK, "\u03B5\u03C5\u03C6\u03C5\u0390\u03B1",
+          {0x395, 0x3A5, 0x3A6, 0x3A5, 0x3AA, 0x391}},
+      {GLAYINLINE_TEXT_TRANSFORM_UPPERCASE, GLAYINLINE_CASE_TAILORING_GREEK, "\u03C1\u03AC\u03B9", {0x3A1, 0x391, 0x3AA}},
+      // Decomposed: the acute after the alpha is left out.
+      {GLAYINLINE_TEXT_TRANSFORM_UPPERCASE, GLAYINLINE_CASE_TAILORING_GREEK, "\u03B1\u0301", {0x391}},
+      // "or", and the article.
+      {GLAYINLINE_TEXT_TRANSFORM_UPPERCASE, GLAYINLINE_CASE_TAILORING_GREEK, "\u03AE \u03B7", {0x389, ' ', 0x397}},
+      {GLAYINLINE_TEXT_TRANSFORM_UPPERCASE, GLAYINLINE_CASE_TAILORING_NONE, "\u03AC", {0x386}},
+  };
+  const std::vector<uint32_t> chars = {'I', 'J', 'j', 's', 'B', 'i', ' ', 0x395, 0x3A5, 0x3A6, 0x3AA, 0x391, 0x3A1, 0x389,
+      0x397, 0x386, 0x301};
+  Font font(chars);
+  for (const Case & c : cases) {
+    SCOPED_TRACE(c.text);
+    GLAYINLINE_TextSpan span = plain_span(font, c.text.size());
+    span.style.text_transform = c.transform;
+    span.style.case_tailoring = c.tailoring;
+    Para para(c.text, {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+    std::vector<uint32_t> got;
+    for (size_t r = 0; r < para.layout.lines[0].run_count; r++) {
+      const GLAYINLINE_LineRun & run = para.layout.lines[0].runs[r];
+      for (size_t g = 0; g < run.glyph_count; g++) got.push_back(run.glyphs[g].glyph ? chars[run.glyphs[g].glyph - 1] : 0);
+    }
+    EXPECT_EQ(got, c.want);
   }
 }
 
@@ -11039,6 +11088,47 @@ TEST(LayoutHyphen, AHyphenationKeyIsWhatTheHyphenatorIsToldInPlaceOfTheLanguageS
   EXPECT_EQ(points.languages, (std::vector<GFNT_Tag>{GFNT_TAG('E', 'N', 'G', ' '), 7u}));
 }
 
+TEST(LayoutHyphen, AWordIsAskedAboutWholeAcrossTheEdgesOfSpansInOneLanguage) {
+  Font font(latin_hyphen_ascii_only());
+  Points points;
+  points.at = {4};
+  GLAYINLINE_ParagraphOptions o = hyphenating(GLAYINLINE_HYPHENS_AUTO);
+  o.hyphenator.ctx = &points;
+  o.hyphenator.points = mark_points;
+  GLAYINLINE_TextSpan a = plain_span(font, 3), b = plain_span(font, 3);
+  Para para("ABCDEF", {a, b}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  EXPECT_EQ(points.asked, (std::vector<std::string>{"ABCDEF"}));
+  ASSERT_EQ(para.lay(1000), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 4u);
+  // A span in another language is another word's text.
+  points.asked.clear();
+  b.style.hyphenation_key = 7;
+  Para two("ABCDEF", {a, b}, o);
+  ASSERT_EQ(two.created, GLAYINLINE_OK);
+  EXPECT_EQ(points.asked, (std::vector<std::string>{"ABC", "DEF"}));
+}
+
+TEST(LayoutHyphen, AutoPhraseHyphenatesOnlyToStopAnOverflow) {
+  Font font(latin_hyphens());
+  GLAYINLINE_ParagraphOptions o{};
+  o.word_break = GLAYINLINE_WORD_BREAK_AUTO_PHRASE;
+  Para para("AB CD\xC2\xAD" "EF", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  // "AB CD-" would fit, and "AB" ends the line all the same.
+  ASSERT_EQ(para.lay(6 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 3u);
+  // The word alone does not fit a line: it is hyphenated.
+  ASSERT_EQ(para.lay(3 * kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 3u);
+  EXPECT_EQ(para.layout.lines[1].end, 7u);
+  double min = 0;
+  ASSERT_EQ(glayinline_paragraph_min_content(para.p, &min), GLAYINLINE_OK);
+  EXPECT_EQ(min, 4 * kLetter);
+}
+
 TEST(LayoutHyphen, AHyphenatorsPointsAreUsedOnlyWhenAsked) {
   Font font(latin_hyphen_ascii_only());
   Points points;
@@ -12580,6 +12670,71 @@ TEST(LayoutWordBreak, EveryTextBothBrowsersBreakTheSameBreaksTheSameHere) {
   }
 }
 
+TEST(LayoutWordBreak, BreakAllDoesNotBreakBeforePunctuationToStopAnOverflow) {
+  Font font({'A', 'B', '.', ' '});
+  GLAYINLINE_ParagraphOptions o{};
+  o.word_break = GLAYINLINE_WORD_BREAK_BREAK_ALL;
+  Para para("A.B", {font.face}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 2u);
+  EXPECT_EQ(para.layout.lines[0].end, 2u) << "the full stop stays with the letter before it";
+  o.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
+  Para anywhere("A.B", {font.face}, o);
+  ASSERT_EQ(anywhere.created, GLAYINLINE_OK);
+  ASSERT_EQ(anywhere.lay(kLetter), GLAYINLINE_OK);
+  EXPECT_EQ(anywhere.layout.line_count, 3u);
+}
+
+TEST(LayoutWordBreak, BreakAllHasLettersAndNumeralsAsIdeographs) {
+  // CSS Text 3, 5.2. So a line ends before an opening bracket or a prefix such as "\" after a letter, as both browsers
+  // have it, and after a closing bracket or a percent sign before one, as Chromium has it; "$X" and "X%" stay whole.
+  static const struct { const char * text; size_t lines; } rows[] = {
+      {"X(", 2}, {"X[", 2}, {"X{", 2}, {"X$", 2}, {"X+", 2}, {"X\\", 2}, {"1(", 2}, {"1$", 2},
+      {")X", 2}, {"%X", 2}, {"X\xE2\x84\x96", 2}, {"X#", 2}, {"#X", 2},
+      {"X%", 1}, {"$X", 1}, {"\\X", 1}, {"+X", 1}, {"(X", 1}, {"X!", 1}, {"X.", 1}, {"X-", 1}, {"X\"", 1}, {"\"X", 1},
+  };
+  for (const auto & r : rows) {
+    EXPECT_EQ(narrow_lines(r.text, GLAYINLINE_WORD_BREAK_BREAK_ALL, GLAYINLINE_LINE_BREAK_NORMAL), r.lines) << r.text;
+  }
+}
+
+TEST(LayoutWordBreak, KeepAllKeepsALetterThatMayNotStartALine) {
+  // A small kana, the prolonged sound mark and U+3005 are letters: no line ends after one under keep-all, as both
+  // browsers have it for the kana and Chromium for U+3005.
+  for (const char * text : {"\xE8\xA8\x80\xE3\x81\xA3\xE3\x81\x9F", "\xE3\x83\xA9\xE3\x83\xBC\xE3\x83\xA1",
+           "\xE4\xBA\xBA\xE3\x80\x85\xE3\x81\xAE"}) {
+    EXPECT_EQ(narrow_lines(text, GLAYINLINE_WORD_BREAK_KEEP_ALL, GLAYINLINE_LINE_BREAK_STRICT), 1u) << text;
+  }
+}
+
+TEST(LayoutWhiteSpace, ADefaultIgnorableCharacterDoesNotKeepASegmentBreakASpace) {
+  // Between two ideographs a segment break is removed, and a variation selector, a soft hyphen or a direction mark
+  // beside it changes nothing.
+  Font font(latin());
+  GLAYINLINE_ParagraphOptions options{};
+  options.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE;
+  for (const char * mark : {"\xEF\xB8\x80", "\xC2\xAD", "\xE2\x80\x8E"}) {
+    const std::string before = "\xE7\xA4\xBE" + std::string(mark);
+    Para broken(before + "\n\xE7\xA6\x8F", {font.face}, options), whole(before + "\xE7\xA6\x8F", {font.face}, options);
+    ASSERT_EQ(broken.created, GLAYINLINE_OK) << mark;
+    ASSERT_EQ(whole.created, GLAYINLINE_OK) << mark;
+    ASSERT_EQ(broken.lay(px(1000)), GLAYINLINE_OK) << mark;
+    ASSERT_EQ(whole.lay(px(1000)), GLAYINLINE_OK) << mark;
+    EXPECT_EQ(broken.layout.lines[0].extent, whole.layout.lines[0].extent) << mark;
+  }
+}
+
+TEST(LayoutWhiteSpace, AJoinerAfterAForcedBreakDoesNotUndoIt) {
+  Font font(latin());
+  for (const char * after : {"\xE2\x80\x8D", "\xE2\x80\x8C", "\xCD\x8F"}) {
+    Para para("A\n" + std::string(after) + "B", {font.face});
+    ASSERT_EQ(para.created, GLAYINLINE_OK) << after;
+    ASSERT_EQ(para.lay(px(1000)), GLAYINLINE_OK) << after;
+    EXPECT_EQ(para.layout.line_count, 2u) << after;
+  }
+}
+
 TEST(LayoutJustify, ANoBreakSpaceIsWidenedAsASpaceIs) {
   // Chromium 154 and Firefox 153.4 both widen it (`repro/layout-trailing/probe3.py`).
   Font font(latin());
@@ -12648,6 +12803,50 @@ static GLAYINLINE_FlowOptions flow_of(Room & room, GLAYINLINE_FlowPolicy policy 
   o.policy = policy;
   o.block_limit = INFINITY;
   return o;
+}
+
+TEST(LayoutTextFit, SpacingThatIsProportionalToTheSizeIsScaled) {
+  // "A A" with letter and word spacing of half a letter: as lengths only the letters and the space are scaled to fill
+  // the room, and as percentages the spacing is too.
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  for (const bool scales : {false, true}) {
+    GLAYINLINE_TextSpan span{};
+    span.length = 3;
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.letter_spacing = kLetter / 2;
+    span.style.word_spacing = kLetter / 2;
+    span.style.letter_spacing_scales = scales;
+    span.style.word_spacing_scales = scales;
+    Para para("A A", {span});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    const double natural = 2 * kLetter + kSpace, spacing = 3 * (kLetter / 2) + kLetter / 2;
+    ASSERT_EQ(para.lay(2 * (natural + spacing)), GLAYINLINE_OK);
+    double factor = 0;
+    size_t count = 0;
+    ASSERT_EQ(glayinline_layout_text_fit(para.p, &para.layout, GLAYINLINE_TEXT_FIT_GROW,
+        GLAYINLINE_TEXT_FIT_CONSISTENT, 0, &factor, 1, &count), GLAYINLINE_OK);
+    EXPECT_NEAR(factor, scales ? 2.0 : 1 + (natural + spacing) / natural, 1e-6) << scales;
+  }
+}
+
+TEST(LayoutHyphen, ASegmentWithNoRoomForTheHyphenTakesNothing) {
+  // "ABC" fits the first segment and "ABC-" does not: the word goes below it, where there is room, and is not left
+  // beside a float with its hyphen over the edge.
+  Font font(latin_hyphens());
+  Para para("ABC\xC2\xAD" "DEF", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  Room room;
+  room.answer = [](double top, double, double * next) {
+    *next = top == 0 ? 640.0 : top;
+    return std::vector<GLAYINLINE_Segment>{{0, top == 0 ? 3 * kLetter : 100 * kLetter}};
+  };
+  GLAYINLINE_FlowOptions o = flow_of(room);
+  ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &para.layout, nullptr), GLAYINLINE_OK);
+  ASSERT_EQ(para.layout.line_count, 1u);
+  EXPECT_EQ(para.layout.lines[0].box.y, 640);
 }
 
 TEST(LayoutHyphen, HyphenateLimitLinesCountsOnFromTheLinesAnEarlierCallPlaced) {
@@ -15138,6 +15337,50 @@ TEST(LayoutInlineObject, AGlueObjectHasNoBreakBesideItButAtASpace) {
   EXPECT_EQ(min("[("), 160) << "but what is before it does";
   EXPECT_EQ(min("((", true), 320) << "overflow-wrap: anywhere has no opportunity beside it either";
   EXPECT_EQ(min("AB(", true), kLetter + 160) << "but between the letters";
+}
+
+// CSS Text 3, 5.1: a break on each side of an atomic inline, but none beside a WJ, ZWJ or GL character other than U+00A0.
+TEST(LayoutInlineObject, AnObjectThatKeepsGlueHasNoBreakBesideIt) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_InlineObject atom{};
+  atom.advance = 160;
+  atom.ascent = 320;
+  atom.break_before = atom.break_after = true;
+  auto lines = [&](const std::string & before, const std::string & after, bool keeps) {
+    atom.break_keeps_glue = keeps;
+    const std::string parts[] = {before, "\xEF\xBF\xBC", after};
+    std::string text;
+    std::vector<GLAYINLINE_TextSpan> spans;
+    for (int i = 0; i < 3; i++) {
+      GLAYINLINE_TextSpan sp{};
+      sp.length = parts[i].size();
+      sp.style.faces = faces;
+      sp.style.face_count = 1;
+      sp.style.size = kSize;
+      sp.style.inline_object = i == 1 ? &atom : nullptr;
+      if (!parts[i].empty()) spans.push_back(sp);
+      text += parts[i];
+    }
+    Para para(text, spans);
+    EXPECT_EQ(para.created, GLAYINLINE_OK);
+    EXPECT_EQ(para.lay(1), GLAYINLINE_OK);
+    return para.layout.line_count;
+  };
+  // WJ, ZWJ, NARROW NO-BREAK SPACE, NON-BREAKING HYPHEN, and a WJ with a combining mark on it.
+  for (const char * glue : {"\xE2\x81\xA0", "\xE2\x80\x8D", "\xE2\x80\xAF", "\xE2\x80\x91", "\xE2\x81\xA0\xCC\x81"}) {
+    SCOPED_TRACE(glue);
+    EXPECT_EQ(lines("A" + std::string(glue), "", true), 1u);
+    EXPECT_EQ(lines("A" + std::string(glue), "", false), 2u);
+  }
+  for (const char * glue : {"\xE2\x81\xA0", "\xE2\x80\x8D", "\xE2\x80\xAF", "\xE2\x80\x91"}) {
+    SCOPED_TRACE(glue);
+    EXPECT_EQ(lines("", std::string(glue) + "A", true), 1u);
+    EXPECT_EQ(lines("", std::string(glue) + "A", false), 2u);
+  }
+  EXPECT_EQ(lines("A\xC2\xA0", "", true), 2u) << "U+00A0 is the exception";
+  EXPECT_EQ(lines("", "\xC2\xA0" "A", true), 2u);
+  EXPECT_EQ(lines("A", "A", true), 3u);
 }
 
 TEST(LayoutInlineObject, ABreakThatWasThereBeforeATransparentObjectIsStillTaken) {
@@ -18999,6 +19242,20 @@ TEST(LayoutWordSpaceTransform, AZeroWidthSpaceBecomesTheSpaceTheValueNames) {
     for (const auto & g : shown(broken, {span})) total += g.advance;
     EXPECT_EQ(total, 4 * kLetter) << "no space beside the forced break";
   }
+  // At the start and the end of the text it stays too.
+  for (const std::string & edge : {std::string("\xE2\x80\x8B" "ABAB"), std::string("ABAB\xE2\x80\x8B")}) {
+    static const GFNT_Face * faces[1];
+    faces[0] = font.face;
+    GLAYINLINE_TextSpan span{};
+    span.length = edge.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.word_space_transform = GLAYINLINE_WORD_SPACE_TRANSFORM_SPACE;
+    double total = 0;
+    for (const auto & g : shown(edge, {span})) total += g.advance;
+    EXPECT_EQ(total, 4 * kLetter) << "no space at an end of the text";
+  }
   // Collapsed white space does not force a break: there it becomes a space.
   {
     static const GFNT_Face * faces[1];
@@ -19084,6 +19341,21 @@ TEST(LayoutWordSpaceTransform, AutoPhrasePutsASeparatorAtEachJapanesePhraseBound
   std::vector<GLAYINLINE_InlineBox> boxes = {box_of(two[0], 0, 0, text.size())};
   boxes[0].style.word_space_transform = phrase;
   EXPECT_EQ(separators(two, boxed(boxes)), found) << "a box holds both spans";
+  // No virtual separator stands before the full stop or the comma, nor beside a word joiner at a boundary.
+  for (const auto & g : shown(text, {span_of(text.size(), phrase, ja)})) {
+    if (g.glyph == ideographic_glyph) { // the separator is drawn with the ideographic space
+      EXPECT_NE(text.compare(g.cluster, 3, "\xE3\x80\x81"), 0);
+      EXPECT_NE(text.compare(g.cluster, 3, "\xE3\x80\x82"), 0);
+    }
+  }
+  {
+    const std::string joined = text.substr(0, cut) + "\xE2\x81\xA0" + text.substr(cut);
+    for (const auto & g : shown(joined, {span_of(joined.size(), phrase, ja)})) {
+      if (g.glyph == ideographic_glyph) {
+        EXPECT_TRUE(g.cluster < cut || g.cluster > cut + 3) << g.cluster;
+      }
+    }
+  }
   // A boundary that already has a U+200B gets no second separator; one beside a preserved line feed gets none.
   for (const std::string & mark : {std::string("\xE2\x80\x8B"), std::string("\n")}) {
     const std::string marked = text.substr(0, cut) + mark + text.substr(cut);
@@ -19476,6 +19748,17 @@ std::vector<size_t> ruled_lines(Font & font, const std::string & text, size_t wi
   return starts;
 }
 
+}
+
+TEST(LayoutTextRules, TheCharacterBeforeACutSaysWhetherAWordMayBeCutThere) {
+  // "ABBAB" with the second and third letters in a box that may be cut anywhere: a line may end after either, the
+  // box's last among them, and not before the box's first.
+  Font font(latin());
+  using V = std::vector<size_t>;
+  GLAYINLINE_TextRules any{};
+  any.overflow_wrap = GLAYINLINE_OVERFLOW_WRAP_ANYWHERE;
+  EXPECT_EQ(ruled_lines(font, "ABBAB", 2 * kLetter, 1, 3, &any), (V{0, 2, 3}));
+  EXPECT_EQ(ruled_lines(font, "ABBAB", 3 * kLetter, 1, 3, &any), (V{0, 3}));
 }
 
 TEST(LayoutTextRules, ABoxBreaksItsOwnTextByItsOwnRules) {
