@@ -1387,6 +1387,46 @@ TEST(Units, NoLengthIsTooLongForAParagraph) {
   }
 }
 
+TEST(Units, ShiftsPastTheRangeLeaveALineAtItsEnd) {
+  // Two boxes' shifts, each held, put what a line reaches over and under its baseline further apart than the range is wide:
+  // its height and width stop at the end of the range, and a raised letter's pen stays over the line's baseline.
+  Font font(1000);
+  for (bool vertical : {false, true}) {
+    for (double sign : {1.0, -1.0}) {
+      SCOPED_TRACE(::testing::Message() << (vertical ? "vertical " : "horizontal ") << sign);
+      Everything e(font.face, 1);
+      if (vertical) e.options.writing_mode = GLAYINLINE_WRITING_VERTICAL_LR;
+      GLAYINLINE_Paragraph * p = nullptr;
+      ASSERT_EQ(e.make(&p), GLAYINLINE_OK);
+      const double step = glayinline_paragraph_resolution(p);
+      glayinline_paragraph_free(p);
+      shift(e.boxes[0].style, sign * 536870912.0 * step);
+      shift(e.boxes[1].style, sign * 536870912.0 * step);
+      ASSERT_EQ(e.make(&p), GLAYINLINE_OK);
+      GLAYINLINE_Layout layout{};
+      ASSERT_EQ(glayinline_paragraph_layout(p, 0, &layout, nullptr), GLAYINLINE_OK);
+      for (size_t i = 0; i < layout.line_count; i++) {
+        const GLAYINLINE_Line & line = layout.lines[i];
+        EXPECT_GE(line.box.height, 0) << i;
+        EXPECT_GE(line.box.width, 0) << i;
+        if (vertical) {
+          if (sign < 0) {   // raised, a line may have nothing on this side of its baseline
+            EXPECT_GE(line.baseline, line.box.x) << i;
+          }
+          continue;
+        }
+        for (size_t j = 0; j < line.run_count; j++) {
+          for (size_t k = 0; sign > 0 && k < line.runs[j].glyph_count; k++) {
+            EXPECT_LE(line.runs[j].glyphs[k].pen_y, line.baseline) << i;
+          }
+        }
+      }
+      glayinline_layout_free(&layout);
+      glayinline_paragraph_free(p);
+    }
+  }
+}
+
 TEST(Units, AnIndentTakesOfTheRoomTheEdgesHave) {
   // An indent and the edges of boxes, none of which has an end: what the indent took is not there for the edges, so the line
   // they are on is still in the range.

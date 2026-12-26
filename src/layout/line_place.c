@@ -307,9 +307,9 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         run->parted = run->parted || part || spacing_part;
         if (!state->vertical) {
           placed->pen_x = state->cursor;
-          placed->pen_y = line->baseline - shift;
+          placed->pen_y = glayinline_lay_saturated((int64_t)line->baseline - shift);
           placed->x = origin + pg->dx;
-          placed->y = line->baseline - shift - pg->dy;
+          placed->y = glayinline_lay_saturated((int64_t)line->baseline - shift - pg->dy);
           l = placed->x + pg->ix0; t = placed->y - pg->iy1;
           r = placed->x + pg->ix1; b = placed->y - pg->iy0;
         }
@@ -462,7 +462,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
     line->box.y = band_start;
     line->box.height = available;
     /* The center of the content: off the middle of the box where marks grew one side. */
-    across = line->box.x + (p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? line->ascent : line->descent);
+    across = glayinline_lay_saturated((int64_t)line->box.x + (p->mode == GLAYINLINE_WRITING_SIDEWAYS_LR ? line->ascent : line->descent));
     line->baseline = across;
   }
   else {
@@ -482,7 +482,7 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
     LI_BoxPiece * piece = (LI_BoxPiece *)&line->boxes[k];
 
     piece->pos += shift;
-    if (vertical) piece->baseline += across;
+    if (vertical) piece->baseline = glayinline_lay_saturated((int64_t)piece->baseline + across);
   }
   for (size_t k = 0; k < line->run_count; k++) {
     LI_LineRun * run = (LI_LineRun *)&line->runs[k];
@@ -493,14 +493,14 @@ static void align_line(const LI_Paragraph * p, LI_Line * line, GFNT_F26Dot6 inde
       LI_PlacedGlyph * glyph = (LI_PlacedGlyph *)&run->glyphs[g];
 
       if (vertical) {
-        glyph->pen_x += across;
-        glyph->x += across;
-        glyph->pen_y += shift;
-        glyph->y += shift;
+        glyph->pen_x = glayinline_lay_saturated((int64_t)glyph->pen_x + across);
+        glyph->x = glayinline_lay_saturated((int64_t)glyph->x + across);
+        glyph->pen_y = glayinline_lay_saturated((int64_t)glyph->pen_y + shift);
+        glyph->y = glayinline_lay_saturated((int64_t)glyph->y + shift);
       }
       else {
-        glyph->pen_x += shift;
-        glyph->x += shift;
+        glyph->pen_x = glayinline_lay_saturated((int64_t)glyph->pen_x + shift);
+        glyph->x = glayinline_lay_saturated((int64_t)glyph->x + shift);
       }
     }
   }

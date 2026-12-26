@@ -719,10 +719,6 @@ static void place_line_padding(LineBuildState * state, size_t ns) {
   state->slices[right].edge_right = add_edge(state->slices[right].edge_right, state->pad_right);
 }
 
-static GFNT_F26Dot6 saturate_coordinate(int64_t v) {
-  return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
-}
-
 /** The pieces of one line, as they are made. */
 typedef struct {
   const LineBuildState * line;
@@ -1202,8 +1198,8 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     LI_BoxPiece * piece = &out.items[k];
     const PBox * box = &p->boxes[piece->box];
     if (!out.failed) {
-      piece->pos = saturate_coordinate(out.extents[k].lo);
-      piece->size = saturate_coordinate(out.extents[k].hi - out.extents[k].lo);
+      piece->pos = glayinline_lay_saturated(out.extents[k].lo);
+      piece->size = glayinline_lay_saturated(out.extents[k].hi - out.extents[k].lo);
       piece->low = out.extents[k].low;
       piece->high = out.extents[k].high;
     }
@@ -1212,7 +1208,7 @@ static GLAYINLINE_Result make_box_pieces(const LineBuildState * state, LI_Line *
     const int64_t shift = glayinline_lay_held(raised) ? glayinline_lay_unit(raised) : raised < 0 ? INT32_MIN : INT32_MAX;
 
     /* A column's baseline is across from its center, which alignment adds. */
-    piece->baseline = saturate_coordinate(state->vertical ? shift : (int64_t)line->baseline - shift);
+    piece->baseline = glayinline_lay_saturated(state->vertical ? shift : (int64_t)line->baseline - shift);
     piece->raised_rest = glayinline_lay_held(raised) ? raised - glayinline_lay_f64(shift) : 0;
     /* Its content area about its dominant baseline: standing on an alphabetic one, centred on a central one. In
      * sideways-lr, placed turned half a turn, the feet are on the side a line's ascent is. */
@@ -1440,7 +1436,8 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
     line->box.x = state->measured->top_y;
     /* (A column measured by its runs' heights, about their centers, is as wide as the greatest of them.) */
     line->box.width = state->measured->gap >= 0 && glayinline_lay_central(p) ? state->measured->thickness
-        : state->measured->ascent + state->measured->descent + (state->measured->gap > 0 ? state->measured->gap : 0);
+        : glayinline_lay_saturated((int64_t)state->measured->ascent + state->measured->descent
+            + (state->measured->gap > 0 ? state->measured->gap : 0));
     if (state->measured->gap < 0) {
       /* Measured about the central baselines, or the alphabetic ones: the axis is where they meet. */
       line->ascent = state->measured->ascent;
@@ -1463,15 +1460,14 @@ static GLAYINLINE_Result build_line_slices(LineBuildState * state, GLAYINLINE_Er
   }
   else {
     line->box.y = state->measured->top_y;
-    line->box.height = state->measured->gap < 0
-        ? state->measured->ascent + state->measured->descent
-        : state->measured->ascent + state->measured->descent + state->measured->gap;
+    line->box.height = glayinline_lay_saturated((int64_t)state->measured->ascent + state->measured->descent
+        + (state->measured->gap > 0 ? state->measured->gap : 0));
     line->ascent = state->measured->ascent;
     line->descent = state->measured->descent;
     line->text_ascent = state->measured->text_ascent;
     line->text_descent = state->measured->text_descent;
-    line->baseline = state->top_y + half_gap(p, state->measured)
-        + state->measured->ascent;
+    line->baseline = glayinline_lay_saturated((int64_t)state->top_y + half_gap(p, state->measured)
+        + state->measured->ascent);
   }
   {
     /* What the engine's steps leave out of the line box on each side of the baseline, the line gap's halves with it. */

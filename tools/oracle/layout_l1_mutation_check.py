@@ -7,8 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mutants import check
 
 MUTANTS = (
-    ("placed->y = line->baseline - shift - pg->dy;",
-     "placed->y = line->baseline - pg->dy;",
+    ("placed->y = glayinline_lay_saturated((int64_t)line->baseline - shift - pg->dy);",
+     "placed->y = glayinline_lay_saturated((int64_t)line->baseline - pg->dy);",
      "testLayout", "LayoutLineBox.BaselineShiftMovesGlyphsAcrossTheLineAxisInEveryWritingMode"),
     ("if (inline_mode && (p->options.strut || span.displaced)) {",
      "if (inline_mode && (false || span.displaced)) {",

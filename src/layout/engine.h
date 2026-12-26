@@ -65,6 +65,11 @@ static inline bool glayinline_lay_held(double v) {
   return v > (double)INT32_MIN - 0.5 && v < (double)INT32_MAX + 0.5;
 }
 
+/** @p v as a coordinate, at the end of the range where it is past it: for a sum of coordinates each of which is held. */
+static inline GFNT_F26Dot6 glayinline_lay_saturated(int64_t v) {
+  return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (GFNT_F26Dot6)v;
+}
+
 /** @p v as the nearest double: one rounding, of the sum of two exact halves. */
 static inline double glayinline_lay_f64(int64_t v) {
   const double low = (double)(int32_t)((uint32_t)v ^ 0x80000000u) + 2147483648.0;   // exact
