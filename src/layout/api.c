@@ -164,7 +164,9 @@ static double choose_scale(double size, double upem, double lo, double hi) {
    * most four times the usual cap, that makes the scale a whole number of units per caller unit; none, keep the
    * power of two. */
   const double base = times_pow2(upem, j) / size;
-  if (base != glayinline_lay_f64(glayinline_lay_i64(base)) && jcap >= 0 && j >= 0 && j < 30) {
+  /* A size next to nothing has a scale past what an int64 holds: it is left as it is, as every number that large is whole. The
+   * bound leaves room for the k below. */
+  if (base < 1e15 && base != glayinline_lay_f64(glayinline_lay_i64(base)) && jcap >= 0 && j >= 0 && j < 30) {
     const double k0 = times_pow2(1.0, j);
     for (double k = k0 + 1.0; k <= k0 + 4096.0 && hi * upem * k / size <= 4.0 * API_MAX_EM; k += 1.0) {
       const double scale = upem * k / size;
