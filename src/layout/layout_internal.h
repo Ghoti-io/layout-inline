@@ -123,8 +123,8 @@ typedef struct {
   GFNT_F26Dot6 edge_left, edge_right;   // edge_before and edge_after again, by the side each box's direction puts them on
   GFNT_F26Dot6 empty_before, empty_after;  // the part of edge_before and edge_after that is empty boxes'
   GFNT_F26Dot6 tab_least;      // of a tab: a stop nearer than this is passed for the next one
-  size_t empty_lo;                         // the first of the empties beside this unit or a later one
-  size_t going;                            // 1 + the BoxGoing of a line that starts at it, or 0
+  uint32_t empty_lo;                       // the first of the empties beside this unit or a later one
+  uint32_t going;                          // 1 + the BoxGoing of a line that starts at it, or 0
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
 } UnitRare;
 
@@ -134,12 +134,30 @@ extern const UnitRare glayinline_lay_no_rare;
 /** A block of rare parts (paragraph.c); LI_Paragraph.rare_blocks is the newest. */
 typedef struct RareBlock RareBlock;
 
+/**
+ * The most bytes, code points, glyphs or inline boxes a paragraph may have, so that an index into any of them is 32 bits in
+ * a Unit and in a glyph's cluster. More is ::GLAYINLINE_ERR_LIMIT.
+ */
+#define LI_INDEX_MAX ((size_t)INT32_MAX)
+
+/** Whether a paragraph may have @p count of something a Unit indexes. */
+static inline bool glayinline_lay_index_fits(size_t count) {
+  return count <= LI_INDEX_MAX;
+}
+
+/** Whether @p count glyphs may be added to the @p have a paragraph has. */
+static inline bool glayinline_lay_glyphs_fit(size_t have, size_t count) {
+  return glayinline_lay_index_fits(have) && count <= LI_INDEX_MAX - have;
+}
+
 /** The glyphs of one cluster. */
 typedef struct {
-  size_t cp_start, cp_end;     // the code points it stands for
-  size_t run;                  // index into the paragraph's runs
-  size_t g_lo, g_hi;           // its glyphs in the paragraph's glyph array
   const UnitRare * rare;       // never NULL
+  /* Indices into the paragraph, none past ::LI_INDEX_MAX. Arithmetic on two of them, or less one, is of 32 bits: convert to
+   * size_t first where it may come out under zero. */
+  uint32_t cp_start, cp_end;   // the code points it stands for
+  uint32_t run;                // index into the paragraph's runs
+  uint32_t g_lo, g_hi;         // its glyphs in the paragraph's glyph array
   GFNT_F26Dot6 width, base_width;
   LI_Part part;                // what the grid leaves out of width: its glyphs' PGlyph::part, summed
   GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line

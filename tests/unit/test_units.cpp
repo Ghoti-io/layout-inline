@@ -164,7 +164,28 @@ struct Para {
 
 /* A unit is made for every cluster of a text: what few have is in UnitRare. */
 TEST(Units, TheRecordMadeForEveryClusterStaysSmall) {
-  EXPECT_LE(sizeof(Unit), 72u);
+  EXPECT_LE(sizeof(Unit), 56u);
+}
+
+/* A Unit's indices are 32 bits: the most a paragraph may have is checked on both sides, and a longer text is refused
+ * before any of it is read. */
+TEST(Units, MoreThanAUnitCanIndexIsRefused) {
+  EXPECT_TRUE(glayinline_lay_index_fits(LI_INDEX_MAX));
+  EXPECT_FALSE(glayinline_lay_index_fits(LI_INDEX_MAX + 1));
+  EXPECT_TRUE(glayinline_lay_glyphs_fit(LI_INDEX_MAX - 1, 1));
+  EXPECT_FALSE(glayinline_lay_glyphs_fit(LI_INDEX_MAX, 1));
+  EXPECT_FALSE(glayinline_lay_glyphs_fit(0, SIZE_MAX));
+  Font font(1000);
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = LI_INDEX_MAX + 1;
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16;
+  GLAYINLINE_Paragraph * p = nullptr;
+  EXPECT_EQ(glayinline_paragraph_create("A", LI_INDEX_MAX + 1, &span, 1, nullptr, nullptr, &p, nullptr),
+      GLAYINLINE_ERR_LIMIT);
+  EXPECT_EQ(p, nullptr);
 }
 
 /* Each refusal in turn, in a paragraph whose units have rare parts (boxes' edges, padding, a ruby): the failure is reported,

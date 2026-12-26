@@ -71,7 +71,7 @@ static void open_after(const LI_Paragraph * p, size_t j, size_t next, uint8_t * 
   else {
     const bool rtl = (p->runs[u->run].level & 1) != 0;
 
-    gjf[rtl ? u->g_lo : u->g_hi - 1] |= rtl ? 1 : 2;
+    gjf[rtl ? u->g_lo : (size_t)u->g_hi - 1] |= rtl ? 1 : 2;
   }
 }
 
@@ -132,7 +132,7 @@ static size_t mark_justification(const LI_Paragraph * p, size_t ua, size_t hang_
     }
     if (own != GLAYINLINE_JUSTIFY_NONE && own != GLAYINLINE_JUSTIFY_INTER_CHARACTER && (glayinline_lay_space_widens(p, u) || (u->cp_end == u->cp_start + 1 && glayinline_lay_is_word_separator(p->cps[u->cp_start])))) {
       // A space, or another word separator such as the no-break space (both browsers widen it, as CSS Text 3 says).
-      gjf[u->g_hi - 1] |= 2;
+      gjf[(size_t)u->g_hi - 1] |= 2;
       n++;
       continue;
     }

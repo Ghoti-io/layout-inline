@@ -2336,7 +2336,7 @@ typedef struct GLAYINLINE_ColumnLayout {
  *   ::gfnt_faces_shape() and of reading a face's metrics (::GLAYINLINE_ERR_CORRUPT, or
  *   ::GLAYINLINE_ERR_UNSUPPORTED for a `line_metrics` policy whose table the face lacks), with font's
  *   diagnostic in GLAYINLINE_Error::font; ::GLAYINLINE_ERR_LIMIT for a text longer than the bidirectional
- *   algorithm takes, or a multiple or share of 32767 and more (a length is shortened instead,
+ *   algorithm takes, for more than 2^31 - 1 bytes, glyphs or inline boxes (before or after `text-transform`), or a multiple or share of 32767 and more (a length is shortened instead,
  *   ::glayinline_paragraph_clamped()); ::GLAYINLINE_ERR_OOM.
  */
 GLAYINLINE_API GLAYINLINE_Result glayinline_paragraph_create(const char * text, size_t length,

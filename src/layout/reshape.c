@@ -341,7 +341,7 @@ static GLAYINLINE_Result shape_window(const LI_Paragraph * p, size_t s, size_t e
   }
   // Where the cut changes nothing after all (the flag only says it may), the paragraph's glyphs stand.
   if (r == GLAYINLINE_OK && !unchanged) {
-    const size_t was = rtl ? p->units[s].g_hi - p->units[e].g_lo : p->units[e].g_hi - p->units[s].g_lo;
+    const size_t was = rtl ? (size_t)p->units[s].g_hi - p->units[e].g_lo : (size_t)p->units[e].g_hi - p->units[s].g_lo;
 
     r = add_windows(p, s, e, made.glyphs, made.of, made.count, out, ok, error);
     out->growth += *ok && made.count > was ? made.count - was : 0;
@@ -388,7 +388,7 @@ static bool set_space_kern(LI_Paragraph * p, size_t s, size_t e, size_t space, c
   Unit * u = &p->units[e];
   const size_t lo = rtl ? u->g_lo : p->units[s].g_lo, hi = rtl ? p->units[s].g_hi : u->g_hi;
   int64_t steps = 0, part = 0;
-  size_t at = rtl ? u->g_lo : u->g_hi - 1;
+  size_t at = rtl ? u->g_lo : (size_t)u->g_hi - 1;
   bool forms = hi - lo != now->count;
 
   for (size_t g = 0; g < now->count; g++) {

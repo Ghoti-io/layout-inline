@@ -1458,6 +1458,9 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
     size_t span_count, const LI_ParagraphOptions * options, const GLAYINLINE_Allocator * allocator,
     GLAYINLINE_Error * error) {
   (void)text;
+  if (!glayinline_lay_index_fits(length) || !glayinline_lay_index_fits(options->box_count)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "the paragraph is too long, or has too many boxes");
+  }
   if ((unsigned)options->direction > GFNT_BIDI_AUTO
       || (unsigned)options->unicode_bidi > GLAYINLINE_UNICODE_BIDI_PLAINTEXT
       || (unsigned)options->align > GLAYINLINE_ALIGN_JUSTIFY
@@ -3707,6 +3710,9 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   PGlyph * glyph;
   Unit * unit;
 
+  if (!glayinline_lay_glyphs_fit(p->glyph_count, 1)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, p->cp_byte[start], GFNT_GLYPH_NONE, "too many glyphs");
+  }
   if (p->glyph_count == *glyph_cap) {
     size_t cap = *glyph_cap ? *glyph_cap * 2 : 64;
     PGlyph * bigger;
@@ -4250,6 +4256,10 @@ static GLAYINLINE_Result create_shape(CreateState * cs) {
         size_t part_count = 1;
         SpanPart * grown_parts = NULL;
 
+        if (!glayinline_lay_glyphs_fit(p->glyph_count, count)) {
+          r = glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "too many glyphs");
+          break;
+        }
         if (p->glyph_count + count > glyph_cap) {
           size_t cap = glyph_cap ? glyph_cap * 2 : 64;
           PGlyph * bigger;
@@ -5666,6 +5676,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) goto done;
   r = create_transform(cs);
   if (r != GLAYINLINE_OK) {
+    goto done;
+  }
+  /* A transform may make more of the text than the caller gave. */
+  if (!glayinline_lay_index_fits(cs->p->length) || !glayinline_lay_index_fits(cs->p->cp_byte[cs->p->length])) {
+    r = glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "the transformed text is too long");
     goto done;
   }
   r = create_cp_white_space(cs);

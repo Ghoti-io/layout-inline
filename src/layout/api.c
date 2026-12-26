@@ -996,6 +996,10 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
         "a paragraph needs an output, at least one span, and its text");
   }
+  /* Before any of the text is read. */
+  if (!glayinline_lay_index_fits(length)) {
+    return glayinline_error_set(error, GLAYINLINE_ERR_LIMIT, 0, GFNT_GLYPH_NONE, "the paragraph is too long");
+  }
   if (!options) {
     memset(&zero, 0, sizeof zero);
     options = &zero;
