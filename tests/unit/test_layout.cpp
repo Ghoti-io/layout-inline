@@ -5450,6 +5450,22 @@ TEST(Layout, LinesBreakAfterSpacesAndTheSpacesHang) {
   EXPECT_ON_GRID(l.width, 900, para.p);
 }
 
+TEST(Layout, ALineMayEndAfterAHyphenMinusThatBeginsAWord) {
+  Font font(latin());
+  Para para("AB -CD", {font.face});
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  double minimum = 0;
+
+  // As both pinned browsers: "CD" alone is the widest part.
+  ASSERT_EQ(glayinline_paragraph_min_content(para.p, &minimum), GLAYINLINE_OK);
+  EXPECT_EQ(minimum, 2 * kLetter);
+  // U+2010, about which they differ, keeps its word.
+  Para kept("AB \xE2\x80\x90""CD", {font.face});
+  ASSERT_EQ(kept.created, GLAYINLINE_OK);
+  ASSERT_EQ(glayinline_paragraph_min_content(kept.p, &minimum), GLAYINLINE_OK);
+  EXPECT_GT(minimum, 2 * kLetter);
+}
+
 TEST(Layout, AWordWiderThanTheLineOverflowsRatherThanSplits) {
   Font font(latin());
   Para para("ABCDEF", {font.face});

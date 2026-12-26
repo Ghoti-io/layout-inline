@@ -3661,6 +3661,17 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     allocator->free_fn(allocator->ctx, ideographs);
     allocator->free_fn(allocator->ctx, reduced);
     allocator->free_fn(allocator->ctx, to_full);
+    /* A line may end after a hyphen-minus that begins a word, before a letter. UAX #14 keeps them together (LB20a); CSS
+     * Text leaves a character's line breaking class to the user agent, and both pinned browsers break here. They differ
+     * about U+2010, which stays with its word. */
+    for (size_t i = 1; i < cs->n; i++) {
+      if (cs->cps[i - 1] != '-') continue;
+      const uint32_t before = i > 1 ? cs->cps[i - 2] : 0x20;
+      if (before != 0x20 && before != 0x09 && before != 0x0A && before != 0x2028 && before != 0x200B && before != 0xFFFC) continue;
+      const GUNI_LineBreak c = guni_line_break_resolve(guni_line_break(cs->cps[i]), guni_general_category(cs->cps[i]),
+          GUNI_LINE_BREAK_NORMAL);
+      if (c == GUNI_LB_ALPHABETIC || c == GUNI_LB_HEBREW_LETTER) cs->opp[i] = true;
+    }
     /* A join control after a space is in the space's grapheme cluster and shapes only what is beside it: a line still ends after the
      * space (UAX #14 LB18), and the control begins what is after it. */
     for (size_t i = 1; i < cs->n; i++) {
