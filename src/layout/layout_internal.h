@@ -464,8 +464,6 @@ struct LI_Paragraph {
   PRun fallback_metrics;       // the strut style's (the first span's when none) first face, for an empty text
   PRun * mark_metrics;         // per span, its first face's where text is in another, in a paragraph with annotations; `face` NULL elsewhere. NULL: nowhere
   double root_offset;     ///< What LI_ParagraphOptions::root_shift raises every baseline by.
-  LI_TextStyle strut_style;    // the strut's own style, when the options gave one
-  bool has_strut_style;
 };
 
 /**

@@ -1628,9 +1628,7 @@ static GLAYINLINE_Result create_allocate(CreateState * cs) {
   p->allocator = allocator;
   p->options = *options;
   if (options->strut_style) {
-    p->strut_style = *options->strut_style;
-    p->has_strut_style = true;
-    p->options.strut_style = NULL;   // the paragraph holds the copy
+    p->options.strut_style = NULL;   // the caller's: read while the paragraph is made, never after
   }
   p->mode = options->writing_mode;
   p->vertical = options->writing_mode != GLAYINLINE_WRITING_HORIZONTAL_TB;
@@ -5318,7 +5316,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
   }
   {
     /* The root inline box is aligned by the block's dominant baseline, whatever style gives its metrics. */
-    LI_TextStyle root_style = p->has_strut_style ? p->strut_style : spans[0].style;
+    LI_TextStyle root_style = cs->options->strut_style ? *cs->options->strut_style : spans[0].style;
     const LI_TextStyle * root = &root_style;
     const GLAYINLINE_DominantBaseline usual = glayinline_lay_resolve_baseline(p, GLAYINLINE_DOMINANT_BASELINE_AUTO);
 
