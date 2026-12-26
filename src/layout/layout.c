@@ -521,7 +521,7 @@ static void add_empty_edges(const LineBuildState * state, Slice * slice, size_t 
 
   if (before) {
     GFNT_F26Dot6 * side = rtl ? &slice->edge_right : &slice->edge_left;
-    *side = add_edge(*side, unit->empty_before);
+    *side = add_edge(*side, unit->rare->empty_before);
     if (p->edge_parts) *(rtl ? &slice->right_part : &slice->left_part) += p->edge_parts[at].empty_before;
     if (from) {   // what goes on from the line before
       *side = add_edge(*side, from->width);
@@ -530,7 +530,7 @@ static void add_empty_edges(const LineBuildState * state, Slice * slice, size_t 
   }
   if (after) {
     GFNT_F26Dot6 * side = rtl ? &slice->edge_left : &slice->edge_right;
-    *side = add_edge(*side, unit->empty_after);
+    *side = add_edge(*side, unit->rare->empty_after);
     if (p->edge_parts) *(rtl ? &slice->left_part : &slice->right_part) += p->edge_parts[at].empty_after;
     if (to && to->unit == at) {   // what goes on to the next
       *side = add_edge(*side, -to->empty_width);
@@ -710,7 +710,7 @@ static void place_line_padding(LineBuildState * state, size_t ns) {
   }
   if (left == SIZE_MAX) return;
   const bool rtl = glayinline_lay_unit_rtl(p, ua);
-  const GFNT_F26Dot6 at_start = p->units[ua].line_pad, at_end = p->units[hung - 1].line_pad;
+  const GFNT_F26Dot6 at_start = p->units[ua].rare->line_pad, at_end = p->units[hung - 1].rare->line_pad;
   state->pad_left_at = left;
   state->pad_right_at = right;
   state->pad_left = rtl ? at_end : at_start;
@@ -976,8 +976,8 @@ static size_t empty_tokens(const LI_Paragraph * p, size_t unit, bool after, cons
 
   if (!p->empty_count) return 0;
   if (unit < p->unit_count) {
-    first = p->units[unit].empty_lo;
-    end = unit + 1 < p->unit_count ? p->units[unit + 1].empty_lo : p->trail_empty_lo;
+    first = p->units[unit].rare->empty_lo;
+    end = unit + 1 < p->unit_count ? p->units[unit + 1].rare->empty_lo : p->trail_empty_lo;
   }
   else {
     first = p->trail_empty_lo;
@@ -1259,8 +1259,8 @@ static size_t past_boxes(const LineBuildState * state, size_t gone_from) {
   const BoxGoing * to = glayinline_lay_going(p, state->unit_end);
 
   for (size_t j = state->unit_end; p->box_count && j > gone_from; j--) {
-    const size_t b = p->runs[p->units[j - 1].run].box, first = p->units[j - 1].empty_lo;
-    size_t end = j < p->unit_count ? p->units[j].empty_lo : p->trail_empty_lo;
+    const size_t b = p->runs[p->units[j - 1].run].box, first = p->units[j - 1].rare->empty_lo;
+    size_t end = j < p->unit_count ? p->units[j].rare->empty_lo : p->trail_empty_lo;
 
     if (to && to->unit == j - 1) end = to->empty_lo;
     if (first < end || (b && p->boxes[b - 1].first > gone_from)) return j;

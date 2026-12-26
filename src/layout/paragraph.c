@@ -918,6 +918,12 @@ static bool shaping_inputs_equal(const LI_TextStyle * a, const LI_TextStyle * b)
   return features_shared(a->features, a->feature_count, b->features, b->feature_count);
 }
 
+struct RareBlock {
+  RareBlock * next;
+  size_t used, capacity;
+  UnitRare items[];
+};
+
 void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   if (!p) {
     return;
@@ -974,6 +980,11 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->runs);
   allocator->free_fn(allocator->ctx, p->glyphs);
   allocator->free_fn(allocator->ctx, p->units);
+  for (RareBlock * block = p->rare_blocks; block;) {
+    RareBlock * next = block->next;
+    allocator->free_fn(allocator->ctx, block);
+    block = next;
+  }
   allocator->free_fn(allocator->ctx, p->annotations);
   allocator->free_fn(allocator->ctx, p->annotation_order);
   allocator->free_fn(allocator->ctx, p->annotation_ends);
@@ -994,6 +1005,31 @@ void glayinline_engine_paragraph_free(LI_Paragraph * p) {
   allocator->free_fn(allocator->ctx, p->empties);
   allocator->free_fn(allocator->ctx, p->going);
   allocator->free_fn(allocator->ctx, p);
+}
+
+const UnitRare glayinline_lay_no_rare;
+
+
+UnitRare * glayinline_lay_unit_rare(LI_Paragraph * p, Unit * u) {
+  /* A unit's own is in a block of this paragraph, which is writable: only the shared zero one is const. */
+  if (u->rare != &glayinline_lay_no_rare) return (UnitRare *)u->rare;
+  RareBlock * block = p->rare_blocks;
+  if (!block || block->used == block->capacity) {
+    const size_t capacity = !block ? 4 : block->capacity < 256 ? 2 * block->capacity : block->capacity;
+    block = p->allocator->calloc_fn(p->allocator->ctx, 1, sizeof *block + capacity * sizeof block->items[0]);
+    if (!block) {
+      p->rare_oom = true;
+      static _Thread_local UnitRare spare;   /* no unit reads it */
+      spare = glayinline_lay_no_rare;
+      return &spare;
+    }
+    block->capacity = capacity;
+    block->next = p->rare_blocks;
+    p->rare_blocks = block;
+  }
+  UnitRare * own = &block->items[block->used++];
+  u->rare = own;
+  return own;
 }
 
 bool glayinline_lay_is_word_separator(uint32_t cp) {
@@ -1108,6 +1144,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     Unit * u = &p->units[p->unit_count++];
 
     memset(u, 0, sizeof *u);
+    u->rare = &glayinline_lay_no_rare;
     u->cp_start = first;
     u->cp_end = last;
     u->run = run;
@@ -1118,6 +1155,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     Unit * u = &p->units[p->unit_count++];
 
     memset(u, 0, sizeof *u);
+    u->rare = &glayinline_lay_no_rare;
     u->cp_start = first;
     u->cp_end = last;
     u->run = run;
@@ -1152,6 +1190,7 @@ static GLAYINLINE_Result add_units(LI_Paragraph * p, const GFNT_FaceRun * fr,
     Unit * u = &p->units[p->unit_count++];
 
     memset(u, 0, sizeof *u);
+    u->rare = &glayinline_lay_no_rare;
     u->cp_start = prev ? cluster : first;
     u->run = run;
     u->g_lo = glyph_base + g;
@@ -3719,6 +3758,7 @@ static GLAYINLINE_Result create_shape_object(CreateState * cs, size_t start, siz
   glyph->has_ink = false;
   unit = &p->units[p->unit_count++];
   memset(unit, 0, sizeof *unit);
+  unit->rare = &glayinline_lay_no_rare;
   unit->cp_start = start;
   unit->cp_end = end;
   unit->run = p->run_count;
@@ -4428,8 +4468,8 @@ static GLAYINLINE_Result measure_halves(LI_Paragraph * p, GLAYINLINE_Error * err
         seen[at].shift = upright ? g[1].dy - g[0].dy : g[0].dx - g[1].dx;
       }
     }
-    u->half_trim = seen[at].trim;
-    u->half_shift = seen[at].shift;
+    LI_SET_RARE(p, u, half_trim, seen[at].trim);
+    LI_SET_RARE(p, u, half_shift, seen[at].shift);
   }
   return GLAYINLINE_OK;
 }
@@ -4650,9 +4690,9 @@ static void set_going(LI_Paragraph * p) {
     Unit * unit = &p->units[going->unit];
     int64_t left = 0, left_part = 0;   // of what stands after the unit, that a line that ends at it is without
 
-    going->empty_hi = going->unit + 1 < p->unit_count ? p->units[going->unit + 1].empty_lo : p->trail_empty_lo;
+    going->empty_hi = going->unit + 1 < p->unit_count ? p->units[going->unit + 1].rare->empty_lo : p->trail_empty_lo;
     going->empty_lo = going->empty_hi;
-    while (going->empty_lo > unit->empty_lo && p->empties[going->empty_lo - 1].after
+    while (going->empty_lo > unit->rare->empty_lo && p->empties[going->empty_lo - 1].after
         && p->boxes[p->empties[going->empty_lo - 1].box].goes_on) going->empty_lo--;
     for (size_t e = going->empty_lo; e < going->empty_hi; e++) {
       const PBox * box = &p->boxes[p->empties[e].box];
@@ -4673,16 +4713,16 @@ static void set_going(LI_Paragraph * p) {
     }
     /* A line may start at white space that collapsed away before the text, whatever box that is in: at its lead, not its own. */
     size_t text = going->unit + 1;
-    while (text + 1 < p->unit_count && p->units[text + 1].going == g + 1) text++;
-    const int64_t lead = p->units[text].line_lead + going->width;
+    while (text + 1 < p->unit_count && p->units[text + 1].rare->going == g + 1) text++;
+    const int64_t lead = p->units[text].rare->line_lead + going->width;
     const int64_t lead_part = p->edge_parts ? p->edge_parts[text].lead + going->part : 0;
     for (size_t u = going->unit + 1; u <= text; u++) {
-      p->units[u].line_lead = saturate26(lead);
+      LI_SET_RARE(p, &p->units[u], line_lead, saturate26(lead));
       if (p->edge_parts) p->edge_parts[u].lead = lead_part;
     }
     /* Edges after a space that hangs are not in a line's trail: glayinline_lay_going_after() has them. */
     if (unit->space && glayinline_lay_spaces_hang(p, unit)) continue;
-    unit->line_trail = saturate26(unit->line_trail - left);
+    LI_SET_RARE(p, unit, line_trail, saturate26(unit->rare->line_trail - left));
     if (p->edge_parts) p->edge_parts[going->unit].trail -= left_part;
   }
   for (size_t b = 0; p->going_count && b < p->box_count; b++) {
@@ -4717,7 +4757,7 @@ int64_t glayinline_lay_hung_edges(const LI_Paragraph * p, size_t start, size_t h
   *part = 0;
   if (hang_from >= end) return 0;
   for (size_t j = hang_from; j < end; j++) {
-    width += (int64_t)p->units[j].edge_before + p->units[j].edge_after;
+    width += (int64_t)p->units[j].rare->edge_before + p->units[j].rare->edge_after;
     /* The end of a cloned box with text before what hangs is in that text's line_trail. */
     for (size_t b = p->runs[p->units[j].run].box; b && hang_from > start && p->boxes[b - 1].last == j + 1; b = p->boxes[b - 1].parent) {
       const PBox * box = &p->boxes[b - 1];
@@ -4813,7 +4853,7 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
           outer = p->boxes[outer - 1].parent;
         }
         p->going[p->going_count++] = (BoxGoing){.unit = prev - 1, .inner = holder, .outer = outer};
-        for (size_t u = prev; u <= next; u++) p->units[u].going = p->going_count;
+        for (size_t u = prev; u <= next; u++) LI_SET_RARE(p, &p->units[u], going, p->going_count);
       }
       on = next;
     }
@@ -4830,7 +4870,7 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
     at[empty->unit + 1]++;
   }
   for (size_t k = 1; k <= n + 1; k++) at[k] += at[k - 1];
-  for (size_t k = 0; k < n; k++) p->units[k].empty_lo = at[k];
+  for (size_t k = 0; k < n; k++) LI_SET_RARE(p, &p->units[k], empty_lo, at[k]);
   p->trail_empty_lo = at[n];
   for (size_t e = 0; e < count; e++) p->empties[at[found[e].unit]++] = found[e];
   cs->allocator->free_fn(cs->allocator->ctx, found);
@@ -4855,9 +4895,10 @@ static GLAYINLINE_Result place_empty_boxes(CreateState * cs) {
       *(empty->after ? &parts->empty_after : &parts->empty_before) += part;
     }
     Unit * unit = &p->units[empty->unit];
-    GFNT_F26Dot6 * side = empty->after ? &unit->empty_after : &unit->empty_before;
-    GFNT_F26Dot6 * edge = empty->after ? &unit->edge_after : &unit->edge_before;
-    GFNT_F26Dot6 * seen = empty->after != (bool)(p->runs[unit->run].level & 1) ? &unit->edge_right : &unit->edge_left;
+    UnitRare * rare = glayinline_lay_unit_rare(p, unit);
+    GFNT_F26Dot6 * side = empty->after ? &rare->empty_after : &rare->empty_before;
+    GFNT_F26Dot6 * edge = empty->after ? &rare->edge_after : &rare->edge_before;
+    GFNT_F26Dot6 * seen = empty->after != (bool)(p->runs[unit->run].level & 1) ? &rare->edge_right : &rare->edge_left;
     *side = saturate26((int64_t)*side + width);
     *edge = saturate26((int64_t)*edge + width);
     *seen = saturate26((int64_t)*seen + width);
@@ -5149,16 +5190,17 @@ static GLAYINLINE_Result set_box_edges(CreateState * cs) {
   for (size_t k = 0; k < p->unit_count; k++) {
     const size_t b = p->runs[p->units[k].run].box;
     const UnitEdges * u = &at[k];
-    p->units[k].edge_before = saturate26(u->before);
-    p->units[k].edge_after = saturate26(u->after);
+    Unit * unit = &p->units[k];
+    LI_SET_RARE(p, unit, edge_before, saturate26(u->before));
+    LI_SET_RARE(p, unit, edge_after, saturate26(u->after));
     p->negative_edges = p->negative_edges || u->before < 0 || u->after < 0;
     /* line-padding: inside the innermost box, between its content edge and the content a line starts or ends with. */
-    const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
-    p->units[k].line_pad = pad;
-    p->units[k].line_lead = saturate26(repeated[4 * b] - u->lead + pad);
-    p->units[k].line_trail = saturate26(repeated[4 * b + 1] - u->trail + pad);
-    p->units[k].edge_left = saturate26(u->left);
-    p->units[k].edge_right = saturate26(u->right);
+    const GFNT_F26Dot6 pad = p->styles[p->runs[unit->run].span].line_padding;
+    LI_SET_RARE(p, unit, line_pad, pad);
+    LI_SET_RARE(p, unit, line_lead, saturate26(repeated[4 * b] - u->lead + pad));
+    LI_SET_RARE(p, unit, line_trail, saturate26(repeated[4 * b + 1] - u->trail + pad));
+    LI_SET_RARE(p, unit, edge_left, saturate26(u->left));
+    LI_SET_RARE(p, unit, edge_right, saturate26(u->right));
     if (p->edge_parts) {
       p->edge_parts[k] = u->parts;
       p->edge_parts[k].lead = repeated[4 * b + 2] - u->parts.lead;
@@ -5261,7 +5303,7 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
         measured = p->runs[p->units[j].run].span;
         if ((r = half_ch(p, measured, &least, error)) != GLAYINLINE_OK) return r;
       }
-      p->units[j].tab_least = least;
+      LI_SET_RARE(p, &p->units[j], tab_least, least);
     }
   }
   {
@@ -5383,7 +5425,9 @@ static GLAYINLINE_Result create_boxes(CreateState * cs) {
     /* No box edges: only line-padding, the block's or a span's, is room a line's ends take. */
     for (size_t k = 0; k < p->unit_count; k++) {
       const GFNT_F26Dot6 pad = p->styles[p->runs[p->units[k].run].span].line_padding;
-      p->units[k].line_pad = p->units[k].line_lead = p->units[k].line_trail = pad;
+      LI_SET_RARE(p, &p->units[k], line_pad, pad);
+      LI_SET_RARE(p, &p->units[k], line_lead, pad);
+      LI_SET_RARE(p, &p->units[k], line_trail, pad);
     }
     return GLAYINLINE_OK;
   }
@@ -5665,6 +5709,10 @@ GLAYINLINE_Result glayinline_engine_paragraph_create(const char * text, size_t l
   if (r != GLAYINLINE_OK) goto done;
   if (!glayinline_lay_index_objects(cs->p)) {
     r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the inline objects");
+    goto done;
+  }
+  if (cs->p->rare_oom) {
+    r = glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
     goto done;
   }
   create_wrapping(cs);

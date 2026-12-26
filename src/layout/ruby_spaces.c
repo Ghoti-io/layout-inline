@@ -66,7 +66,7 @@ static int64_t blank_of_mark(const LI_Paragraph * p, size_t j, bool end) {
 /** Whether something is between units @p j - 1 and @p j that is not text: a box's edge, or a change of direction. */
 static bool parted(const LI_Paragraph * p, size_t j) {
   const Unit * a = &p->units[j - 1], * b = &p->units[j];
-  return a->edge_after || b->edge_before || p->runs[a->run].level != p->runs[b->run].level;
+  return a->rare->edge_after || b->rare->edge_before || p->runs[a->run].level != p->runs[b->run].level;
 }
 
 bool glayinline_lay_ruby_over_spaces(const LI_Paragraph * p, const PAnnotation * head) {
@@ -237,7 +237,7 @@ void glayinline_lay_ruby_past(const LI_Paragraph * p, size_t unit, int64_t advan
     return;
   }
   if (is_space(p, unit)) {
-    const int64_t room = u->tab ? advance - u->edge_before - u->edge_after : u->width;
+    const int64_t room = u->tab ? advance - u->rare->edge_before - u->rare->edge_after : u->width;
     /* A box that begins or ends at it parts it from what was before. */
     if (at->blank && unit > 0 && parted(p, unit)) at->blank = at->blank_part = 0;
     if (room > 0) {

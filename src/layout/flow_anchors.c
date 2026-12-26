@@ -43,11 +43,11 @@ static void empties_at(const LI_Paragraph * p, size_t live, size_t u, size_t * l
   if (!p->empty_count) {
     return;
   }
-  *hi = u >= p->unit_count ? p->empty_count : u + 1 < p->unit_count ? p->units[u + 1].empty_lo : p->trail_empty_lo;
+  *hi = u >= p->unit_count ? p->empty_count : u + 1 < p->unit_count ? p->units[u + 1].rare->empty_lo : p->trail_empty_lo;
   if (live) {
     // Of the empties beside the last unit, those after it: they follow those before it.
-    a = p->units[live - 1].empty_lo;
-    b = live < p->unit_count ? p->units[live].empty_lo : p->trail_empty_lo;
+    a = p->units[live - 1].rare->empty_lo;
+    b = live < p->unit_count ? p->units[live].rare->empty_lo : p->trail_empty_lo;
     while (a < b) {
       const size_t mid = a + (b - a) / 2;
 
@@ -249,7 +249,7 @@ bool glayinline_lay_flow_anchor_leads(const FlowAnchors * a, size_t i, size_t fr
 
   int64_t part;
   return a->at[i].live <= from && edges_before(a, i, from, false, &part) == 0 && !part
-      && !(from < p->unit_count && (p->units[from].line_lead || (p->edge_parts && p->edge_parts[from].lead)));
+      && !(from < p->unit_count && (p->units[from].rare->line_lead || (p->edge_parts && p->edge_parts[from].lead)));
 }
 
 bool glayinline_lay_flow_anchors_lead(const FlowAnchors * a) {
@@ -281,14 +281,14 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
 
   for (; sum->at < a->at[i].unit; sum->at++) {
     const Unit * u = &p->units[sum->at];
-    const int64_t width = (int64_t)ew[sum->at] - (sum->at + 1 == hang_from ? u->line_trail : 0);
+    const int64_t width = (int64_t)ew[sum->at] - (sum->at + 1 == hang_from ? u->rare->line_trail : 0);
 
     sum->width += width;
     if (u->collapsed_away) {
       continue;
     }
     if (u->space && !u->hard && glayinline_lay_spaces_hang(p, u)) {
-      const int64_t blank = width - u->edge_before - u->edge_after - (sum->at == sum->from ? u->line_lead : 0);
+      const int64_t blank = width - u->rare->edge_before - u->rare->edge_after - (sum->at == sum->from ? u->rare->line_lead : 0);
       const bool goes = glayinline_lay_space_goes(p, u);
 
       /* What the grid leaves out of the space goes with it. */
@@ -308,7 +308,7 @@ GFNT_F26Dot6 glayinline_lay_flow_anchor_used(const FlowAnchors * a, size_t i, Fl
   }
   used = edges_before(a, i, sum->from, true, &whole);
   if (a->at[i].unit == sum->from && sum->from < p->unit_count) {
-    used += p->units[sum->from].line_lead;
+    used += p->units[sum->from].rare->line_lead;
     if (p->edge_parts) whole += p->edge_parts[sum->from].lead;
   }
   // Preserved spaces take the room there is, and hang beyond it (css-text-3 4.1.2).

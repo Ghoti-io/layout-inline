@@ -859,8 +859,8 @@ static void add_ruby_room(LI_Paragraph * p, const PAnnotation * a, size_t u, GFN
     p->glyphs[unit->g_hi - 1].advance += rtl ? lead : trail;
   }
   unit->width += lead + trail;
-  unit->ruby_added += lead + trail;
-  unit->ruby_lead += lead;
+  LI_SET_RARE(p, unit, ruby_added, unit->rare->ruby_added + lead + trail);
+  LI_SET_RARE(p, unit, ruby_lead, unit->rare->ruby_lead + lead);
   if (a->base_sums) {
     LI_BaseSum * at = &a->base_sums[u - a->unit_start];
     at->lead = lead;
@@ -921,9 +921,10 @@ static void reserve_inter_character(LI_Paragraph * p, const PAnnotation * a) {
   /* The glyphs are placed left to right: the room goes after the rightmost, and none of it before the first. */
   p->glyphs[unit->g_hi - 1].advance += width;
   unit->width += width;
-  unit->ruby_added += width;
-  if (rtl) unit->ruby_lead += width;   // read from the right, it is the unit's lead
-  unit->inter_after += width;
+  UnitRare * rare = glayinline_lay_unit_rare(p, unit);
+  rare->ruby_added += width;
+  if (rtl) rare->ruby_lead += width;   // read from the right, it is the unit's lead
+  rare->inter_after += width;
 }
 
 GLAYINLINE_Result glayinline_lay_create_annotations(LI_Paragraph * p, const char * text, const LI_Annotation * items,

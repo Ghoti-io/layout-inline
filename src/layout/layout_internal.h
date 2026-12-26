@@ -105,46 +105,63 @@ typedef struct {
   size_t box;          // 1 + the innermost inline box its span is in, or 0
 } PRun;
 
-/** The glyphs of one cluster. */
+/**
+ * What few units of a paragraph have: annotations' room, the edges of inline boxes, a tab stop, a point to stretch at. It is
+ * apart from the Unit, which is made for every cluster of the text. A unit with none of it points at
+ * ::glayinline_lay_no_rare, which is read only; glayinline_lay_unit_rare() gives a unit one of its own to write. They are
+ * held in blocks that never move, and are let go with the paragraph.
+ */
 typedef struct {
-  size_t cp_start, cp_end;     // the code points it stands for
-  size_t run;                  // index into the paragraph's runs
-  size_t g_lo, g_hi;           // its glyphs in the paragraph's glyph array
-  GFNT_F26Dot6 width, base_width, ruby_added;
-  LI_Part part;                // what the grid leaves out of width: its glyphs' PGlyph::part, summed
+  GFNT_F26Dot6 ruby_added;
   /** The part of ruby_added before the unit's content, logically; the rest is after it. */
   GFNT_F26Dot6 ruby_lead;
   GFNT_F26Dot6 inter_after;    // of ruby_added: the inter-character annotations' columns right of it
-  GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
   GFNT_F26Dot6 half_trim, half_shift; // what a full-width mark set half-width gives up, and how far back its ink goes
   GFNT_F26Dot6 edge_before, edge_after; // an inline box's room before the span's first unit and after its last
   GFNT_F26Dot6 line_lead, line_trail;   // cloned edges and line-padding: the room a line that starts, or ends, at this unit takes besides
   GFNT_F26Dot6 line_pad;                // of line_lead and of line_trail: its span's line-padding
   GFNT_F26Dot6 edge_left, edge_right;   // edge_before and edge_after again, by the side each box's direction puts them on
   GFNT_F26Dot6 empty_before, empty_after;  // the part of edge_before and edge_after that is empty boxes'
+  GFNT_F26Dot6 tab_least;      // of a tab: a stop nearer than this is passed for the next one
   size_t empty_lo;                         // the first of the empties beside this unit or a later one
   size_t going;                            // 1 + the BoxGoing of a line that starts at it, or 0
-  uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
-  GFNT_F26Dot6 tab_least;      // of a tab: a stop nearer than this is passed for the next one
   uint32_t kashida;            // 1 + the kashida point in the gap after this unit, or 0
-  bool space;                  // hangs at the end of a line
-  bool replaced;               // a U+0020 that text-autospace: replace has made the autospace gap
-  bool opportunity;            // a line may break after it
-  bool emergency;              // an overflow-wrap grapheme break may follow it
-  bool hyphen;                 // ... and then a hyphen is added to the line
-  bool hard;                   // a line must break after it: it is a forced break character
-  bool collapsed_away;         // white space that collapsing removed: it is on no line, whatever line has it
-  bool box_edge;               // an inline box with a start edge begins at it, or one with an end edge ends
-  bool forced;                 // a line must break after it, though it is no break character (`wrap-*: line`)
-  bool tab;                    // one tab character
-  bool leader;                 // a leader: see GLAYINLINE_InlineObject::leader
-  bool object;                 // one synthetic glyph stands for a caller-owned object
-  bool combined;               // a text-combine-upright composition: one unit of several glyphs
+} UnitRare;
+
+/** The rare part of a unit that has none: all zeros. */
+extern const UnitRare glayinline_lay_no_rare;
+
+/** A block of rare parts (paragraph.c); LI_Paragraph.rare_blocks is the newest. */
+typedef struct RareBlock RareBlock;
+
+/** The glyphs of one cluster. */
+typedef struct {
+  size_t cp_start, cp_end;     // the code points it stands for
+  size_t run;                  // index into the paragraph's runs
+  size_t g_lo, g_hi;           // its glyphs in the paragraph's glyph array
+  const UnitRare * rare;       // never NULL
+  GFNT_F26Dot6 width, base_width;
+  LI_Part part;                // what the grid leaves out of width: its glyphs' PGlyph::part, summed
+  GFNT_F26Dot6 autospace_after; // CSS inter-script spacing before the next unit, if on this line
+  uint32_t avoid;              // the avoid rank of a break after it (`wrap-*: avoid`, `wrap-inside`); 0 is none
+  bool space : 1;                  // hangs at the end of a line
+  bool replaced : 1;               // a U+0020 that text-autospace: replace has made the autospace gap
+  bool opportunity : 1;            // a line may break after it
+  bool emergency : 1;              // an overflow-wrap grapheme break may follow it
+  bool hyphen : 1;                 // ... and then a hyphen is added to the line
+  bool hard : 1;                   // a line must break after it: it is a forced break character
+  bool collapsed_away : 1;         // white space that collapsing removed: it is on no line, whatever line has it
+  bool box_edge : 1;               // an inline box with a start edge begins at it, or one with an end edge ends
+  bool forced : 1;                 // a line must break after it, though it is no break character (`wrap-*: line`)
+  bool tab : 1;                    // one tab character
+  bool leader : 1;                 // a leader: see GLAYINLINE_InlineObject::leader
+  bool object : 1;                 // one synthetic glyph stands for a caller-owned object
+  bool combined : 1;               // a text-combine-upright composition: one unit of several glyphs
   /** A line break just before it would change the shaping (the unit before it was shaped with it). */
-  bool unsafe_before;
+  bool unsafe_before : 1;
   /** Of the last unit before a space that is removed at the end of the text or before a forced break: the font sets the two by one
    * another, and LI_Paragraph.space_kerns has how. Its width is what it is without the space. */
-  bool space_kerned;
+  bool space_kerned : 1;
 } Unit;
 
 /** How the last unit before a removed space differs without the space (Unit.space_kerned). Few units have one, so it is apart. */
@@ -400,6 +417,8 @@ struct LI_Paragraph {
   size_t glyph_count;
   Unit * units;
   size_t unit_count;
+  RareBlock * rare_blocks; // of Unit.rare
+  bool rare_oom;           // ... and that it did: the paragraph is not made
   /* The block ellipsis box (ParagraphOptions.block_ellipsis_box): its units [ell_box_lo, ell_box_hi), and the unit its
    * line starts at; ell_box_hi is 0 for none. */
   size_t ell_box_lo, ell_box_hi, ell_line_unit;
@@ -431,9 +450,22 @@ struct LI_Paragraph {
   bool has_strut_style;
 };
 
+/**
+ * The rare part of @p u to write, its own from now on. Never NULL: with no memory for one, a scratch is given that no unit
+ * reads, and LI_Paragraph.rare_oom is set, which fails the paragraph's creation.
+ */
+GLAYINLINE_INTERNAL_API UnitRare * glayinline_lay_unit_rare(LI_Paragraph * p, Unit * u);
+
+/** Set a field of @p u's rare part, taking none for a zero where it has none yet. */
+#define LI_SET_RARE(p, u, field, value) \
+  do { \
+    const int64_t li_value_ = (int64_t)(value); \
+    if (li_value_ || (u)->rare != &glayinline_lay_no_rare) glayinline_lay_unit_rare((p), (u))->field = (__typeof__((u)->rare->field))li_value_; \
+  } while (0)
+
 /** The boxes that go on from one line to the next at unit @p at, which starts the next, or NULL. */
 static inline const BoxGoing * glayinline_lay_going(const LI_Paragraph * p, size_t at) {
-  return at < p->unit_count && p->units[at].going ? &p->going[p->units[at].going - 1] : NULL;
+  return at < p->unit_count && p->units[at].rare->going ? &p->going[p->units[at].rare->going - 1] : NULL;
 }
 
 /**
@@ -919,7 +951,7 @@ static inline int64_t glayinline_lay_eff_width_at(const LI_Paragraph * p, size_t
     int64_t origin) {
   const Unit * u = &p->units[j];
   if (u->tab) return glayinline_lay_tab_eff_width(p, start, j, pos, origin);
-  return (int64_t)u->width + u->edge_before + u->edge_after + (p->part_sums ? glayinline_lay_unit_steps(p, start, j) : 0);
+  return (int64_t)u->width + u->rare->edge_before + u->rare->edge_after + (p->part_sums ? glayinline_lay_unit_steps(p, start, j) : 0);
 }
 int32_t glayinline_lay_phrase_score_at(const LI_Paragraph * p, size_t line_start, size_t boundary);
 /** Whether a line that began at unit @p line_start would end inside a phrase at the opportunity before unit @p boundary, under `auto-phrase`. */

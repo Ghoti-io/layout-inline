@@ -84,7 +84,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
              || glayinline_lay_cut_rules(p, u)->word_break == GLAYINLINE_WORD_BREAK_BREAK_WORD)
             && u->emergency && !(inside && p->units[j + 1].space && glayinline_lay_spaces_hang(p, &p->units[j + 1])));
 
-    if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */
+    if (line_start) total += u->rare->line_lead;   /* a cloned start edge repeats where a stretch starts inside its element */
 
     glayinline_lay_text_spacing_trims(p, j, line_start, j && !glayinline_lay_ends_line(&p->units[j - 1]), &trim_current, &trim_previous);
     if (j && !p->units[j - 1].hard && !p->units[j - 1].opportunity) {
@@ -112,7 +112,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       hang_from = j + 1;
       fit = total;
       if (p->part_sums) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
-      end_extra = u->line_trail;
+      end_extra = u->rare->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       if (!u->hard && !u->space && !glayinline_lay_preformatted(p, u)
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
@@ -190,7 +190,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
     const Unit * u = &p->units[j];
     int64_t trim_current = 0, trim_previous = 0;
 
-    if (line_start) total += u->line_lead;   /* a cloned start edge repeats where a line starts inside its element */
+    if (line_start) total += u->rare->line_lead;   /* a cloned start edge repeats where a line starts inside its element */
     glayinline_lay_text_spacing_trims(p, j, line_start, j && !glayinline_lay_ends_line(&p->units[j - 1]), &trim_current, &trim_previous);
     if (j && !glayinline_lay_ends_line(&p->units[j - 1])) total += p->units[j - 1].autospace_after;
     if (trim_previous) {
@@ -211,7 +211,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       hang_from = j + 1;
       fit = total;
       if (p->part_sums) fit_part = glayinline_lay_line_rest(p, seg, j + 1);
-      end_extra = u->line_trail;
+      end_extra = u->rare->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;
       // `trim-both` trims a closing mark at the end of every line, so a line that ends at this unit is
@@ -232,7 +232,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_max_content(const LI_Paragraph * p
       hang_from = spaced_to;
       fit = spaced;
       if (p->part_sums) fit_part = glayinline_lay_line_rest(p, seg, spaced_to);
-      end_extra = u->line_trail;
+      end_extra = u->rare->line_trail;
       end_part = p->edge_parts ? p->edge_parts[j].trail : 0;
       end_trim = 0;
     }

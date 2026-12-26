@@ -195,8 +195,8 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
       for (size_t j = from; j + 1 < hang_from; j++) {
         const Unit * unit = &p->units[j];
 
-        if (unit->kashida && p->kpoints[unit->kashida - 1].lo >= from
-            && p->kpoints[unit->kashida - 1].hi < hang_from) {
+        if (unit->rare->kashida && p->kpoints[unit->rare->kashida - 1].lo >= from
+            && p->kpoints[unit->rare->kashida - 1].hi < hang_from) {
           strokes++;
         }
       }
@@ -221,8 +221,8 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
           bool fits;
           GLAYINLINE_Result r;
 
-          if (!unit->kashida) continue;
-          point = &p->kpoints[unit->kashida - 1];
+          if (!unit->rare->kashida) continue;
+          point = &p->kpoints[unit->rare->kashida - 1];
           if (point->lo < from || point->hi >= hang_from) continue;
           share = each + (rem > 0 ? 1 : 0) + carry;
           if (rem > 0) rem--;
@@ -251,8 +251,8 @@ GLAYINLINE_Result glayinline_lay_justify_line(JustificationState * state, LI_Lin
           for (size_t q = 0; q < fit.count; q++) {
             (*state->spool)[(*state->spool_len)++] = fit_glyphs[q];
           }
-          state->kres[unit->kashida - 1] = fit;
-          state->gk[fit.g_lo] = unit->kashida;
+          state->kres[unit->rare->kashida - 1] = fit;
+          state->gk[fit.g_lo] = unit->rare->kashida;
           for (size_t g = fit.g_lo + 1; g < fit.g_hi; g++) state->gk[g] = KASHIDA_SKIP;
           spaced -= fit.growth;
         }

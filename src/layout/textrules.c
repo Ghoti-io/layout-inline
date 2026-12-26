@@ -447,7 +447,7 @@ bool glayinline_lay_text_spacing_fullwidth(const LI_Paragraph * p, const Unit * 
 
 /** What unit @p index gives up where it is set half-width (measure_halves(), when the units are made). */
 int64_t glayinline_lay_text_spacing_half_ic(const LI_Paragraph * p, size_t index) {
-  return p->units[index].half_trim;
+  return p->units[index].rare->half_trim;
 }
 
 static bool text_spacing_is_space(const Unit * unit, const LI_Paragraph * p) {
@@ -630,7 +630,7 @@ bool glayinline_lay_hang_is_mixed(const LI_Paragraph * p) {
 static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_side) {
   const Unit * unit = &p->units[k];
 
-  return end_side == !glayinline_lay_unit_rtl(p, k) ? unit->edge_right : unit->edge_left;
+  return end_side == !glayinline_lay_unit_rtl(p, k) ? unit->rare->edge_right : unit->rare->edge_left;
 }
 
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
@@ -642,7 +642,7 @@ bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   if (p->hang_mixed) return false;
   unit = &p->units[j];
   /* Room between the glyph and the edge (an inline box's padding or border, a cloned edge) keeps it where it is. */
-  return hang_facing_edge(p, j, false) == 0 && unit->line_lead == unit->line_pad && hang_opening(hang_cp(p, unit));
+  return hang_facing_edge(p, j, false) == 0 && unit->rare->line_lead == unit->rare->line_pad && hang_opening(hang_cp(p, unit));
 }
 
 bool glayinline_lay_hang_end_unit(const LI_Paragraph * p, size_t start, size_t end, size_t * last) {
@@ -669,10 +669,10 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line
   bool final_line = true;
 
   if (!(mode & (GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END | GLAYINLINE_HANGING_ALLOW_END))
-      || !cp || hang_facing_edge(p, last, true) != 0 || unit->line_trail != unit->line_pad) return 0;
+      || !cp || hang_facing_edge(p, last, true) != 0 || unit->rare->line_trail != unit->rare->line_pad) return 0;
   /* So does that of a box which ends or begins past it in the white space that goes at the line's end. */
   for (size_t k = last + 1; k < p->unit_count && p->units[k].space && !p->units[k].hard && glayinline_lay_spaces_hang(p, &p->units[k]); k++) {
-    if (p->units[k].edge_left != 0 || p->units[k].edge_right != 0) return 0;
+    if (p->units[k].rare->edge_left != 0 || p->units[k].rare->edge_right != 0) return 0;
   }
   /* What is on the far side of the mark, the padding or border of a box that starts at it, stays in the line. */
   effective -= hang_facing_edge(p, last, false);
@@ -721,7 +721,7 @@ int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t en
   /* The first formatted line only: an opening mark at the start edge, with nothing between it and the edge. */
   if (start == 0 && (p->any_hanging & GLAYINLINE_HANGING_FIRST)
       && hang_opening(hang_cp(p, &p->units[su])) && hang_facing_edge(p, su, false) == 0
-      && (su != 0 || p->units[0].line_lead == p->units[0].line_pad)) {
+      && (su != 0 || p->units[0].rare->line_lead == p->units[0].rare->line_pad)) {
     sa = (effective ? effective[su] : p->units[su].width) - hang_facing_edge(p, su, true);
     if (sa < 0) sa = 0;
   }

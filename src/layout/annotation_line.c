@@ -1047,7 +1047,7 @@ static GLAYINLINE_Result append_line_annotation(const LI_Paragraph * p, const PA
     glayinline_lay_units_of(p, p->cp_byte[base_cp_start], p->cp_byte[base_cp_end], &u, &end);
     for (; u < end; u++) {
       const Unit * unit = &p->units[u];
-      if (unit->inter_after && unit->cp_start >= base_cp_start) hi -= unit->inter_after;
+      if (unit->rare->inter_after && unit->cp_start >= base_cp_start) hi -= unit->rare->inter_after;
     }
   }
   if (source->descriptor.kind == GLAYINLINE_ANNOTATION_EMPHASIS) {

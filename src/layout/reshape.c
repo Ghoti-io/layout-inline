@@ -71,14 +71,14 @@ static bool window_ok(const LI_Paragraph * p, size_t s, size_t e,
     if (own->shape_id != pr->shape_id) {
       return false;
     }
-    if (u->collapsed_away && !u->ruby_added && !(j > s && u->edge_before)
-        && !(j < e && u->edge_after)) {
+    if (u->collapsed_away && !u->rare->ruby_added && !(j > s && u->rare->edge_before)
+        && !(j < e && u->rare->edge_after)) {
       continue;
     }
     any = true;
     if ((u->space && (spacing_trim || u->replaced)) || u->tab || u->object || u->hard || u->combined
-        || u->g_hi <= u->g_lo || u->autospace_after || u->ruby_added || (spacing_trim && spacing_trim[j])
-        || (j > s && u->edge_before) || (j < e && u->edge_after)
+        || u->g_hi <= u->g_lo || u->autospace_after || u->rare->ruby_added || (spacing_trim && spacing_trim[j])
+        || (j > s && u->rare->edge_before) || (j < e && u->rare->edge_after)
         || (may_justify && glayinline_lay_is_ideographic(p->cps[u->cp_start]))) {
       return false;
     }
@@ -463,7 +463,7 @@ GLAYINLINE_Result glayinline_lay_measure_without_spaces(LI_Paragraph * p, GLAYIN
     size_t s, next = j + 1;
 
     if (!glayinline_lay_space_goes(p, space) || space->collapsed_away || space->replaced || space->tab || space->object
-        || space->ruby_added) continue;
+        || space->rare->ruby_added) continue;
     const size_t e = text_before(p, 0, j);
     if (e == j || p->units[e].space || !(space->unsafe_before || p->units[e + 1].unsafe_before)) continue;
     /* Only where a line is sure to end there: where one wraps at the space, the letter keeps its kerning (design.md 2.9). */

@@ -55,17 +55,17 @@ int64_t glayinline_lay_tab_stop(const LI_Paragraph * p, const Unit * u) {
 
 int64_t glayinline_lay_tab_width_at(const LI_Paragraph * p, size_t j, int64_t pos, int64_t origin) {
   const Unit * u = &p->units[j];
-  const int64_t edges = (int64_t)u->edge_before + u->edge_after;
+  const int64_t edges = (int64_t)u->rare->edge_before + u->rare->edge_after;
   const int64_t stop = glayinline_lay_tab_stop(p, u);
 
   if (stop <= 0) return u->width + edges;
   /* The tab's glyph starts after its start edge, and goes to the next stop from there. */
-  int64_t remainder = (pos + u->edge_before + origin) % stop;
+  int64_t remainder = (pos + u->rare->edge_before + origin) % stop;
   if (remainder < 0) remainder += stop;
   int64_t way = stop - remainder;
   /* "If this distance is less than 0.5ch, then the subsequent tab stop is used instead" (CSS Text 3, 4.1.2). */
-  if (way < u->tab_least) way += stop;
-  return way + u->ruby_added + edges;
+  if (way < u->rare->tab_least) way += stop;
+  return way + u->rare->ruby_added + edges;
 }
 
 /** Whether a unit is white space that a block ellipsis after it takes away (css-overflow-4): what would hang at a line's end, of every
@@ -131,7 +131,7 @@ static bool comes_back(const LI_Paragraph * p, size_t start, size_t j, size_t li
     total += glayinline_lay_eff_width_at(p, start, k, total, tab_origin);
   }
   *end = k;
-  return total + glayinline_lay_over(p, start, k + 1, part) + p->units[k].line_trail <= width;
+  return total + glayinline_lay_over(p, start, k + 1, part) + p->units[k].rare->line_trail <= width;
 }
 
 /** Whether @p cp is written Japanese: kana, a Han character, or wide punctuation. */
@@ -200,7 +200,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     result.end = limit;
   }
   /* A line that starts inside a cloned element repeats that element's start edge. */
-  GFNT_F26Dot6 total = start < p->unit_count ? p->units[start].line_lead : 0, fit = 0;
+  GFNT_F26Dot6 total = start < p->unit_count ? p->units[start].rare->line_lead : 0, fit = 0;
   size_t emergency_at = 0;
   GFNT_F26Dot6 emergency_fit = 0;
   size_t cands = 0;
@@ -253,7 +253,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     }
     if (!u->space || !glayinline_lay_spaces_hang(p, u)) {
       fit = total + glayinline_lay_over(p, start, j + 1, room.part);
-      content_trail = u->line_trail;
+      content_trail = u->rare->line_trail;
       if (bounded && !u->space
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* A closing mark or a stop that hangs off the end edge takes no room where the line ends after it. */
@@ -276,7 +276,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
     }
     kept = fit;
     const size_t inside = p->ruby_divisible && bounded ? glayinline_lay_ruby_inside(p, j) : 0;
-    rooms = inside ? rooms + u->ruby_added : 0;
+    rooms = inside ? rooms + u->rare->ruby_added : 0;
     if (inside && !must_end) {
       /* (The spaces after a unit go with it: the opportunity is after them.) */
       const bool before_space = p->units[j + 1].space && glayinline_lay_spaces_hang(p, &p->units[j + 1]);
@@ -293,22 +293,22 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       if (!over && (!may_end || fit > width)) continue;
     }
     if (ok && bounded && u->emergency && j + 1 < limit
-        && (fit <= width || (glayinline_lay_going(p, j + 1) && (int64_t)fit + u->line_trail <= width))) {
+        && (fit <= width || (glayinline_lay_going(p, j + 1) && (int64_t)fit + u->rare->line_trail <= width))) {
       emergency_at = j;
-      emergency_fit = fit + (must_end ? 0 : u->line_trail);   /* a cloned end edge repeats where a line ends inside its element */
+      emergency_fit = fit + (must_end ? 0 : u->rare->line_trail);   /* a cloned end edge repeats where a line ends inside its element */
       have_emergency = true;
     }
     if (ok && bounded && u->opportunity
         && fit > width && glayinline_lay_text_spacing_end_fit_trim(p, j)
         && glayinline_lay_text_spacing_punctuation(p, u) == TEXT_SPACING_CLOSE) {
       int64_t trim_end = glayinline_lay_text_spacing_half_ic(p, j);
-      if (trim_end && fit + u->line_trail - trim_end <= width) {
+      if (trim_end && fit + u->rare->line_trail - trim_end <= width) {
         result.end = j + 1;
         break;
       }
     }
     if (ok && bounded && u->opportunity && fit > width && j + 1 < limit && glayinline_lay_going(p, j + 1)
-        && (int64_t)fit + u->line_trail <= width) {
+        && (int64_t)fit + u->rare->line_trail <= width) {
       /* It fits without the edges that go on to the next line. */
       result.end = j + 1;
       break;
@@ -327,7 +327,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
       while (k > 0) {
         const Unit * c = &p->units[cand_at[k - 1]];
 
-        if ((!c->hyphen && !c->line_trail)
+        if ((!c->hyphen && !c->rare->line_trail)
             || cand_fit[k - 1] + (c->hyphen ? glayinline_lay_hyphen_over(p, start, cand_at[k - 1] + 1, cand_at[k - 1] + 1, c, room.part) : 0)
                 <= width) {
           break;
@@ -405,7 +405,7 @@ BreakResult glayinline_lay_break_one_line_to(const LI_Paragraph * p, size_t star
         break;
       }
       cand_at[cands] = j;
-      cand_fit[cands++] = fit + (must_end ? 0 : u->line_trail);
+      cand_fit[cands++] = fit + (must_end ? 0 : u->rare->line_trail);
       unhyphened = unhyphened || !u->hyphen;
     }
     if (u->forced && j + 1 < limit) {
@@ -573,7 +573,7 @@ static int64_t units_width(const LI_Paragraph * p, size_t start, size_t content_
 
   if (content_end > start) {
     /* The cloned edges that a line repeats where it starts and where it ends inside an element. */
-    width = pos = p->units[start].line_lead;
+    width = pos = p->units[start].rare->line_lead;
   }
   for (size_t i = start; i < content_end; i++) {
     int64_t advance, trim_here, trim_before;
@@ -630,7 +630,7 @@ static int64_t balanced_line_width_with(const LI_Paragraph * p, size_t start, si
   }
   width = units_width(p, start, content_end, end, tab_origin) + hyphen
       + glayinline_lay_over_with(p, start, content_end, part, with + hyphen_part);
-  if (content_end > start) width += p->units[content_end - 1].line_trail;
+  if (content_end > start) width += p->units[content_end - 1].rare->line_trail;
   if (!hyphenate) {
     size_t last;
 
@@ -1086,7 +1086,7 @@ static size_t without_ellipsis_spaces(const LI_Paragraph * p, size_t start, size
 static int64_t ellipsis_need(const LI_Paragraph * p, size_t start, size_t content_end, size_t x, int64_t tab_origin,
     LI_Room room, LI_Length reserve) {
   return (int64_t)units_width(p, start, content_end, x, tab_origin)
-      + (content_end > start ? p->units[content_end - 1].line_trail : 0)
+      + (content_end > start ? p->units[content_end - 1].rare->line_trail : 0)
       + glayinline_lay_over_with(p, start, content_end, room.part, reserve.part) + reserve.steps;
 }
 

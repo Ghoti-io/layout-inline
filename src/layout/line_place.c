@@ -189,17 +189,17 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         }
         /* Ruby's room around a base is not the glyph's own: what is left of its first glyph is before the glyph. */
         if (slice->src == p->glyphs && glyphs == &slice->src[g] && pg->unit < p->unit_count
-            && (p->units[pg->unit].ruby_added || state->ruby_reclaim[p->glyph_count + 1 + g] || state->ruby_reclaim[g])) {
+            && (p->units[pg->unit].rare->ruby_added || state->ruby_reclaim[p->glyph_count + 1 + g] || state->ruby_reclaim[g])) {
           const Unit * unit = &p->units[pg->unit];
           const bool rtl = (p->runs[unit->run].level & 1) != 0;
-          const GFNT_F26Dot6 left = rtl ? unit->ruby_added - unit->ruby_lead : unit->ruby_lead;
+          const GFNT_F26Dot6 left = rtl ? unit->rare->ruby_added - unit->rare->ruby_lead : unit->rare->ruby_lead;
 
           if (g == unit->g_lo) {
             before = left - state->ruby_reclaim[p->glyph_count + 1 + g];
             advance -= before;
             if (!pg->tab) natural -= left;
           }
-          if (g + 1 == unit->g_hi && !pg->tab) natural -= unit->ruby_added - left;
+          if (g + 1 == unit->g_hi && !pg->tab) natural -= unit->rare->ruby_added - left;
         }
         if (slice->src == p->glyphs && glyphs == &slice->src[g]
             && pg->unit >= state->unit_start && pg->unit < state->unit_end) {
@@ -286,10 +286,10 @@ void glayinline_lay_place_line(PlacementState * state, LI_Line * line, size_t sl
         }
         /* A mark set half-width loses the half its face says is blank, which for an opening mark is before its ink. */
         else if (slice->src == p->glyphs && pg->unit < p->unit_count && state->spacing_trim[pg->unit] > 0
-            && p->units[pg->unit].half_shift && state->start_hang != pg->unit + 1 && state->end_hang != pg->unit + 1) {
+            && p->units[pg->unit].rare->half_shift && state->start_hang != pg->unit + 1 && state->end_hang != pg->unit + 1) {
           const Unit * unit = &p->units[pg->unit];
-          origin -= (GFNT_F26Dot6)((int64_t)unit->half_shift * (state->spacing_trim[pg->unit] < unit->half_trim
-              ? state->spacing_trim[pg->unit] : unit->half_trim) / unit->half_trim);
+          origin -= (GFNT_F26Dot6)((int64_t)unit->rare->half_shift * (state->spacing_trim[pg->unit] < unit->rare->half_trim
+              ? state->spacing_trim[pg->unit] : unit->rare->half_trim) / unit->rare->half_trim);
         }
         /* What a line's end removed draws nothing: an Ogham space mark has a stem, and a face that rules its lines a space with ink. */
         const bool inked = pg->has_ink && !(slice->gone && pg->unit < p->unit_count && glayinline_lay_space_goes(p, &p->units[pg->unit]));

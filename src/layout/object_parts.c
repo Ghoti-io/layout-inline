@@ -52,7 +52,7 @@ bool glayinline_lay_index_objects(LI_Paragraph * p) {
 
   for (size_t j = 0; j < p->unit_count; j++) {
     const Unit * u = &p->units[j];
-    const bool here = u->object || u->edge_before || u->edge_after || u->line_lead != u->line_pad || u->line_trail != u->line_pad;
+    const bool here = u->object || u->rare->edge_before || u->rare->edge_after || u->rare->line_lead != u->rare->line_pad || u->rare->line_trail != u->rare->line_pad;
     any = any || here || u->part;
     besides = besides || here || glayinline_lay_tab_stop(p, u) > 0;
   }
@@ -72,7 +72,7 @@ bool glayinline_lay_index_objects(LI_Paragraph * p) {
 
     const EdgeParts edges = p->edge_parts ? p->edge_parts[j] : (EdgeParts){0};
 
-    sum.objects += u->object || u->edge_before || u->edge_after || edges.before || edges.after;
+    sum.objects += u->object || u->rare->edge_before || u->rare->edge_after || edges.before || edges.after;
     sum.edges += edges.before;
     if (glayinline_lay_tab_stop(p, u) > 0) {
       sum.tab = j + 1;

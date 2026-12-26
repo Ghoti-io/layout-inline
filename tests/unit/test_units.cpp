@@ -30,6 +30,7 @@
 
 #include "test_helpers.h"
 #include "sfnt_builder.h"
+#include "failing_allocator.h"
 
 #include <ghoti.io/font/blob.h>
 #include <ghoti.io/layout-inline/layout.h>
@@ -160,6 +161,86 @@ struct Para {
 };
 
 }  // namespace
+
+/* A unit is made for every cluster of a text: what few have is in UnitRare. */
+TEST(Units, TheRecordMadeForEveryClusterStaysSmall) {
+  EXPECT_LE(sizeof(Unit), 72u);
+}
+
+/* Each refusal in turn, in a paragraph whose units have rare parts (boxes' edges, padding, a ruby): the failure is reported,
+ * or the paragraph made is the whole one. */
+TEST(Units, NoMemoryForAUnitsRarePartIsReportedAndNothingIsLost) {
+  Font font(1000);
+  const GFNT_Face * faces[1] = {font.face};
+  const std::string text(kText);
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = 16;
+  /* A span ends where a box begins or ends. */
+  std::vector<GLAYINLINE_TextSpan> spans;
+  for (size_t length : {size_t{4}, size_t{15}, size_t{5}, size_t{19}, text.size() - 43}) {
+    spans.push_back(span);
+    spans.back().length = length;
+    spans.back().style.line_padding = 1;
+  }
+  GLAYINLINE_InlineBox boxes[2] = {};
+  boxes[0].start = 4;
+  boxes[0].end = 19;
+  boxes[1].start = 24;
+  boxes[1].end = 43;
+  for (GLAYINLINE_InlineBox & box : boxes) {
+    box.style = span.style;
+    box.edge_start = 3;
+    box.edge_end = 5;
+  }
+  boxes[1].clone = true;
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 3;
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style = span.style;
+  ruby.text = "ABCDEFABCDEF";
+  ruby.text_length = 12;
+  GLAYINLINE_ParagraphOptions options{};
+  options.boxes = boxes;
+  options.box_count = 2;
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+  const char * message = "";
+  auto made = [&](glayinlinetest::FailingAllocator & allocator, std::vector<double> * lines) {
+    GLAYINLINE_Error error{};
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    GLAYINLINE_Result r = glayinline_paragraph_create(text.data(), text.size(), spans.data(), spans.size(), &options, allocator.get(), &p, &error);
+    message = error.message ? error.message : "";
+    if (r == GLAYINLINE_OK) r = glayinline_paragraph_layout(p, 90, &l, nullptr);
+    for (size_t i = 0; r == GLAYINLINE_OK && i < l.line_count; i++) {
+      lines->push_back(static_cast<double>(l.lines[i].start));
+      lines->push_back(l.lines[i].extent);
+      lines->push_back(l.lines[i].box.height);
+    }
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+    return r;
+  };
+  std::vector<double> whole;
+  glayinlinetest::FailingAllocator counting(static_cast<size_t>(-1));
+  ASSERT_EQ(made(counting, &whole), GLAYINLINE_OK) << message;
+  ASSERT_GT(whole.size(), 6u);
+  EXPECT_EQ(counting.live(), 0u);
+  for (size_t run : {size_t{1}, size_t{0}}) {
+    for (size_t fail = 0; fail < counting.requests(); ++fail) {
+      glayinlinetest::FailingAllocator failing(fail, run);
+      std::vector<double> lines;
+      const GLAYINLINE_Result r = made(failing, &lines);
+      EXPECT_TRUE(r == GLAYINLINE_ERR_OOM || (r == GLAYINLINE_OK && lines == whole)) << "request " << fail << ": " << r;
+      EXPECT_EQ(failing.live(), 0u) << "request " << fail << " leaked";
+    }
+  }
+}
 
 TEST(Units, AWidthThatComesOutBreaksNowhereNewGivenBack) {
   for (uint16_t upem : {1000, 2048}) {

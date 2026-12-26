@@ -419,7 +419,7 @@ GLAYINLINE_Result glayinline_lay_find_kashida(LI_Paragraph * p, GLAYINLINE_Error
       if (!p->kcount || probe.pt.adv1 < p->kmin_adv) {
         p->kmin_adv = probe.pt.adv1;
       }
-      p->units[probe.pt.unit - 1].kashida = (uint32_t)++p->kcount;
+      glayinline_lay_unit_rare(p, &p->units[probe.pt.unit - 1])->kashida = (uint32_t)++p->kcount;
     }
     i = end;
   }

@@ -348,9 +348,9 @@ void glayinline_lay_line_empties(const LI_Paragraph * p, size_t lo, size_t hi, s
     *first = *end = 0;
     return;
   }
-  *first = lo < n ? p->units[lo].empty_lo : p->trail_empty_lo;
+  *first = lo < n ? p->units[lo].rare->empty_lo : p->trail_empty_lo;
   /* The unit-less last line has those that stand beside no unit; any other line stops before them. */
-  *end = lo >= n ? p->empty_count : hi < n ? p->units[hi].empty_lo : p->trail_empty_lo;
+  *end = lo >= n ? p->empty_count : hi < n ? p->units[hi].rare->empty_lo : p->trail_empty_lo;
   /* Where boxes go on from one line to the next, so do the empty boxes at their end. */
   const BoxGoing * from = glayinline_lay_going(p, lo), * to = glayinline_lay_going(p, hi);
   if (from) *first = from->empty_lo;
@@ -363,7 +363,7 @@ static bool removable_space(const LI_Paragraph * p, size_t j) {
   const PRun * run = &p->runs[unit->run];
   const GLAYINLINE_WhiteSpaceCollapse collapse = glayinline_lay_unit_collapse(p, unit);
 
-  if (!unit->space || unit->hard || run->object || unit->line_lead != unit->line_pad || unit->line_trail != unit->line_pad
+  if (!unit->space || unit->hard || run->object || unit->rare->line_lead != unit->rare->line_pad || unit->rare->line_trail != unit->rare->line_pad
       || (collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_COLLAPSE && collapse != GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS)) {
     return false;
   }
@@ -662,8 +662,8 @@ static bool phantom_line(const LI_Paragraph * p, size_t lo, size_t hi) {
     const Unit * unit = &p->units[j];
     const PRun * run = &p->runs[unit->run];
 
-    if (!glayinline_lay_space_goes(p, unit) || run->object || unit->line_lead != unit->line_pad
-        || unit->line_trail != unit->line_pad || unit->box_edge) return false;
+    if (!glayinline_lay_space_goes(p, unit) || run->object || unit->rare->line_lead != unit->rare->line_pad
+        || unit->rare->line_trail != unit->rare->line_pad || unit->box_edge) return false;
   }
   glayinline_lay_line_empties(p, lo, hi, &first, &end);
   for (size_t e = first; e < end; e++) {
@@ -1177,8 +1177,8 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
       spacing_trim[before] += (GFNT_F26Dot6)trim_previous;
     }
     /* A line that starts inside a cloned element repeats that element's start edge before its first unit. */
-    ew[j] = glayinline_lay_eff_width_at(p, start, j, pos + (j == start ? unit->line_lead : 0), tab_origin);
-    if (j == start) ew[j] += unit->line_lead;
+    ew[j] = glayinline_lay_eff_width_at(p, start, j, pos + (j == start ? unit->rare->line_lead : 0), tab_origin);
+    if (j == start) ew[j] += unit->rare->line_lead;
     trim_current = glayinline_lay_trim_clamp(p, j, trim_current, ew[j]);
     ew[j] -= (GFNT_F26Dot6)trim_current;
     spacing_trim[j] += (GFNT_F26Dot6)trim_current;
@@ -1188,9 +1188,9 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     }
     pos += ew[j];
     if (unit->tab) {
-      tabadv[unit->g_lo] = ew[j] + refund_here - unit->edge_before - unit->edge_after - (j == start ? unit->line_lead : 0);   /* the tab glyph's own distance */
+      tabadv[unit->g_lo] = ew[j] + refund_here - unit->rare->edge_before - unit->rare->edge_after - (j == start ? unit->rare->line_lead : 0);   /* the tab glyph's own distance */
     }
-    glayinline_lay_ruby_past(p, j, (int64_t)ew[j] - (j == start ? unit->line_lead : 0), &reach);
+    glayinline_lay_ruby_past(p, j, (int64_t)ew[j] - (j == start ? unit->rare->line_lead : 0), &reach);
     if (!has_height(p, &span, j)) continue;
     if (inline_mode) {
       double a = run->inline_ascent, d = run->inline_descent, shift = 0;
@@ -1343,10 +1343,10 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
     if (stop > start && stop > state.hang_from && glayinline_lay_space_may_fit(p, &p->units[stop - 1])) {
       size_t may_from = stop;   // where those that may fit begin: what is before them has its room first
       while (may_from > state.hang_from && glayinline_lay_space_may_fit(p, &p->units[may_from - 1])) may_from--;
-      if (state.hang_from > start) solid = p->units[state.hang_from - 1].line_trail;
+      if (state.hang_from > start) solid = p->units[state.hang_from - 1].rare->line_trail;
       for (size_t j = start; j < state.hang_from; j++) solid += ew[j];
-      for (size_t j = state.hang_from; j < may_from; j++) solid += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
-      for (size_t j = may_from; j < stop; j++) blank += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
+      for (size_t j = state.hang_from; j < may_from; j++) solid += ew[j] - p->units[j].rare->edge_before - p->units[j].rare->edge_after;
+      for (size_t j = may_from; j < stop; j++) blank += ew[j] - p->units[j].rare->edge_before - p->units[j].rare->edge_after;
       const int64_t filled = solid + edges;
       const int64_t over = glayinline_lay_room_over(p, start, stop, end, room.part);
       if (blank > 0 && filled + blank + over <= width) state.hang_from = stop;
@@ -1355,13 +1355,13 @@ LayoutLineState glayinline_lay_measure_line(const LI_Paragraph * p, size_t start
         const int64_t left = width - (filled + glayinline_lay_filled_over(p, start, state.hang_from, end, room.part));
         if (left > p->options.fit_tolerance / LI_PART_ONE) state.held = (GFNT_F26Dot6)left;
         for (size_t j = state.hang_from; state.held && j < may_from; j++) {
-          state.held += ew[j] - p->units[j].edge_before - p->units[j].edge_after;
+          state.held += ew[j] - p->units[j].rare->edge_before - p->units[j].rare->edge_after;
         }
       }
     }
   }
   /* ... and a cloned end edge after the last unit that does not hang, where the line ends inside its element. */
-  if (state.hang_from > start) ew[state.hang_from - 1] += p->units[state.hang_from - 1].line_trail;
+  if (state.hang_from > start) ew[state.hang_from - 1] += p->units[state.hang_from - 1].rare->line_trail;
   for (size_t j = start; j < state.hang_from; j++) {
     state.natural += ew[j];
   }
@@ -1526,7 +1526,7 @@ bool glayinline_lay_index_boxes(LI_Paragraph * p) {
     p->boxes[b - 1].unit_hi = j + 1;
   }
   for (size_t j = 0, e = 0; j <= p->unit_count; j++) {
-    const size_t end = j < p->unit_count ? (j + 1 < p->unit_count ? p->units[j + 1].empty_lo : p->trail_empty_lo)
+    const size_t end = j < p->unit_count ? (j + 1 < p->unit_count ? p->units[j + 1].rare->empty_lo : p->trail_empty_lo)
         : p->empty_count;
     for (; e < end; e++) {
       PBox * box = &p->boxes[p->empties[e].box];
