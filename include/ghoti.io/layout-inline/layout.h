@@ -1396,7 +1396,13 @@ typedef enum GLAYINLINE_WordBreak {
    * such a run breaks only where the author put a break (a space, U+200B). Syllable-based breaks in other scripts
    * are kept.
    */
-  GLAYINLINE_WORD_BREAK_MANUAL
+  GLAYINLINE_WORD_BREAK_MANUAL,
+  /**
+   * CSS `keep-hangul`: as ::GLAYINLINE_WORD_BREAK_NORMAL, but every character of the Hangul script has Line_Break
+   * class AL, so a line does not end between two syllables and ends at spaces as in Latin text. Ideographs are as in
+   * `normal`.
+   */
+  GLAYINLINE_WORD_BREAK_KEEP_HANGUL
 } GLAYINLINE_WordBreak;
 
 /**

@@ -1404,7 +1404,7 @@ static GLAYINLINE_Result validate_boxes(const LI_TextSpan * spans, size_t span_c
           "an inline box has an unknown wrap-before, wrap-after or wrap-inside value");
     }
     if (box->has_text_rules && ((unsigned)box->text_rules.line_break > GLAYINLINE_LINE_BREAK_ANYWHERE
-            || (unsigned)box->text_rules.word_break > GLAYINLINE_WORD_BREAK_MANUAL
+            || (unsigned)box->text_rules.word_break > GLAYINLINE_WORD_BREAK_KEEP_HANGUL
             || (unsigned)box->text_rules.overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
             || (unsigned)box->text_rules.hyphens > GLAYINLINE_HYPHENS_MANUAL_PANGO
             || (unsigned)box->text_rules.justify > GLAYINLINE_JUSTIFY_RUBY
@@ -1467,7 +1467,7 @@ static GLAYINLINE_Result create_validate(const char * text, size_t length, const
       || (unsigned)options->align_last > GLAYINLINE_ALIGN_LAST_JUSTIFY
       || (unsigned)options->text_group_align > GLAYINLINE_TEXT_GROUP_ALIGN_CENTER
       || (unsigned)options->overflow_wrap > GLAYINLINE_OVERFLOW_WRAP_BREAK_WORD
-      || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_MANUAL
+      || (unsigned)options->word_break > GLAYINLINE_WORD_BREAK_KEEP_HANGUL
       || (unsigned)options->white_space_collapse > GLAYINLINE_WHITE_SPACE_COLLAPSE_BREAK_SPACES
       || (options->white_space_trim & ~(unsigned)GLAYINLINE_WHITE_SPACE_TRIM_DISCARD_INNER) != 0
       || !glayinline_lay_word_space_transform_valid(options->word_space_transform)
@@ -2003,11 +2003,13 @@ static GUNI_LineBreakTailoring rules_tailoring(const GLAYINLINE_TextRules * r) {
 
 /**
  * How the boundary before character @p at is broken, below BREAK_WAYS: the `line-break` value, whether a word list is
- * asked (`word-break: manual` does no lexical breaking: SA is broken as AL), and the writing system, for Chinese and
+ * asked (`word-break: manual` does no lexical breaking: SA is broken as AL), whether Hangul is broken as AL
+ * (`keep-hangul`), and the writing system, for Chinese and
  * Japanese have breaks of their own (css-text-3 5.3). All three are the innermost box's that holds both its
  * characters; after a space, the box's that holds the space.
  */
-#define BREAK_WAYS (2u * GUNI_LINE_BREAK_TAILORING_COUNT * GUNI_WRITING_SYSTEM_COUNT)
+enum { BREAK_LEXICAL, BREAK_MANUAL, BREAK_KEEP_HANGUL, BREAK_LETTERS };
+#define BREAK_WAYS ((unsigned)BREAK_LETTERS * GUNI_LINE_BREAK_TAILORING_COUNT * GUNI_WRITING_SYSTEM_COUNT)
 static unsigned break_way(const CreateState * cs, size_t at) {
   const LI_Paragraph * p = cs->p;
   const bool space = p->cp_rules && at > 0 && cs->cps[at - 1] == 0x20;
@@ -2019,8 +2021,9 @@ static unsigned break_way(const CreateState * cs, size_t at) {
       : language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_SIMPLIFIED || language == GLAYINLINE_CONTENT_LANGUAGE_CHINESE_TRADITIONAL
       ? GUNI_WRITING_SYSTEM_CHINESE : GUNI_WRITING_SYSTEM_NEUTRAL;
 
-  return (system * GUNI_LINE_BREAK_TAILORING_COUNT + rules_tailoring(rules)) * 2
-      + (rules->word_break == GLAYINLINE_WORD_BREAK_MANUAL);
+  return (system * GUNI_LINE_BREAK_TAILORING_COUNT + rules_tailoring(rules)) * BREAK_LETTERS
+      + (rules->word_break == GLAYINLINE_WORD_BREAK_MANUAL ? BREAK_MANUAL
+          : rules->word_break == GLAYINLINE_WORD_BREAK_KEEP_HANGUL ? BREAK_KEEP_HANGUL : BREAK_LEXICAL);
 }
 
 enum { WRAP_EDGE_FORCED = 1, WRAP_EDGE_AVOID = 2 };
@@ -3610,17 +3613,32 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
     /* One pass for each way of breaking the boundaries are under. */
     bool used[BREAK_WAYS] = {false};
     for (size_t at = 0; at <= cs->n; at++) used[break_way(cs, at)] = true;
+    /* `keep-hangul` has the Hangul script as AL (CSS Text 4, 6.1): the stand-in is a Latin letter. */
+    uint32_t * letters = NULL;
+    for (unsigned way = BREAK_KEEP_HANGUL; bn && !letters && way < BREAK_WAYS; way += BREAK_LETTERS) {
+      if (!used[way]) continue;
+      letters = ALLOC(letters, bn);
+      if (!letters) {
+        allocator->free_fn(allocator->ctx, ideographs);
+        allocator->free_fn(allocator->ctx, reduced);
+        allocator->free_fn(allocator->ctx, to_full);
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "no memory for the paragraph");
+      }
+      for (size_t i = 0; i < bn; i++) letters[i] = guni_script(bcps[i]) == GUNI_SCRIPT_HANGUL ? 'a' : bcps[i];
+    }
     for (unsigned way = 0; way < BREAK_WAYS; way++) {
       if (!used[way]) continue;
-      bo.tailoring = (GUNI_LineBreakTailoring)(way / 2 % GUNI_LINE_BREAK_TAILORING_COUNT);
-      bo.writing_system = (GUNI_WritingSystem)(way / 2 / GUNI_LINE_BREAK_TAILORING_COUNT);
+      const uint32_t * way_cps = way % BREAK_LETTERS == BREAK_KEEP_HANGUL && letters ? letters : bcps;
+      bo.tailoring = (GUNI_LineBreakTailoring)(way / BREAK_LETTERS % GUNI_LINE_BREAK_TAILORING_COUNT);
+      bo.writing_system = (GUNI_WritingSystem)(way / BREAK_LETTERS / GUNI_LINE_BREAK_TAILORING_COUNT);
       memset(&bo.provider, 0, sizeof bo.provider);
-      if (options->sa_break_provider.sa_break_at && way % 2 == 0) bo.provider = &options->sa_break_provider;
-      (void)guni_break_all_codepoints(&bo, bcps, bn, NULL, 0, &break_count);
+      if (options->sa_break_provider.sa_break_at && way % BREAK_LETTERS != BREAK_MANUAL) bo.provider = &options->sa_break_provider;
+      (void)guni_break_all_codepoints(&bo, way_cps, bn, NULL, 0, &break_count);
       if (!break_count) continue;
       cs->allocator->free_fn(cs->allocator->ctx, cs->breaks);
       cs->breaks = ALLOC(cs->breaks, break_count);
       if (!cs->breaks) {
+        allocator->free_fn(allocator->ctx, letters);
         allocator->free_fn(allocator->ctx, ideographs);
         allocator->free_fn(allocator->ctx, reduced);
         allocator->free_fn(allocator->ctx, to_full);
@@ -3628,7 +3646,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
             "no memory for the paragraph");
         return r;
       }
-      if (guni_break_all_codepoints(&bo, bcps, bn, cs->breaks, break_count,
+      if (guni_break_all_codepoints(&bo, way_cps, bn, cs->breaks, break_count,
               &break_count) == GUNI_OK) {
         for (size_t i = 0; i < break_count; i++) {
           const size_t at = to_full && cs->breaks[i] <= bn ? to_full[cs->breaks[i]] : cs->breaks[i];
@@ -3643,6 +3661,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         (void)guni_break_all_codepoints(&bo, ideographs, bn, NULL, 0, &count);
         size_t * all = count ? ALLOC(all, count) : NULL;
         if (count && !all) {
+          allocator->free_fn(allocator->ctx, letters);
           allocator->free_fn(allocator->ctx, ideographs);
           allocator->free_fn(allocator->ctx, reduced);
           allocator->free_fn(allocator->ctx, to_full);
@@ -3658,6 +3677,7 @@ static GLAYINLINE_Result create_analyse(CreateState * cs) {
         allocator->free_fn(allocator->ctx, all);
       }
     }
+    allocator->free_fn(allocator->ctx, letters);
     allocator->free_fn(allocator->ctx, ideographs);
     allocator->free_fn(allocator->ctx, reduced);
     allocator->free_fn(allocator->ctx, to_full);

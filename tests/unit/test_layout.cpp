@@ -19254,6 +19254,31 @@ TEST(LayoutSaBreaking, AProvidersWordBoundaryIsAPlaceToBreakInAThaiRun) {
   EXPECT_EQ(authored.layout.lines[0].end, 9u) << "after the zero width space";
 }
 
+TEST(LayoutLineBox, KeepHangulBreaksHangulAsLettersAndLeavesIdeographs) {
+  // css-text-4 6.1: keep-hangul is normal, but every character of the Hangul script has line breaking class AL.
+  Font font(latin());
+  const std::string hangul = "\xed\x85\x8c\xec\x8a\xa4\xed\x8a\xb8";  // U+D14C U+C2A4 U+D2B8
+  const std::string mixed = "a\xed\x85\x8c \xed\x85\x8c\xe5\xad\x97\xe5\xad\x97";
+  GLAYINLINE_ParagraphOptions o{};
+  Para normal(hangul, {font.face}, o);
+  ASSERT_EQ(normal.created, GLAYINLINE_OK);
+  ASSERT_EQ(normal.lay(1), GLAYINLINE_OK);
+  EXPECT_EQ(normal.layout.line_count, 3u);
+  o.word_break = GLAYINLINE_WORD_BREAK_KEEP_HANGUL;
+  Para kept(hangul, {font.face}, o);
+  ASSERT_EQ(kept.created, GLAYINLINE_OK);
+  ASSERT_EQ(kept.lay(1), GLAYINLINE_OK);
+  EXPECT_EQ(kept.layout.line_count, 1u);
+  // a+U+D14C stay together; a line still ends at the space, before an ideograph and between two.
+  Para other(mixed, {font.face}, o);
+  ASSERT_EQ(other.created, GLAYINLINE_OK);
+  ASSERT_EQ(other.lay(1), GLAYINLINE_OK);
+  ASSERT_EQ(other.layout.line_count, 4u);
+  EXPECT_EQ(other.layout.lines[0].end, 5u);
+  EXPECT_EQ(other.layout.lines[1].end, 8u);
+  EXPECT_EQ(other.layout.lines[2].end, 11u);
+}
+
 TEST(LayoutLineBox, TextTopAndTextBottomAlignToTheParentsContentAreaNotItsLeading) {
   // CSS 2 10.8.1: text-top aligns the box's top with the top of the parent's content area, and text-bottom its bottom
   // with the content area's bottom; the parent's line-height (its half-leading) moves neither.
