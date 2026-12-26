@@ -1883,8 +1883,8 @@ static GLAYINLINE_Result create_cp_white_space(CreateState * cs) {
   return GLAYINLINE_OK;
 }
 
-/** Whether a box with content that holds a positioned one begins at @p byte: boxes are in the order of where they begin. */
-static bool positioned_holder_at(const LI_ParagraphOptions * options, size_t byte) {
+/** Whether a box with content begins at @p byte: boxes are in the order of where they begin. */
+static bool content_box_at(const LI_ParagraphOptions * options, size_t byte) {
   size_t lo = 0, hi = options->box_count;
 
   while (lo < hi) {
@@ -1893,7 +1893,7 @@ static bool positioned_holder_at(const LI_ParagraphOptions * options, size_t byt
     else hi = mid;
   }
   for (; lo < options->box_count && options->boxes[lo].start == byte; lo++) {
-    if (options->boxes[lo].holds_positioned && options->boxes[lo].end > byte) return true;
+    if (options->boxes[lo].end > byte) return true;
   }
   return false;
 }
@@ -4556,11 +4556,11 @@ static GLAYINLINE_Result create_units(CreateState * cs) {
         if (all_collapsed) {
           take_away(p, u);
           /* White space that collapses into what is before it "retains its soft wrap opportunity" (CSS Text 4, 4.3.1),
-           * and a box that begins with it begins before the break. Only a box that holds a positioned one is seen to,
-           * and both browsers begin such a box on that line where white space of it was removed at a segment break;
-           * elsewhere the space is left to the next line. */
+           * and a box that begins with it begins before the break. Both browsers do so where a box that holds a
+           * positioned one has white space removed at a segment break; for a collapsed space alone Firefox does and
+           * Chromium only where a positioned box comes first, so the text decides. */
           u->opportunity = kept != SIZE_MAX && p->units[kept].space && p->units[kept].opportunity
-              && positioned_holder_at(cs->options, p->cp_byte[u->cp_start]);
+              && content_box_at(cs->options, p->cp_byte[u->cp_start]);
           u->emergency = false;
         }
       }

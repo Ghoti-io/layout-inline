@@ -26394,6 +26394,7 @@ TEST(LayoutAnchor, AnEmptyBoxThatHoldsAPositionedOneIsWithTheTextAfterIt) {
       // before the break (Firefox; Chromium begins it on the next). With a segment break both begin it there.
       {"in a box that begins with a space that went", "aaaa  bbbb", {{5, 10, 0}}, 5, 1, 1, 5, 0, 4, {0}},
       {"in a box that begins with white space removed at a segment break", "aaaa\n  \n bbbb", {{7, 13, 0}}, 7, 1, 1, 5, 0, 4, {0}},
+      {"the same, holding nothing positioned", "aaaa  bbbb", {{5, 10, 0}}, 5, 1, 1, 5, 0, 4},
       // The box around it, which ends there, goes on with it.
       {"in a box that ends there", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 2, 2, 9, 1, 1, {1}},
       {"in that box, after it", "aaaa bbbb", {{0, 5, 0}, {5, 5, 1}}, 5, 1, 2, 9, 1, 2, {1}},
@@ -28062,7 +28063,7 @@ TEST(LayoutFloats, WhiteSpaceForcedBreaksAndIndents) {
       {"AA\n [6]", "AA@0,0 @6,1 | 0,1", lines},
       {"AA\n [6] ", "AA@0,0 @6,1 | 0,1", lines},
       {"AA[2]\n [6]", "AA@2,0 @8,1 | 0,0 2,1", lines},
-      {"AAAAAAAA <1,1> [1]AA</>", "AAAAAAAA@0,0  AA@1,1 | 0,1", collapse},  // the line ends before the box, and so before the float
+      {"AAAAAAAA <1,1> [1]AA</>", "AAAAAAAA@0,0 AA@1,1 | 0,1", collapse},   // the box begins before the break, its text and float after
       {"AAAAAAAA <1,1> [1]AA</>", "AAAAAAAA@1,0 AA@1,1 | 0,0", wrap},       // a preserved space is text of the box
       {"AA[12]A", "AAA@6,0 | 0,1", indent},                         // the indent is taken off the line's room
       {"AA[10]A", "AAA@16,0 | 0,0", indent},
