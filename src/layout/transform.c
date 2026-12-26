@@ -60,6 +60,20 @@ static uint32_t full_width_scalar(uint32_t cp, GLAYINLINE_WhiteSpaceCollapse col
   }
 }
 
+/*
+ * A halfwidth Hangul letter's `<narrow>` mapping, which is to a compatibility jamo. The compatibility decomposition
+ * goes on from that to a conjoining jamo, which is not the full-width form. Zero for any other character.
+ */
+static uint32_t halfwidth_hangul_scalar(uint32_t cp) {
+  if (cp == 0xffa0) return 0x3164;
+  if (cp >= 0xffa1 && cp <= 0xffbe) return cp - 0xffa1 + 0x3131;
+  if (cp >= 0xffc2 && cp <= 0xffc7) return cp - 0xffc2 + 0x314f;
+  if (cp >= 0xffca && cp <= 0xffcf) return cp - 0xffca + 0x3155;
+  if (cp >= 0xffd2 && cp <= 0xffd7) return cp - 0xffd2 + 0x315b;
+  if (cp >= 0xffda && cp <= 0xffdc) return cp - 0xffda + 0x3161;
+  return 0;
+}
+
 static uint32_t full_size_kana_scalar(uint32_t cp) {
   switch (cp) {
     case 0x3041: return 0x3042; case 0x3043: return 0x3044;
@@ -389,6 +403,10 @@ GLAYINLINE_Result glayinline_lay_transform_case(const uint32_t * source, size_t 
       size_t expanded_length = 1;
       expanded[0] = piece[j];
       if ((style->text_transform & GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH)
+          && halfwidth_hangul_scalar(piece[j])) {
+        expanded[0] = halfwidth_hangul_scalar(piece[j]);
+      }
+      else if ((style->text_transform & GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH)
           && guni_decomposition_type(piece[j]) == GUNI_DT_NARROW) {
         if (guni_decompose(piece[j], true, expanded, GUNI_NORM_MAX_EXPANSION_NFKD,
                 &expanded_length) != GUNI_OK) goto invalid;

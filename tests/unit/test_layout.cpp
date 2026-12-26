@@ -416,6 +416,31 @@ TEST(Layout, LowercaseUsesContextAndLanguageTailoring) {
   }
 }
 
+TEST(Layout, FullWidthMapsAHalfwidthHangulLetterToTheCompatibilityJamo) {
+  // U+FFA1 is <narrow> of U+3131; the whole compatibility decomposition goes on to the conjoining U+1100.
+  const std::pair<std::string, uint32_t> cases[] = {{"\xef\xbe\xa1", 0x3131}, {"\xef\xbe\xbe", 0x314e},
+      {"\xef\xbf\x82", 0x314f}, {"\xef\xbf\x9c", 0x3163}};
+  for (const auto & [text, wide] : cases) {
+    Font font({wide});
+    const GFNT_Face * faces[] = {font.face};
+    GLAYINLINE_TextSpan span{};
+    span.length = text.size();
+    span.style.faces = faces;
+    span.style.face_count = 1;
+    span.style.size = kSize;
+    span.style.text_transform = GLAYINLINE_TEXT_TRANSFORM_FULL_WIDTH;
+    GLAYINLINE_Paragraph * paragraph = nullptr;
+    GLAYINLINE_Layout layout{};
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, nullptr, &paragraph, nullptr),
+        GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(paragraph, GLAYINLINE_UNBOUNDED, &layout, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(layout.lines[0].runs[0].glyph_count, 1u);
+    EXPECT_EQ(layout.lines[0].runs[0].glyphs[0].glyph, 1u) << std::hex << wide;
+    glayinline_layout_free(&layout);
+    glayinline_paragraph_free(paragraph);
+  }
+}
+
 TEST(Layout, FullWidthAndFullSizeKanaTransformations) {
   {
     Font font({0xff21});
