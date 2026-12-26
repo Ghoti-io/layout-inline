@@ -11022,6 +11022,25 @@ TEST(LayoutHyphen, ASoftHyphenThatIsNotBrokenAtIsInvisible) {
   }
 }
 
+// A soft hyphen with only collapsible white space after it, or a forced break, is at no line break: no hyphen, and no room for one.
+TEST(LayoutHyphen, ASoftHyphenAtTheEndOfTheTextShowsNoHyphen) {
+  Font font(latin_hyphen_ascii_only());
+  for (const char * text : {"ABC\xC2\xAD", "ABC\xC2\xAD ", "ABC\xC2\xAD\nD"}) {
+    SCOPED_TRACE(text);
+    GLAYINLINE_ParagraphOptions o{};
+    o.white_space_collapse = GLAYINLINE_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS;
+    Para para(text, {plain_span(font, strlen(text))}, o);
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    ASSERT_EQ(para.lay(2 * kLetter), GLAYINLINE_OK);   // the word overflows, so that any opportunity in it is taken
+    ASSERT_GE(para.layout.line_count, 1u);
+    EXPECT_EQ(para.layout.line_count, std::string(text).back() == 'D' ? 2u : 1u);
+    EXPECT_EQ(para.layout.lines[0].extent, 3 * kLetter);
+    for (size_t i = 0; i < para.layout.lines[0].run_count; ++i) {
+      EXPECT_FALSE(para.layout.lines[0].runs[i].hyphen);
+    }
+  }
+}
+
 TEST(LayoutHyphen, TheHyphenCountsTowardTheWidthSoALaterPointIsNotTakenWhenItDoesNotFit) {
   // A B (soft) C D (soft) E F: with room for 1000, "AB-" is 960 and "ABCD-" is 1600.
   Font font(latin_hyphen_ascii_only());

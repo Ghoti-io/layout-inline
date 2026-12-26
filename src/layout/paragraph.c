@@ -5287,6 +5287,18 @@ static GLAYINLINE_Result create_finish(CreateState * cs) {
     Unit * u = &p->units[i];
     if (p->units[i + 1].hard && !u->hard && !u->forced) u->opportunity = u->emergency = u->hyphen = false;
   }
+  /* A soft hyphen that only removed white space follows, to a forced break or the end of the text, is at no break: the line
+   * ends there anyway, so no hyphen is shown. */
+  bool gone = true;
+  for (size_t i = p->unit_count; i-- > 0;) {
+    Unit * u = &p->units[i];
+    if (u->hard) {
+      gone = true;
+      continue;
+    }
+    if (gone && u->hyphen) u->opportunity = u->hyphen = false;
+    gone = gone && (u->collapsed_away || glayinline_lay_space_goes(p, u));
+  }
   r = glayinline_lay_create_annotations(p, text, options->annotations, options->annotation_count, error);
   if (r != GLAYINLINE_OK) {
     return r;
