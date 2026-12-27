@@ -324,6 +324,41 @@ static bool annotation_base_width(const LI_Paragraph * p, const LI_Annotation * 
   return true;
 }
 
+/* A ruby's base range, for finding the rubies nested in another's base. */
+typedef struct NestedBase {
+  size_t start, end, index;
+} NestedBase;
+
+static int nested_base_order(const void * a, const void * b) {
+  const NestedBase * x = a, * y = b;
+  if (x->start != y->start) return x->start < y->start ? -1 : 1;
+  if (x->end != y->end) return x->end > y->end ? -1 : 1;  /* the outer first */
+  return x->index < y->index ? -1 : x->index > y->index;
+}
+
+/* css-ruby-1 "Nested pairing": a ruby whose base is made of the bases of rubies nested in it spans their columns. The columns of `source`, where the
+ * rubies strictly inside its base cover it without gap or overlap and are two or more: written to `out` (room for `count`), and counted; 0
+ * otherwise. `bases` is every ruby's base, ordered by nested_base_order(). */
+static size_t nested_columns(const NestedBase * bases, size_t count, const LI_Annotation * items, const LI_Annotation * source,
+    GLAYINLINE_RubyColumn * out) {
+  size_t lo = 0, hi = count, at = source->base_start, n = 0;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (bases[mid].start < source->base_start) lo = mid + 1;
+    else hi = mid;
+  }
+  for (; lo < count && bases[lo].start < source->base_end; lo++) {
+    const NestedBase * b = &bases[lo];
+    if (b->start < at || b->end > source->base_end || (b->start == source->base_start && b->end == source->base_end)) continue;
+    if (b->start != at) return 0;
+    const LI_Annotation * a = &items[b->index];
+    out[n].length = b->end - b->start;
+    out[n++].align = a->base_align_set ? a->base_align : a->align;
+    at = b->end;
+  }
+  return at == source->base_end && n > 1 ? n : 0;
+}
+
 static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const char * base,
     const LI_Annotation * items,
     size_t count, GLAYINLINE_Error * error);
@@ -1207,9 +1242,9 @@ static GLAYINLINE_Result reserve_rubies(LI_Paragraph * p, const bool * is_base, 
   return GLAYINLINE_OK;
 }
 
-static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const char * base,
-    const LI_Annotation * items,
-    size_t count, GLAYINLINE_Error * error) {
+/* create_annotations_resolved() with its room for the nested pairing: `nested` the rubies' bases in order, `inner` room for `count` columns. */
+static GLAYINLINE_Result create_annotations_paired(LI_Paragraph * p, const char * base, const LI_Annotation * items, size_t count,
+    const NestedBase * nested, size_t nested_count, GLAYINLINE_RubyColumn * inner, GLAYINLINE_Error * error) {
   const GLAYINLINE_Allocator * allocator = p->allocator;
   if (!count) return GLAYINLINE_OK;
   p->annotations = allocator->calloc_fn(allocator->ctx, count, sizeof *p->annotations);
@@ -1328,6 +1363,19 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
     annotation->text = allocator->calloc_fn(allocator->ctx, text_length + 1, 1);
     if (!annotation->text) return GLAYINLINE_ERR_OOM;
     annotation->descriptor.columns = NULL;
+    /* A ruby with no columns of its own over the bases of rubies nested in it spans theirs. */
+    LI_Annotation paired;
+    if (!source->column_count && source->kind == GLAYINLINE_ANNOTATION_RUBY && !source->white_space && !source->merge && !source->merge_auto
+        && group_end == i + 1) {
+      const size_t columns = nested_columns(nested, nested_count, items, source, inner);
+      if (columns) {
+        paired = *source;
+        paired.columns = inner;
+        paired.column_count = columns;
+        paired.column_origin = 0;
+        source = &paired;
+      }
+    }
     if (source->column_count) {
       annotation->columns = allocator->calloc_fn(allocator->ctx, source->column_count, sizeof *annotation->columns);
       annotation->given_columns = allocator->calloc_fn(allocator->ctx, source->column_count,
@@ -1501,6 +1549,28 @@ static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const cha
   allocator->free_fn(allocator->ctx, order);
   allocator->free_fn(allocator->ctx, is_base);
   return reserved;
+}
+
+static GLAYINLINE_Result create_annotations_resolved(LI_Paragraph * p, const char * base, const LI_Annotation * items, size_t count,
+    GLAYINLINE_Error * error) {
+  const GLAYINLINE_Allocator * allocator = p->allocator;
+  if (!count) return GLAYINLINE_OK;
+  NestedBase * nested = allocator->calloc_fn(allocator->ctx, count, sizeof *nested);
+  GLAYINLINE_RubyColumn * inner = allocator->calloc_fn(allocator->ctx, count, sizeof *inner);
+  GLAYINLINE_Result r = GLAYINLINE_ERR_OOM;
+  if (nested && inner) {
+    size_t nested_count = 0;
+    for (size_t i = 0; i < count; i++) {
+      if (items[i].kind == GLAYINLINE_ANNOTATION_RUBY && !items[i].white_space && items[i].base_end > items[i].base_start) {
+        nested[nested_count++] = (NestedBase){items[i].base_start, items[i].base_end, i};
+      }
+    }
+    qsort(nested, nested_count, sizeof *nested, nested_base_order);
+    r = create_annotations_paired(p, base, items, count, nested, nested_count, inner, error);
+  }
+  allocator->free_fn(allocator->ctx, nested);
+  allocator->free_fn(allocator->ctx, inner);
+  return r;
 }
 
 void glayinline_lay_ruby_unit_space(const LI_Paragraph * p, const PAnnotation * annotation, size_t unit,

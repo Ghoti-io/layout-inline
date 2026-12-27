@@ -1214,6 +1214,8 @@ typedef struct GLAYINLINE_Annotation {
    * base. Where the annotation is longer than the bases, each column gets an equal share of the difference and places
    * it by its own `align`, not by @p base_align (css-ruby-1 "Column sizing"). Ruby only, and not with @p merge or
    * @p merge_auto, whose bases are the siblings', each placed by its own base's `ruby-align`.
+   * A ruby given no columns whose base the bases of other rubies strictly inside it cover, two or more without gap, spans
+   * those (css-ruby-1 "Nested pairing"), each with its own ruby's @p base_align.
    */
   const GLAYINLINE_RubyColumn * columns;
   size_t column_count;

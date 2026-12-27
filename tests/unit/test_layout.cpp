@@ -20924,6 +20924,28 @@ TEST(LayoutRubyAlign, ASpanningAnnotationSharesItsRoomAmongItsColumns) {
   EXPECT_EQ(bad.created, GLAYINLINE_ERR_INVALID);
 }
 
+// css-ruby-1 "Nested pairing": a ruby over the bases of rubies nested in it spans their columns, as one given its columns does.
+TEST(LayoutRubyAlign, ARubyOverNestedRubiesSpansTheirColumns) {
+  Font font({'A', 'B'});
+  const GLAYINLINE_TextSpan span = plain_span(font, 3);
+  GLAYINLINE_Annotation outer = ruby_over(span, 0, 3, "AB", GLAYINLINE_ANNOTATION_ALIGN_CENTER);
+  outer.style.size = kSize * 4;   // eight letters over three
+  std::vector<GLAYINLINE_Annotation> rubies = {outer,
+      ruby_over(span, 0, 1, "B", GLAYINLINE_ANNOTATION_ALIGN_START),
+      ruby_over(span, 1, 3, "B", GLAYINLINE_ANNOTATION_ALIGN_CENTER)};
+  GLAYINLINE_ParagraphOptions o{};
+  o.annotations = rubies.data();
+  o.annotation_count = rubies.size();
+  Para para("ABA", {span}, o);
+  ASSERT_EQ(para.created, GLAYINLINE_OK);
+  ASSERT_EQ(para.lay(GLAYINLINE_UNBOUNDED), GLAYINLINE_OK);
+  const GLAYINLINE_Line & line = para.layout.lines[0];
+  EXPECT_EQ(line.extent, 8 * kLetter);
+  EXPECT_EQ(line.runs[0].glyphs[0].x, 0) << "the first column takes its share by its own ruby-align, start";
+  EXPECT_EQ(line.runs[0].glyphs[1].x, (GFNT_F26Dot6)(4.75 * kLetter));
+  EXPECT_EQ(line.runs[0].glyphs[2].x, (GFNT_F26Dot6)(5.75 * kLetter));
+}
+
 // A forced break divides the bases: the columns on each line share that line's difference.
 TEST(LayoutRubyAlign, ASpanningAnnotationsColumnsAreDividedWithItsBase) {
   Font font({'A', 'B', 0x2028, ' '});
