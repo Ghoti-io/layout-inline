@@ -715,6 +715,19 @@ LDCONF_INSTALL_PATH ?= /etc/ld.so.conf.d
 PC_REQUIRES := $(DEP_PCS)
 PKGCONFIG_INSTALL_PATH ?= $(PC_INSTALL_PATH)
 
+# The license texts and third-party notices, installed with the library.
+INSTALL_DOCS := COPYING COPYING.LESSER NOTICE
+DOC_INSTALL_PATH ?= $(patsubst %/include,%/share,$(INCLUDE_INSTALL_PATH))/doc/$(SUITE)/$(PROJECT)$(BRANCH)
+
+check-install-docs: ## Fail if install would leave a license or notice file behind
+	@missing="$(filter-out $(INSTALL_DOCS),$(wildcard COPYING* NOTICE* THIRD_PARTY*))"; \
+	if [ -n "$$missing" ]; then echo "check-install-docs: not in INSTALL_DOCS: $$missing"; exit 1; fi
+	@$(MAKE) --no-print-directory -n -o all install | grep -F 'cp $(INSTALL_DOCS) $(DOC_INSTALL_PATH)/' >/dev/null || \
+		{ echo "check-install-docs: install does not copy $(INSTALL_DOCS)"; exit 1; }
+
+test: check-install-docs
+.PHONY: check-install-docs
+
 install: all $(if $(filter Linux,$(OS_NAME)),$(WORK_ARCHIVE)) ## Install the library
 	@mkdir -p $(LIB_INSTALL_PATH)/$(SUITE)
 ifeq ($(OS_NAME), Linux)
@@ -740,12 +753,15 @@ endif
 	fi
 	@mkdir -p $(PKGCONFIG_INSTALL_PATH)
 	@cat pkgconfig/$(SUITE)-$(PROJECT).pc | sed 's/(SUITE)/$(SUITE)/g; s/(PROJECT)/$(PROJECT)/g; s/(BRANCH)/$(BRANCH)/g; s/(VERSION)/$(VERSION)/g; s|(PC_LIB_DIR)|$(PC_LIB_DIR)|g; s|(PC_INCLUDE_DIR)|$(PC_INCLUDE_DIR)|g; s|(REQUIRES)|$(PC_REQUIRES)|g; s|(WORK_LIBRARY)|$(if $(filter Linux,$(OS_NAME)),$(PC_LIB_DIR)/$(WORK_TARGET))|g' > $(PKGCONFIG_INSTALL_PATH)/$(SUITE)-$(PROJECT)$(BRANCH).pc
+	@mkdir -p $(DOC_INSTALL_PATH)
+	@cp $(INSTALL_DOCS) $(DOC_INSTALL_PATH)/
 ifeq ($(OS_NAME), Linux)
 	@if [ -n "$(LDCONF_INSTALL_PATH)" ]; then ldconfig >> /dev/null 2>&1; fi
 endif
 	@echo "Ghoti.io $(PROJECT)$(BRANCH) installed"
 
 uninstall: ## Delete the installed files
+	@rm -rf $(DOC_INSTALL_PATH)
 ifeq ($(OS_NAME), Linux)
 	@rm -f $(LIB_INSTALL_PATH)/$(SUITE)/$(BASE_NAME)* $(LIB_INSTALL_PATH)/$(SUITE)/$(WORK_TARGET)
 	@rm -f $(LDCONF_INSTALL_PATH)/$(SUITE)-$(PROJECT)$(BRANCH).conf
