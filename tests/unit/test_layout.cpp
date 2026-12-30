@@ -17710,7 +17710,24 @@ TEST(LayoutHangingPunctuation, BothEdgesAndTheIntrinsicSizesFollowTheHangingGlyp
   EXPECT_EQ(width, 2 * kLetter);
   Para allow("ab.", {Hang(0).font.face}, Hang(GLAYINLINE_HANGING_ALLOW_END).options);
   ASSERT_EQ(glayinline_paragraph_max_content(allow.p, &width), GLAYINLINE_OK);
-  EXPECT_EQ(width, 3 * kLetter);   // a conditional hang does not shrink an intrinsic size
+  EXPECT_EQ(width, 3 * kLetter);   // a conditional hang does not shrink a max-content size
+  ASSERT_EQ(glayinline_paragraph_min_content(allow.p, &width), GLAYINLINE_OK);
+  EXPECT_EQ(width, 2 * kLetter);   // and is in no min-content size
+}
+
+// `first` and `last` are the element's first and last formatted lines, which a paragraph may not hold; the ends of every
+// line are what it has all the same.
+TEST(LayoutHangingPunctuation, AParagraphThatIsNotTheElementsFirstOrLastHangsNeitherMark) {
+  Hang edges(GLAYINLINE_HANGING_FIRST | GLAYINLINE_HANGING_LAST | GLAYINLINE_HANGING_FORCE_END);
+  EXPECT_EQ(edges.extent("(ab)", GLAYINLINE_UNBOUNDED), 2 * kLetter);
+  edges.options.first_line_is_later = true;
+  EXPECT_EQ(edges.extent("(ab)", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  EXPECT_EQ(edges.first_x("(ab)", GLAYINLINE_UNBOUNDED), 0);
+  edges.options.first_line_is_later = false;
+  edges.options.last_line_is_earlier = true;
+  EXPECT_EQ(edges.extent("(ab)", GLAYINLINE_UNBOUNDED), 3 * kLetter);
+  EXPECT_EQ(edges.first_x("(ab)", GLAYINLINE_UNBOUNDED), -kLetter);
+  EXPECT_EQ(edges.extent("ab.", GLAYINLINE_UNBOUNDED), 2 * kLetter);
 }
 
 TEST(LayoutHangingPunctuation, ARightToLeftLineHangsOffTheSidesTheTextStartsAndEndsAt) {

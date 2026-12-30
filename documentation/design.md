@@ -1405,8 +1405,11 @@ Pi, the ASCII quotes) or U+3000 at the start of the first line; `last` hangs a c
 quotes) at the end of the last line (one that only spaces and forced breaks follow); `force-end` hangs the table's
 stops and commas at the end of every line; `allow-end` hangs one only by what does not fit. At most one character
 hangs at an edge, a mark that is more than one code point does not, and an inline box's edge, or a cloned edge,
-between the glyph and the line edge keeps it in place. Intrinsic sizes leave out what hangs without condition
-(`first`, `last`, `force-end`) and not what hangs only on need (`allow-end`). A hanging glyph is drawn to the left
+between the glyph and the line edge keeps it in place. Both intrinsic sizes leave out what hangs without condition
+(`first`, `last`, `force-end`); what hangs only on need (`allow-end`) is in the max-content size and not in the
+min-content one (CSS Text 3, 8.1). `first` and `last` are the lines of an element, not of a paragraph: with
+`first_line_is_later` the paragraph hangs no opening mark, and with `last_line_is_earlier` no closing one, which a
+caller sets on the anonymous blocks of an element that do not hold its first or last formatted line. A hanging glyph is drawn to the left
 of a left-to-right line's start and of a right-to-left line's end. **The edge is the visual one.** The mark that hangs is the one the line's visual order puts at the start or end
 edge, whatever level it is at: a stop after right-to-left text in a left-to-right paragraph, or a span's override
 over the first or last mark, hangs where it is drawn (the start edge is the left in a left-to-right paragraph, the

@@ -117,9 +117,11 @@ GLAYINLINE_Result glayinline_engine_paragraph_min_content(const LI_Paragraph * p
       if (!u->hard && !u->space && !glayinline_lay_preformatted(p, u)
           && (u->opportunity || j + 1 == p->unit_count || p->units[j + 1].space)) {
         /* What hangs without condition takes no room where a stretch ends after it. */
+        /* Nor does what hangs conditionally (css-text-3 8.1, "not taken into account when computing min-content
+           sizes"): it is measured as in a line with no room. */
         fit -= p->hang_mixed
-            ? glayinline_lay_hang_line(p, seg, j + 1, total, LI_LAYOUT_UNBOUNDED, NULL, NULL, NULL, NULL, NULL)
-            : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, total, LI_LAYOUT_UNBOUNDED);
+            ? glayinline_lay_hang_line(p, seg, j + 1, total, 0, NULL, NULL, NULL, NULL, NULL)
+            : glayinline_lay_hang_end(p, j, j + 1, unit_width - trim_current, total, 0);
       }
     }
     if (total > INT32_MAX || total < INT32_MIN || fit > INT32_MAX || fit < INT32_MIN) {

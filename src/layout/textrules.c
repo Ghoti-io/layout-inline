@@ -636,7 +636,7 @@ static GFNT_F26Dot6 hang_facing_edge(const LI_Paragraph * p, size_t k, bool end_
 bool glayinline_lay_hang_start(const LI_Paragraph * p, size_t j) {
   const Unit * unit;
 
-  if (j != 0 || j >= p->unit_count
+  if (j != 0 || j >= p->unit_count || p->options.first_line_is_later
       || !(glayinline_lay_cp_rules(p, p->units[j].cp_start)->hanging_punctuation & GLAYINLINE_HANGING_FIRST)) return false;
   /* A paragraph with a mark at another level has its edges found line by line, from the visual order. */
   if (p->hang_mixed) return false;
@@ -687,8 +687,11 @@ int64_t glayinline_lay_hang_end(const LI_Paragraph * p, size_t last, size_t line
   if ((mode & GLAYINLINE_HANGING_LAST) && hang_closing(cp)) {
     /* The block ellipsis's line is the last one shown, and the mark is subject to this (css-overflow-4). */
     if (p->ell_box_hi && last >= p->ell_box_lo && last < p->ell_box_hi) return effective;
-    for (size_t k = line_end; k < p->unit_count; k++) {
-      if (!p->units[k].space) final_line = false;   /* a forced break is a space unit too */
+    if (p->options.last_line_is_earlier) return 0;
+    /* (A forced break is a space unit too. The first unit that is not one settles it, which keeps a paragraph of many
+     * closing marks linear.) */
+    for (size_t k = line_end; final_line && k < p->unit_count; k++) {
+      final_line = p->units[k].space;
     }
     if (final_line) return effective;
   }
@@ -719,7 +722,7 @@ int64_t glayinline_lay_hang_line(const LI_Paragraph * p, size_t start, size_t en
   su = glayinline_lay_unit_rtl(p, start) ? right : left;
   eu = glayinline_lay_unit_rtl(p, start) ? left : right;
   /* The first formatted line only: an opening mark at the start edge, with nothing between it and the edge. */
-  if (start == 0 && (p->any_hanging & GLAYINLINE_HANGING_FIRST)
+  if (start == 0 && !p->options.first_line_is_later && (p->any_hanging & GLAYINLINE_HANGING_FIRST)
       && hang_opening(hang_cp(p, &p->units[su])) && hang_facing_edge(p, su, false) == 0
       && (su != 0 || p->units[0].rare->line_lead == p->units[0].rare->line_pad)) {
     sa = (effective ? effective[su] : p->units[su].width) - hang_facing_edge(p, su, true);

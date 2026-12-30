@@ -433,6 +433,7 @@ typedef struct LI_ParagraphOptions {
   /** The indent applies to the first line and to each line after a forced break, not only the first. */
   bool indent_each_line;
   bool first_line_is_later; ///< As the public option.
+  bool last_line_is_earlier; ///< As the public option.
   /** A ::GLAYINLINE_HangingPunctuation bit set, checked. */
   unsigned hanging_punctuation;
   /** Measure tab stops from the container's start edge instead of each line's start. */

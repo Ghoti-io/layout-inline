@@ -1139,6 +1139,7 @@ static GLAYINLINE_Result paragraph_create_inner(const char * text, size_t length
     o.hanging_indent = options->hanging_indent;
     o.indent_each_line = options->indent_each_line;
     o.first_line_is_later = options->first_line_is_later;
+    o.last_line_is_earlier = options->last_line_is_earlier;
     o.hanging_punctuation = options->hanging_punctuation;
     if ((options->hanging_punctuation & ~15u)
         || ((options->hanging_punctuation & GLAYINLINE_HANGING_FORCE_END)

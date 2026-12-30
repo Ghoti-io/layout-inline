@@ -1852,6 +1852,13 @@ typedef struct GLAYINLINE_ParagraphOptions {
    */
   bool first_line_is_later;
   /**
+   * The paragraph's last line is not the last formatted line of its element, as first_line_is_later says of its first: more
+   * of the element's lines follow, in a later paragraph. `hanging-punctuation: last` then hangs nothing in it, and with
+   * first_line_is_later `first` hangs nothing (CSS Text 3, 8.2). The block ellipsis's line is the last one shown whatever
+   * follows, and `force-end` and `allow-end` are every line's. False, the default: it is the element's last.
+   */
+  bool last_line_is_earlier;
+  /**
    * A forced break adds to its line's height, by its own style and through the struts of the boxes it is in, only where the inline box
    * it is directly in holds nothing else on the line that does. Off by default, where a break is measured as any character. Both
    * browsers measure `<br>` so under the Quirks Mode Standard's line height calculation quirk (section 3.3).
