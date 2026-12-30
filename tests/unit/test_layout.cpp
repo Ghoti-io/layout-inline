@@ -1082,6 +1082,52 @@ TEST(LayoutAnnotation, RubyWidensItsBaseAndProducesASeparatePaintTrack) {
   EXPECT_EQ(range.y, output.box.y + output.box.height);
 }
 
+// Where an annotation is divided, an empty inline box at the end of a box with content goes with that end, so that the
+// boxes of each piece stay a tree.
+TEST(LayoutAnnotation, AnEmptyBoxAtTheEndOfABoxStaysInItWhereTheAnnotationIsDivided) {
+  Font font(latin());
+  const GFNT_Face * faces[] = {font.face};
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 3;
+  ruby.kind = GLAYINLINE_ANNOTATION_RUBY;
+  ruby.position = GLAYINLINE_ANNOTATION_OVER;
+  ruby.style.faces = faces;
+  ruby.style.face_count = 1;
+  ruby.style.size = kSize;
+  ruby.text = "ab c";
+  ruby.text_length = 4;
+  GLAYINLINE_InlineBox boxes[3]{};
+  boxes[0].start = 0;
+  boxes[0].end = 4; /* over all the text */
+  boxes[0].style = ruby.style;
+  boxes[1].parent = 1;
+  boxes[1].start = 0;
+  boxes[1].end = 3; /* "ab ", the first piece */
+  boxes[1].style = ruby.style;
+  boxes[2].parent = 2;
+  boxes[2].start = boxes[2].end = 3; /* where the second piece begins */
+  boxes[2].style = ruby.style;
+  ruby.boxes = boxes;
+  ruby.box_count = 3;
+  GLAYINLINE_TextSpan spans[2]{}; /* a box begins and ends where a span does */
+  spans[0].length = 3;
+  spans[1].length = 1;
+  spans[0].style = spans[1].style = ruby.style;
+  ruby.spans = spans;
+  ruby.span_count = 2;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+
+  Para breakable("A B", {font.face}, options);
+  ASSERT_EQ(breakable.created, GLAYINLINE_OK);
+  ASSERT_EQ(breakable.lay(kLetter), GLAYINLINE_OK);
+  ASSERT_EQ(breakable.layout.line_count, 2u);
+  EXPECT_EQ(breakable.layout.lines[0].annotation_count, 1u);
+  EXPECT_EQ(breakable.layout.lines[1].annotation_count, 1u);
+}
+
 TEST(LayoutAnnotation, RubyGroupBreakingIsControlledByTheDescriptor) {
   Font font(latin());
   const GFNT_Face * faces[] = {font.face};

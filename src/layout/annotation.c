@@ -380,8 +380,16 @@ static GLAYINLINE_Result create_annotations_shown(LI_Paragraph * p, const char *
 /** Whether box @p k of annotation @p a has a part in the slice [@p start, @p end) of its text. */
 static bool box_in_slice(const LI_Annotation * a, size_t k, size_t start, size_t end) {
   const LI_InlineBox * b = &a->boxes[k];
-  return (start == 0 && end == a->text_length) || (b->start < end && b->end > start)
-      || (b->start == b->end && b->start >= start && b->start < end);
+  if (start == 0 && end == a->text_length) return true;
+  if (b->start != b->end) return b->start < end && b->end > start;
+  /* An empty box where a box around it with content ends goes with that end, so that it stays inside it. */
+  for (size_t up = b->parent, guard = 0; up && up <= a->box_count && guard < a->box_count; up = a->boxes[up - 1].parent, guard++) {
+    const LI_InlineBox * q = &a->boxes[up - 1];
+    if (q->start == q->end) continue;
+    if (q->end == b->start) return b->start > start && b->start <= end;
+    break;
+  }
+  return b->start >= start && b->start < end;
 }
 
 void glayinline_lay_annotation_cut_base_boxes(const LI_Annotation * a, size_t start, size_t end,
