@@ -631,7 +631,13 @@ static GLAYINLINE_Result flow_once(const LI_Paragraph * p, const LI_FlowSpec * s
     group[i].squares = 0;
   }
   if (spec->start_unit >= p->unit_count && spec->start_unit > 0) {
-    finished = true;   // resumed at the end of the text: nothing is left to lay out
+    // Resumed at the end of the text: what is left is the empty line after a forced break that ends it, if one does.
+    if (p->unit_count && p->units[p->unit_count - 1].hard) {
+      trailing_empty = true;
+    }
+    else {
+      finished = true;
+    }
   }
   while (!finished && r == GLAYINLINE_OK) {
     size_t raw_count = 0, act_count = 0, filled = 0;

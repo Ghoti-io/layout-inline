@@ -2657,7 +2657,9 @@ typedef struct GLAYINLINE_FlowOptions {
   GLAYINLINE_SnapFn snap;
   void * ctx;                 ///< Its context, which must stay valid and unchanged for the layout.
   double top;                 ///< The first box's block position; may be negative.
-  size_t start_byte;          ///< Where the text starts: 0, or the first byte of a unit (a cluster), else ::GLAYINLINE_ERR_INVALID.
+  /** Where the text starts: 0, the first byte of a unit (a cluster), or the text's length, else ::GLAYINLINE_ERR_INVALID. At
+      the length of a text that a forced break ends, the flow lays the empty line after that break; of another, no line. */
+  size_t start_byte;
   /**
    * Where the text stops: 0 for the text's end, or the first byte of a unit (a cluster) after @p start_byte, else
    * ::GLAYINLINE_ERR_INVALID; the text's length is the same as 0. The flow lays the text from @p start_byte up to this byte

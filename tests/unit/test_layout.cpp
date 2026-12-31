@@ -13473,6 +13473,30 @@ TEST(LayoutBoxes, StoppingLaysOutOnlyWhatFitsAndResumingTakesTheRest) {
   glayinline_layout_free(&limited);
 }
 
+TEST(LayoutBoxes, ResumingAtTheEndLaysTheEmptyLineAfterAForcedBreak) {
+  Font font(latin());
+  Room room;
+  room.answer = [](double, double, double *) { return std::vector<GLAYINLINE_Segment>{{0, 4 * kLetter}}; };
+  for (const std::pair<const char *, size_t> & text :
+      {std::pair<const char *, size_t>{"ABC\n", 1}, std::pair<const char *, size_t>{"ABC", 0}}) {
+    Para para(text.first, {font.face});
+    ASSERT_EQ(para.created, GLAYINLINE_OK);
+    GLAYINLINE_FlowOptions o = flow_of(room, GLAYINLINE_FLOW_STOP);
+    o.block_limit = 5000;
+    o.start_byte = std::strlen(text.first);
+    o.line_base = 1;
+    GLAYINLINE_Layout rest{};
+    ASSERT_EQ(glayinline_paragraph_layout_boxes(para.p, &o, &rest, nullptr), GLAYINLINE_OK);
+    ASSERT_EQ(rest.line_count, text.second) << text.first;
+    if (text.second) {
+      EXPECT_EQ(rest.lines[0].start, o.start_byte);
+      EXPECT_EQ(rest.lines[0].end, o.start_byte);
+    }
+    EXPECT_EQ(rest.next_byte, o.start_byte);
+    glayinline_layout_free(&rest);
+  }
+}
+
 TEST(LayoutBoxes, TheLineBaseSaysHowManyLinesTheEarlierCallsPlaced) {
   Font font(latin());
   for (bool hanging : {false, true}) {

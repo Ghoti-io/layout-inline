@@ -1864,6 +1864,8 @@ case of it. The full contract is in the header; what is decided here:
   - *Where a box, a float or an empty box at the break is* needs no more than the byte: which side of a break each is on
     is decided by the text (`flow_anchors.c`), so what is on the line before is never laid again, and what is not is
     laid once. A test cuts random text everywhere and compares.
+    The empty line after a forced break that ends the text is a line box of its own: a flow stopped before it gives the
+    text's length as `next_byte`, and the flow that starts there lays it.
   - *`text-wrap: balance` and `pretty`* choose the lines of the whole, which a piece cannot find again. The caller lays
     the whole once and gives its line ends to each piece (`FlowOptions::line_ends`). They are followed while they fit;
     from the first that does not, the text is broken as it comes, and the flow is not optimised again. A caller whose
