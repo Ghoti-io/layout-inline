@@ -1306,7 +1306,7 @@ bool glayinline_emphasis_marks_unit_skipping(const uint32_t * codepoints, size_t
 /* ------------------------------------------------------------------------------------------ layouts */
 
 /** What a public layout keeps: the engine's own layout (hit tests and carets read it) and the converted
- *  arrays, in one block. */
+ *  arrays, in one block. The engine's has no glyphs of its own where the converted ones give them back (kept_glyphs.c). */
 typedef struct {
   LI_Layout engine;
   void * arena;
@@ -1702,6 +1702,15 @@ static const LI_Layout * engine_layout(const GLAYINLINE_Paragraph * paragraph, c
   return &((const LayoutStorage *)layout->storage_)->engine;
 }
 
+/** The last step in making a public layout: one copy of its glyphs is enough. */
+static GLAYINLINE_Result layout_made(const GLAYINLINE_Paragraph * p, GLAYINLINE_Layout * out, GLAYINLINE_Error * error) {
+  LayoutStorage * st = out->storage_;
+
+  if (glayinline_lay_drop_glyphs(&st->engine, out, p->scale)) return GLAYINLINE_OK;
+  glayinline_layout_free(out);
+  return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE, "out of memory");
+}
+
 /** A width the caller gives along the lines: GLAYINLINE_UNBOUNDED, or finite and nonnegative. */
 static GLAYINLINE_Result width_in(double width, double scale, GFNT_F26Dot6 * out, LI_Part * part) {
   *part = 0;
@@ -1864,7 +1873,7 @@ static GLAYINLINE_Result layout_beyond_range(const GLAYINLINE_Paragraph * paragr
     else out->width = width;
   }
   paragraph->allocator->free_fn(paragraph->allocator->ctx, shift);
-  return GLAYINLINE_OK;
+  return layout_made(paragraph, out, error);
 }
 
 static GLAYINLINE_Result paragraph_layout_inner(const GLAYINLINE_Paragraph * paragraph, double width,
@@ -1894,8 +1903,9 @@ static GLAYINLINE_Result paragraph_layout_inner(const GLAYINLINE_Paragraph * par
   if ((r = glayinline_engine_paragraph_layout(paragraph->engine, w, part, &engine, error)) != GLAYINLINE_OK) {
     return r;
   }
-  if ((r = layout_out(paragraph, &engine, out, error)) == GLAYINLINE_OK && clamped) {
-    out->clamped = true;
+  if ((r = layout_out(paragraph, &engine, out, error)) == GLAYINLINE_OK) {
+    if (clamped) out->clamped = true;
+    r = layout_made(paragraph, out, error);
   }
   return r;
 }
@@ -2245,7 +2255,8 @@ static GLAYINLINE_Result paragraph_layout_columns_inner(const GLAYINLINE_Paragra
     LI_Layout lines = st->engine.layout;
 
     memset(&st->engine.layout, 0, sizeof st->engine.layout);
-    if ((r = layout_out(paragraph, &lines, &out->layout, error)) != GLAYINLINE_OK) {
+    if ((r = layout_out(paragraph, &lines, &out->layout, error)) != GLAYINLINE_OK
+        || (r = layout_made(paragraph, &out->layout, error)) != GLAYINLINE_OK) {
       a->free_fn(a->ctx, st->engine.storage_);   // the starts; the lines went to layout_out, which left the engine's empty
       a->free_fn(a->ctx, st);
       memset(out, 0, sizeof *out);
@@ -2596,8 +2607,9 @@ static GLAYINLINE_Result paragraph_layout_boxes_inner(const GLAYINLINE_Paragraph
   if (r != GLAYINLINE_OK) {
     return r;
   }
-  if ((r = layout_out(paragraph, &engine, out, error)) == GLAYINLINE_OK && b.clamped) {
-    out->clamped = true;
+  if ((r = layout_out(paragraph, &engine, out, error)) == GLAYINLINE_OK) {
+    if (b.clamped) out->clamped = true;
+    r = layout_made(paragraph, out, error);
   }
   return r;
 }
@@ -2793,7 +2805,8 @@ static GLAYINLINE_Result paragraph_layout_flow_inner(const GLAYINLINE_Paragraph 
   if (r != GLAYINLINE_OK) {
     return r;
   }
-  return layout_out(paragraph, &engine, out, error);
+  r = layout_out(paragraph, &engine, out, error);
+  return r == GLAYINLINE_OK ? layout_made(paragraph, out, error) : r;
 }
 
 GLAYINLINE_Result glayinline_paragraph_layout_flow(const GLAYINLINE_Paragraph * paragraph,

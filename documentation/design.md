@@ -163,6 +163,11 @@ of a direction boundary the caret belongs on). Caret positions inside a
 ligature use `GDEF`'s ligature caret list when the font has one and even
 division when it does not.
 
+A layout holds each glyph once, in the caller's units (`GLAYINLINE_Layout::lines`). The queries work on the engine's
+26.6 grid, so a call gets the glyphs of the runs it reads back from the public ones, into memory of its own: a run keeps how far the public
+places are from the grid, and, where a glyph differs by whole steps (a justified or a parted line), those steps
+(`src/layout/kept_glyphs.c`). A query can therefore answer `GLAYINLINE_ERR_OOM`.
+
 ### 2.8 What is built
 
 `layout.h`, tier 3 over the shaper. `glayinline_paragraph_create()` decodes the UTF-8

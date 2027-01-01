@@ -28954,3 +28954,195 @@ TEST(LayoutBoxEdges, ANegativeEndMarginIsPartOfTheLineThatHoldsTheBoxsEnd) {
     EXPECT_EQ(row.layout.line_count, 2u);
   }
 }
+
+namespace {
+
+// The engine's layout is the first member of what a public layout keeps, and the engine's paragraph the first of a
+// paragraph: the tests read them to hold what a query is given back against a layout the engine makes afresh.
+const LI_Layout & kept_of(const GLAYINLINE_Layout & layout) {
+  return *static_cast<const LI_Layout *>(layout.storage_);
+}
+const LI_Paragraph * engine_of(const GLAYINLINE_Paragraph * paragraph) {
+  return *reinterpret_cast<LI_Paragraph * const *>(paragraph);
+}
+
+struct Dropped {
+  size_t runs = 0, stepped = 0;
+};
+
+void expect_same_runs(const LI_Layout & layout, const LI_LineRun * kept, const LI_LineRun * made, size_t count,
+    Dropped & dropped) {
+  LI_GlyphBuffer buffer{};
+  for (size_t r = 0; r < count; ++r) {
+    const LI_PlacedGlyph * had = nullptr;
+    ASSERT_EQ(kept[r].glyph_count, made[r].glyph_count);
+    ASSERT_TRUE(glayinline_lay_run_glyphs(&layout, &kept[r], &buffer, &had));
+    if (made[r].glyph_count) {
+      ASSERT_NE(had, nullptr);
+      dropped.runs += kept[r].kept != nullptr;
+      dropped.stepped += kept[r].kept != nullptr && kept[r].steps != nullptr;
+    }
+    for (size_t g = 0; g < made[r].glyph_count; ++g) {
+      const LI_PlacedGlyph & a = had[g], & b = made[r].glyphs[g];
+      SCOPED_TRACE("run " + std::to_string(r) + " glyph " + std::to_string(g));
+      EXPECT_EQ(a.glyph, b.glyph);
+      EXPECT_EQ(a.cluster, b.cluster);
+      EXPECT_EQ(a.synthetic, b.synthetic);
+      EXPECT_EQ(a.pen_x, b.pen_x);
+      EXPECT_EQ(a.pen_y, b.pen_y);
+      EXPECT_EQ(a.x, b.x);
+      EXPECT_EQ(a.y, b.y);
+      EXPECT_EQ(a.advance, b.advance);
+      EXPECT_EQ(a.natural_advance, b.natural_advance);
+      EXPECT_EQ(a.space_before, b.space_before);
+      EXPECT_EQ(a.space_after, b.space_after);
+    }
+  }
+  glayinline_lay_glyph_buffer_free(&layout, &buffer);
+}
+
+void expect_same_annotations(const LI_Layout & layout, const LI_LineAnnotation * kept, const LI_LineAnnotation * made,
+    size_t count, Dropped & dropped) {
+  for (size_t i = 0; i < count; ++i) {
+    ASSERT_EQ(kept[i].run_count, made[i].run_count);
+    ASSERT_EQ(kept[i].child_count, made[i].child_count);
+    expect_same_runs(layout, kept[i].runs, made[i].runs, made[i].run_count, dropped);
+    expect_same_annotations(layout, kept[i].children, made[i].children, made[i].child_count, dropped);
+  }
+}
+
+/** Lay @p text out both ways and require that what a query gets back is what the engine made. */
+Dropped glyphs_come_back(const std::string & text, const GLAYINLINE_ParagraphOptions & options, double width,
+    const std::function<void(GLAYINLINE_TextSpan &)> & style = {}) {
+  Font font(latin_and_hebrew());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  if (style) style(span);
+  Para para(text, std::vector<GLAYINLINE_TextSpan>{span}, options);
+  Dropped dropped;
+  EXPECT_EQ(para.created, GLAYINLINE_OK);
+  // (Not Para::lay(), which records the layout for the snapshot: these are not cases of it.)
+  EXPECT_EQ(glayinline_paragraph_layout(para.p, width, &para.layout, nullptr), GLAYINLINE_OK);
+  if (!para.layout.storage_) return dropped;
+  const LI_Layout & kept = kept_of(para.layout);
+  LI_Layout made{};
+  EXPECT_EQ(glayinline_engine_paragraph_layout(engine_of(para.p),
+                static_cast<GFNT_F26Dot6>(width / glayinline_paragraph_resolution(para.p)), 0, &made, nullptr),
+      GLAYINLINE_OK);
+  EXPECT_EQ(kept.line_count, made.line_count);
+  for (size_t i = 0; i < made.line_count && i < kept.line_count; ++i) {
+    SCOPED_TRACE("line " + std::to_string(i));
+    EXPECT_EQ(kept.lines[i].run_count, made.lines[i].run_count);
+    EXPECT_EQ(kept.lines[i].annotation_count, made.lines[i].annotation_count);
+    if (kept.lines[i].run_count != made.lines[i].run_count
+        || kept.lines[i].annotation_count != made.lines[i].annotation_count) break;
+    expect_same_runs(kept, kept.lines[i].runs, made.lines[i].runs, made.lines[i].run_count, dropped);
+    expect_same_annotations(kept, kept.lines[i].annotations, made.lines[i].annotations, made.lines[i].annotation_count,
+        dropped);
+  }
+  glayinline_engine_layout_free(&made);
+  return dropped;
+}
+
+const std::string kKeptText = "ABC DEF AB CD EF ABCDEF A B C D E F \xD7\x90\xD7\x91\xD7\x92 AB CD\nEF AB CD EF AB";
+
+} // namespace
+
+// A line is held once: the engine's glyphs are let go and come back from the public ones.
+TEST(KeptGlyphs, APlainLayoutHoldsNoSecondCopy) {
+  const Dropped d = glyphs_come_back(kKeptText, {}, 3000);
+  EXPECT_GT(d.runs, 3u);
+  EXPECT_EQ(d.stepped, 0u);
+}
+
+TEST(KeptGlyphs, ALineHeightOffTheGridComesBack) {
+  const Dropped d = glyphs_come_back(kKeptText, {}, 3000, [](GLAYINLINE_TextSpan & s) {
+    s.style.line_height.kind = GLAYINLINE_LINE_HEIGHT_MULTIPLE;
+    s.style.line_height.value = 1.2345;
+  });
+  EXPECT_GT(d.runs, 3u);
+}
+
+TEST(KeptGlyphs, AJustifiedLineComesBack) {
+  GLAYINLINE_ParagraphOptions options{};
+  options.align = GLAYINLINE_ALIGN_JUSTIFY;
+  size_t stepped = 0, runs = 0;
+  for (double width : {3001.0, 3333.0, 4097.0, 5555.0}) {
+    SCOPED_TRACE(width);
+    const Dropped d = glyphs_come_back(kKeptText, options, width, [](GLAYINLINE_TextSpan & s) {
+      s.style.letter_spacing = 3.3;
+    });
+    runs += d.runs;
+    stepped += d.stepped;
+  }
+  EXPECT_GT(runs, 8u);
+  EXPECT_GT(stepped, 0u);   // the shares of what does not divide put glyphs whole steps from the public places
+}
+
+TEST(KeptGlyphs, AColumnComesBack) {
+  GLAYINLINE_ParagraphOptions options{};
+  options.writing_mode = GLAYINLINE_WRITING_VERTICAL_RL;
+  options.align = GLAYINLINE_ALIGN_JUSTIFY;
+  EXPECT_GT(glyphs_come_back(kKeptText, options, 3001).runs, 3u);
+  options.writing_mode = GLAYINLINE_WRITING_SIDEWAYS_LR;
+  EXPECT_GT(glyphs_come_back(kKeptText, options, 3001).runs, 3u);
+}
+
+TEST(KeptGlyphs, ARubysGlyphsComeBack) {
+  GLAYINLINE_Annotation ruby{};
+  ruby.base_start = 0;
+  ruby.base_end = 3;
+  ruby.text = "ABCDEF";
+  ruby.text_length = 6;
+  ruby.align = GLAYINLINE_ANNOTATION_ALIGN_CENTER;
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  ruby.style.faces = faces;
+  ruby.style.face_count = 1;
+  ruby.style.size = kSize / 2;
+  GLAYINLINE_ParagraphOptions options{};
+  options.annotations = &ruby;
+  options.annotation_count = 1;
+  const Dropped d = glyphs_come_back("ABC DEF AB CD EF", options, 100000);
+  EXPECT_GT(d.runs, 1u);   // the base's and the ruby text's
+}
+
+// A query has its glyphs back in memory of its own, and says so when there is none.
+TEST(KeptGlyphs, AQueryWithoutMemoryForItsGlyphsSaysSo) {
+  Font font(latin());
+  const GFNT_Face * faces[1] = {font.face};
+  GLAYINLINE_TextSpan span{};
+  const std::string text = "ABC DEF";
+  span.length = text.size();
+  span.style.faces = faces;
+  span.style.face_count = 1;
+  span.style.size = kSize;
+  // Every request the query makes, the one for its glyphs among them, is refused in turn.
+  size_t before = 0, refused = 0;
+  for (size_t fail = static_cast<size_t>(-1);; ++refused) {
+    glayinlinetest::FailingAllocator allocator(fail);
+    GLAYINLINE_Paragraph * p = nullptr;
+    GLAYINLINE_Layout l{};
+    ASSERT_EQ(glayinlinetest::create_in_64ths(text.data(), text.size(), &span, 1, nullptr, allocator.get(), &p, nullptr),
+        GLAYINLINE_OK);
+    ASSERT_EQ(glayinline_paragraph_layout(p, 3000, &l, nullptr), GLAYINLINE_OK);
+    if (fail == static_cast<size_t>(-1)) before = allocator.requests();
+    GLAYINLINE_Hit hit{};
+    const GLAYINLINE_Result r = glayinline_layout_hit_test(p, &l, 1, 1, &hit);
+    glayinline_layout_free(&l);
+    glayinline_paragraph_free(p);
+    EXPECT_EQ(allocator.live(), 0u);
+    if (fail != static_cast<size_t>(-1) && r == GLAYINLINE_OK) break;
+    if (fail != static_cast<size_t>(-1)) {
+      EXPECT_EQ(r, GLAYINLINE_ERR_OOM);
+    }
+    ASSERT_LT(refused, 20u);
+    fail = fail == static_cast<size_t>(-1) ? before : fail + 1;
+  }
+  // The boxes and the glyphs.
+  EXPECT_GE(refused, 3u);
+}

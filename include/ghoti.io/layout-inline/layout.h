@@ -2267,7 +2267,7 @@ typedef struct GLAYINLINE_Layout {
    */
   GLAYINLINE_Rect ink;
   const GLAYINLINE_Allocator * allocator; ///< What the arrays came from.
-  void * storage_;       ///< Internal: the runs and glyphs.
+  void * storage_;       ///< Internal: what the queries read besides the lines, which hold the only copy of the glyphs.
   const void * paragraph_; ///< Internal identity used by paragraph-bound geometry helpers.
 } GLAYINLINE_Layout;
 

@@ -112,8 +112,9 @@ static GFNT_F26Dot6 mul_div(GFNT_F26Dot6 a, size_t num, size_t den) {
  * covering the bytes [lo, hi). Returns the new count.
  */
 static size_t add_group(const LI_Paragraph * p, const LI_Layout * layout,
-    const LI_LineRun * run, size_t g0, size_t g1, size_t lo, size_t hi, Box * boxes, size_t n) {
-  const LI_PlacedGlyph * first = &run->glyphs[g0];
+    const LI_LineRun * run, const LI_PlacedGlyph * glyphs, size_t g0, size_t g1, size_t lo, size_t hi, Box * boxes,
+    size_t n) {
+  const LI_PlacedGlyph * first = &glyphs[g0];
   GFNT_F26Dot6 x0 = canon(layout, is_vertical(layout) ? first->pen_y : first->pen_x), x1 = x0;
   bool rtl = (run->level & 1) != 0;
   size_t c0 = cp_of_byte(p, lo), c1 = cp_of_byte(p, hi);
@@ -123,7 +124,7 @@ static size_t add_group(const LI_Paragraph * p, const LI_Layout * layout,
   GUNI_BreakOptions bo;
 
   for (size_t g = g0; g < g1; g++) {
-    x1 += run->glyphs[g].advance;
+    x1 += glyphs[g].advance;
   }
   if (c1 > c0 && c1 - c0 == 1 && is_newline(p->cps[c0])) {
     return n;   // a newline is not a place
@@ -197,6 +198,7 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
   const GLAYINLINE_Allocator * allocator = p->allocator;
   Box * boxes = allocator->calloc_fn(allocator->ctx, p->length + 2, sizeof *boxes);
   size_t n = 0;
+  LI_GlyphBuffer buffer = {NULL, 0};
 
   if (!boxes) {
     return GLAYINLINE_ERR_OOM;
@@ -206,13 +208,18 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
     const size_t made = n;
     bool rtl = (run->level & 1) != 0;
     size_t g = 0;
+    const LI_PlacedGlyph * glyphs;
 
+    if (!glayinline_lay_run_glyphs(layout, run, &buffer, &glyphs)) {
+      allocator->free_fn(allocator->ctx, boxes);
+      return GLAYINLINE_ERR_OOM;
+    }
     if (run->combined && run->glyph_count && run->end > run->start) {
       // A composition is one character: one place, whatever its glyphs and characters.
-      GFNT_F26Dot6 x0 = canon(layout, run->glyphs[0].pen_y), x1 = x0;
+      GFNT_F26Dot6 x0 = canon(layout, glyphs[0].pen_y), x1 = x0;
 
       for (size_t q = 0; q < run->glyph_count; q++) {
-        x1 += run->glyphs[q].advance;
+        x1 += glyphs[q].advance;
       }
       boxes[n].lo = run->start;
       boxes[n].hi = run->end;
@@ -224,21 +231,21 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
     }
     while (g < run->glyph_count) {
       size_t e = g + 1;
-      size_t lo = run->glyphs[g].cluster, hi;
+      size_t lo = glyphs[g].cluster, hi;
 
-      while (e < run->glyph_count && run->glyphs[e].cluster == lo) {
+      while (e < run->glyph_count && glyphs[e].cluster == lo) {
         e++;
       }
       if (rtl) {
         // Visual order: clusters fall along the array, so the previous
         // group's cluster is where this one ends.
-        hi = g == 0 ? run->end : run->glyphs[g - 1].cluster;
+        hi = g == 0 ? run->end : glyphs[g - 1].cluster;
       }
       else {
-        hi = e < run->glyph_count ? run->glyphs[e].cluster : run->end;
+        hi = e < run->glyph_count ? glyphs[e].cluster : run->end;
       }
       if (hi > lo) {
-        n = add_group(p, layout, run, g, e, lo, hi, boxes, n);
+        n = add_group(p, layout, run, glyphs, g, e, lo, hi, boxes, n);
       }
       g = e;
     }
@@ -246,6 +253,7 @@ static GLAYINLINE_Result line_boxes(const LI_Paragraph * p, const LI_Layout * la
       boxes[i].past = run->hanging;
     }
   }
+  glayinline_lay_glyph_buffer_free(layout, &buffer);
   *out = boxes;
   *count = n;
   return GLAYINLINE_OK;

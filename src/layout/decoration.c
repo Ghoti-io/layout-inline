@@ -144,6 +144,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
         "text decoration segment count overflows");
   }
   capacity = total_glyphs * 2 + layout->line_count + 1;
+  LI_GlyphBuffer buffer = {NULL, 0};
   if (total_glyphs > SIZE_MAX / sizeof *glyphs || total_glyphs > SIZE_MAX / sizeof *selected
       || total_glyphs > SIZE_MAX / sizeof *gaps
       || capacity > SIZE_MAX / sizeof *segments) {
@@ -161,6 +162,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
     allocator->free_fn(allocator->ctx, glyphs);
     allocator->free_fn(allocator->ctx, selected);
     allocator->free_fn(allocator->ctx, gaps);
+    glayinline_lay_glyph_buffer_free(layout, &buffer);
     allocator->free_fn(allocator->ctx, segments);
     return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
         "no memory for text decoration geometry");
@@ -179,6 +181,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
       allocator->free_fn(allocator->ctx, glyphs);
       allocator->free_fn(allocator->ctx, selected);
       allocator->free_fn(allocator->ctx, gaps);
+      glayinline_lay_glyph_buffer_free(layout, &buffer);
       allocator->free_fn(allocator->ctx, segments);
       return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
           "text decoration cross-axis position overflows");
@@ -187,8 +190,18 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
     for (size_t ri = 0; ri < current->run_count; ri++) {
       const LI_LineRun * run = &current->runs[ri];
       if (run->ellipsis) continue;
+      const LI_PlacedGlyph * held;
+      if (!glayinline_lay_run_glyphs(layout, run, &buffer, &held)) {
+        allocator->free_fn(allocator->ctx, glyphs);
+        allocator->free_fn(allocator->ctx, selected);
+        allocator->free_fn(allocator->ctx, gaps);
+        glayinline_lay_glyph_buffer_free(layout, &buffer);
+        allocator->free_fn(allocator->ctx, segments);
+        return glayinline_error_set(error, GLAYINLINE_ERR_OOM, 0, GFNT_GLYPH_NONE,
+            "no memory for text decoration geometry");
+      }
       for (size_t gi = 0; gi < run->glyph_count; gi++) {
-        const LI_PlacedGlyph * placed = &run->glyphs[gi];
+        const LI_PlacedGlyph * placed = &held[gi];
         const Unit * unit = NULL;
         const PGlyph * source;
         size_t cp;
@@ -292,6 +305,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
         allocator->free_fn(allocator->ctx, glyphs);
         allocator->free_fn(allocator->ctx, selected);
         allocator->free_fn(allocator->ctx, gaps);
+        glayinline_lay_glyph_buffer_free(layout, &buffer);
         allocator->free_fn(allocator->ctx, segments);
         return glayinline_error_set(error, GLAYINLINE_ERR_INVALID, 0, GFNT_GLYPH_NONE,
             "text decoration line extent overflows");
@@ -345,6 +359,7 @@ GLAYINLINE_Result glayinline_engine_paragraph_decoration_layout(const LI_Paragra
   allocator->free_fn(allocator->ctx, glyphs);
   allocator->free_fn(allocator->ctx, selected);
   allocator->free_fn(allocator->ctx, gaps);
+  glayinline_lay_glyph_buffer_free(layout, &buffer);
   if (segment_count == 0) {
     allocator->free_fn(allocator->ctx, segments);
     segments = NULL;

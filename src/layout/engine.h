@@ -656,6 +656,11 @@ typedef struct LI_PlacedGlyph {
   int64_t part;                 ///< What the grid leaves out of @p advance, in LI_PART_ONE to the step.
 } LI_PlacedGlyph;
 
+/** @brief What a glyph of a run whose glyphs were dropped differs from its public one by, in steps (kept_glyphs.c). */
+typedef struct LI_GlyphSteps {
+  int8_t by[8];
+} LI_GlyphSteps;
+
 /** @brief Glyphs of one face, one style and one direction, side by side on a line. */
 typedef struct LI_LineRun {
   const GFNT_Face * face;       ///< The face that shaped the glyphs.
@@ -705,6 +710,12 @@ typedef struct LI_LineRun {
   GFNT_F26Dot6 ascent, descent;  ///< Its face's at that size, positive (an object's own).
   bool combined;                 ///< A `text-combine-upright` composition.
   GFNT_F2Dot14 combine_scale;    ///< Its glyphs' horizontal scale, or 0.
+  /* Once the public layout is made, @p glyphs is NULL where @p kept is not, and these say how to have them back
+   * (glayinline_lay_run_glyphs()). Only `marks`, `part` and `spacing_part` are not had back: they are read in making
+   * the public layout and by nothing after. */
+  const GLAYINLINE_PlacedGlyph * kept; ///< The public layout's glyphs for this run, or NULL.
+  double shift_x, shift_y;       ///< How far the public places are from the grid.
+  const LI_GlyphSteps * steps;   ///< For each glyph, or NULL when none differs.
 } LI_LineRun;
 
 /**
@@ -887,7 +898,24 @@ typedef struct LI_Layout {
   const GLAYINLINE_Allocator * allocator; ///< What the arrays came from.
   void * storage_;       ///< Internal: the runs and glyphs.
   const void * paragraph_; ///< Internal identity used by paragraph-bound geometry helpers.
+  double glyph_scale;    ///< Grid steps to one of the public layout's units, for runs with LI_LineRun::kept.
 } LI_Layout;
+
+/** Let go of the glyphs of @p engine that @p out, the public layout made from it at @p scale, holds (kept_glyphs.c).
+ *  False when there is no memory, and then nothing has changed. */
+bool glayinline_lay_drop_glyphs(LI_Layout * engine, const GLAYINLINE_Layout * out, double scale);
+
+/** Memory for one run's glyphs at a time, starting zeroed. */
+typedef struct LI_GlyphBuffer {
+  LI_PlacedGlyph * glyphs;
+  size_t capacity;
+} LI_GlyphBuffer;
+
+/** @p run's glyphs in @p glyphs: its own, or had back into @p buffer, where the next call replaces them. False when there
+ *  is no memory. */
+bool glayinline_lay_run_glyphs(const LI_Layout * engine, const LI_LineRun * run, LI_GlyphBuffer * buffer,
+    const LI_PlacedGlyph ** glyphs);
+void glayinline_lay_glyph_buffer_free(const LI_Layout * engine, LI_GlyphBuffer * buffer);
 
 /** @brief One continuous visible piece of a text-decoration line. */
 typedef struct LI_DecorationSegment {
